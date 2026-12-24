@@ -1,12 +1,11 @@
 //! **E2E case 9** — the cross-version protocol gate, end to end — and the coded `413`.
 //!
 //! Case 9's wording: a client whose `protocol_version` falls outside the server's range
-//! attempts an upload, receives `426`, and the UI surfaces an actionable error. The UI leg is
-//! out of scope here; what the SDK hands the UI is the typed error with the server's window,
-//! asserted from three angles:
+//! attempts a write, receives `426`, and the UI surfaces an actionable error. The UI leg is
+//! out of scope here. Three angles:
 //!
-//! 1. a per-transport pin outside the default window is refused at `POST /v1/upload` with the
-//!    window the server advertises (`UploadError::UpgradeRequired { min, max }`);
+//! 1. a write at a date before the default window is refused with the window the server
+//!    advertises, and the same write at this build's date is admitted;
 //! 2. a server booted with `PROTOCOL_MIN = PROTOCOL_MAX = 2000-01-01` — the whole
 //!    `Config` → `boot` → `Negotiation` path — refuses this build's *writes* with `426` and
 //!    `error.protocol.version_unsupported`, and stamps `X-Capsule-Protocol-Min/Max` on every
@@ -23,10 +22,8 @@ use capsule_e2e::push::ensure_album;
 use capsule_e2e::{Device, PASSWORD, Server};
 use capsule_sdk::auth::{AuthClient, AuthError};
 use capsule_sdk::net::negotiation::UpgradeReason;
-use capsule_sdk::push::{bundle_blobs, create_request};
 use capsule_sdk::recovery::{RecoveryClient, RecoveryError};
 use capsule_sdk::rest;
-use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
 use secrecy::ExposeSecret as _;
 
 const DEFAULT_MIN: &str = "2026-01-01";
@@ -34,45 +31,49 @@ const DEFAULT_MAX: &str = "2026-12-31";
 const STALE: &str = "1999-01-01";
 const VERSION_UNSUPPORTED: &str = "error.protocol.version_unsupported";
 
-/// **E2E case 9**, leg 1: a stale transport pin against the default window.
+/// **E2E case 9**, leg 1: a write at a date before the default window. No SDK call takes a date, so
+/// the older client is a plain request.
 #[tokio::test]
-async fn e2e_case_9_a_stale_pin_is_refused_with_the_servers_window() {
+async fn e2e_case_9_a_stale_write_is_refused_with_the_servers_window() {
     let server = Server::boot().await;
-    let mut device = Device::register(&server, "stale").await;
-    let asset = device.import_jpeg("stale.jpg");
-    let bundle = device
-        .workspace
-        .upload_bundle(&asset)
-        .expect("a bundle for the asset");
-    let blobs = bundle_blobs(&bundle);
-    let (blob, hash) = blobs.first().expect("a bundle has a T0 blob");
-    let request = create_request(&bundle, blob, hash);
-
-    // The pin wins over the transport's default header (`net.rs`): this is the one
-    // hand-written place the SDK lets a caller speak an older protocol.
-    let stale = UploadClient::new(UploadTransport::with_session(
-        device.session.clone(),
-        server.upload_base(),
-        STALE,
-    ));
-    let refused = stale
-        .create_session(&request)
-        .await
-        .expect_err("a protocol date before the window is refused");
-    match refused {
-        UploadError::UpgradeRequired { min, max, .. } => {
-            assert_eq!(min.as_deref(), Some(DEFAULT_MIN));
-            assert_eq!(max.as_deref(), Some(DEFAULT_MAX));
+    let device = Device::register(&server, "stale").await;
+    let token = device.session.bearer().await.expect("the session is live");
+    let http = capsule_sdk::net::http_client().expect("an HTTP client");
+    let write = |date: Option<&str>| {
+        let request = http
+            .patch(format!("{}/profile", server.auth_base()))
+            .bearer_auth(token.expose_secret())
+            .json(&serde_json::json!({ "display_name": "Stale" }));
+        match date {
+            Some(date) => request.header("x-capsule-protocol", date),
+            None => request,
         }
-        other => panic!("expected UpgradeRequired, got {other:?}"),
-    }
+        .send()
+    };
 
-    // The same request at this build's date succeeds — the pin was the only difference.
-    device
-        .upload_client(&server)
-        .create_session(&request)
-        .await
-        .expect("this build's protocol date is inside the window");
+    let refused = write(Some(STALE)).await.expect("the gate answers");
+    assert_eq!(refused.status().as_u16(), 426);
+    let header = |name: &str| {
+        refused
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        header("x-capsule-protocol-min").as_deref(),
+        Some(DEFAULT_MIN)
+    );
+    assert_eq!(
+        header("x-capsule-protocol-max").as_deref(),
+        Some(DEFAULT_MAX)
+    );
+    let problem: serde_json::Value = refused.json().await.expect("a problem body");
+    assert_eq!(problem["code"], VERSION_UNSUPPORTED);
+
+    // The same request at the date the transport sends succeeds.
+    let admitted = write(None).await.expect("the server answers");
+    assert!(admitted.status().is_success(), "{}", admitted.status());
 }
 
 /// **E2E case 9**, leg 2: a server whose window excludes this build refuses its writes and

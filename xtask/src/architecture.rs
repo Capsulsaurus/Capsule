@@ -1,4 +1,5 @@
-//! Enforces the active Rust workspace, the retired-boundary decisions, and the stateless core.
+//! Enforces the active Rust workspace, the retired-boundary decisions, the stateless core, and
+//! the one source of the protocol date.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -8,6 +9,8 @@ use std::process::Command;
 use eyre::{ContextCompat, Result, WrapErr, bail};
 use serde_json::Value;
 use toml_edit::DocumentMut;
+
+mod protocol_date;
 
 // Two different reasons live in one list, and the violation text says so: a dependency is here
 // because it was **retired** (its stack was deleted) or because it was
@@ -73,6 +76,7 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     check_stateless_core(root, &mut violations)?;
     violations.extend(shipped_test_features(&cargo_metadata(root)?));
     check_retired_references(root, &mut violations)?;
+    protocol_date::check(root, &mut violations)?;
 
     if violations.is_empty() {
         println!("Rust architecture boundaries are intact");

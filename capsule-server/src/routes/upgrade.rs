@@ -98,9 +98,9 @@ pub struct UpgradePhaseResponse {
     /// The protocol version the fork will be pinned to, when a ceremony is in flight.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_protocol_version: Option<String>,
-    /// When the window closes, RFC 3339, on the **server's** clock.
+    /// How long until the window closes, in seconds from this answer.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
+    pub expires_in: Option<u64>,
     /// How many upload sessions are still in flight against this album.
     ///
     /// The drain signal of versioning.md step 3: the proposer waits for zero. A count rather than
@@ -545,7 +545,7 @@ async fn phase(
         album_id: album.as_str().to_owned(),
         intent_id: live.map(|q| q.intent.intent_id.to_string()),
         to_protocol_version: live.map(|q| q.intent.to_protocol_version.clone()),
-        expires_at: live.map(|q| q.expires_at().to_string()),
+        expires_in: live.map(|q| crate::store::seconds_until(q.expires_at(), now)),
         in_flight,
     })
 }

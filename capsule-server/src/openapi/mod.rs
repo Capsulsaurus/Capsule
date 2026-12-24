@@ -266,12 +266,12 @@ const EXTRAS: &[Extra] = &[
                 nullable: true,
             },
             Member {
-                name: "retention_until",
-                json_type: "string",
-                format: None,
-                description: "On `error.upload.retention_elapsed`, the signed retention floor \
-                              (RFC 3339) the trash-restore came too late for. Absent on every \
-                              other conflict, which is why it is nullable.",
+                name: "retention_elapsed_for",
+                json_type: "integer",
+                format: Some("uint64"),
+                description: "On `error.upload.retention_elapsed`, how long ago the signed \
+                              retention window closed, in seconds. Absent on every other \
+                              conflict, which is why it is nullable.",
                 nullable: true,
             },
         ],

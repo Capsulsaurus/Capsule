@@ -10,38 +10,22 @@
  * and locations live in the encrypted metadata and are NOT available here; the gateway maps these records to key-free display shells.
  *
  * Validation mirrors the native client rules (sync design doc, Cursor Authenticity and Anti-Rewind):
- *   - Forward-version rejection: an entry whose `protocol_version` is above the client's
- *     max known is refused WITHOUT partial application.
  *   - Anti-rewind: a page whose `sync_seq` regresses against the per-album high-water mark
  *     is surfaced, not applied.
+ *   - Epochs: a server that rebuilt its index says so with a higher sync epoch. The cursor and
+ *     the marks then go, once, and only for an epoch above the one held. Nothing held is
+ *     dropped: until the feed was read again to its end, an entry applies only where it follows
+ *     the chain head held for its asset (`chain.ts`), a deleted one's included.
+ * An entry's `protocol_version` refuses nothing: nobody signed it, so a server could stop the
+ * whole feed by raising it on one entry.
  * A page is validated in full before any mutation, so a rejected page leaves the store
  * untouched. The opaque cursor and the high-water marks persist together in one snapshot,
  * so they can never diverge across a crash (an unpersisted apply simply refetches the same
  * page from the old cursor and re-applies cleanly).
  */
 
-import { ChangeKind, type SyncEntry } from './wire';
-
-/**
- * The newest album protocol pin (`YYYY-MM-DD`) this client understands: the ceiling for
- * feed-entry forward-version rejection. It is not the date a request names, which the generated
- * client sets. Mirrors the server's `DEFAULT_PROTOCOL_MAX`. ISO dates compare correctly as
- * strings, so the check is a lexicographic `>`.
- */
-export const CLIENT_MAX_PROTOCOL = '2026-12-31';
-
-/** A feed entry carried a `protocol_version` above the client's max known. */
-export class SyncProtocolError extends Error {
-    constructor(
-        public readonly protocolVersion: string,
-        public readonly assetId: string,
-    ) {
-        super(
-            `feed entry protocol_version ${protocolVersion} exceeds client max ${CLIENT_MAX_PROTOCOL} (asset ${assetId})`,
-        );
-        this.name = 'SyncProtocolError';
-    }
-}
+import type { HeldHead } from './chain';
+import { ChangeKind, type SyncResponse } from './wire';
 
 /** A page's `sync_seq` regressed against the locally-seen high-water mark. */
 export class SyncRewindError extends Error {
@@ -54,6 +38,17 @@ export class SyncRewindError extends Error {
             `sync_seq rewind for album ${albumId}: high-water ${seen}, got ${got}`,
         );
         this.name = 'SyncRewindError';
+    }
+}
+
+/** The server named a sync epoch that is not above the one held, so it rebuilt nothing. */
+export class SyncEpochError extends Error {
+    constructor(
+        public readonly held: bigint,
+        public readonly served: bigint,
+    ) {
+        super(`sync epoch ${served} does not follow epoch ${held}`);
+        this.name = 'SyncEpochError';
     }
 }
 
@@ -107,7 +102,7 @@ interface PersistedAsset {
 
 /** The full serializable state — cursor and high-water persist atomically together. */
 export interface SyncSnapshot {
-    version: 1;
+    version: 2;
     /**
      * The opaque server cursor; empty string before the first sync.
      *
@@ -118,6 +113,12 @@ export interface SyncSnapshot {
     cursor: string;
     /** Per-album high-water marks (`albumId` → decimal `sync_seq`). */
     highWater: Record<string, string>;
+    /** The sync epoch the cursor and the marks belong to (decimal); absent before the first page. */
+    epoch?: string;
+    /** Whether the feed is being read again after its epoch moved. */
+    resyncing: boolean;
+    /** The chain head held per asset, deleted ones included. */
+    heads: Record<string, HeldHead>;
     assets: PersistedAsset[];
 }
 
@@ -141,7 +142,40 @@ function toStoredRef(ref: {
 export class SyncStore {
     private assets = new Map<string, AssetRecord>();
     private highWater = new Map<string, bigint>();
+    private heads = new Map<string, HeldHead>();
+    private epoch: bigint | null = null;
+    private resyncing = false;
     private cursorToken = '';
+
+    /** Whether entries are to be judged against the heads held, because the epoch moved. */
+    get isResyncing(): boolean {
+        return this.resyncing;
+    }
+
+    /** The chain head held for an asset, deleted or not. */
+    heldHead(assetId: string): HeldHead | undefined {
+        return this.heads.get(assetId);
+    }
+
+    /** Whether `epoch` is one this store has to resync for. */
+    isBehind(epoch: bigint): boolean {
+        return this.epoch !== null && epoch > this.epoch;
+    }
+
+    /**
+     * Start over in the epoch the server moved the library to: the cursor and the marks go, and
+     * everything held stays. Throws {@link SyncEpochError}, changing nothing, unless `epoch` is
+     * above the one held: the server's word alone must not reset the marks.
+     */
+    beginResync(epoch: bigint): void {
+        if (this.epoch === null || epoch <= this.epoch) {
+            throw new SyncEpochError(this.epoch ?? 0n, epoch);
+        }
+        this.epoch = epoch;
+        this.highWater = new Map();
+        this.cursorToken = '';
+        this.resyncing = true;
+    }
 
     /** The opaque resumption cursor for the next feed request. */
     get cursor(): string {
@@ -149,11 +183,23 @@ export class SyncStore {
     }
 
     /**
-     * Validate and apply a feed page, then advance the cursor. Throws
-     * `SyncProtocolError` / `SyncRewindError` WITHOUT mutating the store or cursor when the
-     * page is invalid. A structurally impossible entry never gets here — see below.
+     * Validate and apply a feed page, then advance the cursor. Throws `SyncRewindError` or
+     * `SyncEpochError` WITHOUT mutating the store or cursor when the page is invalid. A
+     * structurally impossible entry never gets here — see below.
+     *
+     * `heads` names the chain head each entry serves, where it serves one. `kept` names the
+     * assets whose entry does not follow the head held: what is held stands, and the page moves
+     * on.
      */
-    applyPage(entries: SyncEntry[], nextCursor: string): void {
+    applyPage(
+        page: SyncResponse,
+        heads: ReadonlyMap<string, string>,
+        kept: ReadonlySet<string> = new Set(),
+    ): void {
+        const { entries, nextCursor } = page;
+        if (this.epoch !== null && page.syncEpoch !== this.epoch) {
+            throw new SyncEpochError(this.epoch, page.syncEpoch);
+        }
         // Pass 1 — validate the whole page against a scratch copy of the high-water marks.
         //
         // There is no `ChangeKind.Unspecified` check here any more, and the guarantee it gave
@@ -163,12 +209,6 @@ export class SyncStore {
         // boundary, which is strictly earlier — the page never reaches the store at all.
         const advanced = new Map(this.highWater);
         for (const entry of entries) {
-            if (entry.protocolVersion > CLIENT_MAX_PROTOCOL) {
-                throw new SyncProtocolError(
-                    entry.protocolVersion,
-                    entry.assetId,
-                );
-            }
             const seen = advanced.get(entry.albumId) ?? 0n;
             if (entry.syncSeq <= seen) {
                 throw new SyncRewindError(entry.albumId, seen, entry.syncSeq);
@@ -178,7 +218,17 @@ export class SyncStore {
 
         // Pass 2 — apply atomically; the page is known valid.
         for (const entry of entries) {
-            if (entry.kind === ChangeKind.Deleted) {
+            if (kept.has(entry.assetId)) {
+                continue;
+            }
+            const deleted = entry.kind === ChangeKind.Deleted;
+            // A purge carries no record: the head it ends stays the one held.
+            const hash =
+                heads.get(entry.assetId) ?? this.heads.get(entry.assetId)?.hash;
+            if (hash !== undefined) {
+                this.heads.set(entry.assetId, { hash, deleted });
+            }
+            if (deleted) {
                 this.assets.delete(entry.assetId);
                 continue;
             }
@@ -196,6 +246,8 @@ export class SyncStore {
         }
         this.highWater = advanced;
         this.cursorToken = nextCursor;
+        this.epoch = page.syncEpoch;
+        this.resyncing &&= page.hasMore;
     }
 
     /** All live assets, newest change first (by `sync_seq` desc, id as a stable tiebreak). */
@@ -250,9 +302,12 @@ export class SyncStore {
             highWater[albumId] = seq.toString();
         }
         return {
-            version: 1,
+            version: 2,
             cursor: this.cursorToken,
             highWater,
+            epoch: this.epoch?.toString(),
+            resyncing: this.resyncing,
+            heads: Object.fromEntries(this.heads),
             assets: [...this.assets.values()].map((a) => ({
                 assetId: a.assetId,
                 albumId: a.albumId,
@@ -284,6 +339,10 @@ export class SyncStore {
         this.highWater = new Map(
             Object.entries(snapshot.highWater).map(([k, v]) => [k, BigInt(v)]),
         );
+        this.heads = new Map(Object.entries(snapshot.heads));
+        this.epoch =
+            snapshot.epoch === undefined ? null : BigInt(snapshot.epoch);
+        this.resyncing = snapshot.resyncing;
         this.cursorToken = snapshot.cursor;
     }
 }

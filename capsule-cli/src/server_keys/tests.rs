@@ -61,7 +61,6 @@ fn serve(keys: &[(u8, Option<u8>)]) -> RemoteConfig {
         upload_endpoint: format!("{origin}/v1/upload"),
         albums_endpoint: format!("{origin}/v1/albums"),
         sync_endpoint: origin,
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     }
 }
 

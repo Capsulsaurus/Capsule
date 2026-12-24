@@ -10,7 +10,7 @@ use capsule_cli::db::LocalDb;
 use capsule_cli::remote::{self, RemoteConfig};
 use capsule_cli::session::SessionStore;
 use capsule_e2e::push::{post_lifecycle_head, push_asset};
-use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
 use capsule_library::lifecycle::Workspace;
 
 /// A CLI home of its own, signed in to the device's account.
@@ -34,7 +34,6 @@ async fn cli(
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     (home, db, store, remote)
 }

@@ -48,7 +48,7 @@ public extension SettingsBuildInfo {
         marketingVersion: "0.1.0",
         buildNumber: "1",
         clientVersion: "capsule-ios/0.1.0+1",
-        protocolVersion: SettingsBuildInfo.defaultProtocolVersion,
+        protocolVersion: MockSidecarFactory.protocolVersion,
         cryptoSuiteID: SettingsBuildInfo.defaultCryptoSuiteID,
         platformTag: "ios",
         systemDescription: "iOS 26.0",

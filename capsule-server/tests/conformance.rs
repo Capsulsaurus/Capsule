@@ -1698,10 +1698,7 @@ async fn walk_every_declared_response() {
         "peer": "other.test",
         "member": FEDERATED_MEMBER,
         "scope": "read",
-        // On the fixture's own clock, which starts at the Unix epoch — a wall-clock literal
-        // would be ninety days past the permitted window and answer `400`.
-        "renewable_until": (fixture.clock.now() + jiff::SignedDuration::from_hours(24 * 7))
-            .to_string(),
+        "renewable_for": 7 * 24 * 3600,
     });
 
     // 401 and 403 are the scheme's, as everywhere.

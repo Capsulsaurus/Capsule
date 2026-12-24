@@ -68,6 +68,7 @@ pub mod driving;
 pub mod envelope;
 pub mod finalize;
 mod header;
+pub mod members;
 mod nonce;
 pub mod policy;
 pub mod reservation;
@@ -79,7 +80,8 @@ pub mod visibility;
 use std::sync::Arc;
 
 pub use self::authority::{
-    AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority, WriteRole,
+    AlbumWriteAccess, AuthorityError, AuthorityFuture, DeviceFault, DeviceInForce, WriteAuthority,
+    WriteRole,
 };
 pub use self::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope};
 pub use self::policy::{ChunkPace, ChunkReadPace, UploadPolicy};

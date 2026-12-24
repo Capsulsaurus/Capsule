@@ -466,7 +466,7 @@ mod route_classes {
                         "access_token": "fresh-access",
                         "refresh_token": "fresh-refresh",
                         "token_type": "Bearer",
-                        "expires_by": jiff::Timestamp::now().as_second() + 3_600,
+                        "expires_in": 3600,
                     })
                     .to_string(),
                 ),

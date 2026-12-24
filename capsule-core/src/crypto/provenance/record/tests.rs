@@ -80,10 +80,7 @@ fn a_newer_version_is_unsupported_on_every_decode_path() {
     let bytes = with_version(&record(Action::Create, None), Some(2.into()));
     assert_eq!(
         ProvenanceRecord::decode(&bytes),
-        Err(RecordDecodeError::UnsupportedVersion {
-            found: 2,
-            max_known: PROVENANCE_RECORD_VERSION
-        })
+        Err(NewerVersion::Record(2).into())
     );
     // The plain serde path (backup restore, rebuild, open) refuses it too.
     assert!(cbor::from_slice::<ProvenanceRecord>(&bytes).is_err());
@@ -104,10 +101,32 @@ fn a_record_around_a_newer_manifest_is_unsupported_not_malformed() {
             .retain(|(k, _)| k.as_text() != drop_field || drop_field.is_none());
         assert_eq!(
             ProvenanceRecord::decode(&cbor::value_to_canonical_vec(&value)),
-            Err(RecordDecodeError::UnsupportedVersion {
-                found: 2,
-                max_known: ASSET_MANIFEST_SCHEMA
-            })
+            Err(NewerVersion::Manifest(2).into())
+        );
+    }
+}
+
+/// A later protocol date may bring a value this build cannot decode. The record is then newer, and
+/// not damaged; one whose date this build implements is malformed.
+#[test]
+fn an_undecodable_record_of_a_later_protocol_date_is_newer_not_malformed() {
+    let undecodable = |date: &str| {
+        let mut value: ciborium::Value =
+            cbor::from_slice(&cbor::to_canonical_vec(&record(Action::Create, None)).unwrap())
+                .unwrap();
+        let core = field(field(&mut value, "manifest"), "core");
+        *field(core, "protocol_version") = date.into();
+        *field(core, "action") = "an-action-from-later".into();
+        ProvenanceRecord::decode(&cbor::value_to_canonical_vec(&value)).unwrap_err()
+    };
+    assert_eq!(
+        undecodable("2999-01-01"),
+        NewerVersion::Protocol(jiff::civil::date(2999, 1, 1)).into()
+    );
+    for implemented in [PROTOCOL_VERSION, "2999-1-1", "later"] {
+        assert!(
+            matches!(undecodable(implemented), RecordDecodeError::Malformed(_)),
+            "{implemented}"
         );
     }
 }

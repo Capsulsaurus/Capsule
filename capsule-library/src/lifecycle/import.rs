@@ -527,6 +527,7 @@ impl Workspace {
         asset_id: Uuid,
         ext: &str,
     ) -> Result<(StagedOriginal, fs::File)> {
+        self.ensure_replaceable(&asset_id)?;
         create_dir_durable(&media_dir(&self.root, capture_utc))?;
         let target = media_file_path(&self.root, capture_utc, asset_id, ext);
         let tmp = tmp_path(&target);
@@ -645,7 +646,15 @@ impl Workspace {
     /// When any asset is already on disk the renames are one [`Rewrite`]: what they replace is
     /// recorded first, and a failure or a crash before the last of them puts all of it back. A
     /// stale `.tmp` is the startup scrub's to remove.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NewerVersion`], with nothing written, when a newer version wrote the files
+    /// of any of `assets`: every signed file of an asset is written here, so no caller replaces one.
     pub(super) fn commit_signed_artifacts(&self, assets: &[&AssetState]) -> Result<()> {
+        for asset in assets {
+            self.ensure_replaceable(&asset.asset_id)?;
+        }
         let mut staged = Vec::new();
         let mut dirs = std::collections::BTreeSet::new();
         for asset in assets {
@@ -711,6 +720,7 @@ impl Workspace {
     /// fsynced before the edit that supersedes it renames anything of its own, so a crash
     /// between the two leaves the create's bytes on disk twice rather than nowhere.
     pub(super) fn write_create_metadata_blob(&self, asset: &AssetState, blob: &[u8]) -> Result<()> {
+        self.ensure_replaceable(&asset.asset_id)?;
         let path = self.create_metadata_blob_path_of(asset);
         let dir = path
             .parent()

@@ -20,7 +20,7 @@ extension FFISyncDriverFixture {
         func adoptsFromHistory() async throws {
             let record = Data([3])
             let history = [Data([1]), Data([2])]
-            let kept = FFISyncState(cursor: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([2]))])
+            let kept = FFISyncState(position: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([2]))])
             let verbs = ScriptedVerbs(
                 pages: [.success(page([entry(assetA, record: record, kind: .updated, metadata: true)], next: Data([8])))],
                 histories: [record: .success(history)]
@@ -181,7 +181,7 @@ extension FFISyncDriverFixture {
             #expect(drain.quarantined == 1)
             #expect(drain.applied == 0)
             #expect(catalog.writes.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(store.state?.heads.isEmpty == true)
             #expect(try leftovers(in: staging).isEmpty)
         }
@@ -203,7 +203,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.historyOpens.isEmpty)
             #expect(verbs.opens.isEmpty)
             #expect(catalog.writes.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
         }
 
         @Test("a record that cannot be fetched stops the drain before its page is kept, and the next drain reads it again")

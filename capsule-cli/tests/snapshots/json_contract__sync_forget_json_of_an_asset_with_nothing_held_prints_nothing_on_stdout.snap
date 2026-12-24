@@ -1,0 +1,10 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"sync\", \"forget\", \"01234567-89ab-7def-8123-456789abcdef\", \"--json\"],)"
+---
+status: 1
+--- stdout ---
+
+--- stderr ---
+Error: 
+   0: Forget failed: nothing is held for asset 01234567-89ab-7def-8123-456789abcdef; what verified is never dropped

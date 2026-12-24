@@ -20,6 +20,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::import::{create_dir_durable, sync_dir_entries};
+use super::newer::newer_files;
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::bounded::read_whole;
@@ -154,6 +155,14 @@ impl Workspace {
         }
         for ((dir, id), files) in &found {
             if self.purged.contains_key(id) {
+                continue;
+            }
+            // What a newer version wrote reads as nothing here, and is no damage. Read from the
+            // files, not from what `open` found: they may have been damaged since.
+            if !self.assets.contains_key(id)
+                && let Some(newer) = newer_files(dir, &id.simple().to_string())
+            {
+                tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
                 continue;
             }
             let held = self
@@ -313,6 +322,12 @@ impl Workspace {
     /// quarantine.
     #[tracing::instrument(skip_all, fields(asset_id = %finding.asset_id, damage = ?finding.damage))]
     pub fn repair(&mut self, finding: &Finding) -> Result<bool> {
+        if self.keeps_newer_files(&finding.asset_id) {
+            tracing::info!(
+                "integrity: a newer version wrote this asset; its files stay as they are"
+            );
+            return Ok(false);
+        }
         match finding.damage {
             Damage::OriginalWithoutRecord => {
                 let dir = finding.path.parent().unwrap_or(&self.root);

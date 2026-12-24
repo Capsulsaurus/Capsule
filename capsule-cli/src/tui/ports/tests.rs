@@ -995,12 +995,11 @@ impl crate::oidc::Ceremony for ScriptedBrowser {
         &self,
         redirect_uri: &str,
     ) -> Result<capsule_sdk::auth::OidcAuthorization, remote::RemoteError> {
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(capsule_sdk::auth::OidcAuthorization {
             authorization_url: format!("https://idp.test/authorize?redirect_uri={redirect_uri}"),
             state: secrecy::SecretString::from(BROWSER_STATE),
             binding: secrecy::SecretString::from("binding"),
-            expires_by: now + 600,
+            expires_in: 600,
         })
     }
 

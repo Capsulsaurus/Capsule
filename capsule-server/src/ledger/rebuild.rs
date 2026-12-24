@@ -1058,7 +1058,7 @@ async fn quarantine(
     report
         .unusable_manifests
         .push((asset.clone(), address.clone(), fault));
-    if mode == Mode::DryRun || matches!(fault, ManifestFault::NewerVersion { .. }) {
+    if mode == Mode::DryRun || matches!(fault, ManifestFault::NewerVersion(_)) {
         return Ok(());
     }
     if context.index.reference_count(address).await? > 0 {

@@ -46,6 +46,7 @@ mod integrity;
 mod locate;
 mod metadata;
 mod mls_group;
+mod newer;
 mod newer_epochs;
 mod open;
 mod organize;
@@ -60,7 +61,7 @@ mod sync_apply;
 mod unanchored;
 mod upload;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -148,6 +149,17 @@ pub enum LifecycleError {
         /// How many there are.
         creates: usize,
     },
+    /// A newer version wrote photos of this library that this build cannot read, and the feed does
+    /// not hold their creates, so closing the album's epoch could leave them out. Nothing changed.
+    #[error(
+        "album {album_id} stays at its epoch: {creates} photo(s) in this library were made by a newer version of Capsule"
+    )]
+    CreatesUnread {
+        /// The album.
+        album_id: Uuid,
+        /// How many there are.
+        creates: usize,
+    },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.
@@ -166,6 +178,12 @@ pub enum LifecycleError {
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]
     Purged(Uuid),
+    /// A newer version of Capsule wrote this asset, so this one shows it and does not change it.
+    /// Nothing was written.
+    #[error(
+        "a newer version of Capsule wrote asset {0}: this version shows it and cannot change it"
+    )]
+    NewerVersion(Uuid),
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
     #[error("asset {asset_id}'s provenance does not verify: {why}")]
@@ -647,6 +665,13 @@ pub struct Workspace {
     /// [`open`](Self::open), from every kept chain whose head is a `delete` with no sidecar
     /// beside it, so a reopen or rebuild reproduces it from the provenance file alone.
     purged: BTreeMap<Uuid, ProvenanceChain>,
+    /// The assets a newer version wrote ([`newer_assets`](Self::newer_assets)).
+    newer: BTreeSet<Uuid>,
+    /// Those of [`newer`](Self::newer) whose files in this library a newer version wrote.
+    newer_files: BTreeSet<Uuid>,
+    /// Those of [`newer_files`](Self::newer_files) whose chain this build could not take in, each
+    /// with the album it states. Their creates are missing where this library's are counted.
+    newer_unread: BTreeMap<Uuid, Option<Uuid>>,
 }
 
 fn now_rfc3339() -> String {

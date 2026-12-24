@@ -163,12 +163,12 @@ async fn serve_conn(socket: &mut TcpStream, handler: Handler) -> std::io::Result
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-fn token_json(access: &str, refresh: &str, expires_by: i64) -> String {
+fn token_json(access: &str, refresh: &str, expires_in: u64) -> String {
     serde_json::json!({
         "access_token": access,
         "refresh_token": refresh,
         "token_type": "Bearer",
-        "expires_by": expires_by,
+        "expires_in": expires_in,
     })
     .to_string()
 }
@@ -225,14 +225,13 @@ async fn login_refresh_logout_round_trip() {
         let rc = rc.clone();
         let lc = lc.clone();
         Box::pin(async move {
-            let far = far_future();
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(200, token_json("access-2", "refresh-2", far))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 3600))
                 }
                 "/v1/auth/logout" => {
                     assert_eq!(
@@ -276,11 +275,11 @@ async fn preflight_refresh_before_expiry_with_mock_clock() {
         Box::pin(async move {
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", BASE + 100))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 100))
                 }
                 "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(200, token_json("access-2", "refresh-2", BASE + 1000))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 1000))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -338,14 +337,12 @@ async fn single_flight_coalesces_concurrent_refreshes() {
         Box::pin(async move {
             match req.path.as_str() {
                 // access-1 expires exactly at BASE → stale at clock=BASE.
-                "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", BASE))
-                }
+                "/v1/auth/login" => MockResponse::json(200, token_json("access-1", "refresh-1", 0)),
                 "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     started.notify_one();
                     release.notified().await;
-                    MockResponse::json(200, token_json("access-2", "refresh-2", BASE + 1000))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 1000))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -393,14 +390,13 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
         let rc = rc.clone();
         let pc = pc.clone();
         Box::pin(async move {
-            let far = far_future();
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(200, token_json("access-2", "refresh-2", far))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 3600))
                 }
                 "/v1/quota" => {
                     pc.fetch_add(1, Ordering::SeqCst);
@@ -456,14 +452,13 @@ async fn unauthorized_retries_at_most_once() {
         let rc = rc.clone();
         let pc = pc.clone();
         Box::pin(async move {
-            let far = far_future();
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(200, token_json("access-2", "refresh-2", far))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 3600))
                 }
                 "/v1/quota" => {
                     pc.fetch_add(1, Ordering::SeqCst);
@@ -511,10 +506,9 @@ async fn a_202_login_is_a_second_factor_challenge() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/v1/auth/login" => MockResponse::json(
-                    202,
-                    r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
-                ),
+                "/v1/auth/login" => {
+                    MockResponse::json(202, r#"{"mfa_token":"challenge-1","expires_in":300}"#)
+                }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -526,13 +520,13 @@ async fn a_202_login_is_a_second_factor_challenge() {
 
     let LoginOutcome::SecondFactorRequired {
         mfa_token,
-        expires_by,
+        expires_in,
     } = outcome
     else {
         panic!("a 202 is a challenge, not a session");
     };
     assert_eq!(mfa_token.expose_secret(), "challenge-1");
-    assert_eq!(expires_by, 1_893_456_000);
+    assert_eq!(expires_in, 300);
 }
 
 /// The challenge and a code complete the sign-in, and the cohort rides *this* request.
@@ -544,13 +538,12 @@ async fn a_code_completes_the_sign_in_and_carries_the_cohort() {
         let seen = Arc::clone(&seen);
         Box::pin(async move {
             match req.path.as_str() {
-                "/v1/auth/login" => MockResponse::json(
-                    202,
-                    r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
-                ),
+                "/v1/auth/login" => {
+                    MockResponse::json(202, r#"{"mfa_token":"challenge-1","expires_in":300}"#)
+                }
                 "/v1/auth/login/verify-totp" => {
                     seen.lock().await.push(req.body.clone());
-                    MockResponse::json(200, token_json("access-1", "refresh-1", 2_000_000_000))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -586,10 +579,9 @@ async fn into_session_refuses_a_challenge_it_cannot_answer() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/v1/auth/login" => MockResponse::json(
-                    202,
-                    r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
-                ),
+                "/v1/auth/login" => {
+                    MockResponse::json(202, r#"{"mfa_token":"challenge-1","expires_in":300}"#)
+                }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -653,12 +645,11 @@ async fn a_device_token_is_returned_by_one_sign_in_and_presented_by_the_next() {
                     MockResponse::json(
                         200,
                         format!(
-                            r#"{{"access_token":"a","refresh_token":"r","token_type":"Bearer","expires_by":{},"device_token":"{issued}"}}"#,
-                            far_future()
+                            r#"{{"access_token":"a","refresh_token":"r","token_type":"Bearer","expires_in":3600,"device_token":"{issued}"}}"#
                         ),
                     )
                 }
-                "/v1/auth/refresh" => MockResponse::json(200, token_json("a2", "r2", far_future())),
+                "/v1/auth/refresh" => MockResponse::json(200, token_json("a2", "r2", 3600)),
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -771,7 +762,7 @@ async fn refresh_rejected_maps_to_session_expired() {
         Box::pin(async move {
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 "/v1/auth/refresh" => {
                     MockResponse::json(401, r#"{"error":"Invalid or expired token"}"#)
@@ -796,7 +787,7 @@ async fn export_and_resume_roundtrip_session() {
         Box::pin(async move {
             match req.path.as_str() {
                 "/v1/auth/login" => {
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -890,7 +881,7 @@ fn oidc_handler(captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>) -> Hand
                     serde_json::json!({
                         "authorization_url": "https://idp.test/authorize?state=state-1",
                         "state": "state-1",
-                        "expires_by": 1_893_456_000,
+                        "expires_in": 300,
                     })
                     .to_string(),
                 ),
@@ -900,7 +891,7 @@ fn oidc_handler(captured: Arc<std::sync::Mutex<Vec<serde_json::Value>>>) -> Hand
                         req.headers.get("x-capsule-protocol").map(String::as_str),
                         Some(PROTOCOL_VERSION)
                     );
-                    MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
+                    MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -914,7 +905,7 @@ fn pending(state: &str) -> OidcAuthorization {
         authorization_url: "https://idp.test/authorize".to_owned(),
         state: SecretString::from(state.to_owned()),
         binding: fresh_oidc_binding(),
-        expires_by: 1_893_456_000,
+        expires_in: 300,
     }
 }
 
@@ -937,7 +928,7 @@ async fn an_oidc_login_begins_completes_and_carries_the_cohort_on_the_callback()
         "https://idp.test/authorize?state=state-1"
     );
     assert_eq!(begun.state.expose_secret(), "state-1");
-    assert_eq!(begun.expires_by, 1_893_456_000);
+    assert_eq!(begun.expires_in, 300);
 
     let session = finished(
         client
@@ -1011,10 +1002,9 @@ async fn an_oidc_callback_can_answer_a_second_factor_challenge() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/v1/auth/oidc/callback" => MockResponse::json(
-                    202,
-                    r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
-                ),
+                "/v1/auth/oidc/callback" => {
+                    MockResponse::json(202, r#"{"mfa_token":"challenge-1","expires_in":300}"#)
+                }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -1045,7 +1035,7 @@ async fn an_oidc_reauthentication_rides_the_session_and_opens_nothing() {
                         serde_json::json!({
                             "authorization_url": "https://idp.test/authorize?state=state-1",
                             "state": "state-1",
-                            "expires_by": 1_893_456_000,
+                            "expires_in": 300,
                         })
                         .to_string(),
                     )
@@ -1057,7 +1047,7 @@ async fn an_oidc_reauthentication_rides_the_session_and_opens_nothing() {
                     problem(403, "error.auth.oidc_not_reauthenticated")
                 }
                 "/v1/auth/oidc/callback" => {
-                    MockResponse::json(200, token_json("access-2", "refresh-2", far_future()))
+                    MockResponse::json(200, token_json("access-2", "refresh-2", 3600))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -1220,7 +1210,7 @@ fn device_pending(handle: &str) -> OidcDeviceAuthorization {
         verification_uri: "https://idp.test/device".to_owned(),
         verification_uri_complete: None,
         interval_secs: 5,
-        expires_by: 1_893_456_000,
+        expires_in: 300,
     }
 }
 
@@ -1261,17 +1251,14 @@ async fn a_device_login_begins_polls_and_completes() {
                             "verification_uri_complete":
                                 "https://idp.test/device?user_code=WDJB-MJHT",
                             "interval": 5,
-                            "expires_by": 1_893_456_000,
+                            "expires_in": 300,
                         })
                         .to_string(),
                     ),
                     "/v1/auth/oidc/device/poll" => match polls.fetch_add(1, Ordering::SeqCst) {
                         0 => problem(400, "error.auth.oidc_device_pending"),
                         1 => problem(429, "error.auth.oidc_device_slow_down"),
-                        _ => MockResponse::json(
-                            200,
-                            token_json("access-1", "refresh-1", far_future()),
-                        ),
+                        _ => MockResponse::json(200, token_json("access-1", "refresh-1", 3600)),
                     },
                     _ => MockResponse::json(404, r#"{"error":"x"}"#),
                 }
@@ -1292,7 +1279,7 @@ async fn a_device_login_begins_polls_and_completes() {
         Some("https://idp.test/device?user_code=WDJB-MJHT")
     );
     assert_eq!(begun.interval_secs, 5);
-    assert_eq!(begun.expires_by, 1_893_456_000);
+    assert_eq!(begun.expires_in, 300);
 
     assert!(matches!(
         client.poll_oidc_device_login(&begun).await.unwrap(),
@@ -1334,10 +1321,9 @@ async fn a_device_poll_can_answer_a_second_factor_challenge() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/v1/auth/oidc/device/poll" => MockResponse::json(
-                    202,
-                    r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
-                ),
+                "/v1/auth/oidc/device/poll" => {
+                    MockResponse::json(202, r#"{"mfa_token":"challenge-1","expires_in":300}"#)
+                }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -1597,7 +1583,7 @@ fn capturing_handler(captured: Arc<std::sync::Mutex<Option<serde_json::Value>>>)
             if matches!(req.path.as_str(), "/v1/auth/login" | "/v1/auth/register") {
                 *captured.lock().unwrap() = serde_json::from_str(&req.body).ok();
             }
-            MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
+            MockResponse::json(200, token_json("access-1", "refresh-1", 3600))
         })
     })
 }

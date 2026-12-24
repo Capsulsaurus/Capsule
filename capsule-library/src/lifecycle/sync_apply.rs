@@ -92,7 +92,7 @@
 //!
 //! `manifest_cbor` is decoded through [`ProvenanceRecord::decode`], which reads the record's
 //! leading `version` before anything else (ADR-0009, superseding ADR-0008). A record from a
-//! newer writer is quarantined as `UnsupportedRecordVersion` — kept for the caller to store
+//! newer writer is quarantined as `NewerVersion` — kept for the caller to store
 //! verbatim and retry after an update, never applied and never dropped. A byte string that is
 //! not a record is quarantined as `MalformedManifest`, never guessed at. Within a version the
 //! manifest keeps keys this build does not know under its signatures, so a newer writer that
@@ -117,14 +117,17 @@ use capsule_core::crypto::encryption::{
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, Author, DeviceDirectory};
+use capsule_core::crypto::primitives::ProtocolDate;
 use capsule_core::crypto::provenance::{
-    Action, AssetManifest, ManifestCore, ProvenanceChain, ProvenanceRecord, RecordDecodeError,
+    Action, AssetManifest, ManifestCore, NewerVersion, ProvenanceChain, ProvenanceRecord,
+    RecordDecodeError,
 };
 use capsule_core::crypto::verify_asset::{
     BindingReject, PendingReason, RejectReason, VerifyOutcome, diagnose_misattributed_signer,
     metadata_header_agrees,
 };
 use capsule_core::domain::CaptureTime;
+use capsule_core::sidecar::shape::newer_schema;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
@@ -237,6 +240,12 @@ pub fn hash_ciphertext_from<R: Read>(mut ciphertext: R) -> Result<(Hash32, u64)>
     Ok((hasher.finalize(), read))
 }
 
+/// The verdict on an entry a newer writer made: keep it, and judge it again after an update.
+fn held_until_update(newer: NewerVersion) -> SyncApplyOutcome {
+    tracing::warn!(%newer, "sync-apply: the entry is from a newer writer; quarantined until update");
+    SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(newer))
+}
+
 /// Why an entry was quarantined: surfaced to the user, never silently dropped.
 ///
 /// Each variant names the check that refused it, so a client's quarantine surface can say what
@@ -245,16 +254,10 @@ pub fn hash_ciphertext_from<R: Read>(mut ciphertext: R) -> Result<(Hash32, u64)>
 pub enum QuarantineReason {
     /// The manifest bytes are not a decodable `AssetManifest`.
     MalformedManifest(String),
-    /// The provenance record, or the manifest in it, declares a version newer than this build
-    /// reads. Nothing about it
-    /// was checked or applied; the caller keeps the entry verbatim and retries it once the user
-    /// updates (versioning invariants 3 and 5).
-    UnsupportedRecordVersion {
-        /// The version it declares.
-        found: u64,
-        /// The newest version this build reads.
-        max_known: u16,
-    },
+    /// The provenance record, the manifest in it or the sidecar it seals is of a version newer
+    /// than this build reads. Nothing about it was applied; the caller keeps the entry verbatim
+    /// and retries it once the user updates (versioning invariants 3 and 5).
+    NewerVersion(NewerVersion),
     /// This workspace holds no key material or authority for the album the entry names, so
     /// there is nothing to verify it against. Not a rejection of the entry — a statement that
     /// this device cannot adjudicate it.
@@ -596,7 +599,6 @@ impl Workspace {
     ) -> Result<std::result::Result<ProvenanceRecord, SyncApplyOutcome>> {
         use QuarantineReason::{
             LegacyInheritedDevice, MalformedManifest, Purged, Rejected, UnknownAlbum,
-            UnsupportedRecordVersion,
         };
 
         // The feed serves the provenance blob's bytes, which are a *record* — see the module
@@ -604,16 +606,7 @@ impl Workspace {
         // quarantined by every receiving device.
         let record = match ProvenanceRecord::decode(manifest_cbor) {
             Ok(record) => record,
-            Err(RecordDecodeError::UnsupportedVersion { found, max_known }) => {
-                tracing::warn!(
-                    found,
-                    max_known,
-                    "sync-apply: provenance record from a newer writer; quarantined until update"
-                );
-                return Ok(Err(SyncApplyOutcome::Quarantined(
-                    UnsupportedRecordVersion { found, max_known },
-                )));
-            }
+            Err(RecordDecodeError::Newer(newer)) => return Ok(Err(held_until_update(newer))),
             Err(RecordDecodeError::Malformed(e)) => {
                 tracing::warn!(error = %e, "sync-apply: provenance record CBOR did not decode");
                 return Ok(Err(SyncApplyOutcome::Quarantined(MalformedManifest(e))));
@@ -683,6 +676,12 @@ impl Workspace {
             local_chain_head,
         )? {
             VerifyOutcome::Accept => Ok(Ok(record)),
+            VerifyOutcome::Pending(PendingReason::NewerProtocolVersion) => {
+                let ProtocolDate::Newer(date) = ProtocolDate::of(&core.protocol_version) else {
+                    unreachable!("the chokepoint held it for its protocol date")
+                };
+                Ok(Err(held_until_update(NewerVersion::Protocol(date))))
+            }
             VerifyOutcome::Pending(reason) => {
                 tracing::info!(?reason, "sync-apply: held pending");
                 Ok(Err(SyncApplyOutcome::Pending(reason)))
@@ -794,6 +793,9 @@ impl Workspace {
             }
         };
 
+        if let Some(found) = newer_schema(&plaintext, SIDECAR_SCHEMA_V1) {
+            return Ok(Err(held_until_update(NewerVersion::Sidecar(found))));
+        }
         // `from_canonical_slice` is also where the **forward-version refusal** lives: a
         // sidecar whose `sidecar_schema` exceeds this build's max known is refused rather
         // than strip-and-re-signed, which is a client validation duty in its own right.
@@ -1188,7 +1190,8 @@ pub enum Adoption {
     /// A record of a held asset that this workspace cannot place: there is a gap of records it
     /// has not seen, which [`Workspace::adopt_remote_history`] fills, or the held records it
     /// would replace are not all this device's own edits, deletes and restores, or the original
-    /// was replaced. Nothing was written; the held chain stands.
+    /// was replaced. Also a record of an asset whose files here a newer version of Capsule wrote:
+    /// they are kept until this app is updated. Nothing was written; the held chain stands.
     Diverged,
 }
 
@@ -1297,14 +1300,19 @@ impl Workspace {
         history: &[Vec<u8>],
         plaintext: &Path,
     ) -> Result<(SyncApplyOutcome, Option<Adoption>)> {
-        if history.is_empty() {
+        let decoded = ProvenanceRecord::decode(entry.manifest_cbor);
+        // Kept as they are, whatever the history says: `adopt_remote` answers that.
+        let kept = decoded
+            .as_ref()
+            .is_ok_and(|record| self.keeps_newer_files(&record.manifest.core.file_id));
+        if history.is_empty() || kept {
             return self.adopt_remote(entry, Some(plaintext));
         }
         // An asset held here already has a chain, so the entry is adopted onto it as
         // `adopt_remote_original` adopts it, against the caller's `local_chain_head`. A history
         // record that would not verify cannot refuse an advance that verb applies. Bytes that do
         // not decode fall through to the checks below, which refuse them.
-        if let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor)
+        if let Ok(record) = decoded
             && self.assets.contains_key(&record.manifest.core.file_id)
         {
             tracing::info!(
@@ -1426,7 +1434,19 @@ impl Workspace {
         let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
             return Ok((outcome, None));
         };
-        let adoption = if self.assets.contains_key(&facts.asset_id) {
+        let holds_record = |asset: &AssetState| {
+            asset
+                .chain
+                .records()
+                .iter()
+                .any(|held| held.record_hash() == facts.provenance_head)
+        };
+        let adoption = if self.keeps_newer_files(&facts.asset_id)
+            && !self.assets.get(&facts.asset_id).is_some_and(holds_record)
+        {
+            tracing::warn!(asset_id = %facts.asset_id, "sync-adopt: a newer version wrote this asset's files; they are kept and nothing is adopted over them");
+            Adoption::Diverged
+        } else if self.assets.contains_key(&facts.asset_id) {
             self.advance_held(record, facts, entry.metadata_blob, plaintext)?
         } else {
             self.adopt_unheld(record, facts, entry.metadata_blob, plaintext)?

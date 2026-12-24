@@ -762,7 +762,6 @@ async fn run_schedule(
         let client = UploadClient::new(UploadTransport::with_static_token(
             http,
             format!("http://{addr}/v1/upload"),
-            "2026-01-01",
             StaticToken("token".into()),
         ))
         .with_ranges_window(ranges);

@@ -37,7 +37,7 @@ use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_e2e::fixtures::synthetic_jpeg;
-use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
 use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::Session;
@@ -104,7 +104,6 @@ fn remote_for(server: &Server) -> RemoteConfig {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     }
 }
 
@@ -802,12 +801,9 @@ async fn e2e_case_15_the_server_admits_a_delegated_manifest_on_its_signers_key_a
     forged_request.hash.clone_from(&forged_address);
     forged_request.manifest_envelope.ciphertext_hash = forged_address;
     let delegate = a.login_again(&server).await;
-    let uploads =
-        capsule_sdk::upload::UploadClient::new(capsule_sdk::upload::UploadTransport::with_session(
-            delegate.clone(),
-            server.upload_base(),
-            PROTOCOL_VERSION,
-        ));
+    let uploads = capsule_sdk::upload::UploadClient::new(
+        capsule_sdk::upload::UploadTransport::with_session(delegate.clone(), server.upload_base()),
+    );
     let refused = uploads.upload(&forged_request, forged.as_slice()).await;
     assert!(
         matches!(

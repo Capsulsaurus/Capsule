@@ -38,14 +38,9 @@ public struct PortBackedAlbumProvider: AlbumProvider {
     /// `AlbumProvider.createUserAlbum(named:)` carries no policy, and an album's
     /// policy is fixed at creation and changeable only through an upgrade
     /// ceremony — so this adapter has to choose one. Full history, the domain's
-    /// default retention window, and the protocol version this build writes.
-    /// The pin must track the build's wire version; it is stated here rather
-    /// than defaulted invisibly so the drift is greppable.
-    public static let defaultPolicy = AlbumPolicy(
-        historyPolicy: .full,
-        retentionDays: TrashEntry.defaultRetentionDays,
-        protocolVersion: "2026-05-01"
-    )
+    /// default retention window, and the protocol date the composition root
+    /// was given for this build.
+    public let defaultPolicy: AlbumPolicy
 
     /// Catalog key for the nameless default album's display name.
     ///
@@ -59,9 +54,14 @@ public struct PortBackedAlbumProvider: AlbumProvider {
     private let albums: any AlbumPort
     private let library: any LibraryPort
 
-    public init(albums: any AlbumPort, library: any LibraryPort) {
+    public init(albums: any AlbumPort, library: any LibraryPort, protocolVersion: String) {
         self.albums = albums
         self.library = library
+        defaultPolicy = AlbumPolicy(
+            historyPolicy: .full,
+            retentionDays: TrashEntry.defaultRetentionDays,
+            protocolVersion: protocolVersion
+        )
     }
 
     public func loadAlbums() async -> [AlbumSummary] {
@@ -83,7 +83,7 @@ public struct PortBackedAlbumProvider: AlbumProvider {
     }
 
     public func createUserAlbum(named name: String) async throws {
-        _ = try await albums.createAlbum(name: name, policy: Self.defaultPolicy)
+        _ = try await albums.createAlbum(name: name, policy: defaultPolicy)
     }
 
     /// Add an asset to an album — a **move**, because an asset lives in exactly

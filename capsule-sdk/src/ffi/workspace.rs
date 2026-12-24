@@ -59,6 +59,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{FfiError, FfiUploadRequest};
+use crate::sync::reannounce::{HeldManifest, held_manifests};
 use crate::upload::UploadError;
 
 // ─── Hardware-signer seam (this namespace's declaration of core's contract) ───
@@ -741,12 +742,9 @@ impl From<SyncApplyOutcome> for FfiSyncApplyOutcome {
                     QuarantineReason::MalformedManifest(detail) => {
                         ("MalformedManifest".to_string(), Some(detail))
                     }
-                    QuarantineReason::UnsupportedRecordVersion { found, max_known } => (
-                        "UnsupportedRecordVersion".to_string(),
-                        Some(format!(
-                            "record version {found} is newer than this build reads ({max_known})"
-                        )),
-                    ),
+                    QuarantineReason::NewerVersion(newer) => {
+                        ("NewerVersion".to_string(), Some(newer.to_string()))
+                    }
                     QuarantineReason::UnknownAlbum(album) => {
                         ("UnknownAlbum".to_string(), Some(album.to_string()))
                     }
@@ -1161,6 +1159,11 @@ impl FfiWorkspace {
             facts.adopted = adoption.is_some_and(Adoption::holds);
             Ok(FfiOpenedOriginal::Opened { facts })
         })
+    }
+
+    /// Every held asset's chain head, as a re-announcement sends it.
+    pub(super) fn held_manifests(&self) -> Result<Vec<HeldManifest>, FfiError> {
+        self.with(|ws| Ok(held_manifests(ws)?))
     }
 
     /// Run `f` under the workspace lock, surfacing a poisoned lock as a typed error rather

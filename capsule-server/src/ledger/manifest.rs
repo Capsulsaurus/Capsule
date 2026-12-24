@@ -41,7 +41,7 @@
 //! [Server Filesystem § Rebuild]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#rebuild
 
 use capsule_core::crypto::provenance::{
-    AssetManifest, ManifestSchema, ProvenanceRecord, RecordDecodeError,
+    AssetManifest, ManifestSchema, NewerVersion, ProvenanceRecord, RecordDecodeError,
 };
 
 use crate::blob::{BlobError, BlobStore, ContentAddress};
@@ -70,11 +70,8 @@ pub enum ManifestFault {
     ///
     /// Not damage. Kept verbatim and never quarantined: it becomes readable when the server is
     /// updated.
-    #[error("the provenance is version {found}, newer than this build reads")]
-    NewerVersion {
-        /// The version it declares.
-        found: u64,
-    },
+    #[error("the provenance was written by a newer client: {0}")]
+    NewerVersion(NewerVersion),
     /// A record whose manifest names another asset, or another predecessor, than the record.
     #[error("the provenance record and the manifest inside it disagree")]
     RecordMismatch,
@@ -90,7 +87,7 @@ impl ManifestFault {
         match self {
             Self::TooLarge { .. } => "too_large",
             Self::Undecodable => "undecodable",
-            Self::NewerVersion { .. } => "newer_version",
+            Self::NewerVersion(_) => "newer_version",
             Self::RecordMismatch => "record_mismatch",
             Self::Structural => "structural",
         }
@@ -120,13 +117,9 @@ pub fn parse(bytes: &[u8]) -> Result<AssetManifest, ManifestFault> {
             }
             Ok(record.manifest)
         }
-        Err(RecordDecodeError::UnsupportedVersion { found, .. }) => {
-            tracing::debug!(
-                size,
-                found,
-                "a provenance record is newer than this build reads"
-            );
-            Err(ManifestFault::NewerVersion { found })
+        Err(RecordDecodeError::Newer(newer)) => {
+            tracing::debug!(size, %newer, "a provenance record is from a newer client");
+            Err(ManifestFault::NewerVersion(newer))
         }
         // Not a record: a bare manifest, from before the record wrapped it, or nothing at all.
         Err(RecordDecodeError::Malformed(_)) => {
@@ -152,7 +145,7 @@ pub fn check_structure(manifest: &AssetManifest) -> Result<(), ManifestFault> {
                 found,
                 "a manifest is of a newer schema than this build reads"
             );
-            Err(ManifestFault::NewerVersion { found })
+            Err(ManifestFault::NewerVersion(NewerVersion::Manifest(found)))
         }
         ManifestSchema::Current if manifest.structural_ok() => Ok(()),
         ManifestSchema::Current | ManifestSchema::Unsupported => Err(ManifestFault::Structural),

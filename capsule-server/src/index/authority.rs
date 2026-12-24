@@ -35,6 +35,7 @@ use crate::membership::memory::InMemoryMembership;
 use crate::membership::{MemberRole, Membership};
 use crate::moderation::InMemoryModeration;
 use crate::store::{AlbumId, OwnerId, StoreError, UserId};
+use crate::upload::DeviceInForce;
 
 /// Who is writing, with which device, to which album — and what the caller was told about that
 /// album when it passed the earlier check.
@@ -89,26 +90,21 @@ impl WritePrecondition {
         verdict
     }
 
-    /// Invariant 7's half.
+    /// Invariant 7's half, by the check every route and finalization make.
     fn judge_device(&self, directory: Option<&PublishedDirectory>) -> Result<(), AuthorityFault> {
-        let listed = directory.is_some_and(|published| {
-            let decoded =
-                capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document);
-            match decoded {
-                Ok(directory) => directory
-                    .device(&self.device)
-                    .is_some_and(|entry| entry.revoked_at.is_none()),
-                Err(error) => {
+        let decoded = directory.and_then(|published| {
+            capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document)
+                .map_err(|error| {
                     tracing::error!(user = %self.uploader, %error, "a stored device directory does not decode");
-                    false
-                }
-            }
+                })
+                .ok()
         });
-        if listed {
-            Ok(())
-        } else {
-            Err(AuthorityFault::DeviceNotAuthorized)
-        }
+        DeviceInForce::judge(decoded.as_ref(), self.device)
+            .map(|_| ())
+            .map_err(|fault| {
+                tracing::debug!(user = %self.uploader, device = %self.device, %fault, "the directory in force refuses a write's device");
+                AuthorityFault::DeviceNotAuthorized
+            })
     }
 
     /// Invariant 6's half. Upgrade quiescence is not asked again: a session opened before the

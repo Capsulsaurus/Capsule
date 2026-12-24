@@ -3,7 +3,7 @@
 //!
 //! [Closing an Epoch]: https://docs/design/cryptography/write-authorization/#closing-an-epoch
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::crypto::authority::{Admission, AdmissionCore, AlbumAuthority as _};
 use capsule_core::crypto::hash::Hash32;
@@ -27,6 +27,8 @@ pub struct FeedCreates {
     verified: BTreeMap<Uuid, FeedCreate>,
     /// The album of each asset whose create may be an honest one and could not be verified.
     unsettled: BTreeMap<Uuid, Uuid>,
+    /// The assets the server purged.
+    purged: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +54,13 @@ impl FeedCreates {
     /// Note that the server purged `asset_id`, so there is no create left to admit.
     pub fn purged(&mut self, asset_id: &Uuid) {
         self.unsettled.remove(asset_id);
+        self.purged.insert(*asset_id);
+    }
+
+    /// Whether the feed says all there is to know of the create of `asset_id`: it verified, or the
+    /// server purged the asset.
+    pub(super) fn settles(&self, asset_id: &Uuid) -> bool {
+        self.holds(asset_id) || self.purged.contains(asset_id)
     }
 
     /// How many creates of `album_id` are not settled.
@@ -117,7 +126,7 @@ impl Workspace {
         asset_id: Uuid,
         create: &[u8],
     ) -> Result<()> {
-        use QuarantineReason::{Rejected, UnknownAlbum, UnsupportedRecordVersion};
+        use QuarantineReason::{Rejected, UnknownAlbum};
         feed.unsettled.remove(&asset_id);
         match self.check_record(album_id, create, None, None)? {
             Ok(record) if record.asset_id == asset_id => {
@@ -138,7 +147,7 @@ impl Workspace {
                 outcome @ (SyncApplyOutcome::Pending(_)
                 | SyncApplyOutcome::Quarantined(
                     UnknownAlbum(_)
-                    | UnsupportedRecordVersion { .. }
+                    | QuarantineReason::NewerVersion(_)
                     | Rejected(
                         RejectReason::WrongEpoch
                         | RejectReason::UnknownDevice

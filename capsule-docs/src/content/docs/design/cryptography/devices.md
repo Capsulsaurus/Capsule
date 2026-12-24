@@ -117,9 +117,9 @@ A manifest states when it was made, and its author wrote that time. Comparing it
 
 :::rules[Judging a signer]{complete}
 
-J1 (planned #1483). The server admits a manifest only if its device is listed and not revoked in the directory version in force when the manifest arrives. Today it reads the current directory, and also compares `added_at` with the manifest's own time.
+J1. The server admits a manifest only if its device is listed and not revoked in the directory version in force when the manifest arrives. It asks again when the asset is published, so a device revoked in between is refused too. No date in the manifest or the directory takes part.
 
-J2 (planned #1533). No client compares a directory's `added_at` with a time the signer wrote. `verify_asset`, `verify_derivative` and the legacy diagnosis all do so today.
+J2. No client compares a directory's `added_at` with a time the signer wrote. The signer chooses that time, so the comparison would stop no thief, and it would refuse an honest record from a device whose clock runs behind.
 
 J3. A client accepts an older manifest of a device that was revoked later. A revoked device's entry stays in the directory so that what it signed before stays verifiable.
 
@@ -181,11 +181,11 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
+- What a directory says about a manifest: `capsule-server/src/upload/authority/tests.rs`, `capsule-server/src/album/tests.rs::a_revoked_device_may_not_sign_new_manifests`, `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`, `capsule-core/src/crypto/verify_derivative/tests.rs::accepts_a_derivative_dated_before_its_device_was_added`.
 - Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.
 
 ## Gaps
 
-- [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory version in force at receipt.
 - [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441): identity key and proof of possession at registration.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel's key agreement.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): the recovery key in the directory ([](/design/cryptography/keys/#identity-rotation)).

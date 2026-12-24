@@ -12,9 +12,11 @@ status: 0
       "capture_timestamp": "[CAPTURE_TIMESTAMP]",
       "ext": "jpg",
       "labels": [],
+      "newer_version": false,
       "stack": null
     }
   ],
+  "newer_version": [],
   "view": "timeline"
 }
 --- stderr ---

@@ -938,7 +938,7 @@ async fn a_record_from_a_newer_client_is_reported_and_never_quarantined() {
     .expect("a pass");
     assert!(matches!(
         report.owners[0].unusable_manifests.as_slice(),
-        [(_, held, ManifestFault::NewerVersion { .. })] if *held == address
+        [(_, held, ManifestFault::NewerVersion(_))] if *held == address
     ));
     assert!(
         server

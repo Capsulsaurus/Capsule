@@ -90,9 +90,9 @@ pub struct ProvisionLinkRequest {
     pub opaque_id: String,
     /// The suite a drop must be sealed under.
     pub crypto_suite_id: u16,
-    /// When the link stops accepting drops, RFC 3339.
+    /// How long the link accepts drops, in seconds from its arrival here. Absent means no expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
+    pub expires_in: Option<u64>,
     /// Cumulative bytes across every drop on this link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_total_bytes: Option<u64>,
@@ -129,9 +129,9 @@ pub struct UploadLinkResponse {
     pub crypto_suite_id: u16,
     /// When it was provisioned, RFC 3339.
     pub created_at: String,
-    /// When it stops accepting drops, RFC 3339.
+    /// How long it still accepts drops, in seconds from this answer; `0` once it expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
+    pub expires_in: Option<u64>,
     /// When it was revoked, RFC 3339.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<String>,
@@ -842,13 +842,10 @@ pub async fn provision_link(
         .ok_or_else(|| {
             LinkRejection::malformed("sealed_drop_key is not base64 of a sealed secret's length")
         })?;
-    let expires_at = match &request.expires_at {
-        None => None,
-        Some(raw) => Some(
-            raw.parse::<jiff::Timestamp>()
-                .map_err(|_| LinkRejection::malformed("expires_at is not RFC 3339"))?,
-        ),
-    };
+    let now = crate::postgres::time::stored(drops.clock().now());
+    let expires_at = request
+        .expires_in
+        .map(|seconds| crate::store::seconds_from(now, seconds));
 
     // After the body is known to be a link, so a malformed request is told so whatever the
     // owner's state, and before anything is recorded (quota.md, "Grace expired").
@@ -870,7 +867,7 @@ pub async fn provision_link(
             },
             passphrase_verifier,
             sealed_drop_key: Some(sealed_drop_key),
-            created_at: crate::postgres::time::stored(drops.clock().now()),
+            created_at: now,
             used_bytes: 0,
             used_files: 0,
             revoked_at: None,
@@ -917,8 +914,12 @@ pub async fn list_upload_links(
         }
     })?;
     tracing::debug!(%owner, links = links.len(), "an account's upload links were listed");
+    let now = drops.clock().now();
     Ok(Json(UploadLinksResponse {
-        links: links.into_iter().map(describe_link).collect(),
+        links: links
+            .into_iter()
+            .map(|link| describe_link(link, now))
+            .collect(),
     }))
 }
 
@@ -1827,9 +1828,9 @@ async fn adopt_claimed(
     // Invariant 7, unchanged.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(|_| AdoptRejection::refused("the manifest names no usable device"))?;
-    let Some(device_added_at) = upload
+    let Some(signer) = upload
         .authority()
-        .device_added_at(owner, device)
+        .device_in_force(owner, device)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for a device");
@@ -1856,7 +1857,7 @@ async fn adopt_claimed(
         &crate::upload::envelope::GateContext {
             policy: upload.policy(),
             album_pin: &protocol_pin,
-            device_added_at,
+            signer,
             server_clock: drops.clock().now(),
         },
     )
@@ -2354,12 +2355,15 @@ fn describe(entry: InboxEntry) -> InboxEntryResponse {
 }
 
 /// A link as its owner sees it. The verifier stays behind: nobody the server answers needs it.
-fn describe_link(link: UploadLinkRecord) -> UploadLinkResponse {
+fn describe_link(link: UploadLinkRecord, now: jiff::Timestamp) -> UploadLinkResponse {
     UploadLinkResponse {
         opaque_id: link.opaque_id,
         crypto_suite_id: link.crypto_suite_id,
         created_at: link.created_at.to_string(),
-        expires_at: link.caps.expires_at.map(|at| at.to_string()),
+        expires_in: link
+            .caps
+            .expires_at
+            .map(|at| crate::store::seconds_until(at, now)),
         revoked_at: link.revoked_at.map(|at| at.to_string()),
         max_total_bytes: link.caps.max_total_bytes,
         max_file_count: link.caps.max_file_count,

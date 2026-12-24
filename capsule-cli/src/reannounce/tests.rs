@@ -1,7 +1,12 @@
 //! The pure half of `capsule sync reannounce`: what the library holds, and how the server's
 //! answers become the report.
 
+use std::collections::HashSet;
+
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::provenance::ProvenanceRecord;
+use capsule_library::lifecycle::Workspace;
+use capsule_sdk::sync::reannounce::held_manifests;
 
 use super::*;
 

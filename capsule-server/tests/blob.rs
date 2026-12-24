@@ -1509,11 +1509,7 @@ async fn a_writer_members_upload_is_pending_to_the_member_and_not_to_the_owner()
     // device got `404`. It belongs to the uploader (#462).
     let fixture = Fixture::working();
     let bob = UserId::new(BOB);
-    fixture.authority.add_device(
-        &bob,
-        bobs_device(),
-        capsule_server::store::Clock::now(&*fixture.clock),
-    );
+    fixture.authority.add_device(&bob, bobs_device());
     fixture.authority.share(&album(), &bob, MemberRole::Writer);
     let bobs_bearer = fixture.other_bearer(BOB).await;
 

@@ -208,8 +208,9 @@ pub struct RevokedJtiResponse {
 pub struct RevokedTokenResponse {
     /// The token's `jti` claim.
     pub jti: String,
-    /// The token's own `exp`, RFC 3339. After this the entry is pruned.
-    pub expires_at: String,
+    /// How long after `generated_at` the token's own `exp` falls, in seconds. The entry is pruned
+    /// then.
+    pub expires_in: u64,
 }
 
 /// Serve this server's public, server-scoped facts.
@@ -313,7 +314,7 @@ pub async fn revoked_jti(
             .into_iter()
             .map(|token| RevokedTokenResponse {
                 jti: token.jti,
-                expires_at: token.expires_at.to_string(),
+                expires_in: crate::store::seconds_until(token.expires_at, published.generated_at),
             })
             .collect(),
     }))

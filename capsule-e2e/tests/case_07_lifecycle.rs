@@ -11,7 +11,7 @@
 //! server never purges an unsigned floor — absent is "never", not "now".)
 
 use capsule_e2e::push::{post_lifecycle_head, push_asset};
-use capsule_e2e::{Device, PAGE_SIZE, PROTOCOL_VERSION, Server, entry_for};
+use capsule_e2e::{Device, PAGE_SIZE, Server, entry_for};
 use capsule_sdk::fetch::{FetchError, HttpBlobSource, fetch_blob};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, SyncConsumer, SyncState};
 use capsule_server::gc::{Mode, purge_expired};
@@ -67,7 +67,7 @@ async fn e2e_case_7_an_asset_edited_before_its_first_upload_uploads_its_create_t
 
     let consumer =
         SyncConsumer::with_session(server.base_url(), a.session.clone()).expect("a consumer");
-    let mut state = SyncState::new(PROTOCOL_VERSION);
+    let mut state = SyncState::new();
     assert_eq!(
         kind_of(&next(&consumer, &mut state).await, &asset),
         ChangeKind::Created
@@ -93,7 +93,7 @@ async fn e2e_case_7_the_chain_advances_through_every_transition_and_purge_honour
 
     let consumer =
         SyncConsumer::with_session(server.base_url(), a.session.clone()).expect("a consumer");
-    let mut state = SyncState::new(PROTOCOL_VERSION);
+    let mut state = SyncState::new();
     let created = next(&consumer, &mut state).await;
     assert_eq!(kind_of(&created, &kept), ChangeKind::Created);
     assert_eq!(kind_of(&created, &purged), ChangeKind::Created);

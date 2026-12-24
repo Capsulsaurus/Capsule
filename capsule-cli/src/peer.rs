@@ -1246,15 +1246,8 @@ async fn accept_with(
         let taken = fs::read(file)
             .map_err(|error| PeerFailure::new(&subject, "read", error.to_string()))
             .and_then(|bytes| {
-                accept_hand_off(
-                    &bytes,
-                    &trust,
-                    versions,
-                    device,
-                    &remote.protocol_version,
-                    &inbox,
-                )
-                .map_err(|error| PeerFailure::delegation(&subject, &error))
+                accept_hand_off(&bytes, &trust, versions, device, &inbox)
+                    .map_err(|error| PeerFailure::delegation(&subject, &error))
             });
         match taken {
             Ok((_, ack)) => {
@@ -1284,20 +1277,12 @@ async fn accept_with(
             trust: &trust,
             versions,
         };
-        listen(
-            listener,
-            local,
-            &remote.protocol_version,
-            &inbox,
-            &mut summary,
-        )
-        .await;
+        listen(listener, local, &inbox, &mut summary).await;
     }
 
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ))
     .with_connection_class(options.connection);
     let scheduler = StagedScheduler::new(options.policy, options.connection);
@@ -1317,7 +1302,6 @@ async fn accept_with(
                 &trust,
                 versions,
                 device,
-                remote,
                 &upload,
                 &scheduler,
                 &coordinator,
@@ -1350,7 +1334,6 @@ async fn accept_with(
 async fn listen(
     listener: &PeerListener,
     local: LocalPeer<'_>,
-    max_protocol: &str,
     inbox: &FileInbox,
     summary: &mut AcceptSummary,
 ) {
@@ -1403,7 +1386,6 @@ async fn listen(
             local.trust,
             local.versions,
             local.device_id,
-            max_protocol,
             inbox,
             &mut partials,
         )
@@ -1626,7 +1608,6 @@ async fn courier(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     device: Uuid,
-    remote: &RemoteConfig,
     upload: &UploadClient,
     scheduler: &StagedScheduler,
     coordinator: &ReleaseCoordinator,
@@ -1643,8 +1624,7 @@ async fn courier(
         }
         Err(error) => return Courier::failed(Uuid::nil(), address, "inbox", error.to_string()),
     };
-    let verified = match verify_hand_off(&bytes, trust, versions, device, &remote.protocol_version)
-    {
+    let verified = match verify_hand_off(&bytes, trust, versions, device) {
         Ok(verified) => verified,
         Err(error) => {
             // The asset is named from the unverified header, so a quarantined copy says which

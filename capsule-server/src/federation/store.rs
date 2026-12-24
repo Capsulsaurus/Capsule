@@ -130,7 +130,7 @@ impl CapabilityRecord {
 /// mistyped year is the one input on this surface whose blast radius is measured in years, and a
 /// cap turns that into a refusal the client sees rather than a grant nobody remembers making.
 ///
-/// Here rather than on the route that parses `renewable_until`, and that is the whole point: the
+/// Here rather than on the route that reads `renewable_for`, and that is the whole point: the
 /// route is the only caller of [`CapabilityStore::issue`] **today**, and #476's operator tooling
 /// is exactly the second one. A ceiling enforced by whichever caller happens to remember it is a
 /// ceiling the next caller does not have.
@@ -181,8 +181,8 @@ pub fn admissible(record: &CapabilityRecord) -> Result<(), StoreError> {
             ),
         });
     }
-    // The ceiling on the deadline itself. The route that parses `renewable_until` refuses one
-    // further out than this, and that is not enough: a grant is only as bounded as its *least*
+    // The ceiling on the deadline itself. The route that reads `renewable_for` refuses one longer
+    // than this, and that is not enough: a grant is only as bounded as its *least*
     // careful caller, and the whole reason these checks live in the store is that an adapter —
     // or a second caller — cannot re-derive them differently.
     if record.not_after.duration_since(record.issued_at) > MAX_GRANT_LIFETIME {

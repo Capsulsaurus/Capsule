@@ -73,7 +73,8 @@
                 embeddedPreviews: FFIEmbeddedPreviewReader(),
                 openManagedSync: managedSync(workspace: workspace, session: session, apiBaseURL: apiBaseURL),
                 cull: FFICullPort(workspace: workspace),
-                placeNames: OfflinePlaceNames(names: FFIPlaceNames(directory: placeDatasets()))
+                placeNames: OfflinePlaceNames(names: FFIPlaceNames(directory: placeDatasets())),
+                protocolVersion: coreProtocolVersion()
             )
         }
 

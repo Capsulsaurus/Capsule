@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Session seam
 
 /// The session and workspace verbs a sync of the managed lane drives, bound
-/// to one server: `FfiSession.syncPull`, `FfiSession.fetchBlobToPath`,
+/// to one server: `FfiSession.syncPull`, `FfiSession.syncReannounce`, `FfiSession.fetchBlobToPath`,
 /// `FfiSession.fetchMetadataBlob`, `FfiSession.fetchProvenanceHistory`, `FfiWorkspace.applySyncEntryFromFile`,
 /// `FfiWorkspace.applyHeldSyncEntry`, `FfiWorkspace.openSyncedOriginal`,
 /// `FfiWorkspace.openSyncedHistory`, `FfiWorkspace.provenanceHead` and
@@ -13,8 +13,12 @@ import Foundation
 /// Narrowed to a protocol so the driver is tested over a scripted feed and
 /// scripted verdicts rather than a live session.
 protocol FFISyncDriverVerbs: Sendable {
-    /// One page of the sync feed after `cursor` (empty for the feed's start).
-    func syncPull(cursor: Data, pageSize: UInt32) async throws -> FfiSyncPage
+    /// One page of the sync feed after `state`, the `nextState` of the page
+    /// before (empty for the feed's start).
+    func syncPull(state: Data, pageSize: UInt32) async throws -> FfiSyncPage
+    /// Give the server back every signed record the workspace holds that its
+    /// feed no longer lists, or lists behind it.
+    func reannounce() async throws -> FfiReannounceReport
     /// Fetch the blob at content address `hash` (`size` bytes) into the file
     /// at `path`, which holds exactly the verified ciphertext once this returns.
     func fetchBlob(hash: String, size: UInt64, to path: URL) async throws
@@ -80,8 +84,12 @@ struct FFISessionSyncVerbs: FFISyncDriverVerbs {
         return origin + "/v1"
     }
 
-    func syncPull(cursor: Data, pageSize: UInt32) async throws -> FfiSyncPage {
-        try await session.syncPull(apiBaseUrl: apiBaseURL, cursor: cursor, pageSize: pageSize)
+    func syncPull(state: Data, pageSize: UInt32) async throws -> FfiSyncPage {
+        try await session.syncPull(apiBaseUrl: apiBaseURL, state: state, pageSize: pageSize)
+    }
+
+    func reannounce() async throws -> FfiReannounceReport {
+        try await session.syncReannounce(apiBaseUrl: apiBaseURL, workspace: workspace)
     }
 
     func fetchBlob(hash: String, size: UInt64, to path: URL) async throws {

@@ -433,7 +433,7 @@ async fn every_refusal_on_the_public_path_is_one_answer() {
             "metadata_hash": metadata.as_str(),
             "serves": [metadata.as_str()],
             "metadata_blob": BASE64.encode(&record),
-            "expires_at": "1970-01-01T00:00:01Z",
+            "expires_in": 1,
         }),
         StatusCode::CREATED,
     )

@@ -356,7 +356,7 @@ pub async fn pull(
     listener: &PeerListener,
 ) -> Result<PullSummary, PeerError> {
     let tombstones = ingest_tombstones(db).await?;
-    let cursor = offer_cursor(db, remote).await;
+    let cursor = offer_cursor(db).await;
     let session = remote::resume_session(remote, store).await?;
     let outcome = match pinned_trust(remote, workspace, session.clone(), versions).await {
         Ok(trust) => Ok(receive(workspace, &trust, versions, &tombstones, cursor, listener).await),
@@ -370,8 +370,8 @@ pub async fn pull(
 /// the server's feed, over every album (`0` for a library that never synced). The cursor is
 /// carried for parity with server sync; the offering device cuts its delta from the addresses,
 /// so a store that cannot be read offers `0` rather than refusing the run.
-async fn offer_cursor(db: &LocalDb, remote: &RemoteConfig) -> u64 {
-    match crate::syncstore::load_sync_state(db, &remote.protocol_version).await {
+async fn offer_cursor(db: &LocalDb) -> u64 {
+    match crate::syncstore::load_sync_state(db).await {
         Ok(state) => state
             .high_water_marks()
             .map(|(_, seq)| seq)

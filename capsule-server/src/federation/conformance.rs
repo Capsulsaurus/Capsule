@@ -475,7 +475,7 @@ pub async fn a_successor_may_not_move_the_grants_deadline(h: &dyn Harness) {
 }
 
 /// A grant whose deadline runs past the ninety-day ceiling is refused by the **store**, not only
-/// by the route that parses `renewable_until`.
+/// by the route that reads `renewable_for`.
 ///
 /// Issued here **directly through the port**, bypassing `mint_capability` entirely, because that
 /// is the whole property: the route is the only caller of [`CapabilityStore::issue`] today and

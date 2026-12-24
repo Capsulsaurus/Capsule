@@ -157,6 +157,9 @@ pub fn describe_error(error: &EditError) -> String {
             "That location is refused: latitude {lat} must be in [-90, 90] and longitude {lon} \
              in [-180, 180]."
         ),
+        EditError::Lifecycle(LifecycleError::NewerVersion(id)) => {
+            crate::show::describe_error(&crate::show::ShowError::NewerVersion(*id))
+        }
         EditError::Lifecycle(LifecycleError::NotFound(what)) => {
             format!("This library has no {what}.")
         }

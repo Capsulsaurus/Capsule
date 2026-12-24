@@ -176,7 +176,7 @@ async fn an_album_is_writable_by_the_account_it_was_provisioned_to() {
 }
 
 #[tokio::test]
-async fn the_invariant_seven_floor_is_the_devices_own_added_at() {
+async fn invariant_seven_reads_the_directory_in_force() {
     let user = UserId::new("01937b7c-0000-7000-8000-000000000001");
     let device = uuid::Uuid::parse_str("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e6f").expect("a uuid");
     let directories = Arc::new(InMemoryDeviceDirectory::new());
@@ -197,22 +197,32 @@ async fn the_invariant_seven_floor_is_the_devices_own_added_at() {
 
     assert_eq!(
         authority
-            .device_added_at(&user, device)
+            .device_in_force(&user, device)
             .await
             .expect("the authority answers"),
-        Some(
-            "2026-03-04T05:06:07Z"
-                .parse::<Timestamp>()
-                .expect("an instant")
-        ),
-        "the floor is this device's own admission, not the account's creation time — which is \
-         what makes invariant 7 mean what it says"
+        crate::upload::DeviceInForce::judge(
+            authority
+                .device_directory(&user)
+                .await
+                .expect("the authority answers")
+                .as_ref(),
+            device,
+        )
+        .ok(),
+        "the published directory is what decides"
+    );
+    assert!(
+        authority
+            .device_in_force(&user, device)
+            .await
+            .expect("the authority answers")
+            .is_some()
     );
 
     let unknown = uuid::Uuid::parse_str("018f3f1e-0000-7c9d-8e2f-1a2b3c4d5e6f").expect("a uuid");
     assert_eq!(
         authority
-            .device_added_at(&user, unknown)
+            .device_in_force(&user, unknown)
             .await
             .expect("the authority answers"),
         None,
@@ -242,7 +252,7 @@ async fn a_revoked_device_may_not_sign_new_manifests() {
 
     assert_eq!(
         authority(Arc::new(InMemoryAlbums::new()), directories)
-            .device_added_at(&user, device)
+            .device_in_force(&user, device)
             .await
             .expect("the authority answers"),
         None,
@@ -252,7 +262,7 @@ async fn a_revoked_device_may_not_sign_new_manifests() {
 }
 
 #[tokio::test]
-async fn an_account_with_no_published_directory_has_no_floor() {
+async fn an_account_with_no_published_directory_has_no_device() {
     let user = UserId::new("01937b7c-0000-7000-8000-000000000001");
     let device = uuid::Uuid::parse_str("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e6f").expect("a uuid");
 
@@ -261,12 +271,11 @@ async fn an_account_with_no_published_directory_has_no_floor() {
             Arc::new(InMemoryAlbums::new()),
             Arc::new(InMemoryDeviceDirectory::new()),
         )
-        .device_added_at(&user, device)
+        .device_in_force(&user, device)
         .await
         .expect("the authority answers"),
         None,
-        "the retired fallback to account-creation time made invariant 7 vacuous for exactly \
-         the accounts most likely to be wrong about their devices"
+        "an account that has published nothing vouches for no device"
     );
 }
 

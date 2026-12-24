@@ -6,6 +6,7 @@ status: 0
 --- stdout ---
 {
   "assets": [],
+  "newer_version": [],
   "view": "timeline"
 }
 --- stderr ---

@@ -49,8 +49,8 @@ pub struct SubscriptionEntry {
     pub jti: String,
     /// When the capability was issued, RFC 3339.
     pub issued_at: String,
-    /// When the capability stops being honoured, RFC 3339.
-    pub expires_at: String,
+    /// How long the capability is still honoured, in seconds; `0` once it lapsed.
+    pub expires_in: u64,
     /// When this subscription was first recorded, RFC 3339.
     pub subscribed_at: String,
     /// When the server's pulls of the album began to fail, RFC 3339; absent while they succeed.
@@ -71,7 +71,7 @@ impl From<rest::types::SubscriptionView> for SubscriptionEntry {
             scope: view.scope.to_string(),
             jti: view.jti,
             issued_at: view.issued_at,
-            expires_at: view.expires_at,
+            expires_in: view.expires_in,
             subscribed_at: view.subscribed_at,
             failing_since: view.failing_since.into_option(),
             degraded: view.degraded,

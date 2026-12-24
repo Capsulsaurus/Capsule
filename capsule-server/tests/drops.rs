@@ -652,7 +652,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     provision(
         &fixture,
         &bearer,
-        &link_body(&expired, json!({ "expires_at": "1970-01-01T00:00:01Z" })),
+        &link_body(&expired, json!({ "expires_in": 1 })),
         StatusCode::CREATED,
     )
     .await;
@@ -694,10 +694,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     provision(
         &fixture,
         &bearer,
-        &gated(
-            &gated_expired,
-            json!({ "expires_at": "1970-01-01T00:00:01Z" }),
-        ),
+        &gated(&gated_expired, json!({ "expires_in": 1 })),
         StatusCode::CREATED,
     )
     .await;
@@ -1659,6 +1656,34 @@ async fn an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop
             .is_none(),
         "no asset was reserved for it"
     );
+}
+
+/// Invariant 7 on this surface: the directory in force refuses the adopter's revoked device, and a
+/// manifest dated back to when the device was good changes nothing (#1483).
+#[tokio::test]
+async fn an_adoption_signed_by_a_revoked_device_is_refused_and_keeps_the_drop() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (drop_id, bytes, mut manifest) = pending_drop(&fixture, &bearer).await;
+    fixture
+        .authority
+        .revoke_device(&support::user(), support::device());
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    manifest["manifest_envelope"]["timestamp"] = (now - jiff::SignedDuration::from_hours(24 * 7))
+        .to_string()
+        .into();
+
+    let problem = adopt(
+        &fixture,
+        &bearer,
+        &drop_id,
+        &bytes,
+        &manifest["manifest_envelope"],
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(problem["code"], "error.drop.adoption_refused");
+    assert_drop_kept(&fixture, &bearer).await;
 }
 
 #[tokio::test]

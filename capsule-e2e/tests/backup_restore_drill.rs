@@ -188,7 +188,6 @@ mod postgres_conformance {
             sync_endpoint: server.base_url().to_owned(),
             upload_endpoint: server.upload_base(),
             albums_endpoint: server.albums_base(),
-            protocol_version: PROTOCOL_VERSION.to_owned(),
         }
     }
 

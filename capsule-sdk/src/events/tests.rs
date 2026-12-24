@@ -275,7 +275,7 @@ fn drain(subscriber: &mut tokio::sync::broadcast::Receiver<TransferEvent>) -> Ve
 
 // ─── Upload: a scripted fault schedule ───────────────────────────────────────
 
-const PROTOCOL: &str = "2026-07-10";
+const PROTOCOL: &str = capsule_core::crypto::primitives::PROTOCOL_VERSION;
 const CHUNK: u64 = 256 * 1024;
 /// Three chunks at the small-file tier's floor: under the adaptive strategy's warm-up (five
 /// chunks, 8 MiB), so the chunk size never depends on measured throughput.
@@ -473,10 +473,7 @@ async fn scripted_upload(script: Vec<(usize, ChunkFault)>) -> (UploadOutcome, Ve
     let mut subscriber = events.subscribe().unwrap();
     // The scripted server takes one range at a time, in order, so the replayed sequence is
     // the sequential schedule's.
-    let client = server
-        .client(PROTOCOL)
-        .with_ranges_window(1)
-        .with_events(events);
+    let client = server.client().with_ranges_window(1).with_events(events);
     let data: Vec<u8> = (0..SIZE).map(|i| (i % 251) as u8).collect();
     let outcome = client.upload(&request(), &data).await.unwrap();
     (outcome, drain(&mut subscriber))
@@ -588,7 +585,7 @@ async fn a_duplicate_blob_publishes_a_merge_and_nothing_else() {
     .await;
     let events = TransferEvents::channel(16);
     let mut subscriber = events.subscribe().unwrap();
-    let client = server.client(PROTOCOL).with_events(events);
+    let client = server.client().with_events(events);
     client.upload(&request(), &vec![0u8; 16]).await.unwrap();
     assert_eq!(
         drain(&mut subscriber),
@@ -610,7 +607,7 @@ async fn a_resumed_upload_publishes_where_it_resumed() {
     .await;
     let events = TransferEvents::channel(16);
     let mut subscriber = events.subscribe().unwrap();
-    let client = server.client(PROTOCOL).with_events(events);
+    let client = server.client().with_events(events);
     let data: Vec<u8> = (0..SIZE).map(|i| (i % 251) as u8).collect();
     client
         .upload_resuming("sess-0", &request(), &data)
