@@ -1,335 +1,163 @@
-//! Taking the edits made on an entry that left its album to the photo's entry elsewhere (owner:
-//! [Organization — Albums], A7).
+//! Taking what is written on an entry that left its album to the entry its photo went to (owner:
+//! [Organization — Albums], A7 and A8).
 //!
 //! A move copies what the user wrote and then ends the old entry. Whatever is written on the old
 //! entry after the copy, here while the move was cut off or on another device that had not heard
-//! of it, would stay on an asset the trash does not show and the retention window ends. So every
-//! write that leaves such an edit there writes it on the other entry too, in the same commit.
+//! of it, would stay on an asset the trash does not show and the retention window ends.
 //!
-//! What is new is told by comparing with what the other entry was given, and never by a clock. A
-//! field the user has since changed on the other entry as well keeps that value: the one from the
-//! old entry goes into its log of displaced writes, a rating is the higher of the two.
+//! So whenever a write or an adoption changes either of the two, the one the departure names takes
+//! what it has not had, in the same commit. What that is follows from the two states
+//! ([`SidecarV1::take_from`]), so nothing is remembered between the steps: a device that lacks the
+//! new entry does nothing until it has it, and doing it twice, or on two devices, writes the same.
 //!
 //! [Organization — Albums]: https://docs/design/organization/#albums
+//! [`SidecarV1::take_from`]: capsule_core::sidecar::SidecarV1::take_from
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use capsule_core::cbor::{OpenValue, to_canonical_vec};
-use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::provenance::Action;
-use capsule_core::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamp};
-use capsule_core::sidecar::{Region, Regions, SidecarV1, live_region, write_region};
-use serde::Serialize;
+use capsule_core::sidecar::link;
 use uuid::Uuid;
 
 use super::super::{AssetState, Result, Workspace, asset_is_deleted};
 
-/// Whether `asset` is in the trash because its photo moved to another album.
-pub(in crate::lifecycle) fn has_departed(asset: &AssetState) -> bool {
-    asset_is_deleted(asset)
-        && asset
-            .chain
-            .records()
-            .iter()
-            .rev()
-            .map(|record| &record.manifest.core)
-            .find(|core| core.action == Action::Delete)
-            .is_some_and(|core| core.departed)
+/// The link to the entry the photo of `asset` went to, when that is why it is in the trash.
+pub(in crate::lifecycle) fn went_to(asset: &AssetState) -> Option<Uuid> {
+    if !asset_is_deleted(asset) {
+        return None;
+    }
+    let records = asset.chain.records().iter().rev();
+    records
+        .map(|record| &record.manifest.core)
+        .find(|core| core.action == Action::Delete)?
+        .departed
 }
 
-/// Whether `asset`'s metadata was written after it left its album.
-fn edited_since_it_left(asset: &AssetState) -> bool {
-    let records = asset.chain.records();
-    has_departed(asset)
-        && records
-            .iter()
-            .rev()
-            .take_while(|record| record.manifest.core.action != Action::Delete)
-            .any(|record| record.manifest.core.action.binds_metadata_blob())
+/// Whether `asset`'s metadata was written after the delete that put it in the trash.
+fn edited_since(asset: &AssetState) -> bool {
+    let records = asset.chain.records().iter().rev();
+    records
+        .map(|record| record.manifest.core.action)
+        .take_while(|action| *action != Action::Delete)
+        .any(Action::binds_metadata_blob)
 }
 
 impl Workspace {
-    /// The entry that takes what was written on the departed `asset`: the photo's newest one that
-    /// is in an album and that this device can write. The departure does not say where the photo
-    /// went, and the entry a move makes is the newest there is.
-    fn taker(&self, asset: &Uuid) -> Option<Uuid> {
-        let taker = self
-            .photo_entries(asset)
-            .into_iter()
-            .rev()
-            .find(|entry| {
-                !entry.trashed
-                    && entry.asset_id != *asset
-                    && !self.keeps_newer_files(&entry.asset_id)
-                    && self
-                        .album(&entry.album_id)
-                        .is_ok_and(|album| album.write_tier_signer().is_ok())
-            })
-            .map(|entry| entry.asset_id);
-        if taker.is_none() {
-            tracing::warn!(%asset, "an entry that left its album was edited, and no other entry here takes the edit");
-        }
-        taker
+    /// The entry the photo of the departed `asset` went to, when this device has it.
+    fn heir(&self, asset: &AssetState) -> Option<Uuid> {
+        let to = went_to(asset)?;
+        self.photo_entries(&asset.asset_id)
+            .iter()
+            .map(|entry| entry.asset_id)
+            .find(|entry| link(&asset.asset_id, entry) == to)
     }
 
-    /// `next`, with the state of every entry that has to take an edit `next` makes on one that
-    /// left its album.
-    pub(in crate::lifecycle) fn with_takers(
+    /// Whether the departed `asset_id` holds an edit that this device has no entry to take to.
+    pub(in crate::lifecycle) fn holds_a_waiting_edit(&self, asset_id: &Uuid) -> bool {
+        self.assets.get(asset_id).is_some_and(|asset| {
+            went_to(asset).is_some() && edited_since(asset) && self.heir(asset).is_none()
+        })
+    }
+
+    /// `next`, the states about to be written, with every state that has to be written along: that
+    /// of each entry a photo went to, once it has what `next` leaves on the one it departed from.
+    /// What is held is as it was.
+    pub(in crate::lifecycle) fn with_heirs(
         &mut self,
-        mut next: Vec<AssetState>,
+        next: Vec<AssetState>,
     ) -> Result<Vec<AssetState>> {
-        let edited: Vec<(SidecarV1, AssetState)> = next
-            .iter()
-            .filter(|asset| has_departed(asset))
-            .filter_map(|asset| {
-                let held = self.assets.get(&asset.asset_id)?;
-                let changed = has_departed(held) && held.sidecar != asset.sidecar;
-                changed.then(|| (held.sidecar.clone(), asset.clone()))
-            })
-            .collect();
-        for (before, asset) in edited {
-            let taken = self.taken_from(&before, &asset)?;
-            // One bulk change of both entries has written it on both.
-            next.extend(taken.filter(|taken| next.iter().all(|a| a.asset_id != taken.asset_id)));
+        let mut held = BTreeMap::new();
+        let mut order = Vec::with_capacity(next.len());
+        for asset in next {
+            let id = asset.asset_id;
+            order.push(id);
+            if let Some(before) = self.assets.insert(id, asset) {
+                held.entry(id).or_insert(before);
+            }
         }
-        Ok(next)
+        let taken = self.hand_over(&mut order, &mut held);
+        let next = order.iter().map(|id| self.assets[id].clone()).collect();
+        self.assets.extend(held);
+        taken.map(|()| next)
     }
 
-    /// The state of the entry that takes what the departed `asset` says and `before` did not, or
-    /// `None` when there is none or it has it all.
-    pub(in crate::lifecycle) fn taken_from(
+    /// Bring every heir of the assets in `changed` up to them, in what is held. An heir that takes
+    /// anything joins `changed`, and its state from before goes to `held`.
+    fn hand_over(
         &mut self,
-        before: &SidecarV1,
-        asset: &AssetState,
-    ) -> Result<Option<AssetState>> {
-        let Some(taker) = self.taker(&asset.asset_id) else {
-            return Ok(None);
-        };
-        self.carry(Some(before), &asset.sidecar, &taker)
-    }
-
-    /// The state of `entry` once it has what was written on `source` since the entry was made
-    /// from it, or `None` when it has it all.
-    pub(super) fn carry_since_made(
-        &mut self,
-        source: &SidecarV1,
-        entry: &Uuid,
-    ) -> Result<Option<AssetState>> {
-        let made_with = self.made_with(entry)?;
-        self.carry(made_with.as_ref(), source, entry)
-    }
-
-    /// Take to the newly adopted `entry` what was written on the entry it replaces after that one
-    /// left its album, before this device had anywhere to put it.
-    pub(in crate::lifecycle) fn take_what_waited(&mut self, entry: &Uuid) -> Result<()> {
-        let others: Vec<_> = self
-            .photo_entries(entry)
-            .into_iter()
-            .filter(|other| other.asset_id != *entry)
-            .collect();
-        let waiting: Vec<AssetState> = others
-            .iter()
-            .map(|other| &self.assets[&other.asset_id])
-            .filter(|asset| edited_since_it_left(asset))
-            .cloned()
-            .collect();
-        if others.iter().any(|other| !other.trashed) || asset_is_deleted(&self.assets[entry]) {
-            return Ok(());
-        }
-        for asset in waiting {
-            if self.taker(&asset.asset_id) == Some(*entry)
-                && let Some(next) = self.carry_since_made(&asset.sidecar, entry)?
-            {
-                self.commit_states(vec![next])?;
+        changed: &mut Vec<Uuid>,
+        held: &mut BTreeMap<Uuid, AssetState>,
+    ) -> Result<()> {
+        let mut at = 0;
+        // An heir may have departed too, so what it takes goes on to its own.
+        let mut queue = changed.clone();
+        while let Some(id) = queue.get(at).copied() {
+            at += 1;
+            let mut pairs = Vec::new();
+            if let Some(heir) = self.heir(&self.assets[&id]) {
+                pairs.push((id, heir));
+            }
+            if let Some(from) = &self.assets[&id].sidecar.copied_from {
+                let link = from.link;
+                let sources = self.photo_entries(&id).into_iter().filter(|entry| {
+                    entry.trashed && went_to(&self.assets[&entry.asset_id]) == Some(link)
+                });
+                pairs.extend(sources.map(|source| (source.asset_id, id)));
+            }
+            for (source, heir) in pairs {
+                let Some(next) = self.taking(&source, &heir)? else {
+                    continue;
+                };
+                if let Some(before) = self.assets.insert(heir, next) {
+                    held.entry(heir).or_insert(before);
+                }
+                if !changed.contains(&heir) {
+                    changed.push(heir);
+                }
+                queue.push(heir);
             }
         }
         Ok(())
     }
 
-    /// The metadata `asset_id` was made with, where this device still holds it.
-    fn made_with(&self, asset_id: &Uuid) -> Result<Option<SidecarV1>> {
-        let asset = &self.assets[asset_id];
-        let [create, later @ ..] = asset.chain.records() else {
+    /// `heir` once it has taken from `source` what it has not had, or `None` when that is nothing
+    /// or this device cannot write it, and one that can will.
+    fn taking(&mut self, source: &Uuid, heir: &Uuid) -> Result<Option<AssetState>> {
+        let (entry, from) = (&self.assets[heir], &self.assets[source].sidecar);
+        let depth = entry.chain.records().len() as u64 + 1;
+        let mut sidecar = entry.sidecar.clone();
+        if !sidecar.take_from(from, depth) {
             return Ok(None);
+        }
+        let writes = |album| {
+            self.album(album)
+                .is_ok_and(|album| album.write_tier_signer().is_ok())
         };
-        if later.is_empty() {
-            return Ok(Some(asset.sidecar.clone()));
-        }
-        let kept = std::fs::read(self.create_metadata_blob_path_of(asset)).ok();
-        let kept = kept.as_deref().unwrap_or(&asset.metadata_blob);
-        Ok(self
-            .open_sidecar(&asset.album_id, &create.manifest.core, kept)?
-            .inspect_err(|_| {
-                tracing::debug!(%asset_id, "what the entry was made with is not here");
-            })
-            .ok())
-    }
-
-    /// `entry` with what `edited` says and `before` did not. Without `before`, what `edited` says
-    /// and the entry never did.
-    fn carry(
-        &mut self,
-        before: Option<&SidecarV1>,
-        edited: &SidecarV1,
-        entry: &Uuid,
-    ) -> Result<Option<AssetState>> {
-        let stamp = self.next_stamp(entry)?;
-        let own = self.assets[entry].sidecar.clone();
-        let mut out = own.clone();
-        macro_rules! registers {
-            ($($field:ident),+) => {
-                $(register(&mut out.$field, before.map(|b| &b.$field), &edited.$field, &stamp);)+
-            };
-        }
-        registers!(capture_timestamp_user, caption, cull, hidden, gps_user);
-        rating(
-            &mut out.rating,
-            before.map(|b| &b.rating),
-            &edited.rating,
-            &stamp,
-        );
-        let mut issue = || self.counter.issue();
-        set(
-            &mut out.tags_user,
-            before.map(|b| &b.tags_user),
-            &edited.tags_user,
-            &mut issue,
-        );
-        set(
-            &mut out.tags_ai,
-            before.map(|b| &b.tags_ai),
-            &edited.tags_ai,
-            &mut issue,
-        );
-        regions(
-            &mut out.regions,
-            before.map(|b| &b.regions),
-            &edited.regions,
-            (entry, &stamp),
-            &mut issue,
-        );
-        if out == own {
+        if self.keeps_newer_files(heir) || !writes(&entry.album_id) {
+            tracing::warn!(%source, %heir, "an edit waits on an entry that left its album: this device cannot write the one it goes to");
             return Ok(None);
         }
-        tracing::info!(%entry, "an edit made on an entry that left its album goes to this one");
-        self.next_state(entry, Action::MetadataUpdate, None, move |sidecar, _| {
-            *sidecar = out;
+        tracing::info!(%source, %heir, "an edit made on an entry that left its album goes to the one its photo went to");
+        self.next_state(heir, Action::MetadataUpdate, None, move |held, _| {
+            *held = sidecar;
         })
         .map(Some)
     }
-}
 
-/// Whether the entry's value was never changed on it, so a newer one from the other entry stands.
-fn untouched<T: PartialEq>(own: Option<&T>, before: Option<Option<&T>>, deepest: u64) -> bool {
-    deepest <= 1 || before.is_some_and(|before| before == own)
-}
-
-fn register<T>(own: &mut Lww<T>, before: Option<&Lww<T>>, edited: &Lww<T>, stamp: &Stamp)
-where
-    T: Clone + PartialEq + Serialize + OpenValue,
-{
-    let Some(value) = edited.get() else { return };
-    let known = match before {
-        Some(before) => before.get() == Some(value),
-        None => own.writes().any(|write| write.value == *value),
-    };
-    if known || own.get() == Some(value) {
-        return;
-    }
-    let mut stamp = stamp.clone();
-    if !untouched(own.get(), before.map(Lww::get), own.deepest()) {
-        // Under the entry's own value, where the log offers it back.
-        stamp.depth = own.current.as_ref().map_or(1, |write| write.depth - 1);
-    }
-    own.set(value.clone(), stamp);
-}
-
-fn rating(
-    own: &mut LwwLatest<u8>,
-    before: Option<&LwwLatest<u8>>,
-    edited: &LwwLatest<u8>,
-    stamp: &Stamp,
-) {
-    let Some(stars) = edited.get() else { return };
-    let known = before.is_some_and(|before| before.get() == Some(stars));
-    if !known
-        && own.get() != Some(stars)
-        && (untouched(own.get(), before.map(LwwLatest::get), own.deepest())
-            || own.get().is_none_or(|own| stars > own))
-    {
-        own.set(*stars, stamp.clone());
-    }
-}
-
-fn set<T: Ord + Clone>(
-    own: &mut OrSet<T>,
-    before: Option<&OrSet<T>>,
-    edited: &OrSet<T>,
-    issue: &mut impl FnMut() -> AddId,
-) {
-    let (now, had) = (edited.value(), own.value());
-    let before = before.map_or_default(OrSet::value);
-    for (id, gone) in own.entries() {
-        if before.contains(&gone) && !now.contains(&gone) {
-            own.remove(id).expect("the set holds what it lists");
-        }
-    }
-    for added in now {
-        if !before.contains(&added) && !had.contains(&added) {
-            own.add(added, issue());
-        }
-    }
-}
-
-/// What a region says, whatever its id is.
-pub(in crate::lifecycle) fn said(region: &Region) -> (Vec<u8>, BTreeSet<String>) {
-    let shape = to_canonical_vec(&region.shape).expect("a region shape serializes");
-    (shape, region.labels.value())
-}
-
-fn regions(
-    own: &mut Regions,
-    before: Option<&Regions>,
-    edited: &Regions,
-    (entry, stamp): (&Uuid, &Stamp),
-    issue: &mut impl FnMut() -> AddId,
-) {
-    let all = |regions: &Regions| -> Vec<_> {
-        let live = regions.values().filter_map(live_region);
-        live.map(said).collect()
-    };
-    let (now, had) = (all(edited), all(own));
-    let before = before.map_or_default(all);
-    for register in own.values_mut() {
-        let gone = live_region(register).map(said);
-        if gone.is_some_and(|gone| before.contains(&gone) && !now.contains(&gone)) {
-            write_region(register, None, stamp.clone());
-        }
-    }
-    for (id, register) in edited {
-        let Some(region) = live_region(register) else {
-            continue;
+    /// After `asset_id` was adopted: write what it has to take, or what it brings to another.
+    pub(in crate::lifecycle) fn settle_adopted(&mut self, asset_id: &Uuid) -> Result<()> {
+        let Some(asset) = self.assets.get(asset_id).cloned() else {
+            return Ok(());
         };
-        let says = said(region);
-        if before.contains(&says) || had.contains(&says) {
-            continue;
+        let mut next = self.with_heirs(vec![asset])?;
+        next.retain(|asset| self.assets[&asset.asset_id].chain.head() != asset.chain.head());
+        if !next.is_empty() {
+            self.write_states(next)?;
         }
-        // Two devices may both take one region here, and it is one region: the id is what each
-        // of them derives from the entry, the region and what it says.
-        let says = to_canonical_vec(&says).expect("shapes and labels serialize");
-        let name = [id.as_bytes().as_slice(), &hash_bytes(&says).0].concat();
-        let mut taken = Region {
-            labels: OrSet::new(),
-            ..region.clone()
-        };
-        for label in region.labels.value() {
-            taken.labels.add(label, issue());
+        if self.holds_a_waiting_edit(asset_id) {
+            tracing::warn!(%asset_id, "an entry that left its album was edited, and the entry its photo went to is not here yet; the trash shows it until then");
         }
-        own.entry(Uuid::new_v5(entry, &name)).or_insert_with(|| {
-            let mut register = Lww::new();
-            write_region(&mut register, Some(taken), stamp.clone());
-            register
-        });
+        Ok(())
     }
 }
 

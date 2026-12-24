@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype};
+use super::entry::CopiedFrom;
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
 use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
@@ -392,6 +393,10 @@ sidecar_fields! {
         /// Hidden flag: LWW register; hidden assets are excluded from default views
         /// (owner: Asset Organization — Hidden Assets). Wire-absent default = visible.
         register hidden: Lww<bool>,
+        /// What an entry in a further album keeps of the entry it was made from
+        /// ([Albums](/design/organization/#albums)). Absent on an asset that was imported. Stripped
+        /// on export.
+        optional copied_from: Option<CopiedFrom>,
     }
     group "Identifiers" {
         /// Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.

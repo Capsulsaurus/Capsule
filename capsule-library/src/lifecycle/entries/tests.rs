@@ -401,7 +401,10 @@ fn a_move_leaves_a_signed_departure_that_names_no_album() {
         [Action::MetadataUpdate, Action::Delete]
     );
     let departure = head(&ws, &asset);
-    assert!(departure.departed);
+    assert_eq!(
+        departure.departed,
+        Some(capsule_core::sidecar::link(&asset, &entry.asset_id))
+    );
     assert_eq!(departure.album_id, trip);
     let signed = departure.signing_bytes();
     for secret in [family, entry.asset_id] {
@@ -455,7 +458,7 @@ fn a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry() {
     assert_eq!(listed(&ws), [asset]);
     ws.restore(&asset).unwrap();
     assert_eq!(ws.photo_albums(&asset), [trip]);
-    assert!(!head(&ws, &asset).departed);
+    assert_eq!(head(&ws, &asset).departed, None);
 }
 
 /// A move takes write access to the album the photo leaves, also when the other has it already.

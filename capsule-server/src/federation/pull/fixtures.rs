@@ -68,7 +68,7 @@ pub(crate) fn core(
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
-        departed: false,
+        departed: None,
         metadata_blob_hash: action.binds_metadata_blob().then(|| hash_bytes(METADATA)),
         metadata_key_commitment: action
             .binds_metadata_blob()

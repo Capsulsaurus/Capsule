@@ -10,7 +10,7 @@
 //! [Metadata — Schema]: https://docs/design/metadata/#sidecar-schema-v1
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ciborium::value::Value;
 use serde::de::{Error, MapAccess, Visitor};
@@ -209,6 +209,8 @@ impl<T: OpenValue> OpenValue for Option<T> {
 }
 
 impl OpenValue for Hash32 {}
+
+impl<T> OpenValue for BTreeSet<T> {}
 
 impl<K: Ord, T: OpenValue> OpenValue for BTreeMap<K, T> {
     fn forget_unknown(&mut self) -> usize {

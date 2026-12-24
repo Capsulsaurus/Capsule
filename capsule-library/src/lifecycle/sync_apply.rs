@@ -1410,6 +1410,7 @@ impl Workspace {
         }
         let records = chain.records().len();
         let adoption = self.hold_adopted(chain, facts, sidecar, entry.metadata_blob, plaintext)?;
+        self.settle_adopted(&facts.asset_id)?;
         tracing::info!(
             asset_id = %facts.asset_id,
             action = ?facts.action,
@@ -1451,6 +1452,8 @@ impl Workspace {
         } else {
             self.adopt_unheld(record, facts, entry.metadata_blob, plaintext)?
         };
+        // Also of one held already: the write that brought it may have been cut before this.
+        self.settle_adopted(&facts.asset_id)?;
         tracing::info!(
             asset_id = %facts.asset_id,
             action = ?facts.action,
@@ -1540,7 +1543,6 @@ impl Workspace {
         )?;
         let asset_id = asset.asset_id;
         self.assets.insert(asset_id, asset);
-        self.take_what_waited(&asset_id)?;
         self.admit_if_late(&asset_id)?;
         Ok(Adoption::Adopted)
     }

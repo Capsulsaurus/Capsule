@@ -16,9 +16,11 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
+use capsule_core::sidecar::link;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use super::super::entries::went_to;
 use super::super::newer::newer_files;
 use super::super::open::{original_extension, read_chain};
 use super::super::provenance::Deletion;
@@ -168,7 +170,7 @@ fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
         asset_id: asset.asset_id,
         deleted_at: core.timestamp.parse().unwrap_or(Timestamp::UNIX_EPOCH),
         retention_until,
-        departed: core.departed,
+        departed: core.departed.is_some(),
     })
 }
 
@@ -330,24 +332,29 @@ impl Workspace {
             Action::Delete,
             Some(Deletion {
                 until: until_in(window),
-                departed: false,
+                departed: None,
             }),
             |_, _| {},
         )
     }
 
     /// `asset_id` once it is signed that it left its album: the `delete` that ends a move
-    /// ([`move_to_album`](Self::move_to_album)), not written yet. It keeps the ordinary window, so the album's
+    /// ([`move_to_album`](Self::move_to_album)), not written yet. It names `entry`, the one made from
+    /// it, by their link. It keeps the ordinary window, so the album's
     /// other members, and the server until the photo's entry elsewhere is uploaded, keep the bytes
     /// as they would after any delete.
-    pub(in crate::lifecycle) fn departed(&mut self, asset_id: &Uuid) -> Result<AssetState> {
+    pub(in crate::lifecycle) fn departed(
+        &mut self,
+        asset_id: &Uuid,
+        entry: &Uuid,
+    ) -> Result<AssetState> {
         let window = self.retention_window(asset_id, None);
         self.next_state(
             asset_id,
             Action::Delete,
             Some(Deletion {
                 until: until_in(window),
-                departed: true,
+                departed: Some(link(asset_id, entry)),
             }),
             |_, _| {},
         )
@@ -402,12 +409,14 @@ impl Workspace {
 
     /// The trash as a user is shown it: [`trash`](Self::trash) without the assets a move left
     /// behind, for as long as the photo has another entry. Once it has none, what was left behind
-    /// is all there is to restore.
+    /// is all there is to restore. One that was edited since, whose edit has yet to reach the
+    /// entry the photo went to because that one is not here, is shown too.
     #[must_use]
     pub fn trash_listing(&self) -> Vec<TrashEntry> {
         let mut entries = self.trash();
         entries.retain(|entry| {
             !entry.departed
+                || self.holds_a_waiting_edit(&entry.asset_id)
                 || self.photo_entries(&entry.asset_id).iter().all(|other| {
                     self.trash_entry(&other.asset_id)
                         .is_some_and(|other| other.departed)
@@ -549,7 +558,7 @@ impl Workspace {
                 Action::Delete,
                 Some(Deletion {
                     until: now.to_string(),
-                    departed: entry.departed,
+                    departed: went_to(&self.assets[asset_id]),
                 }),
                 |_, _| {},
             )?;

@@ -108,7 +108,7 @@ fn manifest_bytes(name: &str, metadata: &ContentAddress) -> Vec<u8> {
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
-        departed: false,
+        departed: None,
         metadata_blob_hash: Some(
             capsule_core::crypto::hash::Hash32::from_hex(metadata.as_str()).expect("a digest"),
         ),

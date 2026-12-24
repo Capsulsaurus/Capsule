@@ -25,9 +25,9 @@ use super::{
 pub(super) struct Deletion {
     /// The signed `retention_until`.
     pub(super) until: String,
-    /// Whether the photo went to another album
+    /// The link to the entry the photo went to in another album
     /// ([`ManifestCore::departed`](capsule_core::crypto::provenance::ManifestCore::departed)).
-    pub(super) departed: bool,
+    pub(super) departed: Option<Uuid>,
 }
 
 impl Workspace {
@@ -73,7 +73,7 @@ impl Workspace {
             amk_version,
             key_epoch: kept.filter(|epoch| *epoch != amk_version),
             prior_provenance_hash: prior,
-            departed: deletion.as_ref().is_some_and(|deletion| deletion.departed),
+            departed: deletion.as_ref().and_then(|deletion| deletion.departed),
             retention_until: deletion.map(|deletion| deletion.until),
             metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
             metadata_key_commitment: metadata_blob.and_then(blob_commitment),
@@ -185,10 +185,10 @@ impl Workspace {
     }
 
     /// Write every asset of `next` as one ([`Self::commit_signed_artifacts`]), then hold and
-    /// index them. An edit of an asset that a move left behind goes to the photo's other entry in
-    /// the same write ([`Self::with_takers`]).
+    /// index them. An edit of an asset that a move left behind goes to the entry its photo went
+    /// to in the same write ([`Self::with_heirs`]).
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
-        let next = self.with_takers(next)?;
+        let next = self.with_heirs(next)?;
         self.write_states(next)
     }
 

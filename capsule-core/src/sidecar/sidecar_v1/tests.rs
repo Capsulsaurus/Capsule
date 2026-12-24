@@ -29,6 +29,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         camera_id: Some(CameraId {
             model: "iPhone 15 Pro".into(),
             serial: "ABC123".into(),

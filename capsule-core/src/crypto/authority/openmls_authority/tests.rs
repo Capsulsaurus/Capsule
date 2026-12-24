@@ -265,7 +265,7 @@ fn create_manifest_core(album: Uuid, epoch: AmkVersion, user: Uuid, device: Uuid
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
-        departed: false,
+        departed: None,
         metadata_blob_hash: Some(hash::Hash32([0x4D; 32])),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: user,

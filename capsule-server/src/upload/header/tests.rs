@@ -29,7 +29,7 @@ fn core(original: &AssetEncryption, metadata: &[u8]) -> ManifestCore {
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
-        departed: false,
+        departed: None,
         metadata_blob_hash: Some(blob_ciphertext_hash(metadata)),
         metadata_key_commitment: blob_commitment(metadata),
         created_by_user: Uuid::from_u128(3),

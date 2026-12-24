@@ -231,11 +231,12 @@ pub struct ManifestCore {
     pub prior_provenance_hash: Option<Hash32>,
     /// Server-visible retention deadline (RFC3339); set only for `action = delete`.
     pub retention_until: Option<String>,
-    /// Whether this `delete` is the asset's departure: its photo was moved to another album, and
-    /// the record says so without saying where. It is a delete in every other way, so a build that
-    /// does not know the key handles it as one. Wire-absent when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub departed: bool,
+    /// Set when this `delete` is the asset's departure: its photo was moved to another album. The
+    /// value is the [`link`](crate::sidecar::link) to the photo's entry there, which that entry
+    /// seals too. It says where only to who holds both. It is a delete in every other way, so a
+    /// build that does not know the key handles it as one. Wire-absent on any other delete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed: Option<Uuid>,
     /// The album this asset's album was **forked from**, when it is a fork.
     ///
     /// The normative link between an upgraded album and its predecessor — never the MLS group
@@ -324,7 +325,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             action: m.take("action")?,
             prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
             retention_until: m.take_opt("retention_until")?,
-            departed: m.take_opt("departed")?.unwrap_or_default(),
+            departed: m.take_opt("departed")?,
             upgraded_from: m.take_opt("upgraded_from")?,
             unknown: m.into_unknown(),
         })
@@ -491,8 +492,8 @@ impl AssetManifest {
     pub fn structural_ok(&self) -> bool {
         let core = &self.core;
         let prior_rule = core.prior_provenance_hash.is_none() == core.action.is_create();
-        let retention_rule =
-            (core.retention_until.is_none() && !core.departed) || core.action == Action::Delete;
+        let retention_rule = (core.retention_until.is_none() && core.departed.is_none())
+            || core.action == Action::Delete;
         let wrapped_rule = core.wrapped_file_key.is_some() == (core.key_mode == KeyMode::Wrapped)
             && !(core.action == Action::Replace && core.key_mode == KeyMode::Wrapped);
         let key_epoch_rule = core.key_epoch.is_none_or(|epoch| {

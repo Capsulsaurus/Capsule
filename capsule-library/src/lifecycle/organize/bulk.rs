@@ -142,7 +142,7 @@ impl Workspace {
                 BulkVerb::Trash(retain_days) => {
                     let deletion = Deletion {
                         until: until_in(self.retention_window(asset_id, retain_days)),
-                        departed: false,
+                        departed: None,
                     };
                     self.next_state(asset_id, Action::Delete, Some(deletion), |_, _| {})?
                 }

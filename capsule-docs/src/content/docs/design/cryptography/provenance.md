@@ -41,7 +41,7 @@ M3. `metadata_blob_hash` is present on `create`, `replace` and `metadata-update`
 
 M4. `created_by_user` and `created_by_device` name the signer of **this** record. The asset's creator is the signer of its `create`.
 
-M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)), and so is `departed`, which says that the photo was moved to another album (:rule[design/organization#A4]). Client and server both refuse a violation.
+M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)), and so is `departed`, which says that the photo was moved to another album and holds the link to its entry there (:rule[design/organization#A4], :rule[design/organization#A8]). Client and server both refuse a violation.
 
 M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only a `create` introduces, of an adopted drop ([](/design/web-upload/#why-adopt-in-place)) or of a photo another album holds ([](/design/organization/#several-albums)). The second carries `sealed_epoch`, the epoch in the original's header; no other record has it. A continuation that names the same ciphertext repeats both fields unchanged. A `replace` is never `wrapped`, and a chain that breaks either is refused.
 

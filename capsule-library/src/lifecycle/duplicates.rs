@@ -11,13 +11,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use capsule_core::cbor::to_canonical_vec;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::Action;
 use capsule_core::metadata::crdt::Lww;
-use capsule_core::sidecar::{SidecarV1, live_region};
+use capsule_core::sidecar::{Region, SidecarV1, live_region};
 use uuid::Uuid;
 
-use super::entries::said;
 use super::{AssetState, LifecycleError, PhotoEntry, Result, Workspace, asset_is_deleted};
 
 /// The copies of one file.
@@ -295,6 +295,12 @@ impl Workspace {
             sidecar.regions.extend(regions);
         })
     }
+}
+
+/// What a region says, whatever its id is.
+fn said(region: &Region) -> (Vec<u8>, BTreeSet<String>) {
+    let shape = to_canonical_vec(&region.shape).expect("a region shape serializes");
+    (shape, region.labels.value())
 }
 
 /// The fields in which the user wrote something on `gone` that `kept` does not say.

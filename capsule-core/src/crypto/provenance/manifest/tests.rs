@@ -20,7 +20,7 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
-        departed: false,
+        departed: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
@@ -378,14 +378,14 @@ fn only_a_delete_is_a_departure() {
     let mut core = valid_core(Action::Delete);
     let plain = core.signing_bytes();
     assert!(!plain.windows(8).any(|w| w == b"departed"));
-    core.departed = true;
+    core.departed = Some(Uuid::from_bytes([5; 16]));
     assert!(ok(&core));
     assert_ne!(core.signing_bytes(), plain);
     let back: ManifestCore = cbor::from_slice(&core.signing_bytes()).unwrap();
     assert_eq!(back, core);
     let mut restore = valid_core(Action::TrashRestore);
     assert!(ok(&restore));
-    restore.departed = true;
+    restore.departed = Some(Uuid::from_bytes([5; 16]));
     assert!(!ok(&restore));
 }
 

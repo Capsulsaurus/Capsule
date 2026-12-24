@@ -43,6 +43,7 @@ pub(super) fn sidecar() -> SidecarV1 {
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         camera_id: None,
         capture_settings: None,
         media_subtype: None,

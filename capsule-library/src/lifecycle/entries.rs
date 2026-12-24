@@ -33,12 +33,12 @@ use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
 use capsule_core::media::{GeneratedDerivative, StillFormat};
-use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet};
+use capsule_core::metadata::crdt::{Lww, OrSet};
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
 use capsule_core::sidecar::{live_region, write_region};
 use uuid::Uuid;
 
-pub(super) use self::carry::{has_departed, said};
+pub(super) use self::carry::went_to;
 use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
@@ -204,7 +204,7 @@ impl Workspace {
         let media = self.media_path(&source);
         let entry_id = Uuid::now_v7();
         let epoch = AmkVersion(self.album(&album_id)?.current_epoch);
-        let sidecar = self.entry_sidecar(&source.sidecar, entry_id);
+        let sidecar = source.sidecar.copied_to(entry_id);
         let (entry, derivatives) = self.seal_wrapped_create(WrappedCreate {
             asset_id: entry_id,
             album_id,
@@ -245,9 +245,12 @@ impl Workspace {
     ///
     /// The entry comes first, so a move that was cut off leaves the photo in both albums and never
     /// in neither. Asked again, it goes on from what it finds: what was written on `asset_id` since
-    /// goes to the entry with the departure, and once the photo is where it
-    /// should be it changes nothing. Two devices that move one photo to different albums leave it
-    /// in both of those.
+    /// goes to the entry with the departure, and once the photo is where it should be it changes
+    /// nothing. Two devices that move one photo to different albums leave it in both of those.
+    ///
+    /// An album may have the photo from elsewhere: imported there, or added from a third album.
+    /// That entry is not `asset_id`'s to change, so `asset_id` then goes to the trash as any deleted
+    /// photo does, where the user sees it with all that was written on it.
     ///
     /// # Errors
     ///
@@ -277,14 +280,16 @@ impl Workspace {
             if stacked {
                 self.set_stack_membership(asset_id, None)?;
             }
-            let mut next = Vec::new();
-            if !entry.created {
-                let wrote = self.assets[asset_id].sidecar.clone();
-                next.extend(self.carry_since_made(&wrote, &entry.asset_id)?);
+            if self.assets[&entry.asset_id].sidecar.is_copy_of(asset_id) {
+                // The entry takes the edits in the write that says they left.
+                let departed = self.departed(asset_id, &entry.asset_id)?;
+                self.commit_states(vec![departed])?;
+            } else {
+                tracing::info!(
+                    "the album has the photo from elsewhere; this one goes to the trash"
+                );
+                self.soft_delete(asset_id, None)?;
             }
-            // One write: the edits are on the entry when they leave with the asset.
-            next.push(self.departed(asset_id)?);
-            self.commit_states(next)?;
             tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
         }
         Ok(entry)
@@ -317,45 +322,6 @@ impl Workspace {
                     .map(|_| ())
             }
         }
-    }
-
-    /// The metadata a new entry starts with: what the file says, and what the user wrote on
-    /// `source`, each value written anew. A stack is one album's, so it does not go along, and the
-    /// values an edit displaced stay behind.
-    fn entry_sidecar(&mut self, source: &SidecarV1, entry_id: Uuid) -> SidecarV1 {
-        let stamp = self.document_stamp(1);
-        let mut tags_user = OrSet::new();
-        for tag in source.tags_user.value() {
-            tags_user.add(tag, self.counter.issue());
-        }
-        let mut tags_ai = OrSet::new();
-        for tag in source.tags_ai.value() {
-            tags_ai.add(tag, self.counter.issue());
-        }
-        let regions = self.regions_anew(source, &stamp);
-        let mut rating = LwwLatest::new();
-        if let Some(stars) = source.rating.get() {
-            rating.set(*stars, stamp.clone());
-        }
-        let mut entry = SidecarV1 {
-            uuid: entry_id,
-            tags_user,
-            tags_ai,
-            regions,
-            rating,
-            caption: rewritten(&source.caption, &stamp),
-            capture_timestamp_user: rewritten(&source.capture_timestamp_user, &stamp),
-            gps_user: rewritten(&source.gps_user, &stamp),
-            cull: rewritten(&source.cull, &stamp),
-            hidden: rewritten(&source.hidden, &stamp),
-            stack_membership: Lww::new(),
-            provenance_chain_hash: None,
-            signature: None,
-            ..source.clone()
-        };
-        // A key a newer version wrote may name another album or asset. It stays where it was.
-        entry.unknown.clear();
-        entry
     }
 
     /// The regions of `source`, each under a new id with its labels added anew.
@@ -453,7 +419,7 @@ impl Workspace {
             key_mode: KeyMode::Wrapped,
             wrapped_file_key: Some(WrappedFileKey(seal_file_key(&amk, &asset_id, file_key))),
             key_epoch: None,
-            departed: false,
+            departed: None,
             sealed_epoch: (named != capsule_core::crypto::encryption::NO_EPOCH)
                 .then_some(AmkVersion(named)),
             metadata_blob_hash: Some(blob_ciphertext_hash(&metadata_blob)),
@@ -544,18 +510,6 @@ impl Workspace {
         }
         Ok((enc, still))
     }
-}
-
-/// A register that holds `source`'s value alone, written at `stamp`.
-fn rewritten<T>(source: &Lww<T>, stamp: &capsule_core::metadata::crdt::Stamp) -> Lww<T>
-where
-    T: Clone + PartialEq + serde::Serialize + capsule_core::cbor::OpenValue,
-{
-    let mut register = Lww::new();
-    if let Some(value) = source.get() {
-        register.set(value.clone(), stamp.clone());
-    }
-    register
 }
 
 #[cfg(test)]

@@ -116,6 +116,12 @@ impl SidecarV1 {
             fork.shared,
             fork.next(),
         );
+        if let (Some(from), Some(mine)) = (&mut out.copied_from, &mine.copied_from)
+            && from.link == mine.link
+        {
+            from.taken.extend(&mine.taken);
+            from.unknown.merge(&mine.unknown);
+        }
         merge_unknown(&mut out.unknown, &mine.unknown);
         if out != *self {
             out.unsign();

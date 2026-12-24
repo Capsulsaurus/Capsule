@@ -96,7 +96,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - **Albums** can share photos: `capsule album add --album <id> --asset <id>` puts one in a second album.
   The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
   per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
-  of the album it was in. `capsule album default --set <id>` chooses where new photos go, on every device.
+  of the album it was in. If the other album already has that photo from elsewhere, its caption, labels and rating
+  there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
 - `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
   30 days. It cannot be changed later.
 - `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
