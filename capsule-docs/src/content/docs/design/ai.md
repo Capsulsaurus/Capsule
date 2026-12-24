@@ -101,7 +101,7 @@ G1. Regenerating a library that has an index starts only on the user's explicit 
 
 G2. Regeneration goes asset by asset over originals and writes new rows beside the old ones.
 
-G3. The previous generation answers queries until the new one covers every asset it covers. A query is encoded by the generation that answers, and any other runner is refused. Cutover is atomic per task and platform partition. Old rows go only in it, never by truncating first. "Superseded" in :rule[O2] means superseded by a completed cutover, and smart albums follow the current generation.
+G3. The previous generation answers queries until the new one covers every asset it covers. A query is encoded by the generation that answers, and any other runner is refused. Cutover is atomic per task and platform partition. Old rows go only in it, never by truncating first. A run that ended just before it leaves a decision about no asset, which only cuts over. "Superseded" in :rule[O2] means superseded by a completed cutover, and smart albums follow the current generation.
 
 G4 (planned #1276). A decision is asked for only after the new release passes readiness, the previous release stays installed until the cutover, and assets imported meanwhile are processed by both. Today they are embedded by the new one alone, so a search finds them after the cutover.
 
@@ -243,7 +243,7 @@ A2. Its only durable outcome is the `role = primary` pointer ([](/design/organiz
 
 - Containment: `capsule-library/tests/ml_orchestrator.rs::auto_tag_lands_matching_labels_in_the_ai_namespace_only`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_stale_ai_tags_are_excluded_until_regenerated`, `capsule-library/src/lifecycle/metadata/tests.rs::promote_ai_tag_applies_the_label_rule`.
 - Provenance: `capsule-library/src/db/vector/tests.rs::insert_refuses_unknown_model`, `capsule-library/src/db/vector/tests.rs::superseded_but_known_version_is_admitted_as_stale`, `capsule-library/src/db/vector/tests.rs::platform_partitions_are_not_merged`, `capsule-library/tests/ml_orchestrator.rs::embed_and_store_refuses_a_non_canonical_runner`.
-- Cutover: `capsule-library/src/db/vector/tests.rs::a_new_version_answers_only_once_it_covers_what_the_old_one_did`, `capsule-library/src/db/vector/tests.rs::a_new_lineage_takes_over_from_a_table_of_another_dimension`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_regeneration_is_resumable_and_the_old_index_answers_meanwhile`.
+- Cutover: `capsule-library/tests/ml_regen.rs::a_run_that_died_before_its_cutover_can_still_be_finished`, `capsule-library/src/db/vector/tests.rs::a_new_version_answers_only_once_it_covers_what_the_old_one_did`, `capsule-library/src/db/vector/tests.rs::a_new_lineage_takes_over_from_a_table_of_another_dimension`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_regeneration_is_resumable_and_the_old_index_answers_meanwhile`.
 - Known answer and batching: `capsule-core/src/ml/orchestrator/tests.rs::a_non_bit_exact_device_falls_back_to_its_own_partition`, `capsule-core/src/ml/orchestrator/tests.rs::thermal_pause_triggers_at_threshold`.
 - Not tested: a real Ocelia release on any platform, pinning, readiness, synced embeddings, sensitivity and recognised text. All are unbuilt.
 

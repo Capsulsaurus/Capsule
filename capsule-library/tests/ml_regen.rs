@@ -140,6 +140,32 @@ fn a_run_does_only_what_was_decided() {
     assert!(report.cut_over);
 }
 
+/// A run that died between its last vector and the cutover leaves nothing to embed and the old
+/// generation answering. The user can still decide on what is left, which is the cutover.
+#[test]
+fn a_run_that_died_before_its_cutover_can_still_be_finished() {
+    let db = db();
+    let old = DeterministicEmbedder::new(PLATFORM);
+    index(&db, &Registry::canonical(), &old, "a", sem());
+    let mut reg = Registry::canonical();
+    reg.bump_version();
+    let new = DeterministicEmbedder::with_registry(PLATFORM, reg.clone());
+    // The new vector went in; the process ended before `cut_over`.
+    index(&db, &reg, &new, "a", sem());
+
+    let plan = plan_regeneration(&db, &reg, sem(), PLATFORM)
+        .unwrap()
+        .expect("the old generation still answers");
+    assert_eq!(plan.count(), 0);
+    let report = regenerate_stale(&db, &reg, &new, &plan.confirm(), None).unwrap();
+    assert_eq!((report.regenerated, report.cut_over), (0, true));
+    assert_eq!(
+        db.answering_model(&reg, sem(), PLATFORM).unwrap(),
+        new.model(sem())
+    );
+    assert_eq!(plan_regeneration(&db, &reg, sem(), PLATFORM).unwrap(), None);
+}
+
 /// The in-module *orchestration* shape of **E2E case 10** ("Model regen after
 /// version bump"), driven by the deterministic embedder: bump the canonical model version →
 /// stale embeddings excluded from queries → regen produces fresh embeddings per-asset →

@@ -180,7 +180,10 @@ impl RegenPlan {
 pub struct RegenDecision(RegenPlan);
 
 /// What regenerating `task`'s stale embeddings in `platform` would do, or `None` when none is
-/// stale. It changes nothing.
+/// stale and the canonical generation answers. It changes nothing.
+///
+/// A plan of no assets is one whose embeddings are all made and which only has to cut over: a run
+/// that stopped before its last step, or whose last asset was purged.
 ///
 /// # Errors
 ///
@@ -199,7 +202,12 @@ pub fn plan_regeneration<I: VectorIndex>(
         .stale_embedding_assets(registry, task, platform)?
         .into_iter()
         .collect();
-    Ok((!assets.is_empty()).then(|| RegenPlan {
+    let superseded =
+        db.answering_model(registry, task, platform)?
+            .is_some_and(|(model_id, version)| {
+                model_id != canon.model_id || version != canon.canonical_version
+            });
+    Ok((superseded || !assets.is_empty()).then(|| RegenPlan {
         task,
         platform: platform.to_owned(),
         model_id: canon.model_id.clone(),
