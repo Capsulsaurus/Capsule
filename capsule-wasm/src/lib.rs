@@ -59,6 +59,9 @@
 //! The [`CapsuleApi`] class is the third surface: every call the web client makes to its server,
 //! through the client generated from the committed contract (the `api` module).
 //!
+//! A build with the `decode` feature also decodes a still to the frame the inspection tools
+//! measure (the `frame` module). It is a second module, for a worker, and not the one above.
+//!
 //! In the open and drop paths errors cross the boundary as a **stable machine code string** (`Error.message`), never a
 //! localized sentence — the web viewer maps the code to an i18n catalog key. The codes are
 //! defined in this crate's private `err` module.
@@ -85,8 +88,12 @@ use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
 mod api;
+#[cfg(feature = "decode")]
+mod frame;
 
 pub use api::{CapsuleApi, protocol_version};
+#[cfg(feature = "decode")]
+pub use frame::{WasmFrame, decode_frame_wasm};
 
 /// Stable machine error codes returned across the JS boundary (as `Error.message`). The web
 /// viewer maps each to an i18n catalog key; they are **not** user-facing prose themselves.

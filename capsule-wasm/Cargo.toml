@@ -17,6 +17,9 @@ crate-type = ["cdylib", "rlib"]
 # every random value supplied, for the bun known-answer test (`mise run build-wasm-kat`). Never in the
 # module the web app ships: a page that could choose a nonce could repeat one.
 kat = ["capsule-core/test-support"]
+# `decode` adds `decodeFrame`: the core's still decoder, for a worker that does nothing else (`mise run
+# build-wasm-decode`). Never in the module a page loads, which every guest downloads.
+decode = ["capsule-core/media"]
 
 [dependencies]
 # The recipient-open crypto lives in capsule-core::sharing (always-on) over `crypto`

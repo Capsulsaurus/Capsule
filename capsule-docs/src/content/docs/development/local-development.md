@@ -55,7 +55,7 @@ Frequently used tasks:
 - `test-rust`: nextest over the workspace, then `capsule-sdk --features ffi`.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
 - `test-rust-containers`: see [](#the-container-tiers).
-- `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot.
+- `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot. Then `build-wasm-decode`, the still decoder a worker loads and no page does.
 - `i18n` and `openapi-kynos`.
 - `crypto-vectors`: writes `capsule-core/tests/vectors/vectors.json` with its Python generator. Needs `uv`. Change the
   generator when the design changes, never to match what the Rust code computes.

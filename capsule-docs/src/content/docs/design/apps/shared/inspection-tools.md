@@ -7,9 +7,12 @@ audit:
   digest: sha256:8aab48b5668f5c45facdbf8b3cb5f4aa0e8a63078fc0728a3bc4c6f90f96e2bf
 governs:
   - capsule-core/src/media
+  - capsule-wasm/src/frame.rs
+  - capsule-web/src/lib/frame.ts
+  - capsule-web/src/lib/frame.worker.ts
 ---
 
-A photographer deletes a frame because the histogram says it is blown or the loupe says it is soft. If two clients measure differently, or one measures a preview and does not say so, a photo is lost to a rendering detail. So every tool measures the same pixels with the same Rust code, and says what it measured. **None of it is built**, and the tools wait for the core.
+A photographer deletes a frame because the histogram says it is blown or the loupe says it is soft. If two clients measure differently, or one measures a preview and does not say so, a photo is lost to a rendering detail. So every tool measures the same pixels with the same Rust code, and says what it measured. **The frame is built, and no tool is.**
 
 ## Risk
 
@@ -25,23 +28,29 @@ flowchart LR
     result --> draw["Client draws"]:::external
 ```
 
+The core decodes a still to the frame, and the browser gets the same one from the same code, compiled to a WebAssembly module of its own that only a worker loads. No page starts that worker yet, and it is not the sandbox of :rule[design/clients#D1]: nothing takes the network from it ([#1614](https://github.com/Capsulsaurus/Capsule/issues/1614)).
+
 The tools are a histogram, clipping, zebra, focus peaking, a focus map, a loupe, AF points, false colour, comparison, a gamut warning, a channel view and a metadata overlay, with waveform and vectorscope after v1. The CLI gives the numbers with `--json`. Web and tvOS have few or none.
 
-:::rules[The frame]{complete planned="#1462"}
+:::rules[The frame]{complete}
 
-F1. A tool measures the original when it is held, otherwise the best held rung. It never measures the LQIP, the thumbnail, the display buffer or anything scaled to the screen.
+F1 (planned #1815). A tool measures the original when it is held, otherwise the best held rung. It never measures the LQIP, the thumbnail, the display buffer or anything scaled to the screen.
 
-F2. A result that did not come from the original is marked _preview_. Focus tools and the loupe refuse a preview and offer to fetch the original, which is admitted like any other ([](/design/networking/#admission-and-priority)).
+F2 (planned #1815). A result that did not come from the original is marked _preview_. Focus tools and the loupe refuse a preview and offer to fetch the original, which is admitted like any other ([](/design/networking/#admission-and-priority)).
 
-F3. The target is sRGB by default, and Display P3 can be chosen. An unknown source profile is treated as sRGB and marked.
+F3. The target is sRGB, 16 bits a channel. An unknown source profile is treated as sRGB and marked. Today that is every file but a RAW, which is rendered into sRGB, because the decoder applies no profile.
 
-F4. Arithmetic is integer or fixed point after conversion, so the same frame and parameters give the same bytes on every target.
+F4 (planned #1815). Arithmetic is integer or fixed point after conversion, so the same frame and parameters give the same bytes on every target.
 
-F5. An HDR result names its rendition. Its clipping is the code's maximum, never the screen's peak, and it is the same on an SDR screen.
+F5 (planned #1815). An HDR result names its rendition. Its clipping is the code's maximum, never the screen's peak, and it is the same on an SDR screen.
+
+F6 (planned #1815). Display P3 can be chosen as the target.
+
+F7. A frame passes the bounds of every other decode ([](/design/thumbnails/#decode-and-encode-limits)), and a refusal has a name and never a partial frame.
 
 :::
 
-:::rules[What a result may claim]{complete planned="#1462"}
+:::rules[What a result may claim]{complete planned="#1815"}
 
 C1. A RAW result says that it describes a rendering and not sensor data. Clipping in it does not prove that sensor data is lost.
 
@@ -57,8 +66,11 @@ C5. No mask relies on colour alone, nothing flashes, every plot has a text equiv
 
 ## Validation
 
-Nothing is built, so nothing is tested. The tests owed are golden vectors with exact expected bytes per tool, the same vectors on every target, and refusal of a preview by the tools that need an original.
+- The frame keeps the depth of the file: `capsule-core/src/media/tests.rs::a_frame_keeps_the_depth_the_file_holds`. A RAW frame is a rendering: `capsule-core/src/media/tests.rs::a_raw_frame_is_a_rendering_into_srgb`.
+- The browser decodes the same samples, names each refusal and goes on: `capsule-web/src/lib/frame.test.ts`. No browser has run it, only Bun.
+
+No tool is built, so none is tested. The tests owed are golden vectors with exact expected bytes per tool, the same vectors on every target, and refusal of a preview by the tools that need an original.
 
 ## Gaps
 
-A 16-bit frame with HDR [#1462](https://github.com/Capsulsaurus/Capsule/issues/1462), a decoded frame in the web client [#1463](https://github.com/Capsulsaurus/Capsule/issues/1463), a preview rung in the app build [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464). HDR false-colour bands, AF areas and budgets are open ([#1575](https://github.com/Capsulsaurus/Capsule/issues/1575)).
+The tools, Display P3 and HDR [#1815](https://github.com/Capsulsaurus/Capsule/issues/1815). HDR false-colour bands, AF areas and budgets are open ([#1575](https://github.com/Capsulsaurus/Capsule/issues/1575)).
