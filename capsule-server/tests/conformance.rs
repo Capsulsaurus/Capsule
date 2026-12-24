@@ -5119,7 +5119,7 @@ async fn album_keys_block(
 
     // 403 for a store no device signed, and 409 for one that is not the next generation.
     let forged = support::owner_keys::Owner::seeded().album(id, 1, vec![5; 96]);
-    let ahead = owner.album(id, 2, vec![5; 96]);
+    let ahead = owner.album(id, u64::MAX, vec![5; 96]);
     for (escrow, expect) in [
         (forged, StatusCode::FORBIDDEN),
         (ahead, StatusCode::CONFLICT),
