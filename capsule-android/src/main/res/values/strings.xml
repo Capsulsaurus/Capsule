@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">This file exceeds the server\'s size limit.</string>
     <string name="error_upload_finalize_in_progress">This upload is already being finalized.</string>
     <string name="error_upload_forbidden">You don\'t have access to this upload.</string>
+    <string name="error_upload_handoff_closed">This device is no longer the one uploading this item.</string>
+    <string name="error_upload_handoff_invalid">The hand-off could not be read.</string>
+    <string name="error_upload_handoff_not_found">There is no such hand-off.</string>
     <string name="error_upload_invalid_action">This change uses an action the album doesn\'t allow.</string>
     <string name="error_upload_invalid_hash">The upload\'s declared content hash is invalid.</string>
     <string name="error_upload_invalid_size">The upload\'s declared size is invalid.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">Items in trash will be permanently deleted after 30 days.</string>
     <string name="library_trash_empty">Trash is empty</string>
     <string name="library_trash_empty_button">Empty Trash</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Verification Code</string>
     <string name="mfa_totp_confirm">Confirm</string>
     <string name="mfa_totp_invalid_code">Invalid code. Please try again.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">Source code</string>
     <string name="nav_storage_usage">15 GB used of 2 TB</string>
     <string name="nav_trash">Trash</string>
+    <string name="network_ask_not_now">Not now</string>
+    <string name="network_ask_title_data_saver">Upload with the data saver on?</string>
+    <string name="network_ask_title_metered">Upload over mobile data?</string>
+    <string name="network_ask_upload">Upload</string>
     <string name="no_data_available">No data available</string>
     <string name="notification_channel_description">Reminders about your library that need your attention, such as a sync that has fallen behind or a recovery check that is due.</string>
     <string name="notification_channel_name">Library alerts</string>
@@ -2368,6 +2379,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">Upload %d file</item>
         <item quantity="other">Upload %d files</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d file, about %2$s.</item>
+        <item quantity="other">%1$d files, about %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d guest drop is waiting for you to review it.</item>

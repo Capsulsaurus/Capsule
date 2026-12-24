@@ -149,11 +149,6 @@ export const LIBRARIES = [
     // archive format's name, so only its repository name links it.
     { url: 'https://github.com/zip-rs/zip2', names: ['zip2'] },
     {
-        url: 'https://github.com/bearcove/rc-zip',
-        names: [],
-        code: ['rc-zip'],
-    },
-    {
         url: 'https://github.com/justin13888/geocoordinates-rs',
         names: ['geocoordinates'],
         code: ['geocoordinates'],

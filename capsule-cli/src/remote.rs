@@ -2712,6 +2712,36 @@ pub async fn fetch_originals(
     outcome
 }
 
+/// Run the export `plan`, fetching each of the `missing` originals just before it is written
+/// ([`crate::export::FromServer`]). The inner result is the export's own.
+///
+/// # Errors
+///
+/// As [`restore()`], before anything is written.
+#[instrument(skip_all, fields(missing = missing.len()))]
+pub async fn export(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+    plan: &capsule_library::export::Plan,
+    missing: &[Uuid],
+    options: RestoreOptions,
+    on_event: &mut dyn FnMut(capsule_library::export::Event<'_>) -> std::ops::ControlFlow<()>,
+) -> Result<
+    Result<capsule_library::export::ExportReport, capsule_library::export::RunError>,
+    RemoteError,
+> {
+    let session = resume_session(remote, store).await?;
+    let drained = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await;
+    let outcome = drained.map(|entries| {
+        let source = blob_source(remote, session.clone());
+        let mut originals = crate::export::FromServer::new(&source, entries, missing, options);
+        tokio::task::block_in_place(|| workspace.export(plan, &mut originals, on_event))
+    });
+    checkpoint(store, &session).await;
+    outcome
+}
+
 fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
     // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
     HttpBlobSource::new(
@@ -2874,7 +2904,7 @@ pub(crate) fn distinct(assets: Vec<Uuid>) -> Vec<Uuid> {
 }
 
 /// The push itself, over a session somebody else is responsible for persisting.
-async fn push_with(
+pub(crate) async fn push_with(
     remote: &RemoteConfig,
     workspace: &mut Workspace,
     session: Session,
@@ -3003,11 +3033,7 @@ async fn push_in_windows(
         session.clone(),
         &remote.albums_endpoint,
     ));
-    // `sync_endpoint` is the bare server origin; the storage and receipt routes hang off `/v1`.
-    let verify = StorageVerifyClient::new(VerifyTransport::with_session(
-        session.clone(),
-        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    ));
+    let verify = storage_verify_client(remote, session.clone());
     let scheduler = match &options.path {
         Some(plan) => StagedScheduler::from_plan(plan, options.policy),
         None => StagedScheduler::new(options.policy, options.connection),
@@ -3079,6 +3105,18 @@ async fn push_in_windows(
         deliver_live_records(remote, &session, pusher.workspace, &later_records).await;
     summary.log();
     Ok(summary)
+}
+
+/// The storage-verify and receipt client over `session`. `sync_endpoint` is the bare server
+/// origin; those routes hang off `/v1`.
+pub(crate) fn storage_verify_client(
+    remote: &RemoteConfig,
+    session: Session,
+) -> StorageVerifyClient {
+    StorageVerifyClient::new(VerifyTransport::with_session(
+        session,
+        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
+    ))
 }
 
 /// Fetch the server's published attestation-key history and check it against the history this
@@ -4584,17 +4622,13 @@ pub async fn release_moved_sources(
 }
 
 /// The release itself, over a session somebody else is responsible for persisting.
-async fn release_moved_with(
+pub(crate) async fn release_moved_with(
     remote: &RemoteConfig,
     workspace: &Workspace,
     session: Session,
     moved: &[MovedSource],
 ) -> Result<MoveReleaseSummary, RemoteError> {
-    // `sync_endpoint` is the bare server origin; the storage and receipt routes hang off `/v1`.
-    let verify = StorageVerifyClient::new(VerifyTransport::with_session(
-        session,
-        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    ));
+    let verify = storage_verify_client(remote, session);
     let attestation_keys = pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, attestation_keys);
     let mut summary = MoveReleaseSummary::default();
@@ -4750,10 +4784,7 @@ async fn verify_storage_with(
     options: &VerifyOptions,
 ) -> Result<VerifySummary, RemoteError> {
     // `sync_endpoint` is the bare server origin; the storage route hangs off `/v1`.
-    let client = StorageVerifyClient::new(VerifyTransport::with_session(
-        session,
-        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    ));
+    let client = storage_verify_client(remote, session);
     let coordinator = if options.signed {
         let keys = pinned_attestation_keys(remote, workspace, &client).await?;
         Some(ReleaseCoordinator::new(client.clone(), keys))

@@ -27,7 +27,7 @@ name = "capsule_cli"
 path = "src/lib.rs"
 
 [dependencies]
-# `media-linked-codecs`: the lossy libjxl master and the preview tier (issue #437). The CLI is the
+# `media-linked-codecs`: the lossy libjxl master and a preview at source resolution (issue #437). The CLI is the
 # stabilize-first client that imports real libraries, and it builds only for desktop hosts, so it
 # takes the native-code encoder the mobile FFI deliberately does not. Building it needs cmake and
 # a C++17 compiler.
@@ -57,7 +57,7 @@ ptpip-rs = { path = "../ptpip-rs" }
 # feed) rides `capsule-sdk`, the sanctioned network path — the CLI never
 # hand-rolls a request. The CLI is English-only; `capsule-i18n` only renders
 # the server's stable `error.*` codes through the English catalog.
-capsule-sdk = { path = "../capsule-sdk" }
+capsule-sdk = { path = "../capsule-sdk", features = ["mdns"] }
 capsule-i18n = { path = "../capsule-i18n" }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
@@ -118,11 +118,14 @@ zeroize = { workspace = true }
 # `_ptp._tcp` for a bounded window, behind a seam its tests script. Pure Rust, no async runtime,
 # builds for every client target; MIT OR Apache-2.0. Not `zeroconf` (binds Avahi/Bonjour) or
 # `libmdns` (responder only). No default features: `logging` pulls the `log` facade and `async`
-# the flume async channel, neither of which the blocking browse needs. Peering's live LAN
-# discovery (`capsule-sdk::peering::Discovery`, a mocked seam today) will use this crate too.
+# the flume async channel, neither of which the blocking browse needs. Peer discovery
+# (`capsule-sdk::peering::MdnsDiscovery`) uses this crate too.
 mdns-sd = { version = "0.21.7", default-features = false }
 
 [dev-dependencies]
+# `tests/takeout_import.rs` packs its synthesized export into the ZIP parts Google sends. Already in
+# the graph through capsule-library; see its pin for why.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 # `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
 # shipping build refuses one, and a dev-dependency keeps the feature out of it.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }

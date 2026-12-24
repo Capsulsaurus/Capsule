@@ -10,9 +10,8 @@
 //! mechanism and a **transport** — and borrows everything else:
 //!
 //! - [`discovery`] — the opaque, rotating mDNS advertisement (it must leak neither a user
-//!   handle nor a device name) and the [`Discovery`] seam. The mDNS
-//!   responder is mocked in tests and is where a real pure-Rust responder (`mdns-sd`) plugs
-//!   in; discovery stays deterministic so every rule is a unit test.
+//!   handle nor a device name) and the [`Discovery`] seam. The live
+//!   responder over `mdns-sd` is built with the `mdns` feature.
 //! - [`channel`] — a mutually-authenticated **TLS 1.3** channel with no CA. The TLS layer
 //!   proves only classical possession; the **hybrid** identity check (that the peer chains to
 //!   the shared User IK exactly as published in the [device directory]) rides *above* the
@@ -27,7 +26,8 @@
 //!   never resurrect a locally-superseded asset.
 //! - [`delegation`] — upload delegation: a device hands sealed, signed upload bundles to another
 //!   device of the account, which uploads them as an opaque courier; the origin releases its
-//!   original only on custody it checked itself.
+//!   original only on custody it checked itself. [`registration`] is the server's record of one,
+//!   and [`contents`] what lets one be longer than memory.
 //!
 //! Trust is *identity*, never *content*: the channel authenticates **who** you talk to; every
 //! received asset is still re-verified by restore (ciphertext hash, STREAM tags, `verify_asset`).
@@ -37,9 +37,11 @@
 //! [backup artifact]: https://docs/design/backup-recovery/#backup-artifact
 
 pub mod channel;
+pub mod contents;
 pub mod delegation;
 pub mod delta;
 pub mod discovery;
+pub mod registration;
 pub mod session;
 pub mod transfer;
 
@@ -52,6 +54,7 @@ pub use channel::{
     PEERING_PROTOCOL_MIN, PeerChannel, PeerClient, PeerHello, PinnedTrust, RangeFailure,
     ServeReport, ServedRange, UpdateDevice, VerifiedPeer, VersionWindow, accept, connect, serve,
 };
+pub use contents::Contents;
 pub use delegation::{
     DelegateInbox, DelegatedUpload, Delegation, DelegationError, DelegationState,
     DeleteDisposition, HandOff, HandOffAck, HeldFailure, MemoryInbox, OriginLedger,
@@ -64,10 +67,13 @@ pub use delta::{
     OFFER_PAGE_CAP, Offer, OfferPage, decode_offer_page, missing_from, offer_bucket,
     symmetric_difference,
 };
+#[cfg(feature = "mdns")]
+pub use discovery::MdnsDiscovery;
 pub use discovery::{
     DiscoveredPeer, Discovery, MockDiscovery, OpaqueAdvertisement, RotationEpoch, SERVICE_TYPE,
-    new_boot_id, rotation_epoch,
+    keep_advertised, new_boot_id, rotation_epoch,
 };
+pub use registration::{HandOffClient, HandOffState, HandOffStatus, RegistrationError};
 pub use session::{
     DirectoryVersions, HandshakeLimiter, MemoryDirectoryVersions, PeerSession, SharedTrust,
     TrustSource,

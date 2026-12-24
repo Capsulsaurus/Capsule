@@ -267,7 +267,7 @@ async fn adopt(
             assets: Some(made),
             ..remote::PushRun::default()
         };
-        let options = push_options(false, false, false, crate::PathArgs::default());
+        let options = push_options(false, false, false, crate::PathArgs::default())?;
         match remote::push_run(&inbox.remote, &inbox.store, &mut workspace, options, run).await {
             Ok(summary) => {
                 for result in &mut results {

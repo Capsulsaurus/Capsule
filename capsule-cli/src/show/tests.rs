@@ -147,7 +147,7 @@ fn collect_projects_the_signed_sidecar_and_the_chain() {
     let fx = Fixture::with_assets(1);
     let id = fx.ids[0];
     let asset = fx.ws.asset(&id).expect("asset");
-    let view = collect(&fx.ws, &id).expect("managed");
+    let view = collect(&fx.ws, &id, None).expect("managed");
     assert_eq!(view.asset_id, id);
     assert_eq!(view.album_id, fx.ws.default_album_id());
     assert_eq!(view.content_type, asset.sidecar.content_type);
@@ -163,30 +163,33 @@ fn collect_projects_the_signed_sidecar_and_the_chain() {
     assert!(!view.in_trash);
     assert_eq!(view.stack, None);
     assert_eq!(
-        collect(&fx.ws, &Uuid::now_v7()),
+        collect(&fx.ws, &Uuid::now_v7(), None),
         None,
         "an unknown id has no view"
     );
     assert!(!view.lqip);
-    assert_eq!(view.provenance_records, asset.chain.records().len());
 }
 
 #[test]
 fn collect_reflects_metadata_edits() {
     let mut fx = Fixture::with_assets(1);
     let id = fx.ids[0];
-    let before = collect(&fx.ws, &id).expect("managed").provenance_records;
     fx.ws.set_caption(&id, "On the beach").expect("caption");
     fx.ws.tag_add(&id, "Vacation 2021").expect("tag");
     fx.ws.set_cull(&id, CullFlag::Pick).expect("cull");
-    let view = collect(&fx.ws, &id).expect("managed");
+    let view = collect(&fx.ws, &id, None).expect("managed");
     assert_eq!(view.caption.as_deref(), Some("On the beach"));
     assert_eq!(view.tags_user, vec!["Vacation 2021".to_string()]);
     assert_eq!(view.cull, CullFlag::Pick);
-    assert_eq!(
-        view.provenance_records,
-        before + 3,
-        "three signed metadata-updates on top of the create"
+    // The page's text comes from the same asset: three signed updates on top of the create.
+    let rows = crate::info::rows(&view.info, "CA");
+    assert!(
+        rows.contains(&("Provenance:", "4 signed record(s)".to_owned())),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&("Caption:", "On the beach".to_owned())),
+        "{rows:?}"
     );
 }
 
@@ -210,7 +213,7 @@ fn collect_shows_the_correction_beside_the_imported_value() {
     fx.ws
         .set_location(&id, 51.5, -0.12, GpsDatum::Wgs84)
         .expect("locate");
-    let view = collect(&fx.ws, &id).expect("managed");
+    let view = collect(&fx.ws, &id, None).expect("managed");
     assert_eq!(view.capture_timestamp, corrected.to_string());
     assert_eq!(view.capture_timestamp_imported, Some(imported));
     assert!(view.location_edited);
@@ -222,7 +225,7 @@ fn collect_shows_the_correction_beside_the_imported_value() {
     );
 
     fx.ws.clear_location(&id).expect("clear");
-    let view = collect(&fx.ws, &id).expect("managed");
+    let view = collect(&fx.ws, &id, None).expect("managed");
     assert!(view.location_edited);
     assert_eq!(view.gps, None);
 }
@@ -267,14 +270,17 @@ fn sample_view() -> AssetView {
         original_here: true,
         stack: None,
         lqip: false,
-        provenance_records: 1,
+        info: AssetInfo {
+            asset_id: Uuid::nil(),
+            sections: Vec::new(),
+        },
     }
 }
 
-/// What the camera recorded beside the fix prints one row per value, after the GPS rows, and
-/// `--json` carries every value under `location_imported_capture`.
+/// `--json` carries every value the camera recorded beside the fix under
+/// `location_imported_capture`.
 #[test]
-fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
+fn the_report_carries_the_capture_metadata_of_the_imported_fix() {
     use capsule_core::sidecar::GpsCapture;
     use capsule_core::sidecar::gps_capture::{
         AccuracyKind, Altitude, Bearing, DatumAmbiguity, GpsAccuracy, HeightReference,
@@ -303,19 +309,6 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
         }),
         ..sample_view()
     };
-    let page = render(&view);
-    assert!(
-        page.contains(
-            "  GPS:             10.000000, 20.000000 (WGS-84, EXIF)\n  \
-             GPS altitude:    -12.5 m (MSL)\n  \
-             GPS accuracy:    ±4.8 m (bound)\n  \
-             GPS time:        2021-06-07T14:03:09Z\n  \
-             GPS direction:   271.2° (magnetic north)\n  \
-             GPS datum:       possibly GCJ-02 (pin approximate)\n"
-        ),
-        "{page}"
-    );
-    assert_eq!(page.lines().count(), 24, "five more rows:\n{page}");
 
     let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
     assert_eq!(
@@ -344,9 +337,6 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
         }),
         ..sample_view()
     };
-    let page = render(&partial);
-    assert!(page.contains("  GPS direction:   90.0°\n"), "{page}");
-    assert_eq!(page.lines().count(), 20, "one more row:\n{page}");
     let json = serde_json::to_value(ShowReport::new(&partial, vec![])).unwrap();
     assert_eq!(
         json["location_imported_capture"]["altitude_m"],
@@ -359,8 +349,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
 }
 
 /// Once the user sets or clears the location, the as-imported fix's capture metadata stays
-/// reachable but is attached to that fix: its rows follow "Orig. GPS:" with "Orig." labels, and
-/// `--json` keeps it under `location_imported_capture`, never beside `location` (a "pin
+/// reachable but is attached to that fix: `--json` keeps it under `location_imported_capture`, never beside `location` (a "pin
 /// approximate" flag must not read as qualifying the user's own pin).
 #[test]
 fn capture_metadata_follows_the_imported_fix_beside_a_user_location() {
@@ -386,17 +375,6 @@ fn capture_metadata_follows_the_imported_fix_beside_a_user_location() {
             gps_capture: Some(capture.clone()),
             ..sample_view()
         };
-        let page = render(&view);
-        assert!(
-            page.contains(
-                "  Orig. GPS:       10.000000, 20.000000 (WGS-84, EXIF)\n  \
-                 Orig. GPS time:  2021-06-07T14:03:09Z\n  \
-                 Orig. datum:     possibly GCJ-02 (pin approximate)\n"
-            ),
-            "{page}"
-        );
-        assert!(!page.contains("  GPS time:"), "{page}");
-        assert!(!page.contains("  GPS datum:"), "{page}");
         let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
         assert_eq!(
             json["location_imported_capture"]["gps_time"], "2021-06-07T14:03:09Z",
@@ -404,101 +382,6 @@ fn capture_metadata_follows_the_imported_fix_beside_a_user_location() {
         );
         assert!(json.get("location_capture").is_none(), "{json}");
     }
-}
-
-/// Every field the guide asks a user to verify is on the page, and every absent value is
-/// spelled out rather than omitted.
-#[test]
-fn render_prints_every_field_and_spells_out_absent_values() {
-    let page = render(&sample_view());
-    for expected in [
-        "00000000-0000-0000-0000-000000000000",
-        "image/jpeg",
-        &"ab".repeat(32),
-        "8×8",
-        "2019-03-04T05:06:07Z",
-        "On the beach",
-        "5/5",
-        "Vacation 2021, beach",
-        "10.000000, 20.000000 (WGS-84, EXIF)",
-        "neutral",
-    ] {
-        assert!(page.contains(expected), "missing {expected:?} in:\n{page}");
-    }
-    // AI tags, stack and LQIP are absent in the sample: three unset rows.
-    assert_eq!(page.matches(UNSET).count(), 3, "{page}");
-    assert_eq!(
-        page.lines().count(),
-        19,
-        "a header plus eighteen rows:\n{page}"
-    );
-    assert!(
-        page.contains("\n  Content type:    image/jpeg\n"),
-        "labels are padded to one column:\n{page}"
-    );
-    assert!(
-        page.contains("\n  Provenance:      1 signed record(s)\n"),
-        "{page}"
-    );
-}
-
-#[test]
-fn render_names_a_stack_placement_a_gcj02_manual_fix_and_the_flags() {
-    let stack_id = Uuid::now_v7();
-    let view = AssetView {
-        gps: Some(Fix {
-            lat: 39.9,
-            lon: 116.4,
-            source: GpsSource::Manual,
-            datum: GpsDatum::Gcj02,
-        }),
-        stack: Some((stack_id, StackRole::Primary)),
-        hidden: true,
-        in_trash: true,
-        lqip: true,
-        dimensions: None,
-        caption: None,
-        ..sample_view()
-    };
-    let page = render(&view);
-    assert!(
-        page.contains("39.900000, 116.400000 (GCJ-02, manual)"),
-        "a non-default datum is named, never silently read as WGS-84:\n{page}"
-    );
-    assert!(page.contains(&format!("{stack_id} (primary)")), "{page}");
-    assert_eq!(
-        page.matches("yes").count(),
-        3,
-        "hidden, in trash and on this device:\n{page}"
-    );
-    assert!(page.contains("  Placeholder:     present\n"), "{page}");
-}
-
-/// An edited asset prints the as-imported capture time and fix on their own rows, right
-/// after the effective ones; an imported fix the user cleared reads as unset above it.
-#[test]
-fn render_prints_the_imported_values_beside_an_edit() {
-    let view = AssetView {
-        capture_timestamp: "2001-09-09T01:46:40Z".into(),
-        capture_timestamp_imported: Some("2019-03-04T05:06:07Z".into()),
-        gps: None,
-        location_edited: true,
-        ..sample_view()
-    };
-    let page = render(&view);
-    assert!(
-        page.contains(
-            "  Captured:        2001-09-09T01:46:40Z\n  Orig. capture:   2019-03-04T05:06:07Z\n"
-        ),
-        "{page}"
-    );
-    assert!(
-        page.contains(
-            "  GPS:             (unset)\n  Orig. GPS:       10.000000, 20.000000 (WGS-84, EXIF)\n"
-        ),
-        "{page}"
-    );
-    assert_eq!(page.lines().count(), 21, "two more rows:\n{page}");
 }
 
 #[test]
@@ -529,10 +412,8 @@ fn a_swept_asset_shows_in_trash() {
     fx.ws.set_cull(&id, CullFlag::Reject).expect("cull");
     let swept = fx.ws.reject_sweep(30).expect("sweep");
     assert_eq!(swept, vec![id]);
-    let view = collect(&fx.ws, &id).expect("a trashed asset is still managed");
+    let view = collect(&fx.ws, &id, None).expect("a trashed asset is still managed");
     assert!(view.in_trash);
-    let page = render(&view);
-    assert!(page.contains("  In trash:        yes\n"), "{page}");
 }
 
 #[test]
@@ -562,7 +443,7 @@ fn report_lists_the_provenance_history_record_by_record() {
     let id = fx.ids[0];
     fx.ws.set_cull(&id, CullFlag::Reject).expect("cull");
     fx.ws.reject_sweep(30).expect("sweep");
-    let shown = report(&fx.ws, &collect(&fx.ws, &id).expect("managed")).expect("managed");
+    let shown = report(&fx.ws, &collect(&fx.ws, &id, None).expect("managed")).expect("managed");
     let actions: Vec<&str> = shown.history.iter().map(|h| h.action).collect();
     assert_eq!(actions, ["create", "metadata-update", "delete"]);
     let chain = fx.ws.asset(&id).expect("asset").chain.records();
@@ -614,71 +495,5 @@ fn the_report_spells_absent_values_as_null() {
     assert_eq!(
         json["dimensions"],
         serde_json::json!({"width": 640, "height": 480})
-    );
-}
-
-/// What the original records about its camera is worded for a reader, and given as stored under
-/// `--json`. An asset without any prints no row for it.
-#[test]
-fn the_camera_and_the_exposure_are_shown() {
-    let labels = ["File name:", "Kind:", "Camera:", "Lens:", "Exposure:"];
-    let shown = |view: &AssetView| -> Vec<String> {
-        rows(view)
-            .into_iter()
-            .filter(|(label, _)| labels.contains(label))
-            .map(|(_, value)| value)
-            .collect()
-    };
-    let mut view = sample_view();
-    assert!(shown(&view).is_empty());
-
-    view.original_filename = Some("IMG_0042.HEIC".into());
-    view.media_subtype = Some(MediaSubtype::Screenshot);
-    view.camera = Some(CameraId {
-        model: "Canon EOS R5".into(),
-        serial: String::new(),
-        unknown: Default::default(),
-    });
-    view.capture_settings = Some(CaptureSettings {
-        camera_make: Some("Canon".into()),
-        lens_make: Some("Sigma".into()),
-        lens_model: Some("50mm F1.4".into()),
-        focal_length: Some([500, 10]),
-        f_number: Some([14, 10]),
-        exposure_time: Some([10, 2500]),
-        iso: Some(400),
-        ..CaptureSettings::default()
-    });
-    assert_eq!(
-        shown(&view),
-        [
-            "IMG_0042.HEIC",
-            "screenshot",
-            "Canon EOS R5",
-            "Sigma 50mm F1.4",
-            "50.0 mm, f/1.4, 1/250 s, ISO 400",
-        ]
-    );
-
-    let json = serde_json::to_value(ShowReport::new(&view, Vec::new())).unwrap();
-    assert_eq!(json["media_subtype"], "screenshot");
-    assert_eq!(json["camera"]["serial"], serde_json::Value::Null);
-    assert_eq!(
-        json["capture_settings"]["exposure_time"],
-        serde_json::json!([10, 2500])
-    );
-}
-
-#[test]
-fn a_time_without_an_offset_is_printed_as_one() {
-    let view = AssetView {
-        capture_timestamp: "2019-03-04T05:06:07".into(),
-        ..sample_view()
-    };
-    let page = render(&view);
-    let captured = page.lines().find(|line| line.contains("Captured:"));
-    assert!(
-        captured.is_some_and(|line| line.ends_with("05:06:07 (local time, offset unknown)")),
-        "{page}"
     );
 }

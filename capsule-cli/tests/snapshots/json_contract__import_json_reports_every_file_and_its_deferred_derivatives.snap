@@ -49,6 +49,7 @@ status: 0
   ],
   "planned": 4,
   "planned_bytes": 65,
-  "schema": 1
+  "schema": 1,
+  "sidecars_without_pair": 0
 }
 --- stderr ---

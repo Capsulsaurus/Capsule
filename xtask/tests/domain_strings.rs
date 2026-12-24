@@ -41,6 +41,14 @@ const OTHER: &[(&str, &str)] = &[
     ("owner-ledger/v2", "a record's version field"),
     ("sealed-secret/v1", "a record's version field"),
     (
+        "capsule-export/v1",
+        "the format field of an export's manifest",
+    ),
+    (
+        "capsule-export-sidecar/v1",
+        "the format field of an exported sidecar",
+    ),
+    (
         "share-metadata/v2",
         "a record's version field, and the label that seals it",
     ),

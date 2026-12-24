@@ -20,6 +20,7 @@ import {
 import type React from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
+import { SpendDataDialog } from '@/components/spend-data-dialog';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -30,6 +31,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { type SpendRequest, spendRequest } from '@/lib/connection';
 import { parseDropFragment } from '@/lib/drop-fragment';
 import { PassphraseProver, sealAsset } from '@/lib/drop-seal';
 import {
@@ -107,6 +109,11 @@ function DropForm({
     const [passphrase, setPassphrase] = useState('');
     const [passphraseWrong, setPassphraseWrong] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [asking, setAsking] = useState<{
+        request: SpendRequest;
+        /** The one file to try again, or every one not sent yet. */
+        only?: string;
+    } | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     // Kept between files and retries: deriving is slow, and it learns the server's clock.
     const proverRef = useRef<{
@@ -197,16 +204,23 @@ function DropForm({
         [link.dropPubkey, opaqueId, passphrase, proverFor, setStatus],
     );
 
-    /** Upload every not-yet-done file sequentially. */
-    const uploadAll = useCallback(async () => {
-        if (protectedLink && !passphrase) return;
+    /** The files not sent yet, or the one of them that `only` names. */
+    const waiting = (only?: string) =>
+        files
+            .map((f, i) => ({ f, i }))
+            .filter(
+                ({ f }) =>
+                    f.status.kind !== 'done' &&
+                    (only === undefined || f.id === only),
+            );
+
+    /** Upload what is {@link waiting}, one after the other. */
+    const upload = async (only?: string) => {
+        if (busy || (protectedLink && !passphrase)) return;
         setBusy(true);
         setPassphraseWrong(false);
 
-        const targets = files
-            .map((f, i) => ({ f, i }))
-            .filter(({ f }) => f.status.kind !== 'done');
-        for (const { f, i } of targets) {
+        for (const { f, i } of waiting(only)) {
             // Sequential by design: one drop at a time keeps memory bounded and the owner's
             // per-link caps + quota checks strictly ordered.
             const outcome = await uploadOne(i, f.file);
@@ -217,7 +231,17 @@ function DropForm({
             }
         }
         setBusy(false);
-    }, [files, passphrase, protectedLink, uploadOne]);
+    };
+
+    /** Upload at once, or ask first on a connection that costs something. */
+    const startUpload = (only?: string) => {
+        const request = spendRequest(waiting(only).map(({ f }) => f.file.size));
+        if (request) {
+            setAsking({ request, only });
+        } else {
+            void upload(only);
+        }
+    };
 
     if (allDone) {
         return (
@@ -308,11 +332,11 @@ function DropForm({
                         </p>
                     ) : (
                         <ul className="grid gap-2">
-                            {files.map((f, i) => (
+                            {files.map((f) => (
                                 <FileRow
                                     key={f.id}
                                     file={f}
-                                    onRetry={() => void uploadOne(i, f.file)}
+                                    onRetry={() => startUpload(f.id)}
                                 />
                             ))}
                         </ul>
@@ -336,7 +360,7 @@ function DropForm({
                                     (protectedLink && !passphrase) ||
                                     allDone
                                 }
-                                onClick={() => void uploadAll()}
+                                onClick={() => startUpload()}
                             >
                                 {busy ? (
                                     <FormattedMessage id="drop.upload.busy" />
@@ -356,6 +380,13 @@ function DropForm({
                     </p>
                 </CardContent>
             </Card>
+            <SpendDataDialog
+                request={asking?.request ?? null}
+                onAnswer={(send) => {
+                    setAsking(null);
+                    if (send) void upload(asking?.only);
+                }}
+            />
         </Shell>
     );
 }

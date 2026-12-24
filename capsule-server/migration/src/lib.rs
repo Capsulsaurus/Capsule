@@ -75,6 +75,7 @@
 //! - `000051` (#1584): `device_directories` holds the certificate that ended an account.
 //! - `000052` (#1720): `used_account_ids.kept_for`, the key that may have a deleted account's id
 //!   again.
+//! - `000053` (#1481): `upload_hand_offs`, which device uploads another's bundle and until when.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -229,6 +230,7 @@ migrations![
     m20260902_000050_enrollment_channel,
     m20260902_000051_account_revocation,
     m20260902_000052_released_account_ids,
+    m20260902_000053_upload_hand_offs,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

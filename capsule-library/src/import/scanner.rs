@@ -82,7 +82,10 @@ pub fn scan(
     let mut candidates = live_photo_pairs;
     candidates.append(&mut stem_candidates);
 
-    Ok(ScanResult { candidates })
+    Ok(ScanResult {
+        candidates,
+        notes: Vec::new(),
+    })
 }
 
 fn collect_files(

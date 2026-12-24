@@ -42,6 +42,7 @@ mod drops;
 mod enrollment;
 mod groups;
 mod import;
+mod info;
 mod integrity;
 mod key_rotation;
 mod locate;
@@ -59,9 +60,12 @@ mod recovery_copy;
 mod reseal;
 mod root_escrow;
 mod rotation;
+mod search;
 mod sharing;
+mod streamed;
 mod superseded;
 mod sync_apply;
+pub mod time_batch;
 mod unanchored;
 mod upload;
 
@@ -74,7 +78,6 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::account_id::AccountIdProof;
 use capsule_core::crypto::authority::Authority;
-use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
@@ -106,6 +109,7 @@ pub use self::enrollment::{
     enrollment_safety_code,
 };
 pub use self::import::ReadBackSource;
+pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
@@ -118,6 +122,9 @@ pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
+pub use self::search::{
+    MatchClass, NameHit, Places, SearchHit, SearchResults, SearchScope, Suggestions,
+};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
@@ -131,6 +138,7 @@ pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
+use crate::import::StageObserver;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -341,6 +349,17 @@ pub enum LifecycleError {
         /// The refused longitude.
         lon: f64,
     },
+    /// A batch of time corrections met a capture time that is not one, or would move one past the
+    /// calendar's ends. Nothing is appended.
+    #[error("the capture time of asset {asset_id} cannot be corrected that way")]
+    CaptureTimeOutOfRange {
+        /// The asset.
+        asset_id: Uuid,
+    },
+    /// An asset of a planned batch of time corrections is no longer dated as planned, or is in it
+    /// twice. Nothing is appended.
+    #[error("the capture time of asset {0} changed since the batch was planned")]
+    StaleTimeBatch(Uuid),
     /// A stack or album label document could not be decoded, sealed or opened.
     #[error(transparent)]
     Document(#[from] DocError),
@@ -609,12 +628,6 @@ pub struct SignedImport {
 pub struct StreamedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
-    /// The declared blob content-addresses the release gate re-checks: the original ciphertext
-    /// and the sealed metadata blob (the always-present required blobs).
-    pub blob_hashes: Vec<Hash32>,
-    /// The local library original's path — released (its file deleted and owned-original
-    /// representation row dropped) only on a `durable` verdict.
-    pub local_original: PathBuf,
     /// The external Move-mode source path, if any — deleted only on a `durable` verdict.
     pub move_source: Option<PathBuf>,
 }
@@ -716,6 +729,8 @@ pub struct Workspace {
     /// Those of [`newer_files`](Self::newer_files) whose chain this build could not take in, each
     /// with the album it states. Their creates are missing where this library's are counted.
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
+    /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
+    stages: Option<Arc<dyn StageObserver>>,
 }
 
 fn now_rfc3339() -> String {
@@ -975,9 +990,13 @@ impl Workspace {
         missing
     }
 
-    /// All managed asset ids.
+    /// All managed asset ids, sorted. An id is a UUIDv7 minted at import, so this is the order
+    /// the assets were imported in, which is the order the import plan chose (pipeline O2), and
+    /// a push over it uploads them in that order.
     pub fn asset_ids(&self) -> Vec<Uuid> {
-        self.assets.keys().copied().collect()
+        let mut ids: Vec<Uuid> = self.assets.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// The on-disk path of a managed asset's plaintext original, or `None` for an unknown id.

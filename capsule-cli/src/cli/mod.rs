@@ -6,12 +6,14 @@
 //! `/reference/cli/`.
 
 pub(crate) mod commands;
+pub(crate) mod export;
 
 use std::sync::LazyLock;
 
 use capsule_core::client_build::{BUILD_COMMIT, BUILD_DIRTY_SUFFIX};
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
+pub(crate) use export::*;
 use serde_json::{Map, Value};
 
 /// Every field name the command-tree document uses, named once.

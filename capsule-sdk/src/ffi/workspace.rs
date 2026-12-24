@@ -60,6 +60,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::import_events::{FfiImportSubscription, StageFeed};
 use super::{FfiError, FfiUploadRequest};
 use crate::sync::reannounce::{HeldManifest, held_manifests};
 use crate::upload::UploadError;
@@ -1134,6 +1135,29 @@ pub(super) fn trash_error(error: LifecycleError) -> FfiError {
 #[derive(uniffi::Object)]
 pub struct FfiWorkspace {
     inner: Mutex<Workspace>,
+    /// The library's root, for what is answered without waiting for the lock.
+    root: PathBuf,
+    /// Where imports publish their stages, outside the lock an import holds.
+    stages: Arc<StageFeed>,
+}
+
+#[uniffi::export]
+impl FfiWorkspace {
+    /// Subscribe to the stages of every import this workspace runs from now on. While nobody is
+    /// subscribed, no event and no provisional thumbnail is made.
+    pub fn import_events(&self) -> Arc<FfiImportSubscription> {
+        self.stages.subscribe()
+    }
+
+    /// The thumbnail to show for `asset_id` while its import is still sealing the original, or
+    /// `None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed
+    /// derivative takes over. Never waits for a running import. The file is an AVIF that nobody
+    /// signed; it must not leave the device.
+    pub fn provisional_thumbnail_path(&self, asset_id: String) -> Result<Option<String>, FfiError> {
+        let asset_id = parse_uuid("asset_id", &asset_id)?;
+        let path = capsule_library::library::provisional_thumbnail_path(&self.root, &asset_id);
+        Ok(path.is_file().then(|| path.to_string_lossy().into_owned()))
+    }
 }
 
 impl FfiWorkspace {
@@ -1202,8 +1226,12 @@ impl FfiWorkspace {
         f(&mut guard)
     }
 
-    fn wrap(workspace: Workspace) -> Arc<Self> {
+    fn wrap(mut workspace: Workspace) -> Arc<Self> {
+        let stages = StageFeed::new();
+        workspace.observe_import(Some(stages.clone()));
         Arc::new(Self {
+            root: workspace.root().to_path_buf(),
+            stages,
             inner: Mutex::new(workspace),
         })
     }

@@ -27,7 +27,7 @@ native = ["mls", "media"]
 # is what keeps the mobile cross-builds working — see the dependency's own comment for why WebP
 # is not among them. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
 # placeholder must not depend on which client imported the photo.
-media = ["dep:rawshift-image"]
+media = ["dep:rawshift-image", "dep:flate2"]
 # `media-linked-codecs` adds the one still **encoder** that links native code, and is therefore
 # **opt-in and never in `default`** (issue #437). `default` (via `native`) is what the mobile FFI
 # and every `rust-cross` target build, so keeping it out of it is what keeps those builds pure
@@ -41,7 +41,7 @@ media = ["dep:rawshift-image"]
 #   libjxl and its bundled highway, brotli and skcms are BSD-3 / MIT / Apache-2.0:
 #   attribution-only.
 #
-# With it on, the preview tier is generated too (`media::DerivativeTier::GENERATED`). The AVIF
+# With it on, a preview keeps the source resolution (`media::DerivativeTier::max_long_edge`). The AVIF
 # delivery variant needs no feature: `avif-encode` below is gamut's pure-Rust AV1 encoder.
 #
 # HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
@@ -134,9 +134,8 @@ libm = "0.2.16"
 # control (`rawshift-image`'s own docs say so), and the format set is a licence, build-host and
 # *portability* decision. Every codec below is gamut's, pure Rust, unless it says otherwise:
 #
-# - `jpeg-decode` / `png-decode` — the two formats every library holds. **Decode only in the
-#                     shipping graph**: their encoders exist and only the test fixtures use
-#                     them, so they ride `[dev-dependencies]` below.
+# - `jpeg` / `png`    — the two formats every library holds, decoded, and encoded for a plaintext
+#                     export (`media::rendition`).
 # - `jxl-decode`    — jxl-rs through `gamut-jxl`. `image/jxl` is the tier table's committed
 #                     *master* format, but its only encoder is libjxl, the opt-in
 #                     `media-linked-codecs` feature above.
@@ -162,8 +161,8 @@ libm = "0.2.16"
 # placeholder, and Capsule links no video codec of its own (design/licensing.md, "The video
 # transcoder seam").
 rawshift-image = { workspace = true, features = [
-    "jpeg-decode",
-    "png-decode",
+    "jpeg",
+    "png",
     "jxl-decode",
     "avif-encode",
     "tiff-decode",
@@ -171,6 +170,9 @@ rawshift-image = { workspace = true, features = [
     "arw-decode",
     "dng-decode",
 ], optional = true }
+# The deflated colour profile of an exported PNG (`media::rendition`), which `rawshift-image` cannot
+# write yet. On its default pure-Rust backend; already in the lock file.
+flate2 = { version = "1.1.10", optional = true }
 # `schema` feature only. Never enable `preserve_order`: feature unification would turn on
 # serde_json's and reorder every committed JSON artifact in the workspace.
 schemars = { version = "1.2.3", optional = true, features = ["uuid1"] }
@@ -256,6 +258,10 @@ openmls_memory_storage = { version = "0.7", features = ["draft-ietf-mls-pq-ciphe
 # asset, region, stack and album labels, so a label typed on two platforms is one label. Pure
 # Rust, no dependencies of its own beyond `tinyvec`, already in the lock file transitively.
 unicode-normalization = "0.1.26"
+# Full Unicode case folding for search (`search::fold`), from the Unicode 16.0 tables, which the
+# standard library does not have. Published by the maintainers behind Servo's Unicode crates
+# (unicode-rs), last on 2024-12-30; pure Rust, its one dependency is the line above.
+caseless = "0.2.2"
 
 # On wasm32 the OS CSPRNG has no default backend. `crypto::rng` uses getrandom 0.4 directly
 # (Web Crypto via the `wasm_js` feature + `--cfg getrandom_backend="wasm_js"`, set for this
@@ -280,9 +286,8 @@ proptest = { workspace = true }
 # A second SHA-256, to compare the core's with (`crypto/hash/tests.rs`). Tests only: what ships hashes
 # with one implementation.
 ring = { workspace = true }
-# The encoders the fixtures need and the shipping graph does not. Cargo unifies features per
-# build, so a `cargo build` links decode only while `cargo test` gets the encoders, and no
-# release binary carries an encoder nothing a user does needs. `jxl` adds libjxl (cmake and a
+# The encoder the fixtures need and the shipping graph does not. Cargo unifies features per
+# build, so a `cargo build` without `media-linked-codecs` links decode only. `jxl` adds libjxl (cmake and a
 # C++ toolchain) for the JXL fixtures, since it is upstream's only JXL encoder; a workspace build
 # links it anyway through `capsule-cli`'s `media-linked-codecs`.
-rawshift-image = { workspace = true, features = ["jpeg", "png", "jxl"] }
+rawshift-image = { workspace = true, features = ["jxl"] }

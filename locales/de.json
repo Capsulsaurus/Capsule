@@ -10559,6 +10559,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "Dieses Gerät lädt dieses Element nicht mehr hoch.",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "Die Übergabe konnte nicht gelesen werden.",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "Diese Übergabe gibt es nicht.",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "Diese Änderung verwendet eine Aktion, die das Album nicht zulässt.",
     "origin": "machine",
@@ -10819,6 +10834,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} ft",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} mi",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "Bestätigungscode",
     "origin": "machine",
@@ -10963,6 +10998,31 @@
     "message": "Papierkorb",
     "origin": "machine",
     "source": "c560122ac4706dcb"
+  },
+  "network.ask.not_now": {
+    "message": "Nicht jetzt",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "Trotz Datensparmodus hochladen?",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "Über mobile Daten hochladen?",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "Hochladen",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, one {# Datei, etwa {size}.} other {# Dateien, etwa {size}.}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
   },
   "no_data_available": {
     "message": "Keine Daten verfügbar",

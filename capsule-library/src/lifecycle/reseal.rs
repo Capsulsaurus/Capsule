@@ -51,7 +51,9 @@ use capsule_core::media::StillFormat;
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, existing_derivatives};
+use super::derivatives::{
+    ExistingDerivatives, PreparedStill, StillSource, decode_still, existing_derivatives,
+};
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -261,7 +263,7 @@ impl Workspace {
         // (5) Regenerate the derivatives at the current epoch, as fresh chains, excluding every
         // earlier sealing. Never fatal over pixels, exactly as at import.
         history.push((old.amk_version, old.key_commitment));
-        let PreparedStill { derivatives, .. } = self.prepare_still_with(
+        let still = decode_still(
             &StillSource {
                 plaintext: held.as_deref().unwrap_or(&head),
                 size,
@@ -269,6 +271,10 @@ impl Workspace {
                 src: &media_path,
                 exif: &ExifExtract::default(),
             },
+            *asset_id,
+        );
+        let PreparedStill { derivatives, .. } = self.prepare_still_with(
+            still,
             *asset_id,
             album_id,
             &amk,

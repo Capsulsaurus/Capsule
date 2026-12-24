@@ -47,7 +47,7 @@ flowchart TB
 
 :::rules[Scanning]{complete}
 
-S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped.
+S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out.
 
 S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar travels with the file it describes ([](/design/organization/#stack-types)).
 
@@ -67,9 +67,9 @@ S6 (planned #1298). An import can start by itself, when the platform reports new
 
 P1. The planner writes nothing. It turns scanned files into what will be imported, skipped and reported, with the total size, and it is deterministic over the files, the library and the configuration.
 
-P2. A candidate whose primary file is already in the library, by the SHA-256 of its bytes, is skipped as a duplicate.
+P2. A file already in the library, by the SHA-256 of its bytes, is skipped as a duplicate, and the report names the asset that holds it.
 
-P3 (planned #1624). Every member of a candidate is compared. Today a new JPEG beside a RAW the library already holds is skipped with it.
+P3. Every member of a candidate is compared, not only its primary file. The members the library does not hold are imported, and join the stack of the members it does, so a RAW copied later than its JPEG becomes the stack one import would have made. They stay outside it when the held member is in the trash or in another album, and a member of that stack in the trash keeps its place.
 
 P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
 
@@ -93,13 +93,15 @@ E3. The local commit never deletes a source. Move mode releases one only as :rul
 
 E4. Execution reports progress for each candidate, with its outcome.
 
-E5 (planned #1485). Each stage of a file reports its own typed event: queued, processing, encrypting, uploading, done or failed (:rule[development/performance#M7]).
+E5. Each stage of a file reports its own typed event, named by asset: queued, processing, thumbnail ready, encrypting, signing, then done or failed (:rule[development/performance#M7]). Uploading is the transfer's to report, blob by blob.
+
+E6. While someone listens, a still that decodes is shown before its original is sealed: a thumbnail is written inside the library and announced. It is unsigned, is never uploaded, indexed or listed as a derivative, and is deleted when the import of the file ends, when the signed derivative stands in for it. What a crash leaves is swept at the next open.
 
 :::
 
 ## Import-Upload Streaming Mode
 
-A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The library implements this window and tests it against scripted servers, but **no client calls it yet**.
+A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The CLI runs it as `capsule import --stream`; the apps do not offer it.
 
 :::rules[Streaming]{complete}
 
@@ -111,7 +113,9 @@ T3. On lost connectivity or an exhausted quota the window pauses and admits no n
 
 T4. Streaming and a staged upload policy exclude each other, since staging defers the very upload that release waits for. Both the plan and the executor refuse the pair.
 
-T5 (planned #1625). A client offers streaming when the plan recommends it, and runs it as a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)).
+T5. A client offers streaming when the plan recommends it, and the user starts it. It never starts by itself: it is a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)), and it needs the server before it admits the first file. What an earlier run imported and could not upload goes up first.
+
+T6. An original the window could not release is listed on the device, and the next run puts it to the gate before its first file. It is listed before its import commits, so a run that is killed has listed it too. An original imported any other way is never listed, so streaming never releases it.
 
 :::
 
@@ -132,7 +136,7 @@ A1. Embedded EXIF wins over the exporter's metadata, except for what the exporte
 
 A2. The capture time written is the file's own EXIF time, with an offset or without (:rule[design/metadata#A8]), else the adapter's folded value, else the import clock. An exporter's instant never fills in the offset a camera left out: it is a different claim about the photo, and an exporter that read the same clock as UTC would confirm its own mistake.
 
-A3 (planned #1449). A Takeout archive is read in place. Today it must be extracted first.
+A3. A Takeout ZIP is read in place, as :rule[design/export#D1] requires, whether a run names the parts or the folder that holds them. Parts and extracted folders give the same plan, because a file is known by its folder below the `Takeout` folder and never by the part it is in. A record pairs only with a photo of its own folder, since a photo of the same name in another folder is another photo. The same folder in two places is one folder only when the two are parts of one export: they have one export's timestamp in their names, they were unpacked beside each other (`Takeout`, `Takeout 2`), or they have no such name and hold no two different files under one path, which one export never does. A record that fits several photos, or a photo of what may be another export, is reported as ambiguous and used for none. A part that cannot be read, or a gap in the numbers of the parts, stops the run before it plans anything, because the parts share metadata. A missing last part leaves no gap, so nothing notices it. `--move` is refused, because one file cannot be deleted out of an archive.
 
 :::
 
@@ -142,18 +146,20 @@ A3 (planned #1449). A Takeout archive is read in place. Today it must be extract
 
 O1. A sidecar file travels with the file it describes.
 
-O2 (planned #1625). Recently modified files start first, then those in shallower directories, then by size. File type is not a criterion. Today files run in scan order. How a started upload streams belongs to [](/design/transfer/upload-client/#adaptive-chunk-sizing).
+O2. Recently modified files start first, then those in shallower directories, then the smaller ones, each judged by a candidate's primary file. The path settles a tie, so the order is the same on every run. File type is not a criterion. A push follows the order of import. How a started upload streams belongs to [](/design/transfer/upload-client/#adaptive-chunk-sizing).
 
 :::
 
 ## Validation
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
-- Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
-- Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`.
-- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`.
-- Not tested: a full disk during execution, and streaming against a real server.
+- Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
+- Stages: `capsule-library/src/lifecycle/import/stage_tests.rs::a_thumbnail_shows_before_the_original_is_committed_and_goes_with_the_commit`, `capsule-library/src/lifecycle/import/stage_tests.rs::a_failure_is_a_stage_and_nothing_is_made_for_nobody`, `capsule-cli/tests/import_round_trip.rs::a_stage_log_times_each_stage_and_names_no_file`.
+- Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-library/src/import/streaming/tests.rs::what_a_run_kept_is_released_by_the_next_and_nothing_else_is`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_streaming_import_keeps_no_local_original_and_loses_none`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_paused_streaming_import_releases_what_it_kept`.
+- Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.
+- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::every_layout_of_an_export_gives_the_same_plan`, `capsule-library/src/import/importers/takeout/tests.rs::a_missing_part_stops_the_run`, `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_from_its_zip_parts_without_extraction`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
+- Not tested: a full disk during execution, and a streaming import the server refuses for quota.
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against :rule[S1] [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).

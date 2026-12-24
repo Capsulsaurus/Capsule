@@ -9,6 +9,7 @@
 use std::fmt;
 
 use capsule_core::backup::BackupError;
+use capsule_library::export::{PlanError, RunError};
 use capsule_library::lifecycle::LifecycleError;
 use capsule_sdk::albums::{AlbumError, LifecycleOpError};
 use capsule_sdk::auth::AuthError;
@@ -19,6 +20,7 @@ use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::fetch::FetchError;
 use capsule_sdk::peering::PeeringError;
 use capsule_sdk::peering::delegation::DelegationError;
+use capsule_sdk::peering::registration::RegistrationError;
 use capsule_sdk::places::DatasetError;
 use capsule_sdk::push::PushError;
 use capsule_sdk::recovery::RecoveryError;
@@ -33,6 +35,7 @@ use crate::cull::CullError;
 use crate::drop_links::DropLinkCommandError;
 use crate::edit::EditError;
 use crate::federation::FederationCommandError;
+use crate::metadata_time::TimeBatchError;
 use crate::oidc::OidcLoginError;
 use crate::peer::PeerError;
 use crate::remote::RemoteError;
@@ -288,6 +291,10 @@ fn classify(error: &(dyn std::error::Error + 'static)) -> Option<Class> {
         DropLinkCommandError,
         FederationCommandError,
         OidcLoginError,
+        TimeBatchError,
+        PlanError,
+        RunError,
+        RegistrationError,
         ServerKeysError,
         PeerError,
         DelegationError,
@@ -422,7 +429,9 @@ impl Classify for FetchError {
         let kind = match self {
             Self::Gone | Self::AuthorizationChanged { .. } | Self::PendingUpload => Kind::Refused,
             Self::Transient(_) | Self::Exhausted(_) => Kind::Unreachable,
-            Self::Rejected { status, .. } => Kind::of_status(*status),
+            Self::Rejected { status, .. } | Self::ServerFailed { status, .. } => {
+                Kind::of_status(*status)
+            }
             Self::Unauthenticated { .. } => Kind::NotAuthenticated,
             Self::IntegrityFailed { .. }
             | Self::Unreadable { .. }
@@ -649,6 +658,7 @@ impl Classify for DelegationError {
         match self {
             Self::Peering(error) => error.classify(),
             Self::Upload(error) => error.classify(),
+            Self::Registration(error) => error.classify(),
             Self::Malformed(_) | Self::Tampered(_) | Self::AckMismatch => (Kind::Integrity, None),
             Self::SelfDelegation => (Kind::Usage, None),
             Self::UnsupportedFormat { .. }
@@ -686,6 +696,47 @@ impl Classify for PeeringError {
             Self::PeerDirectoryStale { .. } => Kind::Failed,
         };
         (kind, None)
+    }
+}
+
+impl Classify for PlanError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::UnavailableKind(_) | Self::ZeroSize | Self::SizeOfOriginal => (Kind::Usage, None),
+            Self::Library(error) => error.classify(),
+        }
+    }
+}
+
+impl Classify for RunError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::Nothing | Self::Occupied(_) => (Kind::Usage, None),
+            Self::Destination(_) | Self::Job(_) => (Kind::Failed, None),
+            Self::Unreachable(_) => (Kind::Unreachable, None),
+            Self::Library(error) => error.classify(),
+        }
+    }
+}
+
+impl Classify for RegistrationError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::Closed | Self::NotFound => (Kind::Refused, None),
+            Self::Refused { status, code, .. } => (Kind::of_status(*status), code.clone()),
+            Self::Unanswered(_) => (Kind::Unreachable, None),
+            Self::Signing(_) => (Kind::Failed, None),
+        }
+    }
+}
+
+impl Classify for TimeBatchError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::Selector(error) => error.classify(),
+            Self::Lifecycle(error) => error.classify(),
+            Self::UnknownAlbum(_) | Self::NoBatch => (Kind::Usage, None),
+        }
     }
 }
 

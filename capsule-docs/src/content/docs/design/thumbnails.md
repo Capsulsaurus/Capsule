@@ -34,7 +34,7 @@ M2. A derivative never replaces an original. In v1 no setting, server policy, qu
 
 M3. A missing derivative is never silent. An absent codec is a typed refusal. An unencodable tier and format pair is recorded as deferred and counted in the import summary, and the asset's other derivatives still ship.
 
-M4 (planned #1429). A deferred derivative is generated when a later build can make it, by a decision of the user ([](/design/core/media/derivative-versions/#policy)).
+M4 (planned #1813). A deferred derivative is generated when a later build can make it, by a decision of the user ([](/design/core/media/derivative-versions/#policy)).
 
 M5. Derivatives carry no EXIF, XMP or GPS.
 
@@ -42,7 +42,7 @@ M5. Derivatives carry no EXIF, XMP or GPS.
 
 ## Thumbnail and Preview Formats
 
-There are two tiers. A **thumbnail** has a 256 px long edge at quality 50, for grids. A **preview** keeps the source resolution at quality 70, for one asset. JXL is the master format, AVIF the one every client can show and WebP the last resort. Whether JXL stays primary awaits measurement of the ladder ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)); changing it is an edit here.
+There are two tiers. A **thumbnail** has a 256 px long edge at quality 50, for grids. A **preview** is for one asset, at quality 70. The CLI keeps the source resolution. The app build holds it to a 3072 px long edge, the size the ladder proposes ([](/design/protocol/transfer/image-latency/#ladder)): it encodes AVIF alone, in pure Rust, and a phone would pay for every pixel of every original. JXL is the master format, AVIF the one every client can show and WebP the last resort. Whether JXL stays primary awaits measurement of the ladder ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)); changing it is an edit here.
 
 ::source{file="capsule-core/src/derivative_format.rs" symbol="DerivativeFormat"}
 
@@ -52,7 +52,7 @@ There are two tiers. A **thumbnail** has a 256 px long edge at quality 50, for g
 
 F1. The format set is closed and contains no JPEG. The server and every receiver refuse a `thumbnail` or `preview` manifest whose `format` is outside it, before fetching its blob.
 
-F2 (planned #1464, #1432). Every still tier is delivered as JXL and AVIF, with WebP as the last resort, in every build. Today the CLI makes JXL and AVIF for both tiers; the app build makes an AVIF thumbnail and no preview; nothing makes WebP.
+F2 (planned #1817, #1432). Every still tier is delivered as JXL and AVIF, with WebP as the last resort, in every build. Today every build makes both tiers as AVIF; the CLI alone makes JXL; nothing makes WebP.
 
 F3. A source no larger than a tier's long edge is not re-encoded. The tier's local manifest carries `format = "original"`, which differs from a missing derivative.
 
@@ -158,13 +158,13 @@ D1. A derivative whose manifest fails verification is quarantined and surfaced, 
 
 D2. A blob that does not match its manifest or does not open is discarded, and the view falls back ([](/design/transfer/download/#fallback-ladder)).
 
-D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `derivative-replace` link: fetched first, and generated from the original only where no valid copy exists.
+D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `derivative-replace` link: fetched first, and generated from the original only where no valid copy exists.
 
 :::
 
 ## Validation
 
-- Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`.
+- Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`, and the app build's preview, in a build without the linked codecs, `capsule-core/src/media/tests.rs::every_build_makes_a_preview`.
 - Every file kept: `capsule-library/src/lifecycle/derivatives/tests.rs::an_undecodable_original_still_imports_with_the_reason_recorded`, `capsule-library/src/lifecycle/derivatives/tests.rs::a_codec_panic_is_caught_and_the_import_still_commits`.
 - Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`.
 - Metadata: `capsule-core/src/media/tests.rs::a_thumbnail_carries_no_exif_and_no_gps`.
@@ -175,4 +175,4 @@ D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `
 
 ## Gaps
 
-Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499), video formats [#1500](https://github.com/Capsulsaurus/Capsule/issues/1500).
+Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1813](https://github.com/Capsulsaurus/Capsule/issues/1813), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), JXL in the app build [#1817](https://github.com/Capsulsaurus/Capsule/issues/1817), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499), video formats [#1500](https://github.com/Capsulsaurus/Capsule/issues/1500).

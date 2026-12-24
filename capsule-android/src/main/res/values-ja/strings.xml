@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">このファイルはサーバーのサイズ制限を超えています。</string>
     <string name="error_upload_finalize_in_progress">このアップロードはすでに確定処理中です。</string>
     <string name="error_upload_forbidden">このアップロードにアクセスする権限がありません。</string>
+    <string name="error_upload_handoff_closed">このデバイスは、この項目をアップロードする担当ではなくなりました。</string>
+    <string name="error_upload_handoff_invalid">引き継ぎを読み取れませんでした。</string>
+    <string name="error_upload_handoff_not_found">その引き継ぎは存在しません。</string>
     <string name="error_upload_invalid_action">この変更は、このアルバムで許可されていない操作を使用しています。</string>
     <string name="error_upload_invalid_hash">アップロードで宣言されたコンテンツハッシュが無効です。</string>
     <string name="error_upload_invalid_size">アップロードで宣言されたサイズが無効です。</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">ゴミ箱内の項目は 30 日後に完全に削除されます。</string>
     <string name="library_trash_empty">ゴミ箱は空です</string>
     <string name="library_trash_empty_button">ゴミ箱を空にする</string>
+    <string name="measure_length_feet">%s フィート</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s マイル</string>
     <string name="mfa_totp_code_label">確認コード</string>
     <string name="mfa_totp_confirm">確認</string>
     <string name="mfa_totp_invalid_code">コードが無効です。もう一度お試しください。</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">ソースコード</string>
     <string name="nav_storage_usage">2 TB 中 15 GB を使用</string>
     <string name="nav_trash">ゴミ箱</string>
+    <string name="network_ask_not_now">今はしない</string>
+    <string name="network_ask_title_data_saver">データセーバーがオンのままアップロードしますか？</string>
+    <string name="network_ask_title_metered">モバイルデータ通信でアップロードしますか？</string>
+    <string name="network_ask_upload">アップロード</string>
     <string name="no_data_available">データがありません</string>
     <string name="notification_channel_description">同期の遅れや、リカバリー確認の期限など、対応が必要なライブラリに関するリマインダー。</string>
     <string name="notification_channel_name">ライブラリの通知</string>
@@ -2350,6 +2361,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">%d 件のファイルをアップロード</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 個のファイル、約 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">%d 件のゲストドロップが確認を待っています。</item>

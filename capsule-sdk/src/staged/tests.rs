@@ -371,10 +371,15 @@ mod under_path {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    use crate::net::admission::AdmissionPolicy;
     use crate::net::path::{
         PathCost, PathInterface, PathMonitor, PathSample, PathUpdate, ThermalState, TierAdmission,
     };
     use crate::upload::queue::LaneWindows;
+
+    fn admission() -> Arc<Admission> {
+        Admission::new(Arc::new(monitor()), AdmissionPolicy::default())
+    }
 
     fn monitor() -> PathMonitor {
         PathMonitor::new(PathSample::desktop(), LaneWindows::default())
@@ -462,12 +467,13 @@ mod under_path {
     /// no timer or later tick is involved.
     #[tokio::test(start_paused = true)]
     async fn a_new_generation_cancels_forbidden_work_within_one_tick() {
-        let monitor = monitor();
+        let admission = admission();
+        let monitor = admission.path();
         let cancelled = Arc::new(AtomicBool::new(false));
         let schedulers = Mutex::new(Vec::new());
         let start = tokio::time::Instant::now();
 
-        let run = run_under_path(&monitor, UploadPolicy::Full, false, |scheduler| {
+        let run = run_under_path(&admission, UploadPolicy::Full, |scheduler| {
             schedulers.lock().unwrap().push(scheduler);
             let guard = Cancelled(cancelled.clone());
             async move {
@@ -506,9 +512,10 @@ mod under_path {
     /// A same-path change that closes a tier cancels just the same.
     #[tokio::test(start_paused = true)]
     async fn a_critical_thermal_state_cancels_everything() {
-        let monitor = monitor();
+        let admission = admission();
+        let monitor = admission.path();
         let admissions = Mutex::new(Vec::new());
-        let run = run_under_path(&monitor, UploadPolicy::Staged, false, |scheduler| {
+        let run = run_under_path(&admission, UploadPolicy::Staged, |scheduler| {
             let opens = scheduler.tier_opens_now(UploadTier::Index);
             admissions.lock().unwrap().push(opens);
             async move {
@@ -532,11 +539,12 @@ mod under_path {
     /// A new path that closes nothing lets the running work finish where it is.
     #[tokio::test(start_paused = true)]
     async fn a_new_generation_that_closes_nothing_runs_on() {
-        let monitor = monitor();
+        let admission = admission();
+        let monitor = admission.path();
         let (finish, finished) = tokio::sync::oneshot::channel::<()>();
         let mut finished = Some(finished);
         let attempts = Mutex::new(0_u32);
-        let run = run_under_path(&monitor, UploadPolicy::Full, false, |_| {
+        let run = run_under_path(&admission, UploadPolicy::Full, |_| {
             *attempts.lock().unwrap() += 1;
             let finished = finished.take();
             async move {

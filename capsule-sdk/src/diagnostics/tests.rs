@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Url;
@@ -7,21 +8,14 @@ use reqwest::header::{HeaderMap, HeaderValue};
 
 use super::*;
 use crate::events::TransferEvents;
-use crate::net::path::{HeldAdvice, LinkBehaviour, PathGeneration, PathSample, plan_transfer};
+use crate::net::admission::AdmissionPolicy;
+use crate::net::path::{PathMonitor, PathSample};
 use crate::upload::queue::LaneWindows;
 
 fn of(sample: PathSample, transfers: TransferTally) -> DiagnosticsSnapshot {
-    let path = PathSnapshot {
-        sample,
-        generation: PathGeneration(3),
-    };
-    let plan = plan_transfer(
-        &path,
-        LinkBehaviour::default(),
-        HeldAdvice::none(),
-        LaneWindows::default(),
-    );
-    snapshot(&path, &plan, transfers)
+    let path = PathMonitor::new(sample, LaneWindows::default());
+    let admission = Admission::new(Arc::new(path), AdmissionPolicy::default());
+    snapshot(&admission, transfers)
 }
 
 /// The page says what admission holds and why, so a stuck upload explains itself.

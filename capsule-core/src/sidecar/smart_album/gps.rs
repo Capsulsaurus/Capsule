@@ -3,12 +3,15 @@
 //!
 //! [Smart Albums]: https://docs/design/organization/smart-albums/
 
+use serde::{Deserialize, Serialize};
+
 use crate::domain::{GeoBox, GeoDisc, GpsDatum, Wgs84Location};
 use crate::sidecar::sidecar_v1::{Gps, SidecarV1};
 
 /// One location term. It reads the effective location: the user's edit when one is written, else
 /// the imported fix.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GpsTerm {
     /// Whether the asset has a location.
     Exists(bool),
@@ -17,9 +20,43 @@ pub enum GpsTerm {
     /// The stored datum is one of these.
     DatumIn(Vec<GpsDatum>),
     /// The location, normalized to WGS-84, is in the box.
-    Within(GeoBox),
+    Within(#[serde(with = "area")] GeoBox),
     /// The location, normalized to WGS-84, is in the disc.
-    Near(GeoDisc),
+    Near(#[serde(with = "disc")] GeoDisc),
+}
+
+/// A box as `[south, west, north, east]`, refused unless it is one.
+mod area {
+    use serde::de::Error;
+    use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
+
+    use crate::domain::GeoBox;
+
+    pub(super) fn serialize<S: Serializer>(area: &GeoBox, to: S) -> Result<S::Ok, S::Error> {
+        area.edges().serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoBox, D::Error> {
+        let [south, west, north, east] = <[f64; 4]>::deserialize(from)?;
+        GeoBox::new(south, west, north, east).map_err(|_| D::Error::custom("not a box on Earth"))
+    }
+}
+
+/// A disc as `[latitude, longitude, metres]`, refused unless it is one.
+mod disc {
+    use serde::de::Error;
+    use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
+
+    use crate::domain::GeoDisc;
+
+    pub(super) fn serialize<S: Serializer>(disc: &GeoDisc, to: S) -> Result<S::Ok, S::Error> {
+        disc.parts().serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoDisc, D::Error> {
+        let [lat, lon, metres] = <[f64; 3]>::deserialize(from)?;
+        GeoDisc::new(lat, lon, metres).map_err(|_| D::Error::custom("not a disc on Earth"))
+    }
 }
 
 impl GpsTerm {

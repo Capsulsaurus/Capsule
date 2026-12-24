@@ -328,7 +328,7 @@ Q3. Only the uploader may write a chunk. The uploader or the owner may read or c
 
 Q4. The uploading device need not be the signing device ([](/design/peering/#delegation)): the signature is verified against the signer, never the uploader.
 
-Q5 (planned #1481). A create naming a hand-off that is forfeited, withdrawn or expired is refused `409 error.upload.handoff_closed`.
+Q5. A create naming a hand-off that has not started, is forfeited or withdrawn, is of another asset or is unknown is refused `409 error.upload.handoff_closed` (:rule[design/peering-delegation#H4]).
 
 :::
 
@@ -375,4 +375,4 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 
 ## Gaps
 
-Hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

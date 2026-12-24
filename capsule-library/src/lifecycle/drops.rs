@@ -34,7 +34,7 @@ use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::derivatives::{PreparedStill, StillSource};
+use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, DerivativeStatus, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -531,6 +531,20 @@ impl capsule_core::drop::DropAdopter for Workspace {
         // path and no EXIF yet, so the source is labelled by drop id for logs and carries an
         // empty extract (dimensions then come from decoded pixels or not at all).
         let source_label = std::path::PathBuf::from(format!("drop:{}", drop.0));
+        let source = StillSource {
+            plaintext: &still,
+            size: canonical.plaintext_size,
+            ext: &ext,
+            src: &source_label,
+            exif: &ExifExtract::default(),
+        };
+        let decoded = match StillFormat::detect(&still, &ext) {
+            // A guest chose these bytes, so no decoder outside this program reads them.
+            Some(format) if format.needs_platform_decoder() => {
+                DecodedStill::left_undecoded(&source, format)
+            }
+            _ => decode_still(&source, file_id),
+        };
         let PreparedStill {
             format,
             dimensions,
@@ -538,25 +552,8 @@ impl capsule_core::drop::DropAdopter for Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
-        } = match StillFormat::detect(&still, &ext).filter(|f| f.needs_platform_decoder()) {
-            // A guest chose these bytes, so no decoder outside this program reads them.
-            Some(format) => {
-                PreparedStill::undecoded(Some(format), None, DerivativeStatus::DeferredNoCodec)
-            }
-            None => self.prepare_still(
-                &StillSource {
-                    plaintext: &still,
-                    size: canonical.plaintext_size,
-                    ext: &ext,
-                    src: &source_label,
-                    exif: &ExifExtract::default(),
-                },
-                file_id,
-                album_id,
-                capture_utc,
-                &amk,
-                &canonical,
-            )
+        } = self
+            .prepare_still(decoded, file_id, album_id, capture_utc, &amk, &canonical)
             .map_err(|e| {
                 tracing::error!(
                     asset_id = %file_id,
@@ -566,8 +563,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
                      in the inbox"
                 );
                 DropError::Register(format!("derivatives: {e}"))
-            })?,
-        };
+            })?;
         std::mem::drop(still);
         tracing::debug!(
             asset_id = %file_id,

@@ -145,45 +145,33 @@ fn reset_forgets_every_observed_outcome() {
 /// reconciliation gates take exactly the expected value on every class — the
 /// single table that downstream sync/cache consumers read.
 #[test]
-fn connection_class_tier_and_reconciliation_matrix() {
+fn connection_class_tier_matrix() {
     use ConnectionClass::{Adverse, Constrained, Metered, Offline, Unmetered};
     use UploadTier::{Index, Original, Preview};
 
-    // (class, T0, T1, T2, small, large) with force_sync = false.
+    // (class, T0, T1, T2) with force_sync = false.
     let matrix = [
-        (Unmetered, true, true, true, true, true),
-        (Metered, true, false, false, false, false),
-        (Constrained, true, false, false, false, false),
-        (Adverse, true, false, false, false, false),
-        (Offline, false, false, false, false, false),
+        (Unmetered, true, true, true),
+        (Metered, true, false, false),
+        (Constrained, true, false, false),
+        (Adverse, true, false, false),
+        (Offline, false, false, false),
     ];
-    for (class, t0, t1, t2, small, large) in matrix {
+    for (class, t0, t1, t2) in matrix {
         assert_eq!(class.permits_tier(Index, false), t0, "{class:?} T0");
         assert_eq!(class.permits_tier(Preview, false), t1, "{class:?} T1");
         assert_eq!(class.permits_tier(Original, false), t2, "{class:?} T2");
-        assert_eq!(
-            class.permits_reconciliation(ReconciliationClass::Small, false),
-            small,
-            "{class:?} small"
-        );
-        assert_eq!(
-            class.permits_reconciliation(ReconciliationClass::Large, false),
-            large,
-            "{class:?} large"
-        );
     }
 }
 
-/// Force-sync overrides the metered/Wi-Fi criteria for above-index tiers and
-/// large reconciliations, but never resurrects an offline path.
+/// Force-sync overrides the metered/Wi-Fi criteria for above-index tiers,
+/// but never resurrects an offline path.
 #[test]
 fn force_sync_overrides_metered_but_not_offline() {
     assert!(ConnectionClass::Metered.permits_tier(UploadTier::Original, true));
     assert!(ConnectionClass::Constrained.permits_tier(UploadTier::Preview, true));
-    assert!(ConnectionClass::Adverse.permits_reconciliation(ReconciliationClass::Large, true));
 
     assert!(!ConnectionClass::Offline.permits_tier(UploadTier::Index, true));
-    assert!(!ConnectionClass::Offline.permits_reconciliation(ReconciliationClass::Small, true));
 }
 
 /// The cache-eviction byte budget scales monotonically with re-fetch cost:

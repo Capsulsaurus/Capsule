@@ -133,8 +133,8 @@ pub(crate) fn execute_batched(
     let total_files: u64 = plan
         .actions
         .iter()
-        .filter(|(_, d)| matches!(d, ImportDecision::Import))
-        .map(|(c, _)| c.source_paths.len() as u64)
+        .filter(|(_, d)| d.imports())
+        .map(|(c, d)| (c.source_paths.len() - d.held().len()) as u64)
         .sum();
 
     on_event(ImportProgressEvent::ImportStarted {
@@ -143,6 +143,14 @@ pub(crate) fn execute_batched(
     });
 
     let mut summary = ImportExecutionSummary::default();
+    for (path, note) in &plan.notes {
+        let outcome = ImportOutcome::from(note);
+        on_event(ImportProgressEvent::SourceNoted {
+            path: path.clone(),
+            outcome: outcome.clone(),
+        });
+        summary.outcomes.push((path.clone(), outcome));
+    }
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -168,25 +176,17 @@ pub(crate) fn execute_batched(
                 on_event(ImportProgressEvent::CandidateStarted {
                     index: i as u64,
                     total,
-                    primary_path: primary_path.clone(),
+                    primary_path,
                 });
 
                 let outcomes = match decision {
-                    ImportDecision::Import => {
+                    ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                         enriched_candidates +=
                             u64::from(source.get(candidate.primary_path().as_path()).is_some());
-                        execute_candidate(candidate, workspace, config, album_id, source)?
+                        execute_candidate(candidate, decision, workspace, config, album_id, source)?
                     }
-                    ImportDecision::SkipDuplicate { existing_uuid } => {
-                        vec![(
-                            primary_path,
-                            ImportOutcome::DuplicateSkipped {
-                                existing_uuid: existing_uuid.clone(),
-                            },
-                        )]
-                    }
-                    ImportDecision::SkipError(msg) => {
-                        vec![(primary_path, ImportOutcome::CorruptUnreadable(msg.clone()))]
+                    ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
+                        decision.settled_outcomes(candidate)
                     }
                 };
 
@@ -203,6 +203,7 @@ pub(crate) fn execute_batched(
         }
     }
 
+    crate::import::archive::forget();
     on_event(ImportProgressEvent::ImportCompleted {
         summary: ImportExecutionSummary {
             outcomes: summary.outcomes.clone(),
@@ -213,6 +214,7 @@ pub(crate) fn execute_batched(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,
         // the second a genuine decode failure of a format we do support.
         derivatives_deferred = summary.deferred_derivative_count(),
@@ -297,10 +299,11 @@ pub(crate) fn member_enrichment(
 
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
-/// Import every member of `candidate` through the signed path, then persist its stack grouping
-/// (if any). Move-mode source release and stack placement are handled inside the signed import.
+/// Import every member of `candidate` the library does not hold through the signed path, then
+/// persist its stack grouping (if any), the members already held included. Move-mode source release and stack placement are handled inside the signed import.
 fn execute_candidate(
     candidate: &ImportCandidate,
+    decision: &ImportDecision,
     workspace: &mut Workspace,
     config: &ImportConfig,
     album_id: Uuid,
@@ -308,12 +311,15 @@ fn execute_candidate(
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
-    let stack = candidate.stack_type.map(|st| (Uuid::now_v7(), st));
+    let stack = new_stack(candidate, decision);
 
-    let mut outcomes = Vec::new();
+    let mut outcomes = decision.settled_outcomes(candidate);
     let mut imported: Vec<(String, MemberRole)> = Vec::new();
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        if decision.holds(path) {
+            continue;
+        }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = stack_membership(stack, *role, is_primary, seq);
         let enrichment = member_enrichment(source, path);
@@ -349,8 +355,166 @@ fn execute_candidate(
     {
         persist_stack(workspace, candidate, &stack_id.to_string(), &imported)?;
     }
+    join_held_members(workspace, candidate, decision, album_id, &imported)?;
 
     Ok(outcomes)
+}
+
+/// The stack an import mints for `candidate`: one per multi-file candidate none of whose members
+/// is held. Where some are, the new members import standalone, so each is visible whatever
+/// happens next, and [`join_held_members`] stacks them afterwards.
+pub(crate) fn new_stack(
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+) -> Option<(Uuid, StackType)> {
+    candidate
+        .stack_type
+        .filter(|_| decision.held().is_empty())
+        .map(|st| (Uuid::now_v7(), st))
+}
+
+/// Stack the members just `imported` with the members of `candidate` the library already held.
+///
+/// The held members' own stack is joined when they are in one; otherwise a stack is formed of
+/// them all. Only live members in the import's own album take part, because a stack never spans
+/// two albums. The representative's register is written first, so a failure part way leaves a
+/// member too visible, never hidden behind nothing. A refused write is logged and the files stay
+/// imported.
+///
+/// # Errors
+///
+/// The index rows of the stack could not be written.
+pub(crate) fn join_held_members(
+    workspace: &mut Workspace,
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+    album_id: Uuid,
+    imported: &[(String, MemberRole)],
+) -> Result<(), ExecError> {
+    let (Some(stack_type), ImportDecision::ImportMissing { held }) =
+        (candidate.stack_type, decision)
+    else {
+        return Ok(());
+    };
+    if imported.is_empty() {
+        return Ok(());
+    }
+    let membership_of = |ws: &Workspace, id: &Uuid| {
+        ws.asset(id)
+            .and_then(|a| a.sidecar.stack_membership.get())
+            .and_then(Option::as_ref)
+            .cloned()
+    };
+    // The held members that can take part, then the new ones.
+    let members: Vec<(Uuid, MemberRole)> = candidate
+        .members
+        .iter()
+        .filter_map(|(path, role)| {
+            let held = held.iter().find(|h| h.path == *path)?;
+            let id = Uuid::parse_str(&held.existing_uuid).ok()?;
+            let asset = workspace.asset(&id)?;
+            (asset.album_id == album_id && !workspace.is_trashed(&id)).then_some((id, *role))
+        })
+        .chain(
+            imported
+                .iter()
+                .filter_map(|(id, role)| Some((Uuid::parse_str(id).ok()?, *role))),
+        )
+        .collect();
+    let existing: std::collections::BTreeSet<Uuid> = members
+        .iter()
+        .filter_map(|(id, _)| membership_of(workspace, id).map(|m| m.stack_id))
+        .collect();
+    if members.len() < 2 || existing.len() > 1 {
+        tracing::info!(
+            members = members.len(),
+            stacks = existing.len(),
+            "import: the new files stay outside a stack; the held ones offer no single one to join"
+        );
+        return Ok(());
+    }
+
+    let joins = existing.first().copied();
+    let stack_id = joins.unwrap_or_else(Uuid::now_v7);
+    let standing: Vec<StackMembership> = match joins {
+        Some(stack) => workspace
+            .asset_ids()
+            .iter()
+            .filter(|id| !workspace.is_trashed(id))
+            .filter_map(|id| membership_of(workspace, id))
+            .filter(|m| m.stack_id == stack)
+            .collect(),
+        None => Vec::new(),
+    };
+    let has_primary = standing.iter().any(|m| m.role == StackRole::Primary);
+    let next_index = match joins {
+        Some(stack) => next_member_index(workspace, stack)?,
+        None => 0,
+    };
+    let mut writes: Vec<(Uuid, MemberRole)> = members
+        .iter()
+        .filter(|(id, _)| membership_of(workspace, id).is_none())
+        .copied()
+        .collect();
+    // The representative first: the declared primary, else a held member.
+    writes.sort_by_key(|(_, role)| *role != MemberRole::Primary);
+
+    let mut joined = Vec::new();
+    for (offset, (id, role)) in writes.iter().enumerate() {
+        let is_primary = offset == 0 && !has_primary;
+        let membership = stack_membership(
+            Some((stack_id, stack_type)),
+            if is_primary {
+                MemberRole::Primary
+            } else if *role == MemberRole::Primary {
+                MemberRole::Alternate
+            } else {
+                *role
+            },
+            is_primary,
+            next_index + offset,
+        );
+        if let Err(e) = workspace.set_stack_membership(id, membership) {
+            tracing::warn!(
+                asset_id = %id,
+                stack_id = %stack_id,
+                error = %e,
+                "import: a file could not join the stack of the file beside it; it stays imported"
+            );
+            break;
+        }
+        joined.push((id.to_string(), *role));
+    }
+    if joined.is_empty() {
+        return Ok(());
+    }
+    if joins.is_some() {
+        persist_members(workspace, &stack_id.to_string(), next_index, &joined)?;
+    } else {
+        persist_stack(workspace, candidate, &stack_id.to_string(), &joined)?;
+    }
+    tracing::info!(
+        stack_id = %stack_id,
+        joined = joined.len(),
+        existing = joins.is_some(),
+        "import: new files stacked with the members the library already held"
+    );
+    Ok(())
+}
+
+/// The first index no member of `stack` has, those in the trash included: a trashed member keeps
+/// its register and its row, and takes its place again when it is restored.
+fn next_member_index(workspace: &Workspace, stack: Uuid) -> Result<usize, ExecError> {
+    let registered = workspace.asset_ids().into_iter().filter_map(|id| {
+        let membership = workspace.asset(&id)?.sidecar.stack_membership.get()?;
+        let membership = membership.as_ref().filter(|m| m.stack_id == stack)?;
+        membership.member_index.map(|index| index as usize)
+    });
+    let rows = workspace.db().list_stack_members(&stack.to_string())?;
+    let indexed = rows
+        .iter()
+        .filter_map(|row| usize::try_from(row.sequence_order).ok());
+    Ok(registered.chain(indexed).max().map_or(0, |index| index + 1))
 }
 
 /// Persist the `asset_stacks` row + its members once the member assets exist in the index.
@@ -388,24 +552,47 @@ pub(crate) fn persist_stack(
     let db = workspace.db();
     db.with_transaction(|| {
         db.insert_stack(&stack_row)?;
-        for (seq, (uuid, role)) in imported.iter().enumerate() {
-            let member_row = StackMemberRow {
-                id: format!("{stack_id}#{seq}"),
-                stack_id: stack_id.to_string(),
-                asset_id: uuid.clone(),
-                sequence_order: seq as i64,
-                member_role: role_str(*role).to_string(),
-                created_at: now,
-            };
-            db.insert_stack_member(&member_row)?;
-        }
-        Ok::<_, rusqlite::Error>(())
+        insert_members(workspace, stack_id, 0, imported, now)
     })?;
     tracing::debug!(
         stack_id,
         members = imported.len(),
         "import: stack rows written"
     );
+    Ok(())
+}
+
+/// Add the index rows of `members` to a stack that is already indexed, numbered from `first`.
+fn persist_members(
+    workspace: &Workspace,
+    stack_id: &str,
+    first: usize,
+    members: &[(String, MemberRole)],
+) -> Result<(), ExecError> {
+    let now = now_secs();
+    workspace
+        .db()
+        .with_transaction(|| insert_members(workspace, stack_id, first, members, now))?;
+    Ok(())
+}
+
+fn insert_members(
+    workspace: &Workspace,
+    stack_id: &str,
+    first: usize,
+    members: &[(String, MemberRole)],
+    now: i64,
+) -> Result<(), rusqlite::Error> {
+    for (seq, (uuid, role)) in (first..).zip(members) {
+        workspace.db().insert_stack_member(&StackMemberRow {
+            id: format!("{stack_id}#{seq}"),
+            stack_id: stack_id.to_string(),
+            asset_id: uuid.clone(),
+            sequence_order: seq as i64,
+            member_role: role_str(*role).to_string(),
+            created_at: now,
+        })?;
+    }
     Ok(())
 }
 

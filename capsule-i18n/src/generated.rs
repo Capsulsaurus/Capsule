@@ -566,6 +566,15 @@ pub mod error_codes {
     /// `error.upload.forbidden`
     pub const UPLOAD_FORBIDDEN: &str = "error.upload.forbidden";
 
+    /// `error.upload.handoff_closed`
+    pub const UPLOAD_HANDOFF_CLOSED: &str = "error.upload.handoff_closed";
+
+    /// `error.upload.handoff_invalid`
+    pub const UPLOAD_HANDOFF_INVALID: &str = "error.upload.handoff_invalid";
+
+    /// `error.upload.handoff_not_found`
+    pub const UPLOAD_HANDOFF_NOT_FOUND: &str = "error.upload.handoff_not_found";
+
     /// `error.upload.invalid_action`
     pub const UPLOAD_INVALID_ACTION: &str = "error.upload.invalid_action";
 

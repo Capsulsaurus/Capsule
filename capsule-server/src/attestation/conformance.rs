@@ -24,12 +24,12 @@
 
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridSigningKey;
-use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::crypto::receipts::{CustodyReceipt, RECEIPT_VERSION};
 use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::{
-    FiledReceipt, LocalAttestationKey, RECEIPT_VERSION, ReceiptDraft, ReceiptLog, ReceiptPlace,
-    ReceiptSigner as _, chain_hash, sign_receipt,
+    FiledReceipt, LocalAttestationKey, ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner as _,
+    chain_hash, sign_receipt,
 };
 use crate::store::{AssetId, OwnerId, StoreError, UploadId};
 

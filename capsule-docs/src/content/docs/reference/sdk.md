@@ -36,4 +36,5 @@ dump step fails on it.
 The browser module is not a binding of `capsule-sdk`. The web client is read-only, so
 `capsule-wasm` exports what opening a share link and sealing a guest drop need, compiled from
 `capsule-core` for `wasm32`, and the client for the server's operations the web client calls,
-generated from the OpenAPI document.
+generated from the OpenAPI document. A second build of it, with the `decode` feature, adds a still decoder for a worker
+and is not described here.

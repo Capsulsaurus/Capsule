@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">يتجاوز هذا الملف حدّ الحجم في الخادم.</string>
     <string name="error_upload_finalize_in_progress">تجري بالفعل عملية إنهاء هذا الرفع.</string>
     <string name="error_upload_forbidden">ليس لديك حق الوصول إلى هذا الرفع.</string>
+    <string name="error_upload_handoff_closed">لم يعد هذا الجهاز هو الذي يرفع هذا العنصر.</string>
+    <string name="error_upload_handoff_invalid">تعذّرت قراءة عملية التسليم.</string>
+    <string name="error_upload_handoff_not_found">لا توجد عملية تسليم كهذه.</string>
     <string name="error_upload_invalid_action">يستخدم هذا التغيير إجراءً لا يسمح به الألبوم.</string>
     <string name="error_upload_invalid_hash">قيمة تجزئة المحتوى المُعلنة للرفع غير صالحة.</string>
     <string name="error_upload_invalid_size">الحجم المُعلن للرفع غير صالح.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">ستُحذف العناصر الموجودة في سلة المهملات نهائيًا بعد 30 يومًا.</string>
     <string name="library_trash_empty">سلة المهملات فارغة</string>
     <string name="library_trash_empty_button">إفراغ سلة المهملات</string>
+    <string name="measure_length_feet">%s قدم</string>
+    <string name="measure_length_kilometres">%s كم</string>
+    <string name="measure_length_metres">%s م</string>
+    <string name="measure_length_miles">%s ميل</string>
     <string name="mfa_totp_code_label">رمز التحقق</string>
     <string name="mfa_totp_confirm">تأكيد</string>
     <string name="mfa_totp_invalid_code">رمز غير صالح. يُرجى المحاولة مرة أخرى.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">الشيفرة المصدرية</string>
     <string name="nav_storage_usage">مُستخدم 15 GB من 2 TB</string>
     <string name="nav_trash">سلة المهملات</string>
+    <string name="network_ask_not_now">ليس الآن</string>
+    <string name="network_ask_title_data_saver">هل تريد الرفع مع تفعيل توفير البيانات؟</string>
+    <string name="network_ask_title_metered">هل تريد الرفع عبر بيانات الجوّال؟</string>
+    <string name="network_ask_upload">رفع</string>
     <string name="no_data_available">لا تتوفر بيانات</string>
     <string name="notification_channel_description">تذكيرات بشأن مكتبتك تحتاج إلى انتباهك، مثل مزامنة متأخرة أو فحص استرداد حان موعده.</string>
     <string name="notification_channel_name">تنبيهات المكتبة</string>
@@ -2440,6 +2451,14 @@
         <item quantity="few">رفع %d ملفات</item>
         <item quantity="many">رفع %d ملفًا</item>
         <item quantity="other">رفع %d ملف</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="zero">%1$d ملف، حوالي %2$s.</item>
+        <item quantity="one">%1$d ملف، حوالي %2$s.</item>
+        <item quantity="two">%1$d ملف، حوالي %2$s.</item>
+        <item quantity="few">%1$d ملفات، حوالي %2$s.</item>
+        <item quantity="many">%1$d ملفًا، حوالي %2$s.</item>
+        <item quantity="other">%1$d ملف، حوالي %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="zero">%d إسقاط من الضيوف بانتظار مراجعتك.</item>

@@ -17,7 +17,8 @@
 //!
 //! The class source is a parameter everywhere, so tests drive every class through
 //! [`InMemoryConnectionClass`](capsule_sdk::cache_budget::InMemoryConnectionClass) while the
-//! binary passes [`DesktopConnectionClass`](capsule_sdk::cache_budget::DesktopConnectionClass).
+//! binary passes the process's one path
+//! ([`Admission::process`](capsule_sdk::net::admission::Admission::process)).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -137,23 +138,59 @@ impl CacheSettingsStore {
     /// Every other key in the file is kept.
     #[instrument(level = "debug", skip(self), fields(path = %self.path.display()))]
     pub fn set_base_budget(&self, bytes: Option<u64>) -> Result<(), SettingsError> {
+        self.write_key(BASE_BUDGET_KEY, bytes.as_ref())?;
+        info!(bytes = ?bytes, "base cache budget setting written");
+        Ok(())
+    }
+
+    /// The setting `key` holds, or `None` when nothing is stored there.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, or holds something else under `key`.
+    pub fn read_key<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<T>, SettingsError> {
+        match self.load()?.remove(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => serde_json::from_value(value)
+                .map(Some)
+                .map_err(|error| self.malformed(format!("`{key}`: {error}"))),
+        }
+    }
+
+    /// Store `value` under `key`, or clear it with `None`. Every other key in the file is kept.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read or written.
+    pub fn write_key<T: Serialize>(
+        &self,
+        key: &str,
+        value: Option<&T>,
+    ) -> Result<(), SettingsError> {
         let mut settings = self.load()?;
-        match bytes {
-            Some(bytes) => {
-                settings.insert(BASE_BUDGET_KEY.to_owned(), Value::from(bytes));
+        match value {
+            Some(value) => {
+                let value = serde_json::to_value(value)
+                    .map_err(|error| self.malformed(error.to_string()))?;
+                settings.insert(key.to_owned(), value);
             }
             None => {
-                settings.remove(BASE_BUDGET_KEY);
+                settings.remove(key);
             }
         }
+        self.store(settings)
+    }
+
+    fn store(&self, settings: Map<String, Value>) -> Result<(), SettingsError> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|source| self.io_error(source))?;
         }
         let json = serde_json::to_vec_pretty(&Value::Object(settings))
             .map_err(|error| self.malformed(error.to_string()))?;
-        std::fs::write(&self.path, json).map_err(|source| self.io_error(source))?;
-        info!(bytes = ?bytes, "base cache budget setting written");
-        Ok(())
+        std::fs::write(&self.path, json).map_err(|source| self.io_error(source))
     }
 
     /// The settings object, empty when the file does not exist.
@@ -345,6 +382,15 @@ impl FetchReport {
         report
     }
 
+    /// About how many bytes the originals asked for are, by their signed records.
+    pub fn wanted_bytes(&self, workspace: &Workspace) -> u64 {
+        self.wanted()
+            .iter()
+            .filter_map(|asset| workspace.asset(asset)?.chain.records().first().cloned())
+            .map(|record| record.manifest.core.plaintext_size)
+            .sum()
+    }
+
     /// The originals to ask the server for.
     pub fn wanted(&self) -> BTreeSet<Uuid> {
         self.originals
@@ -453,10 +499,11 @@ pub struct PathFlags {
     pub background_deadline: Option<Duration>,
 }
 
-/// The path a CLI transfer plans from: the class `source` reports now, as a desktop sample, with
-/// `flags` laid over it.
-pub fn path_snapshot<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> PathSnapshot {
-    let mut sample = PathSample::from_class(source.current());
+/// The path the CLI reports: `class` as a desktop sample, with `flags` laid over it. A class of
+/// `adverse` is link behaviour, not a path, so it reads as an unmetered path.
+#[must_use]
+pub fn path_sample(class: ConnectionClass, flags: PathFlags) -> PathSample {
+    let mut sample = PathSample::from_class(class);
     if let Some(cost) = flags.cost {
         sample.cost = cost;
     }
@@ -472,22 +519,24 @@ pub fn path_snapshot<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> 
     if let Some(deadline) = flags.background_deadline {
         sample.execution = Execution::Background { deadline };
     }
-    PathSnapshot {
-        sample,
-        generation: PathGeneration(1),
-    }
+    sample
 }
 
-/// The plan for [`path_snapshot`]. A class source that reports `adverse` reports link behaviour,
-/// not a path, so it reads as an adverse link over an unmetered path.
+/// The plan a CLI transfer runs under: the class `source` reports now, with `flags` laid over
+/// it. A class source that reports `adverse` plans as an adverse link over an unmetered path.
 pub fn path_plan<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> TransferPlan {
-    let snapshot = path_snapshot(source, flags);
+    let class = source.current();
+    let sample = path_sample(class, flags);
+    let snapshot = PathSnapshot {
+        sample,
+        generation: PathGeneration(1),
+    };
     let link = LinkBehaviour {
-        adverse: source.current() == ConnectionClass::Adverse,
+        adverse: class == ConnectionClass::Adverse,
     };
     let plan = plan_transfer(&snapshot, link, HeldAdvice::none(), LaneWindows::default());
     debug!(
-        sample = ?snapshot.sample,
+        ?sample,
         class = class_name(plan.class),
         admission = ?plan.admission,
         hold = ?plan.hold,

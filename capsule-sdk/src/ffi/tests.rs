@@ -26,6 +26,12 @@ use std::sync::Arc;
 
 use capsule_core::crypto::keys::HardwareSignerError;
 
+use super::admission::{
+    FfiAdmissionRule, FfiApprovalAnswer, FfiCostClass, FfiOriginalFetch, FfiRequestClass,
+};
+use super::info::{
+    FfiInfoContent, FfiInfoField, FfiInfoSectionId, FfiInfoValue, FfiLengthUnit, length_in_region,
+};
 use super::workspace::FfiReplacedEscrow;
 use super::*;
 // One mock server for the whole crate, not one per module: `testmock` replays the real
@@ -131,6 +137,15 @@ async fn the_app_reads_the_date_every_request_carries() {
             .await
             .unwrap(),
     );
+    // An upload waits until the app has said that the path costs nothing.
+    session.set_path(FfiPathSnapshot {
+        cost: FfiPathCost::Unmetered,
+        reachable: true,
+        interface: FfiPathInterface::Other,
+        power: FfiPowerState::External,
+        thermal: FfiThermalState::Nominal,
+        background_deadline_ms: None,
+    });
     assert!(session.upload(ffi_request(1), vec![7]).await.is_err());
     assert!(
         session
@@ -203,6 +218,7 @@ async fn ffi_login_upload_status_round_trip() {
             .await
             .unwrap(),
     );
+    let session = on_desktop(session);
     assert!(session.is_authenticated().await);
     let progress = session.transfer_events();
 
@@ -296,6 +312,7 @@ async fn ffi_upload_surfaces_duplicate_blob_merge() {
             .await
             .unwrap(),
     );
+    let session = on_desktop(session);
     let progress = session.transfer_events();
 
     let outcome = session
@@ -615,6 +632,7 @@ async fn ffi_enroll_album_seal_upload_sync_apply_round_trip() {
     .await
     .map(finished)
     .unwrap();
+    let session = on_desktop(session);
 
     let blobs = workspace.upload_blobs(asset.clone()).unwrap();
     assert_eq!(
@@ -904,6 +922,20 @@ async fn login(server: &MockServer) -> Arc<FfiSession> {
     .unwrap()
 }
 
+/// `session`, told it is on a desktop's own connection: an app that reported nothing sends no
+/// original.
+fn on_desktop(session: Arc<FfiSession>) -> Arc<FfiSession> {
+    session.set_path(FfiPathSnapshot {
+        cost: FfiPathCost::Unmetered,
+        reachable: true,
+        interface: FfiPathInterface::Other,
+        power: FfiPowerState::External,
+        thermal: FfiThermalState::Nominal,
+        background_deadline_ms: None,
+    });
+    session
+}
+
 /// A JPEG-tagged plaintext of `len` bytes no codec decodes, so the bundle is the index tier
 /// and the original alone.
 fn original_plaintext(len: usize) -> Vec<u8> {
@@ -929,7 +961,7 @@ async fn ffi_push_asset_streams_the_original_in_bounded_windows() {
         .unwrap();
     let chunks = Arc::new(std::sync::Mutex::new(Vec::new()));
     let server = recording_upload_server(chunks.clone()).await;
-    let session = login(&server).await;
+    let session = on_desktop(login(&server).await);
 
     for len in [2 * 1024 * 1024, 6 * 1024 * 1024] {
         let asset = workspace
@@ -1026,10 +1058,26 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
         thermal: FfiThermalState::Nominal,
         background_deadline_ms: None,
     };
+    let unreported = workspace
+        .seal_asset(
+            album.clone(),
+            "IMG_0042.JPG".into(),
+            original_plaintext(64 * 1024),
+        )
+        .unwrap();
+    let report = session
+        .push_asset(workspace.clone(), unreported)
+        .await
+        .unwrap();
+    assert!(
+        report.pushed.iter().all(|b| b.tier == "index"),
+        "an app that never reported its path spends no metered data on originals"
+    );
+    assert_eq!(report.deferred, 1);
     assert_eq!(
         session.set_path(desktop),
-        1,
-        "the default path is unchanged"
+        2,
+        "the first report replaces the metered assumption"
     );
     let cellular = FfiPathSnapshot {
         cost: FfiPathCost::Metered,
@@ -1038,7 +1086,7 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
     };
     assert_eq!(
         session.set_path(cellular),
-        2,
+        3,
         "a new path is a new generation"
     );
     assert_eq!(
@@ -1046,7 +1094,7 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
             power: FfiPowerState::Battery,
             ..cellular
         }),
-        2,
+        3,
         "a power change is the same path"
     );
 
@@ -1072,7 +1120,7 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
         "a deferred original keeps its source guard: it is still to be sent under its nonces"
     );
 
-    assert_eq!(session.set_path(desktop), 3);
+    assert_eq!(session.set_path(desktop), 4);
     let report = session
         .push_asset(workspace.clone(), asset.clone())
         .await
@@ -1086,6 +1134,37 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
         !has_upload_guard(&workspace, &asset),
         "a push with every blob completed and none deferred releases the source guard"
     );
+}
+
+/// **The user's rule reaches the push.** With backup allowed on a metered path the original goes,
+/// and the rule taken back holds the next one.
+#[tokio::test]
+async fn ffi_push_asset_honours_the_users_rule_for_backup() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace
+        .ensure_album(workspace.default_album_id().unwrap(), "Camera Roll".into())
+        .unwrap();
+    let server = recording_upload_server(Arc::default()).await;
+    let session = login(&server).await;
+    // The session was never told its path, which counts as a metered one.
+    for (rule, deferred) in [(FfiAdmissionRule::Allow, 0), (FfiAdmissionRule::Deny, 1)] {
+        session.set_admission_rule(FfiRequestClass::Backup, FfiCostClass::Metered, rule);
+        let asset = workspace
+            .seal_asset(
+                album.clone(),
+                format!("IMG_{deferred}.JPG"),
+                original_plaintext(64 * 1024 + deferred as usize),
+            )
+            .unwrap();
+        let report = session.push_asset(workspace.clone(), asset).await.unwrap();
+        assert_eq!(report.deferred, deferred, "{rule:?}");
+        assert_eq!(
+            report.pushed.iter().any(|blob| blob.tier == "original"),
+            deferred == 0,
+            "{rule:?}"
+        );
+    }
 }
 
 /// Whether `asset`'s original has an upload source guard recorded in `workspace`'s catalog.
@@ -1128,7 +1207,7 @@ async fn ffi_upload_blobs_releases_the_source_guard() {
 async fn ffi_upload_client_follows_the_plans_class() {
     let chunks = Arc::new(std::sync::Mutex::new(Vec::new()));
     let server = recording_upload_server(chunks).await;
-    let session = login(&server).await;
+    let session = on_desktop(login(&server).await);
     assert_eq!(
         session.upload_client().connection_class(),
         ConnectionClass::Unmetered
@@ -1277,7 +1356,7 @@ async fn ffi_push_assets_runs_several_sessions_at_once_and_answers_in_order() {
     let workspace = enroll(lib.path());
     let sealed = seal_assets(&workspace, 3);
     let (server, log) = lane_upload_server(std::time::Duration::from_millis(200), None).await;
-    let session = login(&server).await;
+    let session = on_desktop(login(&server).await);
 
     let asked = vec![
         sealed[0].clone(),
@@ -1411,7 +1490,7 @@ async fn ffi_push_assets_answers_in_order_across_batches() {
     let workspace = enroll(lib.path());
     let sealed = seal_assets(&workspace, 5);
     let (server, log) = lane_upload_server(std::time::Duration::ZERO, None).await;
-    let session = login(&server).await;
+    let session = on_desktop(login(&server).await);
 
     let results = session.push_assets_in(&workspace, &sealed, 2).await;
 
@@ -1466,7 +1545,7 @@ async fn ffi_push_assets_refuses_a_repeated_id_in_its_own_slot() {
     let workspace = enroll(lib.path());
     let sealed = seal_assets(&workspace, 2);
     let (server, log) = lane_upload_server(std::time::Duration::ZERO, None).await;
-    let session = login(&server).await;
+    let session = on_desktop(login(&server).await);
 
     let asked = vec![sealed[0].clone(), sealed[1].clone(), sealed[0].clone()];
     let results = session.push_assets(workspace, asked.clone()).await;
@@ -1619,6 +1698,75 @@ async fn ffi_fetch_blob_to_path_resumes_on_the_next_call() {
     assert_eq!(*starts.lock().unwrap(), vec![held]);
     assert_eq!(std::fs::read(&path).unwrap(), blob);
     assert!(!crate::fetch::partial_path(&path).exists());
+}
+
+/// An original the user opens on a metered path waits for the answer: "not now" sends nothing,
+/// "once" fetches it, and "always" is a rule the app reads back and keeps.
+#[tokio::test]
+async fn ffi_fetch_original_asks_before_it_spends_metered_data() {
+    let blob = original_plaintext(64 * 1024);
+    let hash = capsule_core::crypto::hash::hash_bytes(&blob).to_hex();
+    let ranges = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = blob_server(blob.clone(), hash.clone(), ranges.clone()).await;
+    let session = login(&server).await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("original.bin");
+    // The session was never told its path, which counts as a metered one.
+    let fetch = || {
+        session.fetch_original_to_path(
+            format!("{}/v1", server.base_url()),
+            hash.clone(),
+            blob.len() as u64,
+            path.to_string_lossy().into_owned(),
+        )
+    };
+
+    let unheard = fetch().await.unwrap();
+    assert!(
+        matches!(unheard, FfiOriginalFetch::Waiting { .. }),
+        "with nobody to ask it waits: {unheard:?}"
+    );
+    assert_eq!(session.waiting_work().len(), 1);
+
+    let questions = session.approval_requests();
+    let answered = async |answer| {
+        let question = questions.next().await.expect("the session lives");
+        assert_eq!(question.class, FfiRequestClass::Original);
+        assert_eq!(question.estimated_bytes, blob.len() as u64);
+        assert!(session.answer_approval(question.id, answer));
+        assert!(!session.answer_approval(question.id, answer), "only once");
+    };
+    let (declined, ()) = tokio::join!(fetch(), answered(FfiApprovalAnswer::NotNow));
+    assert!(matches!(
+        declined.unwrap(),
+        FfiOriginalFetch::Waiting { .. }
+    ));
+    assert!(ranges.lock().unwrap().is_empty(), "nothing was sent");
+    assert!(!path.exists());
+
+    let (once, ()) = tokio::join!(fetch(), answered(FfiApprovalAnswer::Once));
+    assert_eq!(once.unwrap(), FfiOriginalFetch::Fetched);
+    assert_eq!(std::fs::read(&path).unwrap(), blob);
+    assert!(session.waiting_work().is_empty());
+
+    session.set_admission_rule(
+        FfiRequestClass::Original,
+        FfiCostClass::Metered,
+        FfiAdmissionRule::Deny,
+    );
+    assert!(session.admission_policy().iter().any(|row| {
+        row.class == FfiRequestClass::Original
+            && row.cost == FfiCostClass::Metered
+            && row.rule == FfiAdmissionRule::Deny
+            && row.default_rule == FfiAdmissionRule::Ask
+    }));
+    let sent = ranges.lock().unwrap().len();
+    assert_ne!(fetch().await.unwrap(), FfiOriginalFetch::Fetched);
+    assert_eq!(
+        ranges.lock().unwrap().len(),
+        sent,
+        "a refusal sends nothing"
+    );
 }
 
 /// **The bounded-memory receive.** `fetch_blob_to_path` lands a blob on disk in `Range`
@@ -4415,4 +4563,125 @@ fn ffi_a_held_assets_album_page_tombstone_applies_without_a_fetch() {
             .collect::<Vec<_>>(),
         vec![asset.to_string()]
     );
+}
+
+/// An app sees each stage of an import, with a picture to show before the original is sealed, and
+/// the stream ends with the workspace.
+#[tokio::test]
+async fn ffi_import_stages_arrive_in_order_and_end_with_the_workspace() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace.create_album("Trip".into()).unwrap();
+    let file = lib.path().join("note.txt");
+    std::fs::write(&file, b"no pixels here").unwrap();
+
+    let events = workspace.import_events();
+    let asset = workspace
+        .with(|ws| Ok(ws.import_asset(uuid::Uuid::parse_str(&album).unwrap(), &file)?))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        workspace.provisional_thumbnail_path(asset.clone()).unwrap(),
+        None
+    );
+    drop(workspace);
+
+    let mut stages = Vec::new();
+    let mut last = 0;
+    while let Some(item) = events.next().await {
+        let FfiImportFeedItem::Stage {
+            asset_id,
+            at_us,
+            stage,
+        } = item
+        else {
+            panic!("nothing lagged");
+        };
+        assert_eq!(asset_id, asset);
+        assert!(at_us >= last, "stamped on a monotonic clock");
+        last = at_us;
+        stages.push(stage);
+    }
+    assert_eq!(
+        stages,
+        [
+            FfiImportStage::Queued,
+            FfiImportStage::Processing,
+            FfiImportStage::Encrypting,
+            FfiImportStage::Signing,
+            FfiImportStage::Done,
+        ],
+        "a file with no pixels has no early picture"
+    );
+}
+
+/// The Info page crosses typed and complete: every section, a row for every field, and the user's
+/// correction beside what the original said.
+#[test]
+fn ffi_asset_info_is_the_cores_projection() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace
+        .ensure_album(workspace.default_album_id().unwrap(), "Camera Roll".into())
+        .unwrap();
+    let asset_id = workspace
+        .seal_asset(album.clone(), "IMG_7.JPG".into(), original_plaintext(64))
+        .unwrap();
+    let info = workspace
+        .asset_info(asset_id.clone(), vec!["fr".into()])
+        .unwrap()
+        .expect("held");
+    let sections: Vec<_> = info.sections.iter().map(|section| section.id).collect();
+    assert_eq!(
+        sections,
+        [
+            FfiInfoSectionId::Caption,
+            FfiInfoSectionId::Capture,
+            FfiInfoSectionId::Camera,
+            FfiInfoSectionId::Location,
+            FfiInfoSectionId::Organization,
+            FfiInfoSectionId::Library,
+        ]
+    );
+    let content = |field| {
+        info.sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .find(|row| row.field == field)
+            .map(|row| row.content.clone())
+    };
+    assert_eq!(
+        content(FfiInfoField::Album),
+        Some(FfiInfoContent::Known {
+            value: FfiInfoValue::Named {
+                id: album,
+                name: Some("Camera Roll".into())
+            }
+        })
+    );
+    assert_eq!(content(FfiInfoField::Rating), Some(FfiInfoContent::NotSet));
+    assert_eq!(
+        content(FfiInfoField::CameraModel),
+        Some(FfiInfoContent::NotRecorded)
+    );
+    assert_eq!(
+        workspace
+            .asset_info(uuid::Uuid::now_v7().to_string(), vec![])
+            .unwrap(),
+        None
+    );
+    assert!(matches!(
+        workspace.asset_info(asset_id.clone(), vec!["not a tag".into()]),
+        Err(FfiError::InvalidArgument { .. })
+    ));
+}
+
+/// The region decides the unit, and the key names the message that words it.
+#[test]
+fn ffi_length_follows_the_region() {
+    let american = length_in_region(8848.86, "US".into());
+    assert_eq!(american.unit, FfiLengthUnit::Mile);
+    assert_eq!((american.value, american.decimals), (5.5, 1));
+    let canadian = length_in_region(8848.86, "en-CA".into());
+    assert_eq!(canadian.key, "measure.length.kilometres");
 }

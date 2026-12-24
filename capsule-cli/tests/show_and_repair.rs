@@ -315,7 +315,7 @@ fn show_prints_the_signed_sidecar_by_hash_prefix_or_id() {
     assert!(page.contains("8×8"), "the EXIF dimensions:\n{page}");
     assert!(page.contains("image/jpeg"), "{page}");
     assert!(
-        page.contains("(unset)"),
+        page.contains("(not set)") && page.contains("(not recorded)"),
         "absent fields are spelled out:\n{page}"
     );
     assert!(
@@ -324,7 +324,7 @@ fn show_prints_the_signed_sidecar_by_hash_prefix_or_id() {
     );
     for row in [
         "  Content type:    image/jpeg\n",
-        "  Cull flag:       neutral\n",
+        "  Cull flag:       (not set)\n",
         "  Hidden:          no\n",
         "  In trash:        no\n",
         "  On this device:  yes\n",
@@ -343,6 +343,25 @@ fn show_prints_the_signed_sidecar_by_hash_prefix_or_id() {
     assert_eq!(
         by_id, page,
         "the id and the hash prefix name the same asset"
+    );
+}
+
+/// **The page needs neither the original nor a network** (local-gallery FR6): with the original gone
+/// from the disk, only the row that says where it is reads differently.
+#[test]
+fn show_is_complete_without_the_original() {
+    let fx = fixture(1);
+    let id = fx.hash_hex(&fx.images[0]);
+    let here = fx.show(&id[..8]);
+    assert!(here.contains("  On this device:  yes\n"), "{here}");
+    let ws = fx.reopen();
+    for asset in ws.asset_ids() {
+        std::fs::remove_file(ws.original_path(&asset).expect("on disk")).expect("evict");
+    }
+    drop(ws);
+    assert_eq!(
+        fx.show(&id[..8]),
+        here.replace("  On this device:  yes\n", "  On this device:  no\n")
     );
 }
 

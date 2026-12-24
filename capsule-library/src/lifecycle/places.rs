@@ -83,7 +83,10 @@ impl Workspace {
             }
             db.with_transaction(|| {
                 named.iter().try_for_each(|(cell, rows)| {
-                    db.replace_place_names(*cell, &language, dataset, rows)
+                    db.replace_place_names(*cell, &language, dataset, rows)?;
+                    db.locations_in(&[cell.leaves()])?
+                        .into_iter()
+                        .try_for_each(|(asset, ..)| db.index_search_places(&asset))
                 })
             })
             .map_err(sql)?;

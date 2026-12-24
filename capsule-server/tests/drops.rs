@@ -2729,7 +2729,7 @@ async fn a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread() {
     fixture.uploads.claim_for_test(&upload_id).await;
     let (_, deposits) = support::NoHashing::begin()
         .await
-        .stalls(recover_at_boot(&fixture), other())
+        .stalls(Box::pin(recover_at_boot(&fixture)), other())
         .await;
     assert_eq!(deposits.completed.len(), 1, "{deposits:?}");
     assert_one_drop(&fixture, &bearer, &both).await;

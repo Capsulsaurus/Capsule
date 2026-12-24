@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -22,7 +23,7 @@ use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
-use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat};
+use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat, provisional_thumbnail};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
     Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
@@ -32,7 +33,8 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::commit::Rewrite;
-use super::derivatives::{PreparedStill, StillSource};
+use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
+use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
     AssetState, DerivativeStatus, LifecycleError, Result, SidecarEnrichment, SignedImport,
@@ -42,8 +44,12 @@ use super::{
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
+use crate::import::archive::SourceFile;
+use crate::import::{ImportStage, StageEvent, StageObserver};
+use crate::library::paths::provisional_dir;
 use crate::library::{
-    ReleaseDecision, RetainReason, StorageVerifier, release_blobs, release_move_source,
+    ReleaseDecision, RetainReason, StorageVerifier, provisional_thumbnail_path, release_blobs,
+    release_move_source,
 };
 use crate::utils::paths::{sync_dir, tmp_path};
 
@@ -200,7 +206,7 @@ pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
 /// they hold. So the scan is bounded by the file's size, the same bound the decoder is held to,
 /// and every container is treated alike. Nothing real is lost: no camera still is that large, and
 /// the reader parses no video container, which is what files that large are.
-fn scan_exif(src: &Path, size: u64) -> ExifExtract {
+pub(crate) fn scan_exif(src: &Path, size: u64) -> ExifExtract {
     if size > MAX_HELD_STILL_BYTES {
         tracing::debug!(
             path = %src.display(),
@@ -214,7 +220,7 @@ fn scan_exif(src: &Path, size: u64) -> ExifExtract {
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
-pub(super) fn read_head(file: &mut fs::File) -> io::Result<Vec<u8>> {
+pub(super) fn read_head<R: Read + Seek>(file: &mut R) -> io::Result<Vec<u8>> {
     let mut head = Vec::with_capacity(SNIFF_LEN as usize);
     Read::by_ref(file).take(SNIFF_LEN).read_to_end(&mut head)?;
     file.seek(SeekFrom::Start(0))?;
@@ -779,7 +785,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// The row, tag and location writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
+    /// The row, tag, location and search writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
     /// caller can fold them into a larger scope.
     pub(super) fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
@@ -789,7 +795,8 @@ impl Workspace {
         db.replace_location(
             &asset.asset_id,
             LocationRow::project(&asset.sidecar, asset_is_deleted(asset)).as_ref(),
-        )
+        )?;
+        self.write_search_row(asset, &mut Records::default())
     }
 
     /// Record the asset's original in the cache index: exempt from the automatic eviction sweep
@@ -935,12 +942,93 @@ impl Workspace {
         src: &Path,
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
-        self.commit_signed_create(&CreateRequest {
-            asset_id: Uuid::now_v7(),
+        self.import_asset_as(Uuid::now_v7(), album_id, src, opts)
+    }
+
+    /// The same under an id that was minted already, and that nothing has.
+    fn import_asset_as(
+        &mut self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        src: &Path,
+        opts: &SignedImportOptions,
+    ) -> Result<SignedImport> {
+        self.stage(asset_id, ImportStage::Queued);
+        let committed = self.commit_signed_create(&CreateRequest {
+            asset_id,
             album_id,
             src,
             opts,
-        })
+        });
+        // The signed derivative stands in for the provisional one from here, or nothing does.
+        self.drop_provisional(asset_id);
+        self.stage(
+            asset_id,
+            if committed.is_ok() {
+                ImportStage::Done
+            } else {
+                ImportStage::Failed
+            },
+        );
+        committed
+    }
+
+    /// Tell `observer` each stage every later import reaches, replacing whoever was told before.
+    /// `None` stops it.
+    pub fn observe_import(&mut self, observer: Option<Arc<dyn StageObserver>>) {
+        self.stages = observer;
+    }
+
+    fn stage_observer(&self) -> Option<&dyn StageObserver> {
+        self.stages.as_deref().filter(|o| o.is_observed())
+    }
+
+    fn stage(&self, asset_id: Uuid, stage: ImportStage) {
+        if let Some(observer) = self.stage_observer() {
+            let at_us = u64::try_from(observer.now().as_micros()).unwrap_or(u64::MAX);
+            tracing::trace!(%asset_id, at_us, ?stage, "import stage");
+            observer.stage(StageEvent {
+                asset_id,
+                at_us,
+                stage,
+            });
+        }
+    }
+
+    /// Put a thumbnail of a decoded still where an observer can show it, and say so. A failure
+    /// costs the early thumbnail and nothing else, so it is only logged.
+    fn offer_provisional(&self, asset_id: Uuid, still: &DecodedStill) {
+        let (Some(_), Ok(decoded)) = (self.stage_observer(), &still.decoded) else {
+            return;
+        };
+        let written = provisional_thumbnail(decoded)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                fs::create_dir_all(provisional_dir(&self.root))
+                    .and_then(|()| {
+                        fs::write(provisional_thumbnail_path(&self.root, &asset_id), bytes)
+                    })
+                    .map_err(|e| e.to_string())
+            });
+        match written {
+            Ok(()) => self.stage(asset_id, ImportStage::ThumbnailReady),
+            Err(error) => {
+                tracing::warn!(%asset_id, %error, "import: no provisional thumbnail for this file");
+            }
+        }
+    }
+
+    /// Remove an asset's provisional thumbnail. One that stays is swept at the next open.
+    fn drop_provisional(&self, asset_id: Uuid) {
+        if self.stages.is_none() {
+            return;
+        }
+        let path = provisional_thumbnail_path(&self.root, &asset_id);
+        if let Err(error) = fs::remove_file(&path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(%asset_id, %error, "import: a provisional thumbnail stays until the next open");
+        }
     }
 
     /// The signed create commit every import goes through: EXIF scan, encrypt, derivatives,
@@ -956,6 +1044,7 @@ impl Workspace {
         let album_id = req.album_id;
         let opts = req.opts;
         let read_err = |e: io::Error| LifecycleError::Io(format!("read {}: {e}", src.display()));
+        self.stage(asset_id, ImportStage::Processing);
         let ext = src
             .extension()
             .map_or_else(|| "bin".into(), |e| e.to_string_lossy().to_lowercase());
@@ -967,8 +1056,8 @@ impl Workspace {
         // that same buffer, so the pixels and the signed hash come from the same bytes. Whether
         // a file is such a still is settled from its head alone, exactly as the decoder's own
         // gate settles it.
-        let mut source = fs::File::open(src).map_err(read_err)?;
-        let size = source.metadata().map_err(read_err)?.len();
+        let mut source = SourceFile::open(src).map_err(read_err)?;
+        let size = source.len().map_err(read_err)?;
         let head = read_head(&mut source).map_err(read_err)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
         let held = if decodable && size <= MAX_HELD_STILL_BYTES {
@@ -989,6 +1078,21 @@ impl Workspace {
         // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
         // degrade cleanly (capture → now; dimensions/GPS → absent).
         let exif = scan_exif(src, size);
+        // Decoded before the original is sealed, so a thumbnail can show meanwhile. The one pass
+        // over the pixels serves the signed derivatives too.
+        let still = decode_still(
+            &StillSource {
+                // The whole file for a held still; for anything else its head, which is all
+                // the decoder's gate reads before it refuses.
+                plaintext: held.as_deref().unwrap_or(&head),
+                size,
+                ext: &ext,
+                src,
+                exif: &exif,
+            },
+            asset_id,
+        );
+        self.offer_provisional(asset_id, &still);
         // A third-party import arrives with the adapter's folded exporter record. Its
         // capture time and GPS are *fallbacks* — the file's own EXIF wins wherever it yields a
         // value, which is the pipeline doc's precedence rule applied at the write site.
@@ -1103,6 +1207,7 @@ impl Workspace {
             fs::File::create(&tmp)
                 .map_err(|e| LifecycleError::Io(format!("stage {}: {e}", tmp.display())))?,
         );
+        self.stage(asset_id, ImportStage::Encrypting);
         let mut held_reader = held.as_deref().unwrap_or_default();
         let reader: &mut dyn Read = if held.is_some() {
             &mut held_reader
@@ -1154,8 +1259,10 @@ impl Workspace {
             plaintext_size = enc.plaintext_size,
             "import: original hashed, encrypted and staged in one pass"
         );
+        self.stage(asset_id, ImportStage::Signing);
+        drop(held);
 
-        // Still-derived sidecar metadata, from one decode pass over the plaintext: the
+        // Still-derived sidecar metadata, from the decode pass above: the
         // header-derived `content_type`, pixel `dimensions`, the chromahash `lqip`, and the
         // signed thumbnail derivatives to persist once the asset's own files are durable. Each
         // generated derivative is encrypted under its own fresh nonce prefix as it is signed —
@@ -1172,23 +1279,7 @@ impl Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
-        } = self.prepare_still(
-            &StillSource {
-                // The whole file for a held still; for anything else its head, which is all
-                // the decoder's gate reads before it refuses.
-                plaintext: held.as_deref().unwrap_or(&head),
-                size,
-                ext: &ext,
-                src,
-                exif: &exif,
-            },
-            asset_id,
-            album_id,
-            bucket,
-            &amk,
-            &enc,
-        )?;
-        drop(held);
+        } = self.prepare_still(still, asset_id, album_id, bucket, &amk, &enc)?;
         // Header-derived wherever the bytes name a still Capsule models; the extension table is
         // the fallback for everything else (video, unknown suffixes).
         let content_type = format.map_or_else(|| content_type_for(&ext), |f| f.mime().to_string());
@@ -1394,16 +1485,26 @@ impl Workspace {
             stack,
             enrichment,
         };
-        let asset_id = self.import_asset_with(album_id, src, &opts)?.asset_id;
-        let asset = self
-            .assets
-            .get(&asset_id)
-            .expect("asset just inserted by import_asset_with");
+        // Listed before the import commits: a process killed right after that has listed what the
+        // next run is to release. An entry whose import never commits leaves the list then.
+        let asset_id = Uuid::now_v7();
+        self.list_streamed(&asset_id)?;
+        self.import_asset_as(asset_id, album_id, src, &opts)?;
         Ok(StreamedImport {
             asset_id,
-            blob_hashes: release_blob_hashes(asset),
-            local_original: self.media_path(asset),
             move_source: move_source.then(|| src.to_path_buf()),
+        })
+    }
+
+    /// The addresses of the blobs a release of `asset_id`'s original waits on ([`release_blobs`]),
+    /// as the asset stands now: a create the server refused is re-sealed during its upload, and
+    /// its blobs change with it. Empty for an asset the workspace does not hold.
+    pub(crate) fn release_blob_hashes(&self, asset_id: &Uuid) -> Vec<Hash32> {
+        self.assets.get(asset_id).map_or_default(|asset| {
+            release_blobs(asset)
+                .iter()
+                .map(|blob| blob.ciphertext_hash)
+                .collect()
         })
     }
 
@@ -1548,16 +1649,11 @@ impl ReadBackSource {
     }
 }
 
-/// The addresses of the blobs a release of `asset`'s original waits on ([`release_blobs`]).
-fn release_blob_hashes(asset: &AssetState) -> Vec<Hash32> {
-    release_blobs(asset)
-        .iter()
-        .map(|blob| blob.ciphertext_hash)
-        .collect()
-}
-
 #[cfg(test)]
 mod stream_tests;
+
+#[cfg(test)]
+mod stage_tests;
 
 #[cfg(test)]
 mod tests;

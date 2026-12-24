@@ -299,6 +299,10 @@ async fn walk_every_declared_response() {
         ("GET", "/s/anything"),
         ("GET", "/s/anything/wrapped-secret"),
         ("GET", "/s/anything/blob/deadbeef"),
+        ("PUT", "/v1/upload/hand-offs/anything"),
+        ("GET", "/v1/upload/hand-offs/anything"),
+        ("POST", "/v1/upload/hand-offs/anything/start"),
+        ("POST", "/v1/upload/hand-offs/anything/withdraw"),
         ("POST", "/v1/drops/links"),
         ("GET", "/v1/drops/links"),
         ("DELETE", "/v1/drops/links/anything"),
@@ -3873,6 +3877,15 @@ async fn walk_every_declared_response() {
     // ── The second factor ────────────────────────────────────────────────────────
     totp_block(client, &fixture).await;
 
+    // ── Upload hand-offs (#1481) ───────────────────────────────────────────────────────────
+    Box::pin(hand_offs_block(
+        client,
+        &fixture,
+        &bearer,
+        &rotated.refresh_token,
+    ))
+    .await;
+
     // ── The per-account and per-source budgets of sign-in (#1542) ──────────────────────────
     account_budgets_block(client, &fixture, &bearer, &rotated.refresh_token).await;
 
@@ -6673,6 +6686,216 @@ async fn upgrade_block(
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
+}
+
+/// Every answer the four hand-off operations can give.
+async fn hand_offs_block(
+    client: &support::Client,
+    fixture: &Fixture,
+    bearer: &str,
+    refresh_token: &str,
+) {
+    use capsule_core::crypto::hand_off::{Registration, Signed, Start, Withdrawal};
+    use capsule_core::crypto::hash::Hash32;
+    use uuid::Uuid;
+
+    let origin = support::device();
+    let courier = Uuid::from_u128(0xC0_0E1E);
+    fixture.authority.add_device(&support::user(), courier);
+    let id = Uuid::now_v7();
+    let address = Hash32([7; 32]);
+    let register = Signed::new(
+        Registration {
+            hand_off_id: id,
+            asset_id: Uuid::now_v7(),
+            origin_device: origin,
+            courier_device: courier,
+            address,
+            members: vec![Hash32([9; 32])],
+            start_within_secs: 600,
+            liveness_secs: 600,
+        },
+        &support::device_key(origin),
+    )
+    .expect("signs")
+    .encode();
+    let start = Signed::new(
+        Start {
+            hand_off_id: id,
+            courier_device: courier,
+            address,
+        },
+        &support::device_key(courier),
+    )
+    .expect("signs")
+    .encode();
+    let withdraw = Signed::new(
+        Withdrawal {
+            hand_off_id: id,
+            origin_device: origin,
+        },
+        &support::device_key(origin),
+    )
+    .expect("signs")
+    .encode();
+
+    let path = format!("/v1/upload/hand-offs/{id}");
+    let writes = [
+        (true, path.clone(), &register),
+        (false, format!("{path}/start"), &start),
+        (false, format!("{path}/withdraw"), &withdraw),
+    ];
+    let write = |put: bool, path: &str| {
+        if put {
+            client.put(path)
+        } else {
+            client.post(path)
+        }
+    };
+    let cbor = "application/cbor";
+    client
+        .get(&path)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    client
+        .get(&path)
+        .header("authorization", &format!("Bearer {refresh_token}"))
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    client
+        .get(&path)
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    for (put, path, body) in &writes {
+        write(*put, path)
+            .body(cbor, (*body).clone())
+            .send()
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        // Signed by one device and changed to name another is nobody's.
+        let mut forged = (*body).clone();
+        *forged.last_mut().expect("bytes") ^= 1;
+        let refused = write(*put, path)
+            .header("authorization", bearer)
+            .body(cbor, forged)
+            .send()
+            .await;
+        refused.assert_status(StatusCode::FORBIDDEN);
+        write(*put, path)
+            .header("authorization", bearer)
+            .body("text/plain", "{}")
+            .send()
+            .await
+            .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        write(*put, path)
+            .header("authorization", bearer)
+            .body(cbor, b"no statement".to_vec())
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+        fixture.authority.set_unavailable(true);
+        write(*put, path)
+            .header("authorization", bearer)
+            .body(cbor, (*body).clone())
+            .send()
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        fixture.authority.set_unavailable(false);
+        if !put {
+            write(*put, path)
+                .header("authorization", bearer)
+                .body(cbor, (*body).clone())
+                .send()
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+        }
+    }
+    fixture.hand_offs.set_full(true);
+    client
+        .put(&path)
+        .header("authorization", bearer)
+        .body(cbor, register.clone())
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.hand_offs.set_full(false);
+    for (put, path, body) in &writes {
+        write(*put, path)
+            .header("authorization", bearer)
+            .body(cbor, (*body).clone())
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+        client
+            .get(&writes[0].1)
+            .header("authorization", bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+        if *put {
+            fixture.authority.set_unavailable(true);
+            client
+                .get(path)
+                .header("authorization", bearer)
+                .send()
+                .await
+                .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+            fixture.authority.set_unavailable(false);
+        }
+    }
+    client
+        .post(&format!("{path}/start"))
+        .header("authorization", bearer)
+        .body(cbor, start)
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
+
+    // A withdrawal of one that was forfeited: its courier was revoked.
+    let again = Uuid::now_v7();
+    let register = Signed::new(
+        Registration {
+            hand_off_id: again,
+            asset_id: Uuid::now_v7(),
+            origin_device: origin,
+            courier_device: courier,
+            address,
+            members: vec![Hash32([9; 32])],
+            start_within_secs: 600,
+            liveness_secs: 600,
+        },
+        &support::device_key(origin),
+    )
+    .expect("signs")
+    .encode();
+    let withdraw = Signed::new(
+        Withdrawal {
+            hand_off_id: again,
+            origin_device: origin,
+        },
+        &support::device_key(origin),
+    )
+    .expect("signs")
+    .encode();
+    client
+        .put(&format!("/v1/upload/hand-offs/{again}"))
+        .header("authorization", bearer)
+        .body(cbor, register)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.authority.revoke_device(&support::user(), courier);
+    client
+        .post(&format!("/v1/upload/hand-offs/{again}/withdraw"))
+        .header("authorization", bearer)
+        .body(cbor, withdraw)
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
 }
 
 /// The `429` of the routes whose budget the walk above does not reach on its own.

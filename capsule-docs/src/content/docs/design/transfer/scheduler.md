@@ -71,4 +71,4 @@ Nothing to test yet. With [#1387](https://github.com/Capsulsaurus/Capsule/issues
 
 ## Gaps
 
-The whole page: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387). Path-change cancellation also needs [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458).
+The whole page: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

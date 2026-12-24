@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">이 파일이 서버의 크기 제한을 초과합니다.</string>
     <string name="error_upload_finalize_in_progress">이 업로드는 이미 마무리 처리 중입니다.</string>
     <string name="error_upload_forbidden">이 업로드에 접근할 권한이 없습니다.</string>
+    <string name="error_upload_handoff_closed">이 기기는 더 이상 이 항목을 업로드하는 기기가 아닙니다.</string>
+    <string name="error_upload_handoff_invalid">인계 정보를 읽을 수 없습니다.</string>
+    <string name="error_upload_handoff_not_found">해당 인계가 없습니다.</string>
     <string name="error_upload_invalid_action">이 변경은 앨범에서 허용하지 않는 작업을 사용합니다.</string>
     <string name="error_upload_invalid_hash">업로드에 선언된 콘텐츠 해시가 유효하지 않습니다.</string>
     <string name="error_upload_invalid_size">업로드에 선언된 크기가 유효하지 않습니다.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">휴지통에 있는 항목은 30일 후 영구적으로 삭제됩니다.</string>
     <string name="library_trash_empty">휴지통이 비어 있습니다</string>
     <string name="library_trash_empty_button">휴지통 비우기</string>
+    <string name="measure_length_feet">%sft</string>
+    <string name="measure_length_kilometres">%skm</string>
+    <string name="measure_length_metres">%sm</string>
+    <string name="measure_length_miles">%smi</string>
     <string name="mfa_totp_code_label">인증 코드</string>
     <string name="mfa_totp_confirm">확인</string>
     <string name="mfa_totp_invalid_code">코드가 올바르지 않습니다. 다시 시도해 주세요.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">소스 코드</string>
     <string name="nav_storage_usage">2TB 중 15GB 사용</string>
     <string name="nav_trash">휴지통</string>
+    <string name="network_ask_not_now">나중에</string>
+    <string name="network_ask_title_data_saver">데이터 절약 모드에서 업로드할까요?</string>
+    <string name="network_ask_title_metered">모바일 데이터로 업로드할까요?</string>
+    <string name="network_ask_upload">업로드</string>
     <string name="no_data_available">표시할 데이터가 없습니다</string>
     <string name="notification_channel_description">동기화 지연이나 복구 확인 시기 등 확인이 필요한 보관함 관련 알림입니다.</string>
     <string name="notification_channel_name">보관함 알림</string>
@@ -2350,6 +2361,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">파일 %d개 업로드</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">파일 %1$d개, 약 %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">검토를 기다리는 게스트 드롭이 %d개 있습니다.</item>

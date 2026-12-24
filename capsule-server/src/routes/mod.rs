@@ -50,6 +50,7 @@ pub mod drop;
 pub mod enroll;
 pub mod escrow;
 pub mod federation;
+pub mod hand_off;
 pub mod health;
 pub mod hints;
 pub mod moderation;

@@ -59,6 +59,9 @@
 //! The [`CapsuleApi`] class is the third surface: every call the web client makes to its server,
 //! through the client generated from the committed contract (the `api` module).
 //!
+//! A build with the `decode` feature also decodes a still to the frame the inspection tools
+//! measure (the `frame` module). It is a second module, for a worker, and not the one above.
+//!
 //! In the open and drop paths errors cross the boundary as a **stable machine code string** (`Error.message`), never a
 //! localized sentence — the web viewer maps the code to an i18n catalog key. The codes are
 //! defined in this crate's private `err` module.
@@ -79,13 +82,19 @@ use capsule_core::lqip::{RgbaImage, render as lqip_render};
 use capsule_core::sharing::{
     LinkFragment, OpenShare, ScopeKind, ShareReader, SharedAsset, SharingError,
 };
+use capsule_core::sidecar::info::{AssetInfo, CatalogFacts};
+use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
 mod api;
+#[cfg(feature = "decode")]
+mod frame;
 mod sync;
 
 pub use api::{CapsuleApi, protocol_version};
+#[cfg(feature = "decode")]
+pub use frame::{WasmFrame, decode_frame_wasm};
 pub use sync::{ResyncedEntry, served_head};
 
 /// Stable machine error codes returned across the JS boundary (as `Error.message`). The web
@@ -290,6 +299,53 @@ impl SharedAssetView {
     pub fn size(&self) -> f64 {
         self.asset.size as f64
     }
+}
+
+// ─────────────────────────── Asset info ───────────────────────────────
+
+/// Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
+/// the core's one projection: the same sections and rows, in the same order, as every other
+/// client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
+/// `place`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+///
+/// Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
+/// for a sidecar of a newer schema.
+#[wasm_bindgen(js_name = assetInfo)]
+pub fn asset_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, JsError> {
+    project_info(sidecar_cbor, facts_json).map_err(JsError::new)
+}
+
+/// What the page's facts are called in JavaScript.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InfoFacts {
+    album_id: Uuid,
+    album_name: Option<String>,
+    place: Option<String>,
+    original_here: bool,
+    in_trash: bool,
+    signed_records: u64,
+}
+
+fn project_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, &'static str> {
+    let sidecar =
+        SidecarV1::from_canonical_slice(sidecar_cbor, u16::MAX).map_err(|_| err::MALFORMED)?;
+    if sidecar.sidecar_schema > SIDECAR_SCHEMA_V1 {
+        return Err(err::UNSUPPORTED);
+    }
+    let facts: InfoFacts = serde_json::from_str(facts_json).map_err(|_| err::MALFORMED)?;
+    let info = AssetInfo::project(
+        &sidecar,
+        &CatalogFacts {
+            album_id: facts.album_id,
+            album_name: facts.album_name,
+            place: facts.place,
+            original_here: facts.original_here,
+            in_trash: facts.in_trash,
+            signed_records: facts.signed_records,
+        },
+    );
+    serde_json::to_string(&info).map_err(|_| err::MALFORMED)
 }
 
 // ─────────────────────────── Guest drop sealing ────────────────────────────────

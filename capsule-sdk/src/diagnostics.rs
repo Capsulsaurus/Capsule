@@ -15,10 +15,10 @@ use serde::Serialize;
 
 use crate::events::{RetryReason, TransferEvent};
 use crate::net::ConnectionClass;
+use crate::net::admission::Admission;
 use crate::net::negotiation::{self, UpgradeReason};
 use crate::net::path::{
-    Execution, Hold, PathCost, PathInterface, PathSnapshot, PowerState, Reachability, ThermalState,
-    TierAdmission, TransferPlan,
+    Execution, Hold, PathCost, PathInterface, PowerState, Reachability, ThermalState, TierAdmission,
 };
 
 /// What the transfers of one [`TransferEvents`](crate::events::TransferEvents) handle came to
@@ -124,6 +124,8 @@ pub struct AdmissionReport {
     pub hold: Option<&'static str>,
     /// The upload tiers that wait: `index`, `preview`, `original`.
     pub waiting: Vec<&'static str>,
+    /// Batches and requests that did not leave this device, or were stopped, and wait.
+    pub held: usize,
     /// Upload sessions open at once.
     pub sessions: u32,
     /// Ranges in flight in each.
@@ -178,14 +180,13 @@ pub struct DiagnosticsRow {
     pub value: String,
 }
 
-/// Read the state of this process: `path` and the `plan` made for it, the `transfers` tallied, and
-/// the window each server advertised.
+/// Read the state of this process: the path `admission` stands on, the plan it makes for it under
+/// the user's rules and what it holds, the `transfers` tallied, and the window each server
+/// advertised.
 #[must_use]
-pub fn snapshot(
-    path: &PathSnapshot,
-    plan: &TransferPlan,
-    transfers: TransferTally,
-) -> DiagnosticsSnapshot {
+pub fn snapshot(admission: &Admission, transfers: TransferTally) -> DiagnosticsSnapshot {
+    let path = admission.path().snapshot();
+    let plan = admission.plan();
     let sample = &path.sample;
     let tiers = [
         (UploadTier::Index, "index"),
@@ -249,6 +250,7 @@ pub fn snapshot(
                 })
                 .map(|(_, name)| name)
                 .collect(),
+            held: admission.waiting().len(),
             sessions: plan.windows.sessions,
             ranges: plan.windows.ranges,
             chunk_target_ms: crate::events::millis(plan.chunk_target),
@@ -309,6 +311,7 @@ impl DiagnosticsSnapshot {
             (hold, tiers) => format!("{} ({})", tiers.join(", "), hold.unwrap_or("held")),
         };
         row("Admission", "Waiting", waiting);
+        row("Admission", "Work held back", admission.held.to_string());
         let windows = format!("{} x {}", admission.sessions, admission.ranges);
         row("Admission", "Sessions x ranges", windows);
         let target = format!("{} ms", admission.chunk_target_ms);

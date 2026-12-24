@@ -1,11 +1,21 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+//! One process at a time opens a library (filesystem/client L7), held by an operating-system
+//! lock on `.library/lock`.
+//!
+//! The **lock** is the exclusion, never the file: the file is created once and stays, because
+//! deleting a locked file lets the next opener lock a different one of the same name while the
+//! first is still held. The operating system drops the lock when its holder ends, however it
+//! ends, so nothing has to judge whether a leftover file is stale. The holder writes who it is
+//! into the file for the message a refused opener shows, and only for that.
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::library::error::LibraryError;
 
+/// Who holds the lock, for a person to read. Never consulted to decide anything.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LockRecord {
     pub pid: u32,
@@ -13,72 +23,77 @@ pub(crate) struct LockRecord {
     pub locked_at: i64,
 }
 
-/// Try to acquire the library lock. Creates `.library/lock` atomically.
-/// On AlreadyExists: reads the existing lock; if the holding process is no
-/// longer alive (same host, dead PID), the stale lock is removed and
-/// acquisition retried. Otherwise returns `LibraryError::Locked`.
-pub(crate) fn try_acquire(root: &Path) -> Result<(), LibraryError> {
-    let lock_path = root.join(".library/lock");
+/// The held library lock. Dropping it releases the lock and leaves the file in place.
+#[derive(Debug)]
+pub(crate) struct LibraryLock {
+    file: File,
+}
 
-    let record = LockRecord {
-        pid: std::process::id(),
-        hostname: current_hostname(),
-        locked_at: now_secs(),
-    };
-    let json = serde_json::to_string(&record)
-        .map_err(|e| LibraryError::Io(std::io::Error::other(e.to_string())))?;
-
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-    {
-        Ok(mut file) => {
-            file.write_all(json.as_bytes())?;
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            // Read the existing lock record.
-            match fs::read_to_string(&lock_path) {
-                Ok(contents) => {
-                    if let Ok(existing) = serde_json::from_str::<LockRecord>(&contents) {
-                        let same_host = existing.hostname == current_hostname();
-                        if same_host && !is_pid_alive(existing.pid) {
-                            // Stale lock from a dead process — remove and retry once.
-                            fs::remove_file(&lock_path)?;
-                            return try_acquire(root);
-                        }
-                        Err(LibraryError::Locked {
-                            pid: existing.pid,
-                            hostname: existing.hostname,
-                            locked_at: existing.locked_at,
-                        })
-                    } else {
-                        // Corrupt lock — remove and retry.
-                        let _ = fs::remove_file(&lock_path);
-                        try_acquire(root)
-                    }
-                }
-                Err(_) => Err(LibraryError::Io(e)),
+impl LibraryLock {
+    /// Take the lock on the library at `root`, or report [`LibraryError::Locked`] with whatever
+    /// its holder recorded. Never waits.
+    pub(crate) fn try_acquire(root: &Path) -> Result<Self, LibraryError> {
+        let path = root.join(".library/lock");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                // Absent while the holder is still writing it, and unreadable on a platform whose
+                // locks are mandatory: the refusal stands either way.
+                let mut contents = String::new();
+                let holder = file
+                    .read_to_string(&mut contents)
+                    .ok()
+                    .and_then(|_| serde_json::from_str::<LockRecord>(&contents).ok());
+                tracing::warn!(path = %path.display(), ?holder, "library lock: held by another opener");
+                let holder = holder.unwrap_or(LockRecord {
+                    pid: 0,
+                    hostname: "unknown".to_owned(),
+                    locked_at: 0,
+                });
+                return Err(LibraryError::Locked {
+                    pid: holder.pid,
+                    hostname: holder.hostname,
+                    locked_at: holder.locked_at,
+                });
             }
+            Err(TryLockError::Error(e)) => return Err(LibraryError::Io(e)),
         }
-        Err(e) => Err(LibraryError::Io(e)),
+        let record = LockRecord {
+            pid: std::process::id(),
+            hostname: current_hostname(),
+            locked_at: now_secs(),
+        };
+        let json = serde_json::to_vec(&record)
+            .map_err(|e| LibraryError::Io(std::io::Error::other(e.to_string())))?;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&json)?;
+        tracing::debug!(path = %path.display(), "library lock: taken");
+        Ok(Self { file })
     }
 }
 
-/// Release the lock by deleting `.library/lock`.
-pub(crate) fn release(root: &Path) -> Result<(), LibraryError> {
-    let lock_path = root.join(".library/lock");
-    if lock_path.exists() {
-        fs::remove_file(&lock_path)?;
+impl Drop for LibraryLock {
+    fn drop(&mut self) {
+        // The record goes first, so no opener is told of a holder that has left. Closing the file
+        // would release the lock too; releasing it here does not wait on a duplicated handle.
+        let _ = self.file.set_len(0);
+        if let Err(e) = self.file.unlock() {
+            tracing::warn!(error = %e, "library lock: not released; closing the file releases it");
+        }
     }
-    Ok(())
 }
 
 fn current_hostname() -> String {
     #[cfg(target_os = "linux")]
     {
-        fs::read_to_string("/etc/hostname").map_or_else(
+        std::fs::read_to_string("/etc/hostname").map_or_else(
             |_| std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string()),
             |s| s.trim().to_string(),
         )
@@ -88,22 +103,6 @@ fn current_hostname() -> String {
         std::env::var("HOSTNAME")
             .or_else(|_| std::env::var("COMPUTERNAME"))
             .unwrap_or_else(|_| "unknown".to_string())
-    }
-}
-
-/// Whether `pid` names a live process. Android has Linux's `/proc` and needs it most: the
-/// system kills an app's process without notice, so every cold start after the first finds
-/// a lock its dead predecessor left behind.
-fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        let _ = pid;
-        // Conservative: assume alive elsewhere (requires manual lock deletion)
-        true
     }
 }
 

@@ -9,7 +9,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use capsule_sdk::cache_budget::DesktopConnectionClass;
 use capsule_sdk::diagnostics::{self, DiagnosticsSnapshot};
 use capsule_sdk::events::{TransferEvent, TransferEvents};
 use ratatui_image::picker::Picker;
@@ -30,7 +29,6 @@ use super::restore::{RestoreAction, RestoreEffect, RestoreRequest};
 use super::share::{CreateLinkRequest, IssuedLink, ShareAction, ShareEffect};
 use super::state::{Action, Effect, SessionSummary};
 use super::sync::{SyncAction, SyncEffect};
-use crate::cache::{PathFlags, path_plan, path_snapshot};
 use crate::import_report::ImportReport;
 use crate::printable;
 use crate::remote::{self, PushSummary, RemoteConfig, SyncSummary};
@@ -756,11 +754,10 @@ impl Ports for LocalPorts {
     }
 
     async fn diagnostics(&self) -> Result<Box<DiagnosticsSnapshot>, String> {
-        let source = DesktopConnectionClass::new();
-        let flags = PathFlags::default();
+        let admission = crate::report_path(crate::cli::PathArgs::default())
+            .map_err(|error| error.to_string())?;
         Ok(Box::new(diagnostics::snapshot(
-            &path_snapshot(&source, flags),
-            &path_plan(&source, flags),
+            admission,
             self.transfer_events.tally(),
         )))
     }
@@ -985,7 +982,8 @@ impl Ports for LocalPorts {
                 &remote,
                 &store,
                 &mut workspace,
-                crate::push_options(false, false, false, crate::cli::PathArgs::default()),
+                crate::push_options(false, false, false, crate::cli::PathArgs::default())
+                    .map_err(|e| e.to_string())?,
                 run,
             )
             .await;

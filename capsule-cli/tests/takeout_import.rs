@@ -41,6 +41,9 @@
 //! - `the_guides_metadata_sampling_step_is_executable_with_show` — the guide's
 //!   sampling step, run as written, over the hash a user computed on the source file.
 //!
+//! - `a_takeout_export_imports_from_its_zip_parts_without_extraction` — the parts as downloaded
+//!   give the same assets as the extracted tree.
+//!
 //! [Google Photos migration guide]: ../../capsule-docs/src/content/docs/guides/google-photos-migration.md
 
 use std::io::Write as _;
@@ -287,7 +290,7 @@ fn build_archive(root: &Path) -> Media {
     );
     write(
         &year.join("very-long-holiday-photo-name-0.json"),
-        br#"{"description":"Truncated sidecar","photoTakenTime":{"timestamp":"1630000000"},"favorited":false}"#,
+        br#"{"title":"very-long-holiday-photo-name-002.jpg","description":"Truncated sidecar","photoTakenTime":{"timestamp":"1630000000"},"favorited":false}"#,
     );
 
     // ── Quirk: the media file and its sidecar in *different* export parts ──
@@ -491,7 +494,7 @@ fn a_takeout_export_imports_through_the_cli_with_its_exporter_metadata() {
         "the duplicate must pair with `beach.jpg(1).json`, not with `beach.jpg.json`"
     );
 
-    // ── Quirk: the truncated sidecar pairs on its shared prefix ──
+    // ── Quirk: the truncated sidecar pairs on its title ──
     assert_eq!(
         authored(&ws, &fx.media.truncated).0,
         Some("Truncated sidecar".to_string())
@@ -676,7 +679,185 @@ fn the_guides_metadata_sampling_step_is_executable_with_show() {
     );
     assert!(plain.contains("Snowy morning"), "{plain}");
     assert!(
-        plain.contains("Rating:          (unset)"),
-        "an unstarred photo's rating is spelled out as unset:\n{plain}"
+        plain.contains("Rating:          (not set)"),
+        "an unstarred photo's rating is spelled out:\n{plain}"
     );
+}
+
+/// **Nothing is skipped quietly** (pipeline S1). A sidecar that pairs with no file, and one that
+/// is not JSON, are both named by `--json`; the photo beside the torn one still imports. A re-run,
+/// which has nothing to import, names them again.
+#[test]
+fn a_sidecar_that_reaches_no_photo_is_named_in_the_json_report() {
+    let fx = fixture();
+    let library = fx.library();
+    let year = fx.parts[0].join("Takeout/Google Photos/Photos from 2021");
+    let orphan = year.join("renamed-away.jpg.json");
+    write(
+        &orphan,
+        br#"{"title":"renamed-away.jpg","description":"x"}"#,
+    );
+    let torn = year.join("torn.jpg.json");
+    write(&torn, b"{\"title\":");
+    write(&year.join("torn.jpg"), b"the photo beside a torn sidecar");
+
+    let run = || -> serde_json::Value {
+        let out = spawn(
+            &fx.home,
+            &[
+                "import",
+                path(&fx.parts[0]),
+                path(&fx.parts[1]),
+                "--provider",
+                "takeout",
+                "--library",
+                path(&library),
+                "--passphrase-stdin",
+                "--json",
+            ],
+        );
+        // The rest was imported, and a script is told that one file was not.
+        assert_eq!(out.status.code(), Some(8));
+        serde_json::from_slice(&out.stdout).expect("one JSON document")
+    };
+    for (pass, imported) in [("first", 8), ("second", 0)] {
+        let report = run();
+        assert_eq!(report["imported"], imported, "{pass}: {report:#}");
+        assert_eq!(report["sidecars_without_pair"], 1, "{pass}");
+        assert_eq!(report["errors"], 1, "{pass}");
+        let status = |p: &Path| {
+            report["outcomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["path"] == path(p))
+                .unwrap_or_else(|| panic!("{pass}: {} is not reported", p.display()))["status"]
+                .clone()
+        };
+        assert_eq!(status(&orphan), "sidecar_without_pair");
+        assert_eq!(status(&torn), "failed");
+    }
+}
+
+/// Pack the tree under `part` into the ZIP Google would send: deflated JSON, stored media.
+fn pack(part: &Path, archive: &Path) {
+    use zip::write::SimpleFileOptions;
+
+    fn add(zip: &mut zip::ZipWriter<std::fs::File>, root: &Path, dir: &Path) {
+        for entry in std::fs::read_dir(dir).expect("list the part") {
+            let at = entry.expect("an entry").path();
+            if at.is_dir() {
+                add(zip, root, &at);
+                continue;
+            }
+            let method = if at.extension().is_some_and(|e| e == "json") {
+                zip::CompressionMethod::Deflated
+            } else {
+                zip::CompressionMethod::Stored
+            };
+            let name = at.strip_prefix(root).expect("inside the part");
+            zip.start_file(
+                path(name),
+                SimpleFileOptions::default().compression_method(method),
+            )
+            .expect("start the entry");
+            zip.write_all(&std::fs::read(&at).expect("read the file"))
+                .expect("write the entry");
+        }
+    }
+
+    std::fs::create_dir_all(archive.parent().expect("a parent")).expect("the downloads folder");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(archive).expect("create the archive"));
+    add(&mut zip, part, part);
+    zip.finish().expect("finish the archive");
+}
+
+/// What each imported file became, by its bytes: everything the exporter's record can change.
+fn by_content(library: &Path) -> std::collections::BTreeMap<Vec<u8>, String> {
+    let ws = reopen(library);
+    ws.asset_ids()
+        .iter()
+        .map(|id| {
+            let sidecar = &ws.asset(id).expect("asset").sidecar;
+            let mut tags: Vec<String> = sidecar.tags_user.value().into_iter().collect();
+            tags.sort();
+            let gps = sidecar.gps.as_ref().map(|g| (g.lat, g.lon, g.source));
+            let stack = sidecar.stack_membership.get().cloned().flatten();
+            let seen = format!(
+                "{} {:?} {:?} {tags:?} {gps:?} {:?} {:?}",
+                sidecar.capture_timestamp,
+                sidecar.caption.get(),
+                sidecar.rating.get(),
+                sidecar.original_filename,
+                stack.map(|s| s.role),
+            );
+            (ws.read_plaintext(id).expect("the original reads"), seen)
+        })
+        .collect()
+}
+
+/// The downloaded parts import exactly as the extracted ones do, named one by one or by their
+/// folder, and are left as they were. A Move is refused, because a file cannot be deleted out of
+/// an archive, and so is a part that was cut short.
+#[test]
+fn a_takeout_export_imports_from_its_zip_parts_without_extraction() {
+    let mut fx = fixture();
+    let extracted = fx.library();
+    fx.import(&extracted, true);
+
+    let downloads = fx._scratch.path().join("downloads");
+    let zips = [1, 2].map(|n| downloads.join(format!("takeout-20260101T000000Z-00{n}.zip")));
+    for (part, zip) in fx.parts.iter().zip(&zips) {
+        pack(part, zip);
+    }
+    let before = zips.each_ref().map(|z| std::fs::read(z).expect("read"));
+    fx.parts = zips.clone();
+    let named = fx.library();
+    let out = fx.import(&named, true);
+    assert!(
+        out.contains("Done: 7 imported, 0 duplicate(s), 0 error(s)."),
+        "stdout:\n{out}"
+    );
+    assert_eq!(by_content(&named), by_content(&extracted));
+
+    let folder = |library: &Path, extra: &[&str]| {
+        let mut args = vec![
+            "import",
+            path(&downloads),
+            "--provider",
+            "takeout",
+            "--library",
+            path(library),
+            "--passphrase-stdin",
+        ];
+        args.extend_from_slice(extra);
+        spawn(&fx.home, &args)
+    };
+    let by_folder = fx.library();
+    assert!(folder(&by_folder, &[]).status.success());
+    assert_eq!(by_content(&by_folder), by_content(&extracted));
+
+    let moved = fx.library();
+    let refused = folder(&moved, &["--move"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("cannot be moved, only copied"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(reopen(&moved).asset_ids().is_empty());
+    assert_eq!(
+        before,
+        zips.each_ref().map(|z| std::fs::read(z).expect("read"))
+    );
+
+    std::fs::write(&zips[1], &before[1][..before[1].len() / 2]).expect("cut the part short");
+    let cut = folder(&moved, &[]);
+    assert!(!cut.status.success());
+    assert!(
+        String::from_utf8_lossy(&cut.stderr).contains("cannot be read as a ZIP archive"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&cut.stderr)
+    );
+    assert!(reopen(&moved).asset_ids().is_empty());
 }

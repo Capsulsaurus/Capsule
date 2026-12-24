@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">Este archivo supera el límite de tamaño del servidor.</string>
     <string name="error_upload_finalize_in_progress">Esta subida ya se está finalizando.</string>
     <string name="error_upload_forbidden">No tienes acceso a esta subida.</string>
+    <string name="error_upload_handoff_closed">Este dispositivo ya no es el que sube este elemento.</string>
+    <string name="error_upload_handoff_invalid">No se pudo leer la transferencia.</string>
+    <string name="error_upload_handoff_not_found">No existe esa transferencia.</string>
     <string name="error_upload_invalid_action">Este cambio usa una acción que el álbum no permite.</string>
     <string name="error_upload_invalid_hash">El hash de contenido declarado para la subida no es válido.</string>
     <string name="error_upload_invalid_size">El tamaño declarado para la subida no es válido.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">Los elementos de la papelera se eliminarán definitivamente al cabo de 30 días.</string>
     <string name="library_trash_empty">La papelera está vacía</string>
     <string name="library_trash_empty_button">Vaciar papelera</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Código de verificación</string>
     <string name="mfa_totp_confirm">Confirmar</string>
     <string name="mfa_totp_invalid_code">Código no válido. Inténtalo de nuevo.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">Código fuente</string>
     <string name="nav_storage_usage">15 GB usados de 2 TB</string>
     <string name="nav_trash">Papelera</string>
+    <string name="network_ask_not_now">Ahora no</string>
+    <string name="network_ask_title_data_saver">¿Subir con el ahorro de datos activado?</string>
+    <string name="network_ask_title_metered">¿Subir con datos móviles?</string>
+    <string name="network_ask_upload">Subir</string>
     <string name="no_data_available">No hay datos disponibles</string>
     <string name="notification_channel_description">Recordatorios sobre tu biblioteca que requieren tu atención, como una sincronización retrasada o una comprobación de recuperación pendiente.</string>
     <string name="notification_channel_name">Alertas de la biblioteca</string>
@@ -2386,6 +2397,11 @@
         <item quantity="one">Subir %d archivo</item>
         <item quantity="many">Subir %d de archivos</item>
         <item quantity="other">Subir %d archivos</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d archivo, unos %2$s.</item>
+        <item quantity="many">%1$d de archivos, unos %2$s.</item>
+        <item quantity="other">%1$d archivos, unos %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d entrega de invitado está esperando tu revisión.</item>

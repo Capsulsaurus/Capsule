@@ -23,7 +23,8 @@ pub(crate) enum CullFlagArg {
 /// flag before the adapter exists would be a promise the CLI cannot keep.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImportProviderArg {
-    /// A Google Photos export produced by Google Takeout, extracted to disk.
+    /// A Google Photos export produced by Google Takeout: its .zip parts as downloaded, or
+    /// the folders they were extracted to.
     Takeout,
 }
 
@@ -57,9 +58,9 @@ pub(crate) enum Commands {
     },
     /// Import files into a local Capsule library
     Import {
-        /// Source file or directory to import. Repeatable: a split Takeout export extracted
-        /// into several folders is imported by naming every part in one run, so a media file
-        /// and a sidecar that landed in different parts are still paired.
+        /// Source file or directory to import. Repeatable: a split Takeout export is imported by
+        /// naming every part, or the folder that holds them, in one run, so a media file and a
+        /// sidecar that landed in different parts are still paired.
         #[arg(required = true, value_name = "PATH", num_args = 1..)]
         paths: Vec<PathBuf>,
         /// Read the source as an export from this service instead of as a plain directory
@@ -73,7 +74,8 @@ pub(crate) enum Commands {
         /// The album the files go into (default: Imports)
         #[arg(long, value_name = "ALBUM_ID")]
         album: Option<Uuid>,
-        /// Move files: delete each source once the server holds it, which needs `--push`.
+        /// Move files: delete each source once the server holds it, which needs `--push` or
+        /// `--stream`.
         /// Without it every source is kept.
         #[arg(long)]
         r#move: bool,
@@ -92,6 +94,16 @@ pub(crate) enum Commands {
         /// original tiers on the connection class.
         #[arg(long)]
         staged: bool,
+        /// Import one file at a time, upload it, and release its local original once the server
+        /// confirms it holds the file, so the import never needs room for more than its largest
+        /// file. Needs a signed-in session. A run that loses its connection pauses; the same
+        /// command goes on from there
+        #[arg(long, conflicts_with_all = ["push", "staged"])]
+        stream: bool,
+        /// Write every stage of every imported file to this new file, one JSON object per line:
+        /// the asset, the stage, and microseconds since the run began. No file name is written
+        #[arg(long, value_name = "FILE")]
+        stage_log: Option<PathBuf>,
         /// Print the run as one JSON document on stdout: the totals, including how many
         /// originals arrived without derivatives and why, and each file's outcome. Not combined
         /// with `--push`; run `capsule push --json` for the push report
@@ -134,6 +146,11 @@ pub(crate) enum Commands {
         /// run)
         #[arg(long)]
         json: bool,
+        /// Send previews and originals over this connection whatever it costs, this once. Without
+        /// it they wait on a metered or data-saving connection, unless 'capsule network set
+        /// backup' allows them. Low power and heat still hold them back
+        #[arg(long)]
+        spend_data: bool,
         #[command(flatten)]
         path: PathArgs,
     },
@@ -256,6 +273,16 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: LibraryCommands,
     },
+    /// Search a library by name, caption, place, date and more, on this device alone
+    Search {
+        #[command(subcommand)]
+        command: SearchCommands,
+    },
+    /// Leave with your photos: write them and their metadata as ordinary files or archives
+    Export {
+        #[command(subcommand)]
+        command: super::ExportCommands,
+    },
     /// Name the places a library's photos were taken, offline
     Places {
         #[command(subcommand)]
@@ -270,6 +297,11 @@ pub(crate) enum Commands {
     Cache {
         #[command(subcommand)]
         command: CacheCommands,
+    },
+    /// Show or change what may use a metered or data-saving connection
+    Network {
+        #[command(subcommand)]
+        command: NetworkCommands,
     },
     /// Repair a local library in place, one signed correction per affected asset
     Repair {
@@ -295,6 +327,11 @@ pub(crate) enum Commands {
     Edit {
         #[command(subcommand)]
         command: EditCommands,
+    },
+    /// Change recorded metadata of many assets at once
+    Metadata {
+        #[command(subcommand)]
+        command: MetadataCommands,
     },
     /// Issue and revoke view-only share links on the server
     Share {
@@ -593,6 +630,118 @@ pub(crate) enum CameraCommands {
     },
 }
 
+/// The library a search runs in, and how to print the result.
+#[derive(clap::Args, Debug)]
+pub(crate) struct SearchArgs {
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub(crate) library: PathBuf,
+    /// Search inside this view and not in the library
+    #[arg(long, value_name = "VIEW")]
+    pub(crate) view: Option<GatedViewArg>,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub(crate) passphrase_stdin: bool,
+    /// Print the result as one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// A view that is searched only when asked for.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GatedViewArg {
+    /// The hidden photos.
+    Hidden,
+    /// The trash.
+    Trash,
+}
+
+impl From<GatedViewArg> for capsule_library::library::GatedView {
+    fn from(view: GatedViewArg) -> Self {
+        match view {
+            GatedViewArg::Hidden => Self::Hidden,
+            GatedViewArg::Trash => Self::RecentlyDeleted,
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum SearchCommands {
+    /// List the photos a query matches, best first and then newest first, for example
+    /// `beach -#work after:2024 is:pick`
+    Query {
+        /// The query. An empty one matches every photo
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// The most photos to list; `total` still counts them all
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Suggest the labels, places, albums, cameras and lenses a text may be the start of,
+    /// typing errors included
+    Suggest {
+        /// The first letters
+        #[arg(value_name = "TEXT", allow_hyphen_values = true)]
+        text: String,
+        /// The most names to list
+        #[arg(long, value_name = "N", default_value_t = 10)]
+        limit: usize,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Print how a query is read and what would run, without running it
+    Explain {
+        /// The query
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// List the latest searches, newest first. They are kept on this device only
+    Recent {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget the latest searches
+    Clear {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub(crate) enum PlacesCommands {
     /// Look up the name of every place that has none yet, on this device and without a network.
@@ -808,6 +957,12 @@ pub(crate) enum CacheCommands {
         /// ended up
         #[arg(long)]
         json: bool,
+        /// Fetch over a metered or data-saving connection without being asked. Without it a
+        /// terminal asks, and a run with no terminal fetches nothing and says so
+        #[arg(long)]
+        spend_data: bool,
+        #[command(flatten)]
+        path: PathArgs,
     },
     /// Show the cache budget for the current connection class, or change the base budget
     /// every class scales from (2 GiB unless set)
@@ -940,12 +1095,79 @@ pub(crate) enum ThermalArg {
     Critical,
 }
 
-/// The path snapshot a push plans from. Each flag overrides what the desktop connection source
+/// What `capsule network` shows and changes.
+#[derive(Subcommand, Debug)]
+pub(crate) enum NetworkCommands {
+    /// Show what each kind of request may do on a metered connection and with the data saver on
+    Policy {
+        /// Print the rules as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change what one kind of request may do. Setting the default again undoes a change
+    Set {
+        /// The kind of request
+        #[arg(value_enum, value_name = "CLASS")]
+        class: RequestClassArg,
+        /// The kind of connection
+        #[arg(value_enum, value_name = "COST")]
+        cost: CostArg,
+        /// What it may do: `deny` keeps background work waiting and refuses the rest
+        #[arg(value_enum, value_name = "RULE")]
+        rule: RuleArg,
+        /// Print the rules afterwards as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// A kind of request, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RequestClassArg {
+    /// Sign-in, the feed, and every control operation
+    Interactive,
+    /// The records and thumbnails that publish an asset
+    Index,
+    /// Thumbnails in view
+    Thumbnail,
+    /// Previews in view
+    Preview,
+    /// Originals you ask for
+    Original,
+    /// What you may look at later
+    Prefetch,
+    /// Checking many blobs against the server
+    Reconciliation,
+    /// Sending previews and originals
+    Backup,
+}
+
+/// A kind of connection that costs something, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum CostArg {
+    /// Counted or billed
+    Metered,
+    /// The system's data saver is on
+    DataSaver,
+}
+
+/// A rule, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RuleArg {
+    /// Send it
+    Allow,
+    /// Ask first; the rule for `backup` holds it instead, until `capsule push --spend-data`
+    Ask,
+    /// Do not send it
+    Deny,
+}
+
+/// The path a transfer plans from. Each flag overrides what the desktop connection source
 /// reports; an omitted flag keeps it.
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub(crate) struct PathArgs {
     /// What the path costs; on `metered` or `constrained` the push is staged and the preview
-    /// and original tiers wait
+    /// and original tiers wait, unless the rule for `backup` allows them
     #[arg(long, value_enum, value_name = "COST")]
     pub(crate) path_cost: Option<PathCostArg>,
     /// The interface the path runs over
@@ -1091,6 +1313,72 @@ pub(crate) enum RegionCommands {
         #[command(flatten)]
         library: EditLibraryArgs,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum MetadataCommands {
+    /// Correct the capture time of many assets as one batch; each original's time is kept beside it
+    Time {
+        #[command(subcommand)]
+        command: MetadataTimeCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum MetadataTimeCommands {
+    /// Move every selected asset's time by the same amount, for a camera whose clock was wrong
+    Shift {
+        /// How much later, or earlier with a minus: '1h 30m', '-2h', '-1d'
+        #[arg(value_name = "DURATION", value_parser = crate::metadata_time::parse_shift, allow_hyphen_values = true)]
+        by: jiff::SignedDuration,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Keep every selected asset's wall-clock time and place it in this time zone, for a camera set
+    /// to another one. A time recorded in UTC alone keeps its moment and is shown in the zone
+    Zone {
+        /// An offset (+09:00) or a time zone (Asia/Tokyo)
+        #[arg(value_name = "ZONE", value_parser = crate::metadata_time::parse_zone, allow_hyphen_values = true)]
+        zone: jiff::tz::TimeZone,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Give the assets of a batch their earlier times back, as one more batch. An asset dated anew
+    /// since is left alone and reported
+    Undo {
+        /// The batch, as its run printed it; the latest one that is not undone if left out
+        #[arg(value_name = "BATCH_ID")]
+        batch: Option<Uuid>,
+        /// Print what would change and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+}
+
+/// Which assets a batch corrects, and whether it only previews.
+#[derive(Args, Debug)]
+#[command(group = clap::ArgGroup::new("time_selection").required(true).multiple(true).args(["asset", "album", "from", "to"]))]
+pub(crate) struct TimeBatchArgs {
+    /// Correct this asset: its id, or a prefix of at least 8 hex characters of its content hash.
+    /// Repeat for more
+    #[arg(long, value_name = "ASSET", conflicts_with_all = ["album", "from", "to"])]
+    pub(crate) asset: Vec<String>,
+    /// Correct the assets of this album
+    #[arg(long, value_name = "ALBUM_ID")]
+    pub(crate) album: Option<Uuid>,
+    /// Correct the assets whose clock showed this time or later (2021-07-04 or 2021-07-04T18:30)
+    #[arg(long, value_name = "TIME")]
+    pub(crate) from: Option<jiff::civil::DateTime>,
+    /// Correct the assets whose clock showed a time before this one
+    #[arg(long, value_name = "TIME")]
+    pub(crate) to: Option<jiff::civil::DateTime>,
+    /// Print each asset's time before and after, and write nothing
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    #[command(flatten)]
+    pub(crate) library: EditLibraryArgs,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1461,6 +1749,21 @@ pub(crate) enum DropLinkCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PeerCommands {
+    /// Look for devices that listen for a peer on the local network, and print the addresses
+    /// `--peer` takes. It dials none of them: any device on the network can answer
+    Discover {
+        /// Seconds to look
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = crate::peer::discover::DEFAULT_WINDOW_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=crate::peer::discover::MAX_WINDOW_SECS),
+        )]
+        timeout: u64,
+        /// Print the peers as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Seal assets' uploads for another device of this account to upload later. Each asset is
     /// written to a hand-off file the other device takes with `capsule peer accept`, or with
     /// `--peer` handed over the LAN peering channel to `capsule peer accept --listen`; this
@@ -1490,12 +1793,13 @@ pub(crate) enum PeerCommands {
         /// same channel. Only a local-network address is dialed
         #[arg(long, value_name = "HOST:PORT")]
         peer: Option<String>,
-        /// Hours to wait for the server to hold the assets before taking the uploads back
+        /// Hours the other device has to start, and then between one sign of progress and the
+        /// next, before the server closes the hand-off and the upload is this device's again
         #[arg(
             long,
             value_name = "HOURS",
             default_value_t = 24,
-            value_parser = clap::value_parser!(u64).range(1..)
+            value_parser = clap::value_parser!(u64).range(1..=720)
         )]
         deadline_hours: u64,
         /// Read the library passphrase from stdin instead of prompting, so the command
@@ -1537,6 +1841,10 @@ pub(crate) enum PeerCommands {
             requires = "listen"
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long, requires = "listen")]
+        no_advertise: bool,
         /// Open the tier sessions in ladder order, gating the above-index tiers on the
         /// connection class, as `capsule push --staged` does
         #[arg(long)]
@@ -1665,6 +1973,10 @@ pub(crate) enum PeerCommands {
             value_parser = clap::value_parser!(u64).range(1..)
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long)]
+        no_advertise: bool,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]

@@ -8,6 +8,21 @@
       "declarations": [
         {
           "kind": "class",
+          "name": "FfiApprovalSubscription",
+          "signature": "open class FfiApprovalSubscription: FfiApprovalSubscriptionProtocol, @unchecked Sendable",
+          "doc": "A live subscription to a session's questions, from [`FfiSession::approval_requests`].",
+          "members": [
+            {
+              "kind": "func",
+              "name": "next",
+              "signature": "func next() async -> FfiApprovalRequired?",
+              "doc": "The next question; `None` once the session is gone. Waits when none is open.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
           "name": "FfiCapsuleClient",
           "signature": "open class FfiCapsuleClient: FfiCapsuleClientProtocol, @unchecked Sendable",
           "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the endpoints are\ncaptured once here and reused by every session this client mints.",
@@ -110,6 +125,21 @@
               "name": "assertNonExportable",
               "signature": "func assertNonExportable(keyAlias: String) throws",
               "doc": "Non-exportability assertion: a conforming element MUST refuse to reveal the private\nbytes, returning [`FfiHardwareSignerError::Exportable`] if they can be read.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
+          "name": "FfiImportSubscription",
+          "signature": "open class FfiImportSubscription: FfiImportSubscriptionProtocol, @unchecked Sendable",
+          "doc": "A live subscription to a workspace's import stages, from\n[`FfiWorkspace::import_events`](super::FfiWorkspace::import_events).",
+          "members": [
+            {
+              "kind": "func",
+              "name": "next",
+              "signature": "func next() async -> FfiImportFeedItem?",
+              "doc": "The next event, or how many were missed since the last pull; `None` once the workspace is\ngone. Waits when none is pending.",
               "members": []
             }
           ]
@@ -246,7 +276,7 @@
               "kind": "func",
               "name": "fetchBlobToPath",
               "signature": "func fetchBlobToPath(blobBaseUrl: String, hash: String, size: UInt64, path: String) async throws",
-              "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.",
+              "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.\n\nIt is for what is on screen and is never held for what the path costs. An original the\nuser asked for is [`fetch_original_to_path`](Self::fetch_original_to_path).",
               "members": []
             },
             {
@@ -309,7 +339,7 @@
               "kind": "func",
               "name": "setPath",
               "signature": "func setPath(snapshot: FfiPathSnapshot) -> UInt64",
-              "doc": "Report the path as the app's OS listeners see it now, and return its path generation.\n\nCall it whenever a listener fires. The generation advances only when reachability, the\ninterface or the cost changes; it then drops this session's pooled connections, forgets\nthe resets and stalls seen on the old path, and cancels — within one scheduling tick —\nany push work the new path forbids, which re-plans and resumes. Power, thermal and\nbackground-deadline changes re-plan without a new generation.",
+              "doc": "Report the path as the app's OS listeners see it now, and return its path generation.\n\nCall it once before the first transfer and whenever a listener fires. Until then the\nsession plans as metered: it pushes the index tier and holds previews and originals. The generation advances only when reachability, the\ninterface or the cost changes; it then drops this session's pooled connections, forgets\nthe resets and stalls seen on the old path, and cancels — within one scheduling tick —\nany push work the new path forbids, which re-plans and resumes. Power, thermal and\nbackground-deadline changes re-plan without a new generation.",
               "members": []
             },
             {
@@ -345,6 +375,48 @@
               "name": "uploadStatus",
               "signature": "func uploadStatus(sessionId: String) async throws -> FfiUploadStatus?",
               "doc": "Query an upload session's progress (`HEAD /upload/{id}`). `None` means the\nsession is gone (discarded/expired/never-existent).",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "admissionPolicy",
+              "signature": "func admissionPolicy() -> [FfiAdmissionRow]",
+              "doc": "Every class's rule on each kind of path that costs something, for a settings page.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "answerApproval",
+              "signature": "func answerApproval(id: UInt64, answer: FfiApprovalAnswer) -> Bool",
+              "doc": "Answer a question. `false` when it is no longer open: the path changed, the work was\ngiven up, or it was answered already. After [`FfiApprovalAnswer::Always`] the changed\nrule is in [`admission_policy`](Self::admission_policy).",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "approvalRequests",
+              "signature": "func approvalRequests() -> FfiApprovalSubscription",
+              "doc": "The questions this session raises from now on. While nobody subscribes, work that needs\none waits instead.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "fetchOriginalToPath",
+              "signature": "func fetchOriginalToPath(blobBaseUrl: String, hash: String, size: UInt64, path: String) async throws -> FfiOriginalFetch",
+              "doc": "[`fetch_blob_to_path`](Self::fetch_blob_to_path) for an original the user asked for: on a\npath that costs something the policy decides, asking through\n[`approval_requests`](Self::approval_requests) when it says to.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "setAdmissionRule",
+              "signature": "func setAdmissionRule(`class`: FfiRequestClass, cost: FfiCostClass, rule: FfiAdmissionRule)",
+              "doc": "Change one rule for this session. The app keeps it and sets it again on the next one.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "waitingWork",
+              "signature": "func waitingWork() -> [FfiWaitingWork]",
+              "doc": "The work that waits, and why.",
               "members": []
             },
             {
@@ -484,6 +556,13 @@
             },
             {
               "kind": "func",
+              "name": "assetInfo",
+              "signature": "func assetInfo(assetId: String, languages: [String]) throws -> FfiAssetInfo?",
+              "doc": "The Info page of `asset_id`, or `None` for an asset this workspace does not hold. It\nreads the sidecar and the catalog only, so it is complete offline and with no original on\nthe device. `languages` are the BCP-47 tags to look a cached place name up in; none is\nEnglish.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "purgedAssetIds",
               "signature": "func purgedAssetIds() throws -> [String]",
               "doc": "Every asset this workspace has purged (UUID strings), whose kept chain\n[`purged_record`](Self::purged_record) reads: the list a relaunch walks to deliver the\npurges whose delivery failed or was held, with [`FfiSession::deliver_purge`]. A purge\nthe server already applied answers as a replay, so walking it again is safe.",
@@ -617,6 +696,13 @@
             },
             {
               "kind": "func",
+              "name": "importEvents",
+              "signature": "func importEvents() -> FfiImportSubscription",
+              "doc": "Subscribe to the stages of every import this workspace runs from now on. While nobody is\nsubscribed, no event and no provisional thumbnail is made.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "labels",
               "signature": "func labels(target: FfiLabelTarget) throws -> [String]",
               "doc": "The labels `target` carries, sorted. An unknown target is [`FfiError::Label`] with\n[`FfiLabelRefusal::NotFound`].",
@@ -641,6 +727,13 @@
               "name": "provenanceHead",
               "signature": "func provenanceHead(assetId: String) throws -> Data",
               "doc": "The asset's **head provenance record** as opaque canonical CBOR — the exact bytes the\n`provenance` blob carries, the feed serves back as `manifest_cbor`, and a receiving\ndevice runs through [`apply_sync_entry`](Self::apply_sync_entry).\n\nThe record wraps the head signed manifest with its chain position. That wrapper is not\noptional: the server's chain head is the SHA-256 of these bytes while a client's next\n`prior_provenance_hash` is the record's own hash, so the bare manifest is the one\nencoding under which no lifecycle op can ever chain. Canonical CBOR is deterministic, so\nthe manifest inside is byte-identical to its own signed bytes — nothing is re-authored\nand the two signatures still verify over exactly what they covered.\n\nUse [`signed_manifest`](Self::signed_manifest) when the *manifest* is what is wanted.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "provisionalThumbnailPath",
+              "signature": "func provisionalThumbnailPath(assetId: String) throws -> String?",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -752,6 +845,42 @@
         },
         {
           "kind": "struct",
+          "name": "FfiAdmissionRow",
+          "signature": "public struct FfiAdmissionRow: Equatable, Hashable",
+          "doc": "One line of the settings page: what a class may do on a path that costs something.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "public var `class`: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "cost",
+              "signature": "public var cost: FfiCostClass",
+              "doc": "What the path costs.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "rule",
+              "signature": "public var rule: FfiAdmissionRule",
+              "doc": "What it may do.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "defaultRule",
+              "signature": "public var defaultRule: FfiAdmissionRule",
+              "doc": "What it may do when the user has changed nothing.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
           "name": "FfiAlbum",
           "signature": "public struct FfiAlbum: Equatable, Hashable",
           "doc": "One album this workspace holds key material for.",
@@ -804,6 +933,49 @@
               "name": "params",
               "signature": "public var params: [String: String]",
               "doc": "Catalog parameters — `count`, `days_behind`, `grace`, and the pair\n`recovery_check_due` always carries: `snooze_budget` (`available` / `spent`) and\n`recovery` (`check` / `rewrap`).",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiApprovalRequired",
+          "signature": "public struct FfiApprovalRequired: Equatable, Hashable",
+          "doc": "A question for the user, shown as the platform's standard dialog.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "id",
+              "signature": "public var id: UInt64",
+              "doc": "Names the question to [`FfiSession::answer_approval`].",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "public var `class`: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "count",
+              "signature": "public var count: UInt64",
+              "doc": "How many files.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "estimatedBytes",
+              "signature": "public var estimatedBytes: UInt64",
+              "doc": "About how many bytes.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "cost",
+              "signature": "public var cost: FfiCostClass",
+              "doc": "What the path costs.",
               "members": []
             }
           ]
@@ -889,6 +1061,28 @@
               "name": "adopted",
               "signature": "public var adopted: Bool",
               "doc": "Whether this workspace now holds the asset at this entry's record: it adopted the\nentry, writing the asset's chain, sidecar, sealed metadata and original under `media/`\nand its index row and user tags into the library catalog, so the trash verbs and tag\nedits work on it. When `true` the catalog already describes the asset and an app writes\nnothing of its own for it. Edits this device made on an older record, which the server\nrefused, are then made again on this one, and the asset is ready to send. When `false` (an\nasset first seen past its create, one several records behind, or a verb that applies\nwithout adopting) the facts are the app's to upsert. Either asset is adopted from its\nearlier records:\n[`FfiSession::fetch_provenance_history`](crate::ffi::FfiSession::fetch_provenance_history),\nthen [`FfiWorkspace::open_synced_history`].",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiAssetInfo",
+          "signature": "public struct FfiAssetInfo: Equatable, Hashable",
+          "doc": "The facts of one asset, in the order they are shown.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "assetId",
+              "signature": "public var assetId: String",
+              "doc": "The asset.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "sections",
+              "signature": "public var sections: [FfiInfoSection]",
+              "doc": "Every section, always all of them.",
               "members": []
             }
           ]
@@ -1357,6 +1551,93 @@
               "name": "original",
               "signature": "public var original: FfiBlobRef",
               "doc": "The original the head commits to, role `original`, sized for\n[`FfiSession::fetch_blob_to_path`]; that file is the `ciphertext_path`\n[`FfiWorkspace::open_synced_history`] takes.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiInfoRow",
+          "signature": "public struct FfiInfoRow: Equatable, Hashable",
+          "doc": "One fact.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "field",
+              "signature": "public var field: FfiInfoField",
+              "doc": "What it is about.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "content",
+              "signature": "public var content: FfiInfoContent",
+              "doc": "The value in force, or why there is none.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "imported",
+              "signature": "public var imported: FfiInfoContent?",
+              "doc": "What the original recorded, when a correction of the user's overrides it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiInfoSection",
+          "signature": "public struct FfiInfoSection: Equatable, Hashable",
+          "doc": "One section and its rows.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "id",
+              "signature": "public var id: FfiInfoSectionId",
+              "doc": "Which section.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "rows",
+              "signature": "public var rows: [FfiInfoRow]",
+              "doc": "Every row, always all of them.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiLength",
+          "signature": "public struct FfiLength: Equatable, Hashable",
+          "doc": "A length for a reader: the app formats `value` with `decimals` for the region, and puts it in\nthe message `key` names.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "value",
+              "signature": "public var value: Double",
+              "doc": "How many units, rounded.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "decimals",
+              "signature": "public var decimals: UInt8",
+              "doc": "How many decimals to show.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "key",
+              "signature": "public var key: String",
+              "doc": "The catalog key of the unit's message, whose argument is `value`.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "unit",
+              "signature": "public var unit: FfiLengthUnit",
+              "doc": "The unit.",
               "members": []
             }
           ]
@@ -2395,6 +2676,78 @@
           ]
         },
         {
+          "kind": "struct",
+          "name": "FfiWaitingWork",
+          "signature": "public struct FfiWaitingWork: Equatable, Hashable",
+          "doc": "Work that is not running.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "key",
+              "signature": "public var key: String",
+              "doc": "What names the work: for an original, its content address.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "public var `class`: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "count",
+              "signature": "public var count: UInt64",
+              "doc": "How many files.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "estimatedBytes",
+              "signature": "public var estimatedBytes: UInt64",
+              "doc": "About how many bytes.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "reason",
+              "signature": "public var reason: FfiHeldReason",
+              "doc": "Why it waits.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiAdmissionRule",
+          "signature": "public enum FfiAdmissionRule: Equatable, Hashable",
+          "doc": "FFI mirror of [`Rule`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "allow",
+              "signature": "case allow",
+              "doc": "Send it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "ask",
+              "signature": "case ask",
+              "doc": "Ask first.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "deny",
+              "signature": "case deny",
+              "doc": "Hold bulk work, refuse the rest.",
+              "members": []
+            }
+          ]
+        },
+        {
           "kind": "enum",
           "name": "FfiAlertClass",
           "signature": "public enum FfiAlertClass: Equatable, Hashable",
@@ -2462,6 +2815,35 @@
               "name": "warning",
               "signature": "case warning",
               "doc": "Something is already degraded or is being refused.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiApprovalAnswer",
+          "signature": "public enum FfiApprovalAnswer: Equatable, Hashable",
+          "doc": "FFI mirror of [`Answer`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "once",
+              "signature": "case once",
+              "doc": "This batch, on this path.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "always",
+              "signature": "case always",
+              "doc": "This class, whenever the path costs this.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "notNow",
+              "signature": "case notNow",
+              "doc": "Keep it waiting.",
               "members": []
             }
           ]
@@ -2541,6 +2923,28 @@
               "name": "deleted",
               "signature": "case deleted",
               "doc": "The asset was tombstoned.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiCostClass",
+          "signature": "public enum FfiCostClass: Equatable, Hashable",
+          "doc": "FFI mirror of [`CostClass`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "metered",
+              "signature": "case metered",
+              "doc": "The path is counted or billed.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "dataSaver",
+              "signature": "case dataSaver",
+              "doc": "The system's data saver is on.",
               "members": []
             }
           ]
@@ -2726,6 +3130,601 @@
         },
         {
           "kind": "enum",
+          "name": "FfiHeldReason",
+          "signature": "public enum FfiHeldReason: Equatable, Hashable",
+          "doc": "FFI mirror of [`HeldReason`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "offline",
+              "signature": "case offline",
+              "doc": "No path.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "cost",
+              "signature": "case cost",
+              "doc": "The path costs money or the data saver is on.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "needsApproval",
+              "signature": "case needsApproval",
+              "doc": "It costs money and the user has not said yes.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "adverse",
+              "signature": "case adverse",
+              "doc": "The link keeps failing.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "device",
+              "signature": "case device",
+              "doc": "Low power, heat, or a background task about to end.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiImportFeedItem",
+          "signature": "public enum FfiImportFeedItem: Equatable, Hashable",
+          "doc": "What one pull of an import subscription yields.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "stage",
+              "signature": "case stage",
+              "doc": "One stage of one asset.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "lagged",
+              "signature": "case lagged",
+              "doc": "The subscriber fell behind and this many events never arrived. The import carried on.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiImportStage",
+          "signature": "public enum FfiImportStage: Equatable, Hashable",
+          "doc": "A stage of one asset's import. Mirrors [`ImportStage`] variant for variant.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "queued",
+              "signature": "case queued",
+              "doc": "The importer admitted the file. Every other time is measured from here.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "processing",
+              "signature": "case processing",
+              "doc": "Its metadata is being read and its pixels decoded.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "thumbnailReady",
+              "signature": "case thumbnailReady",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "encrypting",
+              "signature": "case encrypting",
+              "doc": "The original is being copied into the library and encrypted.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "signing",
+              "signature": "case signing",
+              "doc": "The derivatives, the metadata and the manifest are being signed.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "done",
+              "signature": "case done",
+              "doc": "The asset is signed, durable and in the index, with its signed derivatives.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "failed",
+              "signature": "case failed",
+              "doc": "The import of this file failed, and left nothing behind.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiInfoContent",
+          "signature": "public enum FfiInfoContent: Equatable, Hashable",
+          "doc": "A value, or why there is none.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "known",
+              "signature": "case known",
+              "doc": "The value.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "notSet",
+              "signature": "case notSet",
+              "doc": "The user may set it and has not, or has cleared it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "notRecorded",
+              "signature": "case notRecorded",
+              "doc": "Its source never recorded it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiInfoField",
+          "signature": "public enum FfiInfoField: Equatable, Hashable",
+          "doc": "The core's [`InfoField`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "caption",
+              "signature": "case caption",
+              "doc": "The caption.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "capturedAt",
+              "signature": "case capturedAt",
+              "doc": "When it was taken.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "captureOffset",
+              "signature": "case captureOffset",
+              "doc": "Where the offset of the capture time came from.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "kind",
+              "signature": "case kind",
+              "doc": "Screenshot or screen recording.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "contentType",
+              "signature": "case contentType",
+              "doc": "The file's media type.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "dimensions",
+              "signature": "case dimensions",
+              "doc": "Its size in pixels.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "cameraMake",
+              "signature": "case cameraMake",
+              "doc": "The camera's maker.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "cameraModel",
+              "signature": "case cameraModel",
+              "doc": "The camera.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "cameraSerial",
+              "signature": "case cameraSerial",
+              "doc": "The camera's serial number.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "lensMake",
+              "signature": "case lensMake",
+              "doc": "The lens's maker.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "lensModel",
+              "signature": "case lensModel",
+              "doc": "The lens.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "focalLength",
+              "signature": "case focalLength",
+              "doc": "The focal length.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "focalLength35mm",
+              "signature": "case focalLength35mm",
+              "doc": "The focal length on a 35 mm frame.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "aperture",
+              "signature": "case aperture",
+              "doc": "The f-number.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "exposureTime",
+              "signature": "case exposureTime",
+              "doc": "How long the shutter was open.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "iso",
+              "signature": "case iso",
+              "doc": "The sensitivity.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "exposureBias",
+              "signature": "case exposureBias",
+              "doc": "The exposure bias.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "flash",
+              "signature": "case flash",
+              "doc": "Whether the flash fired.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "coordinates",
+              "signature": "case coordinates",
+              "doc": "Where it was taken.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "place",
+              "signature": "case place",
+              "doc": "What that place is called.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "altitude",
+              "signature": "case altitude",
+              "doc": "How high.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "accuracy",
+              "signature": "case accuracy",
+              "doc": "How exact the coordinates are.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "gpsTime",
+              "signature": "case gpsTime",
+              "doc": "The satellite clock at the fix.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "direction",
+              "signature": "case direction",
+              "doc": "Which way the camera faced.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "datumUncertain",
+              "signature": "case datumUncertain",
+              "doc": "Whether the coordinates may be offset, because the file named no datum inside China.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "album",
+              "signature": "case album",
+              "doc": "The album.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "labels",
+              "signature": "case labels",
+              "doc": "The user's labels.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "aiTags",
+              "signature": "case aiTags",
+              "doc": "The labels a model suggested.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "rating",
+              "signature": "case rating",
+              "doc": "The rating.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "cull",
+              "signature": "case cull",
+              "doc": "The culling flag.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "hidden",
+              "signature": "case hidden",
+              "doc": "Whether it is hidden from the default views.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "stack",
+              "signature": "case stack",
+              "doc": "The stack it belongs to.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "regions",
+              "signature": "case regions",
+              "doc": "How many regions the user marked.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "fileName",
+              "signature": "case fileName",
+              "doc": "The name the original had.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "importedAt",
+              "signature": "case importedAt",
+              "doc": "When it entered the library.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "hash",
+              "signature": "case hash",
+              "doc": "The original's SHA-256.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "originalHere",
+              "signature": "case originalHere",
+              "doc": "Whether the original is on this device.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "inTrash",
+              "signature": "case inTrash",
+              "doc": "Whether it is in trash.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "placeholder",
+              "signature": "case placeholder",
+              "doc": "Whether a placeholder is stored to show before any picture.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "signedRecords",
+              "signature": "case signedRecords",
+              "doc": "How many signed records its history holds.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiInfoSectionId",
+          "signature": "public enum FfiInfoSectionId: Equatable, Hashable",
+          "doc": "The core's [`InfoSectionId`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "caption",
+              "signature": "case caption",
+              "doc": "What the user wrote.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "capture",
+              "signature": "case capture",
+              "doc": "When, and what kind of file.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "camera",
+              "signature": "case camera",
+              "doc": "The camera and the exposure.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "location",
+              "signature": "case location",
+              "doc": "Where.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "organization",
+              "signature": "case organization",
+              "doc": "How the user sorted it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "library",
+              "signature": "case library",
+              "doc": "How the library holds it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiInfoValue",
+          "signature": "public enum FfiInfoValue: Equatable, Hashable",
+          "doc": "A typed value, in metric units. The names inside are the core's\n[`InfoValue`]'s.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "text",
+              "signature": "case text",
+              "doc": "The user's or the file's own words.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "texts",
+              "signature": "case texts",
+              "doc": "Several, sorted.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "choice",
+              "signature": "case choice",
+              "doc": "One of a closed set of names the app translates.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "captureTime",
+              "signature": "case captureTime",
+              "doc": "When it was taken, RFC 3339; without an offset, and no moment, when `floating`.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "instant",
+              "signature": "case instant",
+              "doc": "A moment, RFC 3339.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "dimensions",
+              "signature": "case dimensions",
+              "doc": "Pixels.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "rational",
+              "signature": "case rational",
+              "doc": "Millimetres, an f-number, seconds or EV, by its field.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "metres",
+              "signature": "case metres",
+              "doc": "Metres, and what they are measured from or mean.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "bearing",
+              "signature": "case bearing",
+              "doc": "Degrees clockwise from north.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "coordinates",
+              "signature": "case coordinates",
+              "doc": "A position, in its own datum.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "named",
+              "signature": "case named",
+              "doc": "Something with a name and an id.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "stackPlace",
+              "signature": "case stackPlace",
+              "doc": "A place in a stack.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "count",
+              "signature": "case count",
+              "doc": "How many.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "flag",
+              "signature": "case flag",
+              "doc": "Yes or no.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
           "name": "FfiLabelRefusal",
           "signature": "public enum FfiLabelRefusal: Equatable, Hashable",
           "doc": "Why a label or region edit was refused ([`FfiError::Label`]). Nothing was written.",
@@ -2799,6 +3798,42 @@
               "name": "album",
               "signature": "case album",
               "doc": "A container album (UUID string).",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiLengthUnit",
+          "signature": "public enum FfiLengthUnit: Equatable, Hashable",
+          "doc": "The unit a length is shown in.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "metre",
+              "signature": "case metre",
+              "doc": "Metres.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "kilometre",
+              "signature": "case kilometre",
+              "doc": "Kilometres.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "foot",
+              "signature": "case foot",
+              "doc": "Feet.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "mile",
+              "signature": "case mile",
+              "doc": "Miles.",
               "members": []
             }
           ]
@@ -2922,6 +3957,35 @@
               "name": "digestMismatch",
               "signature": "case digestMismatch",
               "doc": "The ciphertext opened, but the plaintext does not hash to the signed sidecar's digest.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiOriginalFetch",
+          "signature": "public enum FfiOriginalFetch: Equatable, Hashable",
+          "doc": "What became of an original the user asked for.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "fetched",
+              "signature": "case fetched",
+              "doc": "It is at the path asked for.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "waiting",
+              "signature": "case waiting",
+              "doc": "Nothing was sent; the same call works once the reason is gone.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "refused",
+              "signature": "case refused",
+              "doc": "The user's settings refuse it on this kind of path.",
               "members": []
             }
           ]
@@ -3211,6 +4275,70 @@
               "name": "original",
               "signature": "case original",
               "doc": "The original.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiRequestClass",
+          "signature": "public enum FfiRequestClass: Equatable, Hashable",
+          "doc": "FFI mirror of [`RequestClass`].",
+          "members": [
+            {
+              "kind": "case",
+              "name": "interactive",
+              "signature": "case interactive",
+              "doc": "A person waits on it: sign-in, a feed page, a control operation.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "index",
+              "signature": "case index",
+              "doc": "The sealed records and thumbnails that publish an asset.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "thumbnail",
+              "signature": "case thumbnail",
+              "doc": "A thumbnail in or near view.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "preview",
+              "signature": "case preview",
+              "doc": "A preview in or near view.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "original",
+              "signature": "case original",
+              "doc": "An original the user asked for.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "prefetch",
+              "signature": "case prefetch",
+              "doc": "Something the user may look at later.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "reconciliation",
+              "signature": "case reconciliation",
+              "doc": "Checking or repairing many blobs against the server.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "backup",
+              "signature": "case backup",
+              "doc": "Sending previews and originals.",
               "members": []
             }
           ]
@@ -3676,6 +4804,13 @@
         },
         {
           "kind": "func",
+          "name": "lengthInRegion",
+          "signature": "public func lengthInRegion(metres: Double, region: String) -> FfiLength",
+          "doc": "`metres` in the units `region` (`US`, `en-CA`) reads. For display only: never store, send or\nparse it.",
+          "members": []
+        },
+        {
+          "kind": "func",
           "name": "embeddedPreview",
           "signature": "public func embeddedPreview(originalPath: String, ext: String) throws -> FfiEmbeddedPreview?",
           "doc": "Read the embedded preview of the original at `original_path`, whose extension (without the\ndot) is `ext`.\n\n`None` when the original is not a RAW, carries no preview, or carries one that does not read\nwithin the decode budget: each leaves the rung to the next source, so none is an error. The\nreason is logged.\n\nThis reads the whole original into memory, because the extraction's IFD bounds walk and its\nstated-length guard run over the full file before the RAW reader does. Call it once per asset\nand keep the [`FfiEmbeddedPreview`] it returns, rather than once per render.\n\n# Errors\n\n[`FfiError::Workspace`] when the file cannot be read.",
@@ -3943,6 +5078,21 @@
       "declarations": [
         {
           "kind": "class",
+          "name": "FfiApprovalSubscription",
+          "signature": "open class FfiApprovalSubscription: Disposable, AutoCloseable, FfiApprovalSubscriptionInterface",
+          "doc": "A live subscription to a session's questions, from [`FfiSession::approval_requests`].",
+          "members": [
+            {
+              "kind": "fun",
+              "name": "next",
+              "signature": "suspend fun next(): FfiApprovalRequired?",
+              "doc": "The next question; `None` once the session is gone. Waits when none is open.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
           "name": "FfiCapsuleClient",
           "signature": "open class FfiCapsuleClient: Disposable, AutoCloseable, FfiCapsuleClientInterface",
           "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the endpoints are\ncaptured once here and reused by every session this client mints.",
@@ -4045,6 +5195,21 @@
               "name": "assertNonExportable",
               "signature": "fun assertNonExportable(keyAlias: kotlin.String)",
               "doc": "Non-exportability assertion: a conforming element MUST refuse to reveal the private\nbytes, returning [`FfiHardwareSignerError::Exportable`] if they can be read.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
+          "name": "FfiImportSubscription",
+          "signature": "open class FfiImportSubscription: Disposable, AutoCloseable, FfiImportSubscriptionInterface",
+          "doc": "A live subscription to a workspace's import stages, from\n[`FfiWorkspace::import_events`](super::FfiWorkspace::import_events).",
+          "members": [
+            {
+              "kind": "fun",
+              "name": "next",
+              "signature": "suspend fun next(): FfiImportFeedItem?",
+              "doc": "The next event, or how many were missed since the last pull; `None` once the workspace is\ngone. Waits when none is pending.",
               "members": []
             }
           ]
@@ -4181,7 +5346,7 @@
               "kind": "fun",
               "name": "fetchBlobToPath",
               "signature": "suspend fun fetchBlobToPath(blobBaseUrl: kotlin.String, hash: kotlin.String, size: kotlin.ULong, path: kotlin.String)",
-              "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.",
+              "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.\n\nIt is for what is on screen and is never held for what the path costs. An original the\nuser asked for is [`fetch_original_to_path`](Self::fetch_original_to_path).",
               "members": []
             },
             {
@@ -4244,7 +5409,7 @@
               "kind": "fun",
               "name": "setPath",
               "signature": "fun setPath(snapshot: FfiPathSnapshot): kotlin.ULong",
-              "doc": "Report the path as the app's OS listeners see it now, and return its path generation.\n\nCall it whenever a listener fires. The generation advances only when reachability, the\ninterface or the cost changes; it then drops this session's pooled connections, forgets\nthe resets and stalls seen on the old path, and cancels — within one scheduling tick —\nany push work the new path forbids, which re-plans and resumes. Power, thermal and\nbackground-deadline changes re-plan without a new generation.",
+              "doc": "Report the path as the app's OS listeners see it now, and return its path generation.\n\nCall it once before the first transfer and whenever a listener fires. Until then the\nsession plans as metered: it pushes the index tier and holds previews and originals. The generation advances only when reachability, the\ninterface or the cost changes; it then drops this session's pooled connections, forgets\nthe resets and stalls seen on the old path, and cancels — within one scheduling tick —\nany push work the new path forbids, which re-plans and resumes. Power, thermal and\nbackground-deadline changes re-plan without a new generation.",
               "members": []
             },
             {
@@ -4280,6 +5445,48 @@
               "name": "uploadStatus",
               "signature": "suspend fun uploadStatus(sessionId: kotlin.String): FfiUploadStatus?",
               "doc": "Query an upload session's progress (`HEAD /upload/{id}`). `None` means the\nsession is gone (discarded/expired/never-existent).",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "admissionPolicy",
+              "signature": "fun admissionPolicy(): List<FfiAdmissionRow>",
+              "doc": "Every class's rule on each kind of path that costs something, for a settings page.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "answerApproval",
+              "signature": "fun answerApproval(id: kotlin.ULong, answer: FfiApprovalAnswer): kotlin.Boolean",
+              "doc": "Answer a question. `false` when it is no longer open: the path changed, the work was\ngiven up, or it was answered already. After [`FfiApprovalAnswer::Always`] the changed\nrule is in [`admission_policy`](Self::admission_policy).",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "approvalRequests",
+              "signature": "fun approvalRequests(): FfiApprovalSubscription",
+              "doc": "The questions this session raises from now on. While nobody subscribes, work that needs\none waits instead.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "fetchOriginalToPath",
+              "signature": "suspend fun fetchOriginalToPath(blobBaseUrl: kotlin.String, hash: kotlin.String, size: kotlin.ULong, path: kotlin.String): FfiOriginalFetch",
+              "doc": "[`fetch_blob_to_path`](Self::fetch_blob_to_path) for an original the user asked for: on a\npath that costs something the policy decides, asking through\n[`approval_requests`](Self::approval_requests) when it says to.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "setAdmissionRule",
+              "signature": "fun setAdmissionRule(class: FfiRequestClass, cost: FfiCostClass, rule: FfiAdmissionRule)",
+              "doc": "Change one rule for this session. The app keeps it and sets it again on the next one.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "waitingWork",
+              "signature": "fun waitingWork(): List<FfiWaitingWork>",
+              "doc": "The work that waits, and why.",
               "members": []
             },
             {
@@ -4419,6 +5626,13 @@
             },
             {
               "kind": "fun",
+              "name": "assetInfo",
+              "signature": "fun assetInfo(assetId: kotlin.String, languages: List<kotlin.String>): FfiAssetInfo?",
+              "doc": "The Info page of `asset_id`, or `None` for an asset this workspace does not hold. It\nreads the sidecar and the catalog only, so it is complete offline and with no original on\nthe device. `languages` are the BCP-47 tags to look a cached place name up in; none is\nEnglish.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "purgedAssetIds",
               "signature": "fun purgedAssetIds(): List<kotlin.String>",
               "doc": "Every asset this workspace has purged (UUID strings), whose kept chain\n[`purged_record`](Self::purged_record) reads: the list a relaunch walks to deliver the\npurges whose delivery failed or was held, with [`FfiSession::deliver_purge`]. A purge\nthe server already applied answers as a replay, so walking it again is safe.",
@@ -4552,6 +5766,13 @@
             },
             {
               "kind": "fun",
+              "name": "importEvents",
+              "signature": "fun importEvents(): FfiImportSubscription",
+              "doc": "Subscribe to the stages of every import this workspace runs from now on. While nobody is\nsubscribed, no event and no provisional thumbnail is made.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "labels",
               "signature": "fun labels(target: FfiLabelTarget): List<kotlin.String>",
               "doc": "The labels `target` carries, sorted. An unknown target is [`FfiError::Label`] with\n[`FfiLabelRefusal::NotFound`].",
@@ -4576,6 +5797,13 @@
               "name": "provenanceHead",
               "signature": "fun provenanceHead(assetId: kotlin.String): kotlin.ByteArray",
               "doc": "The asset's **head provenance record** as opaque canonical CBOR — the exact bytes the\n`provenance` blob carries, the feed serves back as `manifest_cbor`, and a receiving\ndevice runs through [`apply_sync_entry`](Self::apply_sync_entry).\n\nThe record wraps the head signed manifest with its chain position. That wrapper is not\noptional: the server's chain head is the SHA-256 of these bytes while a client's next\n`prior_provenance_hash` is the record's own hash, so the bare manifest is the one\nencoding under which no lifecycle op can ever chain. Canonical CBOR is deterministic, so\nthe manifest inside is byte-identical to its own signed bytes — nothing is re-authored\nand the two signatures still verify over exactly what they covered.\n\nUse [`signed_manifest`](Self::signed_manifest) when the *manifest* is what is wanted.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "provisionalThumbnailPath",
+              "signature": "fun provisionalThumbnailPath(assetId: kotlin.String): kotlin.String?",
+              "doc": "The thumbnail to show for `asset_id` while its import is still sealing the original, or\n`None` when there is none: before `ThumbnailReady`, and from `Done` on, when the signed\nderivative takes over. Never waits for a running import. The file is an AVIF that nobody\nsigned; it must not leave the device.",
               "members": []
             },
             {
@@ -4687,6 +5915,42 @@
         },
         {
           "kind": "data class",
+          "name": "FfiAdmissionRow",
+          "signature": "data class FfiAdmissionRow",
+          "doc": "One line of the settings page: what a class may do on a path that costs something.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "var class: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "cost",
+              "signature": "var cost: FfiCostClass",
+              "doc": "What the path costs.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "rule",
+              "signature": "var rule: FfiAdmissionRule",
+              "doc": "What it may do.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "defaultRule",
+              "signature": "var defaultRule: FfiAdmissionRule",
+              "doc": "What it may do when the user has changed nothing.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
           "name": "FfiAlbum",
           "signature": "data class FfiAlbum",
           "doc": "One album this workspace holds key material for.",
@@ -4739,6 +6003,49 @@
               "name": "params",
               "signature": "var params: Map<kotlin.String, kotlin.String>",
               "doc": "Catalog parameters — `count`, `days_behind`, `grace`, and the pair\n`recovery_check_due` always carries: `snooze_budget` (`available` / `spent`) and\n`recovery` (`check` / `rewrap`).",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiApprovalRequired",
+          "signature": "data class FfiApprovalRequired",
+          "doc": "A question for the user, shown as the platform's standard dialog.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "id",
+              "signature": "var id: kotlin.ULong",
+              "doc": "Names the question to [`FfiSession::answer_approval`].",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "var class: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "count",
+              "signature": "var count: kotlin.ULong",
+              "doc": "How many files.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "estimatedBytes",
+              "signature": "var estimatedBytes: kotlin.ULong",
+              "doc": "About how many bytes.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "cost",
+              "signature": "var cost: FfiCostClass",
+              "doc": "What the path costs.",
               "members": []
             }
           ]
@@ -4824,6 +6131,28 @@
               "name": "adopted",
               "signature": "var adopted: kotlin.Boolean = false",
               "doc": "Whether this workspace now holds the asset at this entry's record: it adopted the\nentry, writing the asset's chain, sidecar, sealed metadata and original under `media/`\nand its index row and user tags into the library catalog, so the trash verbs and tag\nedits work on it. When `true` the catalog already describes the asset and an app writes\nnothing of its own for it. Edits this device made on an older record, which the server\nrefused, are then made again on this one, and the asset is ready to send. When `false` (an\nasset first seen past its create, one several records behind, or a verb that applies\nwithout adopting) the facts are the app's to upsert. Either asset is adopted from its\nearlier records:\n[`FfiSession::fetch_provenance_history`](crate::ffi::FfiSession::fetch_provenance_history),\nthen [`FfiWorkspace::open_synced_history`].",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiAssetInfo",
+          "signature": "data class FfiAssetInfo",
+          "doc": "The facts of one asset, in the order they are shown.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "assetId",
+              "signature": "var assetId: kotlin.String",
+              "doc": "The asset.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "sections",
+              "signature": "var sections: List<FfiInfoSection>",
+              "doc": "Every section, always all of them.",
               "members": []
             }
           ]
@@ -5292,6 +6621,93 @@
               "name": "original",
               "signature": "var original: FfiBlobRef",
               "doc": "The original the head commits to, role `original`, sized for\n[`FfiSession::fetch_blob_to_path`]; that file is the `ciphertext_path`\n[`FfiWorkspace::open_synced_history`] takes.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiInfoRow",
+          "signature": "data class FfiInfoRow",
+          "doc": "One fact.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "field",
+              "signature": "var field: FfiInfoField",
+              "doc": "What it is about.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "content",
+              "signature": "var content: FfiInfoContent",
+              "doc": "The value in force, or why there is none.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "imported",
+              "signature": "var imported: FfiInfoContent?",
+              "doc": "What the original recorded, when a correction of the user's overrides it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiInfoSection",
+          "signature": "data class FfiInfoSection",
+          "doc": "One section and its rows.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "id",
+              "signature": "var id: FfiInfoSectionId",
+              "doc": "Which section.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "rows",
+              "signature": "var rows: List<FfiInfoRow>",
+              "doc": "Every row, always all of them.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiLength",
+          "signature": "data class FfiLength",
+          "doc": "A length for a reader: the app formats `value` with `decimals` for the region, and puts it in\nthe message `key` names.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "value",
+              "signature": "var value: kotlin.Double",
+              "doc": "How many units, rounded.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "decimals",
+              "signature": "var decimals: kotlin.UByte",
+              "doc": "How many decimals to show.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "key",
+              "signature": "var key: kotlin.String",
+              "doc": "The catalog key of the unit's message, whose argument is `value`.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "unit",
+              "signature": "var unit: FfiLengthUnit",
+              "doc": "The unit.",
               "members": []
             }
           ]
@@ -6330,6 +7746,78 @@
           ]
         },
         {
+          "kind": "data class",
+          "name": "FfiWaitingWork",
+          "signature": "data class FfiWaitingWork",
+          "doc": "Work that is not running.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "key",
+              "signature": "var key: kotlin.String",
+              "doc": "What names the work: for an original, its content address.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "class",
+              "signature": "var class: FfiRequestClass",
+              "doc": "What the data is for.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "count",
+              "signature": "var count: kotlin.ULong",
+              "doc": "How many files.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "estimatedBytes",
+              "signature": "var estimatedBytes: kotlin.ULong",
+              "doc": "About how many bytes.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "reason",
+              "signature": "var reason: FfiHeldReason",
+              "doc": "Why it waits.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiAdmissionRule",
+          "signature": "enum class FfiAdmissionRule",
+          "doc": "FFI mirror of [`Rule`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "ALLOW",
+              "signature": "ALLOW,",
+              "doc": "Send it.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ASK",
+              "signature": "ASK,",
+              "doc": "Ask first.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DENY",
+              "signature": "DENY;",
+              "doc": "Hold bulk work, refuse the rest.",
+              "members": []
+            }
+          ]
+        },
+        {
           "kind": "enum class",
           "name": "FfiAlertClass",
           "signature": "enum class FfiAlertClass",
@@ -6397,6 +7885,35 @@
               "name": "WARNING",
               "signature": "WARNING;",
               "doc": "Something is already degraded or is being refused.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiApprovalAnswer",
+          "signature": "enum class FfiApprovalAnswer",
+          "doc": "FFI mirror of [`Answer`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "ONCE",
+              "signature": "ONCE,",
+              "doc": "This batch, on this path.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ALWAYS",
+              "signature": "ALWAYS,",
+              "doc": "This class, whenever the path costs this.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "NOT_NOW",
+              "signature": "NOT_NOW;",
+              "doc": "Keep it waiting.",
               "members": []
             }
           ]
@@ -6476,6 +7993,28 @@
               "name": "DELETED",
               "signature": "DELETED;",
               "doc": "The asset was tombstoned.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiCostClass",
+          "signature": "enum class FfiCostClass",
+          "doc": "FFI mirror of [`CostClass`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "METERED",
+              "signature": "METERED,",
+              "doc": "The path is counted or billed.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DATA_SAVER",
+              "signature": "DATA_SAVER;",
+              "doc": "The system's data saver is on.",
               "members": []
             }
           ]
@@ -6660,6 +8199,601 @@
           ]
         },
         {
+          "kind": "enum class",
+          "name": "FfiHeldReason",
+          "signature": "enum class FfiHeldReason",
+          "doc": "FFI mirror of [`HeldReason`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "OFFLINE",
+              "signature": "OFFLINE,",
+              "doc": "No path.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "COST",
+              "signature": "COST,",
+              "doc": "The path costs money or the data saver is on.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "NEEDS_APPROVAL",
+              "signature": "NEEDS_APPROVAL,",
+              "doc": "It costs money and the user has not said yes.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ADVERSE",
+              "signature": "ADVERSE,",
+              "doc": "The link keeps failing.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DEVICE",
+              "signature": "DEVICE;",
+              "doc": "Low power, heat, or a background task about to end.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "sealed class",
+          "name": "FfiImportFeedItem",
+          "signature": "sealed class FfiImportFeedItem",
+          "doc": "What one pull of an import subscription yields.",
+          "members": [
+            {
+              "kind": "variant",
+              "name": "Stage",
+              "signature": "data class Stage",
+              "doc": "One stage of one asset.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Lagged",
+              "signature": "data class Lagged",
+              "doc": "The subscriber fell behind and this many events never arrived. The import carried on.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiImportStage",
+          "signature": "enum class FfiImportStage",
+          "doc": "A stage of one asset's import. Mirrors [`ImportStage`] variant for variant.",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "QUEUED",
+              "signature": "QUEUED,",
+              "doc": "The importer admitted the file. Every other time is measured from here.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "PROCESSING",
+              "signature": "PROCESSING,",
+              "doc": "Its metadata is being read and its pixels decoded.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "THUMBNAIL_READY",
+              "signature": "THUMBNAIL_READY,",
+              "doc": "A picture can be shown: `FfiWorkspace.provisionalThumbnailPath` names an AVIF on this\ndevice until the asset is done.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ENCRYPTING",
+              "signature": "ENCRYPTING,",
+              "doc": "The original is being copied into the library and encrypted.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "SIGNING",
+              "signature": "SIGNING,",
+              "doc": "The derivatives, the metadata and the manifest are being signed.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DONE",
+              "signature": "DONE,",
+              "doc": "The asset is signed, durable and in the index, with its signed derivatives.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FAILED",
+              "signature": "FAILED;",
+              "doc": "The import of this file failed, and left nothing behind.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "sealed class",
+          "name": "FfiInfoContent",
+          "signature": "sealed class FfiInfoContent",
+          "doc": "A value, or why there is none.",
+          "members": [
+            {
+              "kind": "variant",
+              "name": "Known",
+              "signature": "data class Known",
+              "doc": "The value.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "NotSet",
+              "signature": "object NotSet : FfiInfoContent()",
+              "doc": "The user may set it and has not, or has cleared it.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "NotRecorded",
+              "signature": "object NotRecorded : FfiInfoContent()",
+              "doc": "Its source never recorded it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiInfoField",
+          "signature": "enum class FfiInfoField",
+          "doc": "The core's [`InfoField`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "CAPTION",
+              "signature": "CAPTION,",
+              "doc": "The caption.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAPTURED_AT",
+              "signature": "CAPTURED_AT,",
+              "doc": "When it was taken.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAPTURE_OFFSET",
+              "signature": "CAPTURE_OFFSET,",
+              "doc": "Where the offset of the capture time came from.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "KIND",
+              "signature": "KIND,",
+              "doc": "Screenshot or screen recording.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CONTENT_TYPE",
+              "signature": "CONTENT_TYPE,",
+              "doc": "The file's media type.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DIMENSIONS",
+              "signature": "DIMENSIONS,",
+              "doc": "Its size in pixels.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAMERA_MAKE",
+              "signature": "CAMERA_MAKE,",
+              "doc": "The camera's maker.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAMERA_MODEL",
+              "signature": "CAMERA_MODEL,",
+              "doc": "The camera.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAMERA_SERIAL",
+              "signature": "CAMERA_SERIAL,",
+              "doc": "The camera's serial number.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "LENS_MAKE",
+              "signature": "LENS_MAKE,",
+              "doc": "The lens's maker.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "LENS_MODEL",
+              "signature": "LENS_MODEL,",
+              "doc": "The lens.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FOCAL_LENGTH",
+              "signature": "FOCAL_LENGTH,",
+              "doc": "The focal length.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FOCAL_LENGTH35MM",
+              "signature": "FOCAL_LENGTH35MM,",
+              "doc": "The focal length on a 35 mm frame.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "APERTURE",
+              "signature": "APERTURE,",
+              "doc": "The f-number.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "EXPOSURE_TIME",
+              "signature": "EXPOSURE_TIME,",
+              "doc": "How long the shutter was open.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ISO",
+              "signature": "ISO,",
+              "doc": "The sensitivity.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "EXPOSURE_BIAS",
+              "signature": "EXPOSURE_BIAS,",
+              "doc": "The exposure bias.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FLASH",
+              "signature": "FLASH,",
+              "doc": "Whether the flash fired.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "COORDINATES",
+              "signature": "COORDINATES,",
+              "doc": "Where it was taken.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "PLACE",
+              "signature": "PLACE,",
+              "doc": "What that place is called.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ALTITUDE",
+              "signature": "ALTITUDE,",
+              "doc": "How high.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ACCURACY",
+              "signature": "ACCURACY,",
+              "doc": "How exact the coordinates are.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "GPS_TIME",
+              "signature": "GPS_TIME,",
+              "doc": "The satellite clock at the fix.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DIRECTION",
+              "signature": "DIRECTION,",
+              "doc": "Which way the camera faced.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "DATUM_UNCERTAIN",
+              "signature": "DATUM_UNCERTAIN,",
+              "doc": "Whether the coordinates may be offset, because the file named no datum inside China.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ALBUM",
+              "signature": "ALBUM,",
+              "doc": "The album.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "LABELS",
+              "signature": "LABELS,",
+              "doc": "The user's labels.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "AI_TAGS",
+              "signature": "AI_TAGS,",
+              "doc": "The labels a model suggested.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "RATING",
+              "signature": "RATING,",
+              "doc": "The rating.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CULL",
+              "signature": "CULL,",
+              "doc": "The culling flag.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "HIDDEN",
+              "signature": "HIDDEN,",
+              "doc": "Whether it is hidden from the default views.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "STACK",
+              "signature": "STACK,",
+              "doc": "The stack it belongs to.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "REGIONS",
+              "signature": "REGIONS,",
+              "doc": "How many regions the user marked.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FILE_NAME",
+              "signature": "FILE_NAME,",
+              "doc": "The name the original had.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "IMPORTED_AT",
+              "signature": "IMPORTED_AT,",
+              "doc": "When it entered the library.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "HASH",
+              "signature": "HASH,",
+              "doc": "The original's SHA-256.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ORIGINAL_HERE",
+              "signature": "ORIGINAL_HERE,",
+              "doc": "Whether the original is on this device.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "IN_TRASH",
+              "signature": "IN_TRASH,",
+              "doc": "Whether it is in trash.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "PLACEHOLDER",
+              "signature": "PLACEHOLDER,",
+              "doc": "Whether a placeholder is stored to show before any picture.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "SIGNED_RECORDS",
+              "signature": "SIGNED_RECORDS;",
+              "doc": "How many signed records its history holds.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiInfoSectionId",
+          "signature": "enum class FfiInfoSectionId",
+          "doc": "The core's [`InfoSectionId`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "CAPTION",
+              "signature": "CAPTION,",
+              "doc": "What the user wrote.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAPTURE",
+              "signature": "CAPTURE,",
+              "doc": "When, and what kind of file.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "CAMERA",
+              "signature": "CAMERA,",
+              "doc": "The camera and the exposure.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "LOCATION",
+              "signature": "LOCATION,",
+              "doc": "Where.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ORGANIZATION",
+              "signature": "ORGANIZATION,",
+              "doc": "How the user sorted it.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "LIBRARY",
+              "signature": "LIBRARY;",
+              "doc": "How the library holds it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "sealed class",
+          "name": "FfiInfoValue",
+          "signature": "sealed class FfiInfoValue",
+          "doc": "A typed value, in metric units. The names inside are the core's\n[`InfoValue`]'s.",
+          "members": [
+            {
+              "kind": "variant",
+              "name": "Text",
+              "signature": "data class Text",
+              "doc": "The user's or the file's own words.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Texts",
+              "signature": "data class Texts",
+              "doc": "Several, sorted.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Choice",
+              "signature": "data class Choice",
+              "doc": "One of a closed set of names the app translates.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "CaptureTime",
+              "signature": "data class CaptureTime",
+              "doc": "When it was taken, RFC 3339; without an offset, and no moment, when `floating`.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Instant",
+              "signature": "data class Instant",
+              "doc": "A moment, RFC 3339.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Dimensions",
+              "signature": "data class Dimensions",
+              "doc": "Pixels.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Rational",
+              "signature": "data class Rational",
+              "doc": "Millimetres, an f-number, seconds or EV, by its field.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Metres",
+              "signature": "data class Metres",
+              "doc": "Metres, and what they are measured from or mean.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Bearing",
+              "signature": "data class Bearing",
+              "doc": "Degrees clockwise from north.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Coordinates",
+              "signature": "data class Coordinates",
+              "doc": "A position, in its own datum.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Named",
+              "signature": "data class Named",
+              "doc": "Something with a name and an id.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "StackPlace",
+              "signature": "data class StackPlace",
+              "doc": "A place in a stack.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Count",
+              "signature": "data class Count",
+              "doc": "How many.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Flag",
+              "signature": "data class Flag",
+              "doc": "Yes or no.",
+              "members": []
+            }
+          ]
+        },
+        {
           "kind": "sealed class",
           "name": "FfiLabelRefusal",
           "signature": "sealed class FfiLabelRefusal",
@@ -6734,6 +8868,42 @@
               "name": "Album",
               "signature": "data class Album",
               "doc": "A container album (UUID string).",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiLengthUnit",
+          "signature": "enum class FfiLengthUnit",
+          "doc": "The unit a length is shown in.",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "METRE",
+              "signature": "METRE,",
+              "doc": "Metres.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "KILOMETRE",
+              "signature": "KILOMETRE,",
+              "doc": "Kilometres.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "FOOT",
+              "signature": "FOOT,",
+              "doc": "Feet.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "MILE",
+              "signature": "MILE;",
+              "doc": "Miles.",
               "members": []
             }
           ]
@@ -6857,6 +9027,35 @@
               "name": "DigestMismatch",
               "signature": "data class DigestMismatch",
               "doc": "The ciphertext opened, but the plaintext does not hash to the signed sidecar's digest.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "sealed class",
+          "name": "FfiOriginalFetch",
+          "signature": "sealed class FfiOriginalFetch",
+          "doc": "What became of an original the user asked for.",
+          "members": [
+            {
+              "kind": "variant",
+              "name": "Fetched",
+              "signature": "object Fetched : FfiOriginalFetch()",
+              "doc": "It is at the path asked for.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Waiting",
+              "signature": "data class Waiting",
+              "doc": "Nothing was sent; the same call works once the reason is gone.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "Refused",
+              "signature": "object Refused : FfiOriginalFetch()",
+              "doc": "The user's settings refuse it on this kind of path.",
               "members": []
             }
           ]
@@ -7146,6 +9345,70 @@
               "name": "ORIGINAL",
               "signature": "ORIGINAL;",
               "doc": "The original.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiRequestClass",
+          "signature": "enum class FfiRequestClass",
+          "doc": "FFI mirror of [`RequestClass`].",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "INTERACTIVE",
+              "signature": "INTERACTIVE,",
+              "doc": "A person waits on it: sign-in, a feed page, a control operation.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "INDEX",
+              "signature": "INDEX,",
+              "doc": "The sealed records and thumbnails that publish an asset.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "THUMBNAIL",
+              "signature": "THUMBNAIL,",
+              "doc": "A thumbnail in or near view.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "PREVIEW",
+              "signature": "PREVIEW,",
+              "doc": "A preview in or near view.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "ORIGINAL",
+              "signature": "ORIGINAL,",
+              "doc": "An original the user asked for.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "PREFETCH",
+              "signature": "PREFETCH,",
+              "doc": "Something the user may look at later.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "RECONCILIATION",
+              "signature": "RECONCILIATION,",
+              "doc": "Checking or repairing many blobs against the server.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "BACKUP",
+              "signature": "BACKUP;",
+              "doc": "Sending previews and originals.",
               "members": []
             }
           ]
@@ -7607,6 +9870,13 @@
           "name": "trustServerCa",
           "signature": "@Throws(FfiException::class) fun trustServerCa(serverUrl: kotlin.String, pem: kotlin.ByteArray): kotlin.UInt",
           "doc": "Trust the certificates in the PEM file `pem` for the server at `server_url`, beside the public\nones and for no other server: what a server behind a private CA needs. Call it before building\nthat server's [`FfiCapsuleClient`]. Returns how many certificates were added.\n\n# Errors\n\n[`FfiError::InvalidArgument`] when the address is not an `https` one or the file holds no\nusable certificate.",
+          "members": []
+        },
+        {
+          "kind": "fun",
+          "name": "lengthInRegion",
+          "signature": "fun lengthInRegion(metres: kotlin.Double, region: kotlin.String): FfiLength",
+          "doc": "`metres` in the units `region` (`US`, `en-CA`) reads. For display only: never store, send or\nparse it.",
           "members": []
         },
         {

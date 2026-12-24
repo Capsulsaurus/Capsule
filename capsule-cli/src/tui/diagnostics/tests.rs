@@ -1,24 +1,25 @@
+use std::sync::Arc;
+
 use capsule_sdk::diagnostics::{TransferTally, snapshot};
+use capsule_sdk::net::ConnectionClass;
+use capsule_sdk::net::admission::{Admission, AdmissionPolicy};
+use capsule_sdk::net::path::{PathMonitor, PathSample};
+use capsule_sdk::upload::queue::LaneWindows;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::*;
-use crate::cache::{PathFlags, path_plan, path_snapshot};
 use crate::tui::driver::frame_text;
 use crate::tui::state::{Action, AppState, Screen};
 use crate::tui::view;
 
 fn metered() -> Box<DiagnosticsSnapshot> {
-    let source = capsule_sdk::cache_budget::DesktopConnectionClass::new();
-    let flags = PathFlags {
-        cost: Some(capsule_sdk::net::path::PathCost::Metered),
-        ..PathFlags::default()
-    };
-    Box::new(snapshot(
-        &path_snapshot(&source, flags),
-        &path_plan(&source, flags),
-        TransferTally::default(),
-    ))
+    let path = PathMonitor::new(
+        PathSample::from_class(ConnectionClass::Metered),
+        LaneWindows::default(),
+    );
+    let admission = Admission::new(Arc::new(path), AdmissionPolicy::default());
+    Box::new(snapshot(&admission, TransferTally::default()))
 }
 
 #[test]
@@ -36,8 +37,9 @@ fn one_read_runs_at_a_time_and_the_last_answer_stays_until_the_next() {
 
 #[test]
 fn the_page_names_what_waits_and_the_home_screen_does_not_name_the_page() {
+    // Tall enough for the servers other tests of this process have talked to.
     let draw = |state: &AppState| {
-        let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("test terminal");
+        let mut terminal = Terminal::new(TestBackend::new(80, 400)).expect("test terminal");
         terminal
             .draw(|frame| view::render(frame, state))
             .expect("draw on a test backend");

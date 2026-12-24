@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">Ce fichier dépasse la limite de taille du serveur.</string>
     <string name="error_upload_finalize_in_progress">Ce téléversement est déjà en cours de finalisation.</string>
     <string name="error_upload_forbidden">Vous n\'avez pas accès à ce téléversement.</string>
+    <string name="error_upload_handoff_closed">Cet appareil n’est plus celui qui importe cet élément.</string>
+    <string name="error_upload_handoff_invalid">Le transfert n’a pas pu être lu.</string>
+    <string name="error_upload_handoff_not_found">Ce transfert n’existe pas.</string>
     <string name="error_upload_invalid_action">Cette modification utilise une action que l\'album n\'autorise pas.</string>
     <string name="error_upload_invalid_hash">Le hachage de contenu déclaré pour le téléversement est invalide.</string>
     <string name="error_upload_invalid_size">La taille déclarée pour le téléversement est invalide.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">Les éléments de la corbeille seront définitivement supprimés au bout de 30 jours.</string>
     <string name="library_trash_empty">La corbeille est vide</string>
     <string name="library_trash_empty_button">Vider la corbeille</string>
+    <string name="measure_length_feet">%s pi</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Code de vérification</string>
     <string name="mfa_totp_confirm">Confirmer</string>
     <string name="mfa_totp_invalid_code">Code incorrect. Veuillez réessayer.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">Code source</string>
     <string name="nav_storage_usage">15 Go utilisés sur 2 To</string>
     <string name="nav_trash">Corbeille</string>
+    <string name="network_ask_not_now">Pas maintenant</string>
+    <string name="network_ask_title_data_saver">Importer alors que l’économiseur de données est activé ?</string>
+    <string name="network_ask_title_metered">Importer avec les données mobiles ?</string>
+    <string name="network_ask_upload">Importer</string>
     <string name="no_data_available">Aucune donnée disponible</string>
     <string name="notification_channel_description">Rappels concernant votre bibliothèque qui nécessitent votre attention, comme une synchronisation en retard ou une vérification de récupération à effectuer.</string>
     <string name="notification_channel_name">Alertes de la bibliothèque</string>
@@ -2386,6 +2397,11 @@
         <item quantity="one">Téléverser %d fichier</item>
         <item quantity="many">Téléverser %d de fichiers</item>
         <item quantity="other">Téléverser %d fichiers</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d fichier, environ %2$s.</item>
+        <item quantity="many">%1$d de fichiers, environ %2$s.</item>
+        <item quantity="other">%1$d fichiers, environ %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d dépôt d\'invité attend votre examen.</item>

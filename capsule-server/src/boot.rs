@@ -144,6 +144,8 @@ use crate::store::{
     OidcAuthorizationStore, OidcDeviceStore, PostgresCohorts, SystemClock, UploadSessionStore,
 };
 use crate::sync::{CursorCodec, SyncContext};
+use crate::upload::hand_off::postgres::PostgresHandOffs;
+use crate::upload::hand_off::{HandOffStore, InMemoryHandOffs};
 use crate::upload::reservation::{ReservationSweep, UploadHousekeeping};
 use crate::upload::{UploadContext, UploadPolicy};
 use crate::verify::VerifyContext;
@@ -1227,6 +1229,7 @@ struct Ports {
     directories: Arc<dyn DeviceDirectoryStore>,
     receipts: Arc<dyn ReceiptLog>,
     escrow: Arc<dyn EscrowStore>,
+    hand_offs: Arc<dyn HandOffStore>,
     enrollments: Arc<dyn EnrollmentStore>,
     channels: Arc<dyn ChannelStore>,
     counters: Arc<dyn CounterStore>,
@@ -1299,6 +1302,7 @@ fn memory_ports(
         directories: facts.directories,
         receipts,
         escrow,
+        hand_offs: Arc::new(InMemoryHandOffs::default()),
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),
         channels: Arc::new(InMemoryChannels::with_default_ttl(clock.clone())),
         counters: Arc::new(InMemoryCounters::new()),
@@ -1337,6 +1341,7 @@ fn durable_ports(
         directories: Arc::new(PostgresDeviceDirectory::new(db())),
         receipts: Arc::new(PostgresReceipts::new(db())),
         escrow: Arc::new(PostgresEscrow::new(db())),
+        hand_offs: Arc::new(PostgresHandOffs::new(db())),
         enrollments: state.enrollments(),
         channels: state.channels(),
         counters: Arc::new(SplitCounters::new(
@@ -1422,6 +1427,7 @@ fn compose(
         directories,
         receipts,
         escrow,
+        hand_offs,
         enrollments,
         channels,
         counters,
@@ -1588,7 +1594,8 @@ fn compose(
         drops.clone(),
         clock.clone(),
         policy,
-    );
+    )
+    .with_hand_offs(hand_offs);
     let app = App::new(Modules {
         auth: AuthContext::new(AuthCollaborators {
             sessions,

@@ -662,6 +662,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            stages: None,
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -863,6 +864,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            stages: None,
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
             newer_unread: BTreeMap::new(),
@@ -875,6 +877,7 @@ impl Workspace {
         ws.restore_superseded();
         ws.reconcile_index();
         ws.reconcile_locations();
+        ws.reconcile_search();
         tracing::info!(
             user_id = %user_id,
             albums = ws.albums.len(),

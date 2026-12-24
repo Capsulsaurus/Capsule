@@ -277,6 +277,7 @@ fn request(size: u64) -> CreateUploadRequest {
         album_id: Nullable::Value("album-1".into()),
         owner_id: Nullable::Absent,
         intent_id: Nullable::Absent,
+        hand_off_id: Nullable::Absent,
     }
 }
 

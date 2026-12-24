@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{AssetEncryption, Spent, encrypt_asset_rekey};
@@ -104,6 +104,81 @@ impl PreparedStill {
             deferred_formats: 0,
             status,
         }
+    }
+}
+
+/// A still's pixels, or why there are none: the half of [`PreparedStill`] that needs no key, so an
+/// import can show the picture before the original is sealed.
+pub(super) struct DecodedStill {
+    /// [`StillSource::src`], for the logs of what comes after.
+    src: PathBuf,
+    sniffed: Option<StillFormat>,
+    exif_dimensions: Option<Dimensions>,
+    /// The frame, or the reason the asset gets no derivatives.
+    pub(super) decoded: std::result::Result<DecodedImage, DerivativeStatus>,
+}
+
+impl DecodedStill {
+    /// `source` in a `format` that is not to be decoded here. The asset gets no derivatives.
+    pub(super) fn left_undecoded(source: &StillSource<'_>, format: StillFormat) -> Self {
+        Self {
+            src: source.src.to_path_buf(),
+            sniffed: Some(format),
+            exif_dimensions: None,
+            decoded: Err(DerivativeStatus::DeferredNoCodec),
+        }
+    }
+}
+
+/// Decode `source` once, behind the pixel budget and the panic boundary. Never fails: bytes that
+/// yield no pixels carry the reason instead.
+pub(super) fn decode_still(source: &StillSource<'_>, asset_id: Uuid) -> DecodedStill {
+    let StillSource {
+        plaintext,
+        size,
+        ext,
+        src,
+        exif,
+    } = *source;
+    let exif_dimensions = exif
+        .width
+        .zip(exif.height)
+        .map(|(width, height)| Dimensions {
+            width,
+            height,
+            unknown: Default::default(),
+        });
+    // Detected here as well as inside the decoder so the sidecar's `content_type` is
+    // header-derived even for a format with no codec: a HEIC is `image/heic` in the sidecar
+    // whether or not this build can read its pixels.
+    let sniffed = StillFormat::detect(plaintext, ext);
+    if (plaintext.len() as u64) < size && sniffed.is_some_and(StillFormat::is_decodable) {
+        // The importer declined to hold a file this large for the decoder. Reported as a
+        // failed decode, the bucket a still over the pixel budget lands in too: a
+        // supported format that produced no derivative, worth someone looking at.
+        tracing::warn!(
+            asset_id = %asset_id,
+            path = %src.display(),
+            format = ?sniffed,
+            size,
+            "derivatives: a still too large to hold for decoding; the original is imported \
+             signed and encrypted, but without a thumbnail or LQIP"
+        );
+        return DecodedStill {
+            src: src.to_path_buf(),
+            sniffed,
+            exif_dimensions,
+            decoded: Err(DerivativeStatus::DecodeFailed),
+        };
+    }
+
+    let decoded = decode_guarded(&RawshiftDecoder, plaintext, ext)
+        .map_err(|error| classify(&error, src, sniffed));
+    DecodedStill {
+        src: src.to_path_buf(),
+        sniffed,
+        exif_dimensions,
+        decoded,
     }
 }
 
@@ -340,11 +415,11 @@ impl Workspace {
     #[tracing::instrument(
         level = "debug",
         skip_all,
-        fields(asset_id = %asset_id, src = %source.src.display(), bytes = source.plaintext.len())
+        fields(asset_id = %asset_id, src = %still.src.display())
     )]
     pub(super) fn prepare_still(
         &self,
-        source: &StillSource<'_>,
+        still: DecodedStill,
         asset_id: Uuid,
         album_id: Uuid,
         capture_utc: i64,
@@ -355,7 +430,7 @@ impl Workspace {
             &media_dir(&self.root, capture_utc).join("derivatives"),
             asset_id,
         );
-        self.prepare_still_with(source, asset_id, album_id, amk, original, existing)
+        self.prepare_still_with(still, asset_id, album_id, amk, original, existing)
     }
 
     /// [`prepare_still`](Self::prepare_still) over a caller-supplied [`ExistingDerivatives`]
@@ -368,57 +443,22 @@ impl Workspace {
     /// sealing the asset has had, so the reuse refusal covers them.
     pub(super) fn prepare_still_with(
         &self,
-        source: &StillSource<'_>,
+        still: DecodedStill,
         asset_id: Uuid,
         album_id: Uuid,
         amk: &Amk,
         original: &AssetEncryption,
         existing: ExistingDerivatives,
     ) -> Result<PreparedStill> {
-        let StillSource {
-            plaintext,
-            size,
-            ext,
+        let DecodedStill {
             src,
-            exif,
-        } = *source;
-        let exif_dimensions = exif
-            .width
-            .zip(exif.height)
-            .map(|(width, height)| Dimensions {
-                width,
-                height,
-                unknown: Default::default(),
-            });
-        // Detected here as well as inside the decoder so the sidecar's `content_type` is
-        // header-derived even for a format with no codec: a HEIC is `image/heic` in the sidecar
-        // whether or not this build can read its pixels.
-        let sniffed = StillFormat::detect(plaintext, ext);
-        if (plaintext.len() as u64) < size && sniffed.is_some_and(StillFormat::is_decodable) {
-            // The importer declined to hold a file this large for the decoder. Reported as a
-            // failed decode, the bucket a still over the pixel budget lands in too: a
-            // supported format that produced no derivative, worth someone looking at.
-            tracing::warn!(
-                asset_id = %asset_id,
-                path = %src.display(),
-                format = ?sniffed,
-                size,
-                "derivatives: a still too large to hold for decoding; the original is imported \
-                 signed and encrypted, but without a thumbnail or LQIP"
-            );
-            return Ok(PreparedStill::undecoded(
-                sniffed,
-                exif_dimensions,
-                DerivativeStatus::DecodeFailed,
-            ));
-        }
-
-        let decoded = match decode_guarded(&RawshiftDecoder, plaintext, ext) {
+            sniffed,
+            exif_dimensions,
+            decoded,
+        } = still;
+        let decoded = match decoded {
             Ok(decoded) => decoded,
-            Err(error) => {
-                let status = classify(&error, src, sniffed);
-                return Ok(PreparedStill::undecoded(sniffed, exif_dimensions, status));
-            }
+            Err(status) => return Ok(PreparedStill::undecoded(sniffed, exif_dimensions, status)),
         };
 
         let dimensions = Some(Dimensions {
@@ -442,7 +482,7 @@ impl Workspace {
                 "derivatives: decoded dimensions differ from EXIF; the pixels are authoritative"
             );
         }
-        let lqip = lqip_from(&decoded, src);
+        let lqip = lqip_from(&decoded, &src);
 
         let album = self.album(&album_id)?;
         let ExistingDerivatives { heads, sealed } = existing;
@@ -640,7 +680,7 @@ impl Workspace {
 mod head_tests;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 // ── The nonce-prefix reuse refusal (encryption.md, "Re-keying on Rewrite") ───
 
