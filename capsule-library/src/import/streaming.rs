@@ -40,16 +40,20 @@ use crate::lifecycle::{StreamedImport, Workspace};
 
 /// The network seam the streaming window drives to hand one just-imported asset's bundle
 /// (original + derivatives + metadata) to the [upload protocol](https://docs/design/transfer/upload/).
-/// Implemented by `capsule-sdk`/CLI over the real upload client; tests supply a deterministic
-/// mock. Kept in `capsule-core` as a trait so the streaming loop — and its release gating — is
+/// Implemented by the CLI over its push; tests supply a deterministic mock. A trait here so the streaming loop — and its release gating — is
 /// exercised without any network. Synchronous by construction: the offline data plane calls it;
-/// async callers resolve their futures before returning.
+/// async callers resolve their futures before returning. It is handed the workspace the asset was
+/// just committed to, because the bundle is read back out of it, and a refused create is
+/// re-sealed in it.
 pub trait AssetUploader {
-    /// Upload the imported asset identified by `imported.asset_id`, whose declared blob
-    /// content-addresses are `imported.blob_hashes`. Returns `Ok` when the upload session(s)
+    /// Upload the imported asset identified by `imported.asset_id` out of `workspace`. Returns `Ok` when the upload session(s)
     /// completed (or the server already held the bytes), or an [`UploadHalt`] when the window
     /// must **pause** rather than admit the next source file.
-    fn upload(&self, imported: &StreamedImport) -> Result<(), UploadHalt>;
+    fn upload(
+        &self,
+        workspace: &mut Workspace,
+        imported: &StreamedImport,
+    ) -> Result<(), UploadHalt>;
 }
 
 /// Why the streaming window must pause. A halt stops the loop from admitting further source files
@@ -435,6 +439,7 @@ where
 
     let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
+    let mut halted: Option<StreamHalt> = None;
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
         if decision.holds(path) {
@@ -472,14 +477,15 @@ where
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.
-        if let Err(halt) = uploader.upload(&imported) {
+        if let Err(halt) = uploader.upload(workspace, &imported) {
             tracing::warn!(asset = %imported.asset_id, ?halt, "streaming upload paused the window");
             outcomes.push(StreamedOutcome {
                 asset_id: Some(imported.asset_id),
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
             });
-            return Ok(CandidateFlow::Halt(halt.into(), outcomes));
+            halted = Some(halt.into());
+            break;
         }
 
         // 3–4. Gate on durability + custody, then release the local original (and Move source)
@@ -492,7 +498,8 @@ where
         });
     }
 
-    // Persist the stack grouping once its members exist in the index.
+    // Persist the stack grouping once its members exist in the index, whether or not the window
+    // stopped part way: the member files still to come join it on the next run.
     if let Some((stack_id, _)) = stack
         && !imported_members.is_empty()
     {
@@ -513,7 +520,10 @@ where
     )
     .map_err(|e| StreamingError::Db(e.to_string()))?;
 
-    Ok(CandidateFlow::Done(outcomes))
+    Ok(match halted {
+        Some(reason) => CandidateFlow::Halt(reason, outcomes),
+        None => CandidateFlow::Done(outcomes),
+    })
 }
 
 /// Run the release gate for a just-uploaded asset and act on it: on `Release`, delete the local
@@ -542,7 +552,7 @@ fn release_after_verify<V: StorageVerifier>(
             .is_ok_and(|o| o == VerifyOutcome::Accept);
         ReleaseGate::new(verifier).may_release(
             imported.asset_id,
-            &imported.blob_hashes,
+            &workspace.release_blob_hashes(&imported.asset_id),
             verify_asset_accepted,
         )
     };

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::ImportMode;
@@ -239,7 +240,8 @@ impl ImportActionPlan {
 
 /// Phase 2 — decide what to do with each candidate from the scan.
 ///
-/// SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
+/// The candidates run in the order [`import_priority`] gives, whatever order the scan listed them
+/// in. SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -253,7 +255,10 @@ pub fn plan(
     let mut actions = Vec::new();
     let mut counts = PlanCounts::default();
 
-    for candidate in &scan.candidates {
+    let mut ordered: Vec<&ImportCandidate> = scan.candidates.iter().collect();
+    ordered.sort_by_cached_key(|c| import_priority(c));
+
+    for candidate in ordered {
         let decision = decide(candidate, db, config)?;
         match &decision {
             ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
@@ -276,6 +281,23 @@ pub fn plan(
         streaming_recommended: None,
         album,
     })
+}
+
+/// Where a candidate stands in the run (pipeline O2): the most recently modified first, then the
+/// one in the shallower directory, then the smaller, by its primary file. The path settles a tie,
+/// so the order is the same on every run. A file whose metadata cannot be read counts as the
+/// oldest, so it never holds up one that can.
+fn import_priority(
+    candidate: &ImportCandidate,
+) -> (Reverse<Option<std::time::SystemTime>>, usize, u64, PathBuf) {
+    let primary = candidate.primary_path();
+    let metadata = std::fs::metadata(primary).ok();
+    (
+        Reverse(metadata.as_ref().and_then(|m| m.modified().ok())),
+        primary.components().count(),
+        metadata.map_or(u64::MAX, |m| m.len()),
+        primary.clone(),
+    )
 }
 
 /// The summed on-disk size of every file of `candidate` that `decision` imports. A file whose metadata cannot be

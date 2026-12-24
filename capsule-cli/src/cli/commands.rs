@@ -60,7 +60,8 @@ pub(crate) enum Commands {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
-        /// Move files: delete each source once the server holds it, which needs `--push`.
+        /// Move files: delete each source once the server holds it, which needs `--push` or
+        /// `--stream`.
         /// Without it every source is kept.
         #[arg(long)]
         r#move: bool,
@@ -79,6 +80,12 @@ pub(crate) enum Commands {
         /// original tiers on the connection class.
         #[arg(long)]
         staged: bool,
+        /// Import one file at a time, upload it, and release its local original once the server
+        /// confirms it holds the file, so the import never needs room for more than its largest
+        /// file. Needs a signed-in session. A run that loses its connection pauses; the same
+        /// command goes on from there
+        #[arg(long, conflicts_with_all = ["push", "staged"])]
+        stream: bool,
         /// Print the run as one JSON document on stdout: the totals, including how many
         /// originals arrived without derivatives and why, and each file's outcome. Not combined
         /// with `--push`; run `capsule push --json` for the push report

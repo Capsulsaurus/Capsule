@@ -99,7 +99,7 @@ E5 (planned #1485). Each stage of a file reports its own typed event: queued, pr
 
 ## Import-Upload Streaming Mode
 
-A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The library implements this window and tests it against scripted servers, but **no client calls it yet**.
+A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The CLI runs it as `capsule import --stream`; the apps do not offer it.
 
 :::rules[Streaming]{complete}
 
@@ -111,7 +111,7 @@ T3. On lost connectivity or an exhausted quota the window pauses and admits no n
 
 T4. Streaming and a staged upload policy exclude each other, since staging defers the very upload that release waits for. Both the plan and the executor refuse the pair.
 
-T5 (planned #1625). A client offers streaming when the plan recommends it, and runs it as a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)).
+T5. A client offers streaming when the plan recommends it, and the user starts it. It never starts by itself: it is a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)), and it needs the server before it admits the first file. What an earlier run imported and could not upload goes up first.
 
 :::
 
@@ -142,7 +142,7 @@ A3 (planned #1449). A Takeout archive is read in place. Today it must be extract
 
 O1. A sidecar file travels with the file it describes.
 
-O2 (planned #1625). Recently modified files start first, then those in shallower directories, then by size. File type is not a criterion. Today files run in scan order. How a started upload streams belongs to [](/design/transfer/upload-client/#adaptive-chunk-sizing).
+O2. Recently modified files start first, then those in shallower directories, then the smaller ones, each judged by a candidate's primary file. The path settles a tie, so the order is the same on every run. File type is not a criterion. A push follows the order of import. How a started upload streams belongs to [](/design/transfer/upload-client/#adaptive-chunk-sizing).
 
 :::
 
@@ -150,9 +150,10 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
-- Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`.
+- Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-e2e/tests/case_19_streaming_import.rs::e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none`.
+- Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.
 - Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
-- Not tested: a full disk during execution, and streaming against a real server.
+- Not tested: a full disk during execution, and a streaming import the server refuses for quota.
 
 ## Gaps
 

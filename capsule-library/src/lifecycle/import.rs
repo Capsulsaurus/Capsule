@@ -1390,9 +1390,20 @@ impl Workspace {
             .expect("asset just inserted by import_asset_with");
         Ok(StreamedImport {
             asset_id,
-            blob_hashes: release_blob_hashes(asset),
             local_original: self.media_path(asset),
             move_source: move_source.then(|| src.to_path_buf()),
+        })
+    }
+
+    /// The addresses of the blobs a release of `asset_id`'s original waits on ([`release_blobs`]),
+    /// as the asset stands now: a create the server refused is re-sealed during its upload, and
+    /// its blobs change with it. Empty for an asset the workspace does not hold.
+    pub(crate) fn release_blob_hashes(&self, asset_id: &Uuid) -> Vec<Hash32> {
+        self.assets.get(asset_id).map_or_default(|asset| {
+            release_blobs(asset)
+                .iter()
+                .map(|blob| blob.ciphertext_hash)
+                .collect()
         })
     }
 
@@ -1534,14 +1545,6 @@ impl ReadBackSource {
         }
         decision
     }
-}
-
-/// The addresses of the blobs a release of `asset`'s original waits on ([`release_blobs`]).
-fn release_blob_hashes(asset: &AssetState) -> Vec<Hash32> {
-    release_blobs(asset)
-        .iter()
-        .map(|blob| blob.ciphertext_hash)
-        .collect()
 }
 
 #[cfg(test)]

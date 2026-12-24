@@ -42,7 +42,7 @@ fn signed_workspace(dir: &Path) -> Workspace {
 /// Always accepts the upload — the connected steady state.
 struct OkUploader;
 impl AssetUploader for OkUploader {
-    fn upload(&self, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
         Ok(())
     }
 }
@@ -54,7 +54,7 @@ struct DisconnectOnNth {
     seen: Cell<u32>,
 }
 impl AssetUploader for DisconnectOnNth {
-    fn upload(&self, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
         let seen = self.seen.get() + 1;
         self.seen.set(seen);
         if seen == self.n {
@@ -300,7 +300,7 @@ fn streaming_move_source_released_only_on_durable() {
 /// edited between its import and its release.
 struct EditsSourceDuringUpload;
 impl AssetUploader for EditsSourceDuringUpload {
-    fn upload(&self, imported: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, imported: &StreamedImport) -> Result<(), UploadHalt> {
         if let Some(src) = &imported.move_source {
             fs::write(src, b"edited while uploading").unwrap();
         }

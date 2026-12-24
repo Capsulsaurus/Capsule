@@ -607,6 +607,39 @@ fn import_move_push_without_a_session_fails_and_keeps_the_source() {
     );
 }
 
+/// `--stream` needs the server before it admits a file: with no session the command fails, says
+/// why, and imports nothing. `--json` leaves stdout empty, and the flags that contradict it are
+/// refused as usage errors.
+#[test]
+fn a_streaming_import_without_a_session_imports_nothing() {
+    let fx = fixture();
+    let import = |extra: &[&str]| {
+        let mut args = vec![
+            "import",
+            path(&fx.source),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--stream",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        spawn(&fx.home, &args, true)
+    };
+    let out = import(&[]);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty(), "stdout belongs to the document");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Not authenticated"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("it opens");
+    assert!(ws.asset_ids().is_empty(), "nothing was imported");
+
+    assert_eq!(import(&["--staged"]).status.code(), Some(2));
+}
+
 #[test]
 fn capsule_list_reports_the_sync_feed_not_the_library() {
     let fx = fixture();

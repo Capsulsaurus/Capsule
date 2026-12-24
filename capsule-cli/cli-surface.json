@@ -1209,7 +1209,7 @@
           ]
         },
         {
-          "help": "Move files: delete each source once the server holds it, which needs `--push`. Without it every source is kept",
+          "help": "Move files: delete each source once the server holds it, which needs `--push` or `--stream`. Without it every source is kept",
           "id": "move",
           "long": "move",
           "positional": false,
@@ -1248,6 +1248,15 @@
           "help": "Stage the follow-on push (`--push`) in tier order, gating the preview and original tiers on the connection class",
           "id": "staged",
           "long": "staged",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Import one file at a time, upload it, and release its local original once the server confirms it holds the file, so the import never needs room for more than its largest file. Needs a signed-in session. A run that loses its connection pauses; the same command goes on from there",
+          "id": "stream",
+          "long": "stream",
           "positional": false,
           "repeatable": false,
           "required": false,

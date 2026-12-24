@@ -54,6 +54,7 @@ pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
+pub mod import_stream;
 pub mod integrity;
 pub mod oidc;
 pub mod peer;
@@ -212,6 +213,74 @@ fn read_import_source(
             );
             Ok((extracted.to_scan_result(), index))
         }
+    }
+}
+
+/// The offer `capsule import` makes when the import would fill the library's volume.
+fn stream_offer_line() -> &'static str {
+    "This import barely fits on the library's volume. Re-run with --stream to upload each file as \
+     it is imported and keep no local original."
+}
+
+/// `capsule import --stream` ([`import_stream`]) over a confirmed plan.
+async fn import_streaming(
+    ws: &mut Workspace,
+    plan: &capsule_library::import::ImportActionPlan,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    json: bool,
+) -> Result<()> {
+    use capsule_library::import::StreamingEvent;
+
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let run = import_stream::StreamRun {
+        plan,
+        config,
+        source,
+        options: push_options(false, false, false, PathArgs::default()),
+    };
+    let report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
+        StreamingEvent::Released { asset_id } if !json => {
+            println!(
+                "{}",
+                format!("✓   {asset_id} uploaded and released").green()
+            );
+        }
+        StreamingEvent::Retained { asset_id, reason } if !json => {
+            println!(
+                "{}",
+                format!("=   {asset_id} kept on this device ({})", reason.as_str()).yellow()
+            );
+        }
+        _ => {}
+    })
+    .await
+    .map_err(|error| match error {
+        import_stream::StreamImportError::Remote(error) => push_run_error(&error),
+        import_stream::StreamImportError::Window(error) => {
+            eyre!("The streaming import did not run: {error}")
+        }
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for line in report
+            .outcomes
+            .iter()
+            .filter(|o| o.reason.is_some())
+            .map(|o| format!("  {}: {}", o.path, o.reason.as_deref().unwrap_or_default()))
+        {
+            println!("{}", line.yellow());
+        }
+        println!("{}", import_stream::summary_line(&report).green());
+        if let Some(moved) = &report.moved_duplicates {
+            println!("{}", remote::move_release_line(moved).green());
+        }
+    }
+    match report.failed_run_reason() {
+        Some(reason) => Err(eyre!("{reason}")),
+        None => Ok(()),
     }
 }
 
@@ -461,6 +530,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             push,
             staged,
+            stream,
             json,
         } => {
             // With `--json` stdout carries exactly one document, the report, so every progress
@@ -507,10 +577,11 @@ async fn dispatch(command: Commands) -> Result<()> {
                 ..Default::default()
             };
 
-            let plan_result = plan(&scan_result, ws.db(), &config)
+            let mut plan_result = plan(&scan_result, ws.db(), &config)
                 .map_err(|e| eyre!("Planning the import failed: {e}"))?;
 
-            let counts = &plan_result.counts;
+            let counts = plan_result.counts.clone();
+            let counts = &counts;
             if human {
                 println!(
                     "{}",
@@ -520,6 +591,20 @@ async fn dispatch(command: Commands) -> Result<()> {
                     )
                     .cyan()
                 );
+            }
+
+            if stream {
+                return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
+                    .await;
+            }
+            // Asked here, not by the planner, which stays free of anything but its inputs.
+            if plan_result
+                .attach_streaming_recommendation(ws.root(), import_stream::HEADROOM_MARGIN)
+                .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?
+                && plan_result.counts.to_import > 0
+            {
+                // On stderr, so it never disturbs the `--json` document.
+                eprintln!("{}", stream_offer_line().yellow());
             }
 
             // A Move run goes on to execute even with nothing new to import: its duplicates are

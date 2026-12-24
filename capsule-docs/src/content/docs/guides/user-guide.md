@@ -42,6 +42,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   carries on. The command exits non-zero if any asset failed, and `--json` lists each asset's
   outcome.
 - `capsule import --push` does both in one step.
+- `capsule import --stream` is for an import that does not fit on this machine. It imports one file,
+  uploads it, and deletes the library's local copy once the server confirms it holds the file. You
+  must be signed in first. If the connection drops, the run stops; run the same command again.
+  Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only

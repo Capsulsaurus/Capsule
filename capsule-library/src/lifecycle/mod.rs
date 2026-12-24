@@ -63,7 +63,6 @@ use std::path::{Path, PathBuf};
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::authority::Authority;
-use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
@@ -517,9 +516,6 @@ pub struct SignedImport {
 pub struct StreamedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
-    /// The declared blob content-addresses the release gate re-checks: the original ciphertext
-    /// and the sealed metadata blob (the always-present required blobs).
-    pub blob_hashes: Vec<Hash32>,
     /// The local library original's path — released (its file deleted and owned-original
     /// representation row dropped) only on a `durable` verdict.
     pub local_original: PathBuf,
@@ -857,9 +853,13 @@ impl Workspace {
         missing
     }
 
-    /// All managed asset ids.
+    /// All managed asset ids, sorted. An id is a UUIDv7 minted at import, so this is the order
+    /// the assets were imported in, which is the order the import plan chose (pipeline O2), and
+    /// a push over it uploads them in that order.
     pub fn asset_ids(&self) -> Vec<Uuid> {
-        self.assets.keys().copied().collect()
+        let mut ids: Vec<Uuid> = self.assets.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// The on-disk path of a managed asset's plaintext original, or `None` for an unknown id.

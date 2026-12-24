@@ -6,13 +6,9 @@
 //! [`export_backup`](Workspace::export_backup) has always used, and which now runs through
 //! this one accessor so there is exactly one copy of that crypto).
 //!
-//! **This is a post-import pass, not an implementation of
-//! [`AssetUploader`](crate::import::AssetUploader).** That trait cannot be
-//! implemented: `stream_candidate` holds `&mut Workspace` across the `uploader.upload(...)`
-//! call, so an implementor can never borrow the workspace back to read the bytes it is
-//! supposed to send. Do not try again — push reads a *committed* asset out of an
-//! immutably-borrowed workspace, which is why it is a second command
-//! (`capsule push`) rather than a flag on import.
+//! The bundle is read out of a *committed* asset, so a push is a pass over the library after the
+//! import. A streaming import runs the same pass one asset at a time, through
+//! [`AssetUploader`](crate::import::AssetUploader).
 
 use std::fs;
 use std::io::{self, Write};
