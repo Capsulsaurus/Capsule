@@ -34,6 +34,8 @@ conformance_cases! {
     a_record_is_scoped_to_its_account,
     every_action_and_absent_field_round_trips,
     instants_read_back_to_the_microsecond,
+    every_entry_is_signed_and_chained,
+    actions_at_once_are_one_chain,
     a_filed_report_is_pending_exactly_as_filed,
     a_duplicate_report_id_is_refused_and_the_first_stands,
     the_queue_reads_in_report_id_order,

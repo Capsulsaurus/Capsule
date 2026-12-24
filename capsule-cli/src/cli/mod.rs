@@ -9,12 +9,14 @@ pub(crate) mod album;
 pub(crate) mod commands;
 pub(crate) mod duplicates;
 pub(crate) mod export;
+pub(crate) mod moderation;
 
 pub(crate) use album::*;
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
 pub(crate) use duplicates::*;
 pub(crate) use export::*;
+pub(crate) use moderation::*;
 use serde_json::{Map, Value};
 
 /// Every field name the command-tree document uses, named once.

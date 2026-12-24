@@ -4103,6 +4103,58 @@
       ]
     },
     {
+      "about": "See what the server's operator did to your account",
+      "name": "moderation",
+      "subcommands": [
+        {
+          "about": "Show what the server's operator did to your account, and check that nothing is missing",
+          "args": [
+            {
+              "help": "Do not ask the server about each photo",
+              "id": "no_photos",
+              "long": "no-photos",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show what the server's operator did to your account, and check that nothing is missing\n\nEvery entry is signed by the server. This library keeps the ones it has seen, so it can tell when one is changed or left out later. It also reports a photo the server stopped serving without saying why.",
+          "name": "record"
+        }
+      ]
+    },
+    {
       "about": "Show or change what may use a metered or data-saving connection",
       "name": "network",
       "subcommands": [

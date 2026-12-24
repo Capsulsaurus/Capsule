@@ -32,6 +32,7 @@ pub mod enrollment;
 pub mod events;
 pub mod federation;
 pub mod fetch;
+pub mod moderation;
 pub mod net;
 pub mod peering;
 pub mod places;

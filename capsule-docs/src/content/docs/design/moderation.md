@@ -9,6 +9,9 @@ audit:
 governs:
   - capsule-server/src/moderation
   - capsule-server/src/routes/moderation.rs
+  - capsule-core/src/crypto/moderation_record.rs
+  - capsule-library/src/library/moderation_evidence.rs
+  - capsule-sdk/src/moderation
   - capsule-server/src/federation/report.rs
   - capsule-server/src/federation/peers.rs
 ---
@@ -19,7 +22,7 @@ An operator has legal duties and has to deal with abuse. The operator's server h
 
 Moderation power is itself a threat. An operator may act in silence, a peer may file false reports in bulk, a report may become a way to see content, and a takedown may hit somebody else's photo that happens to have the same bytes.
 
-Read this before relying on it: **moderation is mostly not built**. The stores, the report intake, the peer blocklist and the enforcement of holds on members, peers and share links exist. No command places a hold or suspends an account ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)). The moderation record is neither signed nor chained ([#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)). The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
+Read this before relying on it: **moderation is mostly not built**. The stores, the report intake, the peer blocklist and the enforcement of holds on members, peers and share links exist. No command places a hold or suspends an account ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)). The apps do not show the moderation record; the command-line client does. The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
 
 Two limits stay whatever is built. Bytes a peer or viewer has already fetched cannot be recalled. And a record cannot stop a dishonest operator from acting silently. It makes an honest operator's actions provable, and a silent one visible to the user it affects.
 
@@ -56,9 +59,11 @@ C3. Moderation actions have no wire surface. The operator reads the report queue
 
 M1. The record is per account and append-only, and covers suspension and its lifting, each hold placed or released, and each appeal decision. An entry is kept for the life of the account, never for a time window, because it is the user's evidence. A reason is given where policy permits.
 
-M2 (planned #1456). An entry is a versioned map of the account, a sequence number, the hash of the previous entry, the action, the assets, the reason and the server's time, signed under the attestation key. Its version and fields differ from a custody receipt's, so neither can be read as the other.
+M2. An entry is a versioned map of the server, the account, a sequence number, the hash of the previous entry, the action, the assets, the reason and the server's time, signed under the attestation key. The server signs it in the operation that carries the action out, so two actions at once never share a number. Its version and fields differ from a custody receipt's, so neither can be read as the other.
 
-M3 (planned #1456). The client checks signature and chain, keeps verified entries as evidence, and surfaces a gap or a fork. It also surfaces an effect that no entry explains, such as a held answer for its own asset.
+M3. The client checks signature and chain, keeps verified entries in the library as evidence, and surfaces a gap or a fork. A kept entry is never replaced or dropped, whatever the server says later. The client also surfaces an effect that no entry explains: a suspension, or a photo the server stores and does not serve. The command-line client does this (`capsule moderation record`).
+
+M4. An action from before entries were signed stays in the record without one, and is shown as such. The server never signs it afterwards, since that would vouch for a time it cannot show.
 
 :::
 
@@ -158,8 +163,10 @@ A moderation store that cannot answer refuses the upload, the share link or the 
 
 Suspension: `moderation.rs::a_suspended_account_is_told_why_and_keeps_every_recovery_path`, `moderation.rs::a_suspended_user_can_still_sign_out_everywhere`, `moderation.rs::a_suspended_account_publishes_only_rosters_that_grant_nothing`, `moderation.rs::one_accounts_record_is_not_another_s` and `moderation.rs::an_unreachable_moderation_store_refuses_the_upload_rather_than_admitting_it`. Holds: `blob.rs::a_held_holder_does_not_hide_an_unheld_one_the_caller_is_entitled_through`, `blob.rs::a_stranger_cannot_tell_a_takedown_from_an_unknown_address`, `federation.rs::a_takedown_answers_a_peer_the_same_410_and_leaves_the_bytes_alone` and `storage.rs::a_held_asset_is_stored_but_not_retrievable`. Intake: `federation.rs::a_report_is_refused_unsigned_from_an_unknown_peer_and_from_a_blocked_one`, `federation.rs::a_signed_report_is_accepted_once_and_a_replay_spends_nothing`, `federation.rs::a_peer_cycling_accounts_meets_a_ceiling_the_per_account_budget_cannot_give` and `federation.rs::a_report_about_an_account_this_server_does_not_host_is_accepted_and_dropped`. Blocklist: `federation.rs::a_blocked_peer_is_refused_before_anything_is_charged`.
 
+Record: :rule[M2]: `moderation.rs::a_record_is_served_with_its_signed_entries`, `capsule-server/src/moderation/conformance.rs::every_entry_is_signed_and_chained` and `capsule-server/src/moderation/conformance.rs::actions_at_once_are_one_chain`. :rule[M3]: `capsule-core/src/crypto/moderation_record/tests.rs::a_record_cut_short_is_a_gap`, `capsule-core/src/crypto/moderation_record/tests.rs::a_rewritten_record_is_a_fork` and `capsule-cli/src/moderation/tests.rs::an_effect_without_an_entry_is_reported`.
+
 The tests apply actions through the store, because no command does. Nothing tests the planned rules.
 
 ## Gaps
 
-The planned rules above. [#1339](https://github.com/Capsulsaurus/Capsule/issues/1339) is the Android surface.
+The planned rules above. A backup of the library leaves the kept entries out. [#1339](https://github.com/Capsulsaurus/Capsule/issues/1339) is the Android surface.

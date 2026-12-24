@@ -882,6 +882,7 @@ async fn a_suspended_account_keeps_every_lifecycle_write() {
                     reason: None,
                 },
                 Some(Standing::Suspended { since }),
+                fixture.attestation_key.as_ref(),
             )
             .await
             .expect("the moderation store applies");

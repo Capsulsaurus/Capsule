@@ -102,7 +102,7 @@ use capsule_server::membership::{
 };
 use capsule_server::moderation::{
     FederatedReport, InMemoryModeration, ModerationContext, ModerationEvent, ModerationStore,
-    Standing,
+    RecordedAction, Standing,
 };
 use capsule_server::quota::{
     ChargeOutcome, ExpiredReservation, InMemoryQuota, PulledDrift, QuotaContext, QuotaLimits,
@@ -2036,11 +2036,16 @@ impl capsule_server::moderation::StandingFacts for SwitchableModeration {
 }
 
 impl ModerationStore for SwitchableModeration {
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, ()> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.apply(event, standing)
+        self.inner.apply(event, standing, signer)
     }
 
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing> {
@@ -2050,7 +2055,7 @@ impl ModerationStore for SwitchableModeration {
         self.inner.standing(user)
     }
 
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }

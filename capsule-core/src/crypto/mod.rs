@@ -30,6 +30,7 @@ pub mod kdf;
 pub mod keys;
 pub mod label;
 pub mod membership;
+pub mod moderation_record;
 pub mod primitives;
 pub mod provenance;
 pub mod pwkdf;

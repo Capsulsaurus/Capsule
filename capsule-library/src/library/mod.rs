@@ -7,6 +7,7 @@ pub(crate) mod key_pins;
 #[allow(clippy::module_inception)]
 pub(crate) mod library;
 pub(crate) mod lock;
+pub(crate) mod moderation_evidence;
 pub(crate) mod open;
 pub(crate) mod paths;
 pub(crate) mod rebuild;
@@ -32,6 +33,10 @@ pub use key_pins::{
     restore_attestation_key_pins, trust_attestation_key,
 };
 pub use library::Library;
+pub use moderation_evidence::{
+    ModerationEvidenceError, keep_moderation_record, load_moderation_evidence,
+    moderation_evidence_path,
+};
 pub use open::open_library;
 pub use paths::{
     ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path,

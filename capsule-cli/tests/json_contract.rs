@@ -150,6 +150,8 @@
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 1 with the same document when one could not be put there.
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
+//!   for push. What it reports is `e2e_case_25`'s to cover, over a real server.
 //! - `duplicates_json_lists_the_copies_and_what_keeping_one_did` — exit 0, one JSON document.
 //! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
@@ -1356,6 +1358,23 @@ fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
     assert_eq!(merged["added"].as_array().unwrap().len(), 1);
     let listed = run_json(&scratch, &["duplicates", "list"]);
     assert_eq!(listed["photos"], serde_json::json!([]));
+}
+
+#[test]
+fn moderation_record_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "moderation",
+            "record",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
 }
 
 /// `run`, with `asset` and the `region_id` the report names replaced by fixed markers, so a

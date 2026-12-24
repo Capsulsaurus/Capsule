@@ -56,6 +56,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: super::DuplicatesCommands,
     },
+    /// See what the server's operator did to your account
+    Moderation {
+        #[command(subcommand)]
+        command: super::ModerationCommands,
+    },
     /// Make sure that the people you share with are who they seem to be
     Contact {
         #[command(subcommand)]

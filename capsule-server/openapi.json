@@ -46933,6 +46933,13 @@
               "null"
             ],
             "description": "Why, where policy permits.\n\nAbsent is a real answer — a legal hold may come with an obligation not to disclose it —\nand reads as \"we are not able to say\", which is honest where a fabricated reason would\nnot be."
+          },
+          "entry_cbor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signed entry of this action as canonical CBOR, base64: numbered from 1, chained to the\nentry before it and signed under the server's attestation key. Keep it, since it is what\nshows a record that was rewritten or cut short later.\n\nAbsent for an action from before entries were signed."
           }
         },
         "type": "object",

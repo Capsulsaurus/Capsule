@@ -18,12 +18,14 @@
 //! own, and an admin reading somebody else's is not this surface. Making it structural beats
 //! enforcing it.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AccessToken;
-use crate::moderation::{ModerationContext, Standing};
+use crate::moderation::{ModerationContext, RecordedAction, Standing};
 use crate::problem::RetryAfterHeader;
 use crate::store::UserId;
 
@@ -52,6 +54,13 @@ pub struct ModerationEventResponse {
     /// not be.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The signed entry of this action as canonical CBOR, base64: numbered from 1, chained to the
+    /// entry before it and signed under the server's attestation key. Keep it, since it is what
+    /// shows a record that was rewritten or cut short later.
+    ///
+    /// Absent for an action from before entries were signed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry_cbor: Option<String>,
 }
 
 /// The caller's moderation record.
@@ -123,11 +132,12 @@ pub async fn moderation_record(
         suspended_since: since,
         events: events
             .into_iter()
-            .map(|event| ModerationEventResponse {
+            .map(|RecordedAction { event, entry }| ModerationEventResponse {
                 action: event.action.as_str().to_owned(),
                 asset_id: event.asset_id.map(|id| id.to_string()),
                 at: event.at.to_string(),
                 reason: event.reason,
+                entry_cbor: entry.map(|entry| BASE64.encode(entry)),
             })
             .collect(),
     }))

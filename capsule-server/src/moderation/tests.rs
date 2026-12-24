@@ -1,5 +1,6 @@
 //! The moderation port's own suite.
 
+use super::conformance::signer;
 use super::*;
 
 fn user() -> UserId {
@@ -48,6 +49,7 @@ async fn suspending_moves_the_standing_and_leaves_a_record_the_user_can_read() {
         .apply(
             event(ModerationAction::Suspended, 3, Some("billing dispute")),
             Some(Standing::Suspended { since }),
+            &signer(),
         )
         .await
         .expect("the store applies");
@@ -61,8 +63,8 @@ async fn suspending_moves_the_standing_and_leaves_a_record_the_user_can_read() {
         .await
         .expect("the store answers");
     assert_eq!(record.len(), 1);
-    assert_eq!(record[0].action, ModerationAction::Suspended);
-    assert_eq!(record[0].reason.as_deref(), Some("billing dispute"));
+    assert_eq!(record[0].event.action, ModerationAction::Suspended);
+    assert_eq!(record[0].event.reason.as_deref(), Some("billing dispute"));
 }
 
 #[tokio::test]
@@ -76,6 +78,7 @@ async fn a_reinstatement_lifts_the_suspension_and_does_not_erase_it() {
             Some(Standing::Suspended {
                 since: Timestamp::UNIX_EPOCH,
             }),
+            &signer(),
         )
         .await
         .expect("the store applies");
@@ -83,6 +86,7 @@ async fn a_reinstatement_lifts_the_suspension_and_does_not_erase_it() {
         .apply(
             event(ModerationAction::Reinstated, 2, Some("appeal granted")),
             Some(Standing::Active),
+            &signer(),
         )
         .await
         .expect("the store applies");
@@ -97,8 +101,8 @@ async fn a_reinstatement_lifts_the_suspension_and_does_not_erase_it() {
         .await
         .expect("the store answers");
     assert_eq!(record.len(), 2, "the history stays");
-    assert_eq!(record[0].action, ModerationAction::Suspended);
-    assert_eq!(record[1].action, ModerationAction::Reinstated);
+    assert_eq!(record[0].event.action, ModerationAction::Suspended);
+    assert_eq!(record[1].event.action, ModerationAction::Reinstated);
 }
 
 #[tokio::test]
@@ -110,7 +114,10 @@ async fn an_asset_action_records_without_touching_standing() {
     let mut taken = event(ModerationAction::TakenDown, 1, None);
     taken.asset_id = Some(AssetId::new("asset-1"));
 
-    store.apply(taken, None).await.expect("the store applies");
+    store
+        .apply(taken, None, &signer())
+        .await
+        .expect("the store applies");
 
     assert_eq!(
         store.standing(&user()).await.expect("the store answers"),
@@ -120,14 +127,14 @@ async fn an_asset_action_records_without_touching_standing() {
         .events_for_user(&user())
         .await
         .expect("the store answers");
-    assert_eq!(record[0].asset_id, Some(AssetId::new("asset-1")));
+    assert_eq!(record[0].event.asset_id, Some(AssetId::new("asset-1")));
 }
 
 #[tokio::test]
 async fn a_record_is_scoped_to_its_account() {
     let store = InMemoryModeration::new();
     store
-        .apply(event(ModerationAction::Suspended, 1, None), None)
+        .apply(event(ModerationAction::Suspended, 1, None), None, &signer())
         .await
         .expect("the store applies");
 

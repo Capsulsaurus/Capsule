@@ -7,7 +7,9 @@
 //! - `moderation_events`: the record a user reads, append-only, ordered by a `BIGSERIAL` that is
 //!   the order the actions were *applied* in — the order the port promises. `at` is the caller's
 //!   instant and is not trusted to order anything: two actions may share one, and the in-memory
-//!   adapter orders by arrival too.
+//!   adapter orders by arrival too. `entry` is the signed entry the account can keep, and
+//!   `account_seq` its number in the account's record; both are `NULL` on a row from before entries
+//!   were signed.
 //! - `federated_reports`: the report queue, keyed by `report_id`.
 //!
 //! # The event and its effect are one transaction
@@ -32,7 +34,11 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{FederatedReport, ModerationAction, ModerationEvent, ModerationStore, Standing};
+use super::{
+    FederatedReport, ModerationAction, ModerationEvent, ModerationStore, RecordedAction, Standing,
+    next_entry,
+};
+use crate::attestation::ReceiptSigner;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{AlbumId, AssetId, StoreError, StoreFuture, UserId};
@@ -145,20 +151,25 @@ pub(crate) async fn standing_held(
 }
 
 impl ModerationStore for PostgresModeration {
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
+            // Whatever is being decided on this standing finishes first, and whatever is decided
+            // after this commits sees it. It also makes the account's entries one line.
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT pg_advisory_xact_lock(hashtext('moderation_standing:' || $1))",
+                    [Value::from(event.user_id.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("locking an account's standing"))?;
             if let Some(standing) = &standing {
-                // Whatever is being decided on this standing finishes first, and whatever is
-                // decided after this commits sees it.
-                transaction
-                    .execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT pg_advisory_xact_lock(hashtext('moderation_standing:' || $1))",
-                        [Value::from(event.user_id.as_str().to_owned())],
-                    ))
-                    .await
-                    .map_err(PORT.failing("locking an account's standing"))?;
                 let since = match standing {
                     Standing::Active => None,
                     Standing::Suspended { since } => Some(to_micros(*since)),
@@ -178,17 +189,35 @@ impl ModerationStore for PostgresModeration {
                     .await
                     .map_err(PORT.failing("moving an account's standing"))?;
             }
+            let prior: Option<Vec<u8>> = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT entry FROM moderation_events \
+                     WHERE user_id = $1 AND entry IS NOT NULL ORDER BY account_seq DESC LIMIT 1",
+                    [Value::from(event.user_id.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("reading an account's last entry"))?
+                .map(|row| row.try_get("", "entry"))
+                .transpose()
+                .map_err(PORT.failing("reading an account's last entry"))?;
+            let entry = next_entry(&event, prior.as_deref(), signer)?;
+            let account_seq = i64::try_from(entry.core.seq)
+                .map_err(|_| PORT.undecodable(format!("entry {} has no column", entry.core.seq)))?;
             transaction
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "INSERT INTO moderation_events (user_id, action, asset_id, at, reason) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO moderation_events \
+                       (user_id, action, asset_id, at, reason, account_seq, entry) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
                     [
                         Value::from(event.user_id.as_str().to_owned()),
                         Value::from(event.action.as_str().to_owned()),
                         Value::from(event.asset_id.as_ref().map(|id| id.as_str().to_owned())),
                         Value::from(to_micros(event.at)),
                         Value::from(event.reason.clone()),
+                        Value::from(account_seq),
+                        Value::from(entry.to_canonical_cbor()),
                     ],
                 ))
                 .await
@@ -209,13 +238,13 @@ impl ModerationStore for PostgresModeration {
         Box::pin(async move { standing_through(&self.connection, user).await })
     }
 
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>> {
         Box::pin(async move {
             let rows = self
                 .connection
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "SELECT action, asset_id, at, reason FROM moderation_events \
+                    "SELECT action, asset_id, at, reason, entry FROM moderation_events \
                      WHERE user_id = $1 ORDER BY seq ASC",
                     [Value::from(user.as_str().to_owned())],
                 ))
@@ -228,7 +257,7 @@ impl ModerationStore for PostgresModeration {
                 let asset_id: Option<String> = row.try_get("", "asset_id").map_err(&failed)?;
                 let at: i64 = row.try_get("", "at").map_err(&failed)?;
                 let reason: Option<String> = row.try_get("", "reason").map_err(&failed)?;
-                events.push(ModerationEvent {
+                let event = ModerationEvent {
                     user_id: user.clone(),
                     action: action_from(&action).ok_or_else(|| {
                         PORT.undecodable(format!("`{action}` is not a moderation action"))
@@ -236,7 +265,9 @@ impl ModerationStore for PostgresModeration {
                     asset_id: asset_id.map(AssetId::new),
                     at: instant(PORT, at)?,
                     reason,
-                });
+                };
+                let entry = row.try_get("", "entry").map_err(&failed)?;
+                events.push(RecordedAction { event, entry });
             }
             Ok(events)
         })

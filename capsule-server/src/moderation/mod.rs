@@ -51,9 +51,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use capsule_core::crypto::moderation_record::{
+    MODERATION_ENTRY_VERSION, ModerationEntry, ModerationEntryCore,
+};
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::Timestamp;
 
-use crate::store::{AlbumId, AssetId, StoreFuture, UserId};
+use crate::attestation::ReceiptSigner;
+use crate::store::{AlbumId, AssetId, StoreError, StoreFuture, UserId};
 
 /// Whether an account may act.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +137,53 @@ pub struct ModerationEvent {
     pub reason: Option<String>,
 }
 
+/// One action as the store holds it: what happened, and the entry the account can keep and check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedAction {
+    /// What happened.
+    pub event: ModerationEvent,
+    /// The signed [`ModerationEntry`], in the canonical bytes it was signed and chained in. `None`
+    /// for an action from before entries were signed.
+    pub entry: Option<Vec<u8>>,
+}
+
+/// The entry that records `event` after `prior`, the account's last one, signed by `signer`.
+fn next_entry(
+    event: &ModerationEvent,
+    prior: Option<&[u8]>,
+    signer: &dyn ReceiptSigner,
+) -> Result<ModerationEntry, StoreError> {
+    let prior = prior
+        .map(ModerationEntry::from_canonical_cbor)
+        .transpose()
+        .map_err(|error| StoreError::Unavailable {
+            store: "moderation",
+            detail: format!(
+                "the last entry of {} does not decode: {error}",
+                event.user_id
+            ),
+        })?;
+    let core = ModerationEntryCore {
+        version: MODERATION_ENTRY_VERSION.to_owned(),
+        server_id: signer.server_id().to_owned(),
+        server_key_id: signer.key_id(),
+        account: event.user_id.as_str().to_owned(),
+        seq: prior.as_ref().map_or(1, |prior| prior.core.seq + 1),
+        prior_entry_hash: prior.as_ref().map(ModerationEntry::chain_hash),
+        action: event.action.as_str().to_owned(),
+        assets: event
+            .asset_id
+            .iter()
+            .map(|asset| asset.as_str().to_owned())
+            .collect(),
+        reason: event.reason.clone(),
+        recorded_at: event.at.to_string(),
+        unknown: BTreeMap::new(),
+    };
+    let server_sig = signer.sign(SignedKind::ModerationEntry, &core.signing_bytes());
+    Ok(ModerationEntry { core, server_sig })
+}
+
 /// A moderation report one peer server filed against an account on this one.
 ///
 /// # The content is a pointer, not a complaint
@@ -190,7 +242,15 @@ pub trait ModerationStore: std::fmt::Debug + Send + Sync {
     /// The two together, never separately. A takedown that applied and failed to record itself
     /// is the silent operation the contract forbids, and a record with no effect is worse: it
     /// tells a user something happened that did not.
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()>;
+    ///
+    /// The entry is signed by `signer` and chained to the account's last one inside the same
+    /// operation, so two actions at once never share a number.
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, ()>;
 
     /// `user`'s current standing. [`Standing::Active`] for an account nothing has been done to.
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing>;
@@ -199,7 +259,7 @@ pub trait ModerationStore: std::fmt::Debug + Send + Sync {
     ///
     /// The order is part of the contract: this is a user-visible surface, and a reader following
     /// what happened to their account needs it in the order it happened.
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>>;
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>>;
 
     /// Record a federated report.
     ///
@@ -244,7 +304,7 @@ pub struct InMemoryModeration {
 #[derive(Debug, Default)]
 struct Inner {
     standing: BTreeMap<UserId, Standing>,
-    events: BTreeMap<UserId, Vec<ModerationEvent>>,
+    events: BTreeMap<UserId, Vec<RecordedAction>>,
     /// Keyed by `report_id`, which is a UUIDv7 — so iteration order is arrival order.
     reports: BTreeMap<String, FederatedReport>,
 }
@@ -296,10 +356,20 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl ModerationStore for InMemoryModeration {
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
             let user = event.user_id.clone();
+            let entry = {
+                let recorded = inner.events.get(&user);
+                let prior = recorded.and_then(|held| held.last()?.entry.as_deref());
+                next_entry(&event, prior, signer)?.to_canonical_cbor()
+            };
             tracing::info!(
                 %user,
                 action = event.action.as_str(),
@@ -309,7 +379,10 @@ impl ModerationStore for InMemoryModeration {
             if let Some(standing) = standing {
                 inner.standing.insert(user.clone(), standing);
             }
-            inner.events.entry(user).or_default().push(event);
+            inner.events.entry(user).or_default().push(RecordedAction {
+                event,
+                entry: Some(entry),
+            });
             Ok(())
         })
     }
@@ -328,7 +401,7 @@ impl ModerationStore for InMemoryModeration {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
             if inner.reports.contains_key(&report.report_id) {
-                return Err(crate::store::StoreError::Rejected {
+                return Err(StoreError::Rejected {
                     store: "moderation",
                     detail: format!("report {} is already on file", report.report_id),
                 });
@@ -362,7 +435,7 @@ impl ModerationStore for InMemoryModeration {
         Box::pin(async move { Ok(lock(&self.inner).reports.values().cloned().collect()) })
     }
 
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>> {
         Box::pin(async move {
             Ok(lock(&self.inner)
                 .events

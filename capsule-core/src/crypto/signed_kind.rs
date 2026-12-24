@@ -124,6 +124,8 @@ signed_kinds! {
         CustodyReceipt = "capsule/custody-receipt/v1",
         /// A server's statement that it still stores what was asked about.
         StorageAttestation = "capsule/storage-attestation/v1",
+        /// What an operator did to an account, as an entry of its moderation record.
+        ModerationEntry = "capsule/moderation-entry/v1",
         /// The next attestation key of a server, by the key before it.
         AttestationKeySuccession = "capsule/attestation-key-succession/v1",
         /// An entry of a server's owner ledger.

@@ -9,6 +9,8 @@
 //!   they were taken against.
 //! - **A reinstatement does not erase.** Lifting a suspension restores [`Standing::Active`] and
 //!   leaves the suspension on the record.
+//! - **An entry is evidence.** Each is signed, numbered from 1 and chained within its account,
+//!   also when actions run at once, and served in the bytes that were signed.
 //! - **A report is an input, never a decision.** Filing one changes no standing and writes no
 //!   event; a duplicate `report_id` is refused and the first report stands; the queue reads in
 //!   `report_id` order with every field, the signed bytes included, exactly as filed.
@@ -22,9 +24,14 @@
 //! Every case scopes its own account and report ids, so cases may share one store and
 //! [`run_all`] does; the queue cases read only their own reports out of it.
 
+use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::moderation_record::{ModerationEntry, RecordOf, check_record};
 use jiff::{SignedDuration, Timestamp};
 
-use super::{FederatedReport, ModerationAction, ModerationEvent, ModerationStore, Standing};
+use super::{
+    FederatedReport, ModerationAction, ModerationEvent, ModerationStore, RecordedAction, Standing,
+};
+use crate::attestation::LocalAttestationKey;
 use crate::store::{AlbumId, AssetId, StoreError, UserId};
 
 /// The store under test.
@@ -82,7 +89,7 @@ fn report(case: &str, n: u32) -> FederatedReport {
 /// Apply `event`, moving the standing to `standing` if given.
 async fn apply(h: &dyn Harness, event: ModerationEvent, standing: Option<Standing>) {
     ok(
-        h.moderation().apply(event, standing).await,
+        h.moderation().apply(event, standing, &signer()).await,
         "apply a moderation action",
     );
 }
@@ -97,10 +104,39 @@ async fn standing(h: &dyn Harness, case: &str) -> Standing {
 
 /// `case`'s account's record.
 async fn record(h: &dyn Harness, case: &str) -> Vec<ModerationEvent> {
+    recorded(h, case)
+        .await
+        .into_iter()
+        .map(|recorded| recorded.event)
+        .collect()
+}
+
+/// `case`'s account's record, entries included.
+async fn recorded(h: &dyn Harness, case: &str) -> Vec<RecordedAction> {
     ok(
         h.moderation().events_for_user(&user(case)).await,
         "read a moderation record",
     )
+}
+
+/// The server key the suite signs with: one key, whatever the case.
+pub(crate) fn signer() -> LocalAttestationKey {
+    LocalAttestationKey::new(
+        "moderation.example.test",
+        HybridSigningKey::from_seed64(&[42; 64]),
+    )
+}
+
+/// The entries of `case`'s account, every action having one.
+async fn entries(h: &dyn Harness, case: &str) -> Vec<ModerationEntry> {
+    recorded(h, case)
+        .await
+        .into_iter()
+        .map(|recorded| {
+            let bytes = recorded.entry.expect("every action has an entry");
+            ModerationEntry::from_canonical_cbor(&bytes).expect("the entry decodes")
+        })
+        .collect()
 }
 
 /// The reports in the queue that `case` filed, in queue order.
@@ -276,6 +312,61 @@ pub async fn instants_read_back_to_the_microsecond(h: &dyn Harness) {
     assert_eq!(record(h, case).await, events, "and the same on every read");
 }
 
+/// Every entry is signed, numbered and chained to the one before it, says what was done, and is
+/// served in the bytes that were signed.
+pub async fn every_entry_is_signed_and_chained(h: &dyn Harness) {
+    let case = "chained";
+    let takedown = ModerationEvent {
+        asset_id: Some(AssetId::new(format!("{case}-asset"))),
+        ..event(case, ModerationAction::TakenDown, 2, Some("copyright"))
+    };
+    apply(h, event(case, ModerationAction::Suspended, 1, None), None).await;
+    apply(h, takedown, None).await;
+    apply(h, event(case, ModerationAction::Reinstated, 3, None), None).await;
+
+    let held = entries(h, case).await;
+    let user = user(case);
+    let of = RecordOf {
+        account: user.as_str(),
+        server_id: "moderation.example.test",
+        keys: &[signer().verifying_key()],
+    };
+    assert_eq!(check_record(of, &[], &held), Ok(()));
+    assert_eq!(held.len(), 3);
+    assert_eq!(held[1].core.action, "taken_down");
+    assert_eq!(held[1].core.assets, vec![format!("{case}-asset")]);
+    assert_eq!(held[1].core.reason.as_deref(), Some("copyright"));
+
+    // Another account's record starts a chain of its own.
+    apply(
+        h,
+        event("chained-b", ModerationAction::Suspended, 1, None),
+        None,
+    )
+    .await;
+    let other = entries(h, "chained-b").await;
+    assert_eq!(
+        (other[0].core.seq, other[0].core.prior_entry_hash),
+        (1, None)
+    );
+}
+
+/// Actions at once get a number each.
+pub async fn actions_at_once_are_one_chain(h: &dyn Harness) {
+    let case = "race";
+    let act = |secs| {
+        apply(
+            h,
+            event(case, ModerationAction::Suspended, secs, None),
+            None,
+        )
+    };
+    tokio::join!(act(1), act(2), act(3), act(4));
+    let held = entries(h, case).await;
+    let seqs: Vec<u64> = held.iter().map(|entry| entry.core.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 4]);
+}
+
 // ===========================================================================================
 // The federated report queue
 // ===========================================================================================
@@ -393,6 +484,8 @@ pub async fn run_all(h: &dyn Harness) {
     a_record_is_scoped_to_its_account(h).await;
     every_action_and_absent_field_round_trips(h).await;
     instants_read_back_to_the_microsecond(h).await;
+    every_entry_is_signed_and_chained(h).await;
+    actions_at_once_are_one_chain(h).await;
 
     a_filed_report_is_pending_exactly_as_filed(h).await;
     a_duplicate_report_id_is_refused_and_the_first_stands(h).await;

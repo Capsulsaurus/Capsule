@@ -84,6 +84,9 @@ CLI reference ([](/reference/cli/)) lists them all.
   30 days. It cannot be changed later.
 - `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
   keeps one in every album the copies were in. The others go to the trash.
+- `capsule moderation record` shows what the server's operator did to your account, such as a suspension or a photo
+  they stopped serving, and why if they said. Your library keeps each signed entry, so the command also tells you
+  when an entry is later missing or changed, and when a photo is not served and no entry says why.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,

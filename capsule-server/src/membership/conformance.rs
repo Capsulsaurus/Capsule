@@ -719,7 +719,13 @@ pub(crate) async fn suspend(moderation: &dyn ModerationStore, owner: &UserId) {
     };
     let suspended = Standing::Suspended { since };
     ok(
-        moderation.apply(event, Some(suspended)).await,
+        moderation
+            .apply(
+                event,
+                Some(suspended),
+                &crate::moderation::conformance::signer(),
+            )
+            .await,
         "suspend an account",
     );
 }

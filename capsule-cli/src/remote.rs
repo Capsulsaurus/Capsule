@@ -34,6 +34,7 @@ use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
+use capsule_sdk::moderation::ModerationError;
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::net::path::TransferPlan;
 use capsule_sdk::push::custody::{
@@ -231,6 +232,12 @@ pub enum RemoteError {
     /// A call about the account's albums failed.
     #[error(transparent)]
     Album(#[from] capsule_sdk::albums::AlbumError),
+    /// The account's moderation record, or a change to who it blocks, could not be had.
+    #[error(transparent)]
+    Moderation(#[from] ModerationError),
+    /// The moderation entries this library keeps could not be read or written.
+    #[error(transparent)]
+    ModerationEvidence(#[from] capsule_library::library::ModerationEvidenceError),
     /// The account activity log could not be read (`capsule auth activity`).
     #[error("the account activity log could not be read: {0}")]
     Activity(String),
@@ -291,7 +298,8 @@ impl RemoteError {
             Self::Auth(error) => error.error_code(),
             Self::Sync(error) => error.error_code(),
             Self::Push(error) => error.error_code(),
-            Self::AttestationKeys(VerifyError::Status { code, .. }) => code.as_deref(),
+            Self::AttestationKeys(VerifyError::Status { code, .. })
+            | Self::Moderation(ModerationError::Status { code, .. }) => code.as_deref(),
             Self::Recovery(error) => error.error_code(),
             Self::Directory(error) => error.error_code(),
             Self::Enrollment(error) => error.error_code(),

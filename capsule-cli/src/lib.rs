@@ -74,6 +74,7 @@ pub mod import_stream;
 pub mod info;
 pub mod integrity;
 pub mod metadata_time;
+pub mod moderation;
 pub mod network;
 pub mod oidc;
 pub mod peer;
@@ -1229,6 +1230,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Drop ──────────────────────────────────────────────────────────
         Commands::Album { command } => album::run(command).await?,
         Commands::Duplicates { command } => duplicates::run(command)?,
+        Commands::Moderation { command } => moderation::run(command).await?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {
