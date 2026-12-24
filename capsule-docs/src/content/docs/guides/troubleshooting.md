@@ -117,6 +117,9 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
 - **A sync says that the recovery secret is about to change.** If you did not ask for that, someone has
   a copy of one of your devices. Run `capsule auth recovery --library PATH --cancel` with your
   current recovery secret, and set up a new account if you no longer have it.
+- **A command says the server's list of your devices is older than one this library has seen.** Either the
+  server was restored from an old backup, or it is showing you a device you removed. Ask who runs it. If it
+  was restored, run `capsule push` from the library you used last.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was

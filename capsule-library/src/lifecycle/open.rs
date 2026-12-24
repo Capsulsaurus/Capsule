@@ -489,7 +489,8 @@ impl Workspace {
     ///
     /// Refused, leaving this workspace's directory unchanged, with
     /// [`LifecycleError::UntrustedDirectory`] when `published` does not verify or names another
-    /// account, and with [`LifecycleError::Directory`] when it lists this device's id under
+    /// account, with [`LifecycleError::DirectoryRolledBack`] when it is older than one this library
+    /// took before, and with [`LifecycleError::Directory`] when it lists this device's id under
     /// another key (or revoked), lists this device's signing key under another id, or its version
     /// cannot advance.
     #[tracing::instrument(
@@ -504,7 +505,7 @@ impl Workspace {
         &mut self,
         published: &DeviceDirectory,
     ) -> Result<Option<DeviceDirectory>> {
-        self.require_own_directory(published)?;
+        self.note_published_directory(published)?;
 
         let device_id = self.account.device.device_id;
         let own = self.directory.device(&device_id).cloned().ok_or_else(|| {
@@ -543,10 +544,11 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::UntrustedDirectory`] when `published` does not verify or names another
-    /// account. This workspace's directory is then unchanged.
+    /// account, and [`LifecycleError::DirectoryRolledBack`] when it is older than one this library
+    /// took before. This workspace's directory is then unchanged.
     #[tracing::instrument(skip_all, fields(published_version = published.core.directory_version))]
     pub fn use_account_directory(&mut self, published: DeviceDirectory) -> Result<DeviceDirectory> {
-        self.require_own_directory(&published)?;
+        self.check_published_directory(&published)?;
         tracing::debug!("account directory held in memory; nothing stored");
         Ok(std::mem::replace(&mut self.directory, published))
     }

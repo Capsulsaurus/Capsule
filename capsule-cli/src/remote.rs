@@ -917,7 +917,9 @@ async fn join_account_directory(
         }
         Err(error) => return Err(error.into()),
     };
-    Ok(directory.publish(&to_publish, &identity).await?)
+    let version = directory.publish(&to_publish, &identity).await?;
+    workspace.note_published_directory(&to_publish)?;
+    Ok(version)
 }
 
 /// Remove the library a failed recovery created at `root`, restoring the path to how it was:
@@ -1314,6 +1316,7 @@ async fn name_recovery_key(
         let version = directory
             .publish(&named, &workspace.user_ik_public())
             .await?;
+        workspace.note_published_directory(&named)?;
         tracing::info!(
             directory_version = version,
             "the directory names the recovery key"
@@ -1834,6 +1837,7 @@ async fn refresh_directory(
         Err(DirectoryError::NotPublished) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
+    library.check_published_directory(&published)?;
     let own = library.device_id();
     let newer =
         published.core.directory_version > library.device_directory().core.directory_version;

@@ -17,6 +17,7 @@ governs:
   - capsule-core/src/crypto/keys/safety_code.rs
   - capsule-core/src/crypto/keys/safety_code/**
   - capsule-library/src/lifecycle/authors.rs
+  - capsule-library/src/lifecycle/own_directory.rs
   - capsule-core/src/crypto/keys/signer.rs
   - capsule-core/src/crypto/keys/software.rs
   - capsule-core/src/enrollment.rs
@@ -32,7 +33,7 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 - **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
 - **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
 - **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
-- **A device does not refuse a rolled-back directory of its own account.** Peering does, and so does a reader of another account's directory (:rule[D4]).
+- **A first look cannot tell an old directory.** A device that never saw a newer one takes what the server serves (:rule[D4]).
 - **Every device holds the root keys.** Enrollment hands them over, so one compromised device is the account (:adr[0050]).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
 
@@ -93,7 +94,7 @@ D2. `directory_version` rises on every change. The server refuses a publish that
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
-D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake and a reader of another account's directory (:rule[D10]) do this today. A device that fetches its own account's does not.
+D4. Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one: the peering handshake, a reader of another account's directory (:rule[D10]), and a device that fetches its own account's. For its own account a device also refuses another directory of the version it holds, and remembers only what the server served or accepted, since its own copy may be ahead.
 
 D5. Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
@@ -163,11 +164,13 @@ V4. A revoked device cannot attest an album roster, propose an album upgrade, or
 
 Revoking a device does not undo what it holds. It had the master key, so a lost device calls for [](/design/cryptography/keys/#master-key-compromise) and not only for removal.
 
+An operator who restores the server from an old backup brings an old directory back. Each device then refuses it and says so, until a device whose own copy is newer publishes again.
+
 ## Failure Handling
 
 | Failure                                 | Outcome                                            |
 | --------------------------------------- | -------------------------------------------------- |
-| The server serves an older directory    | Peering refuses it. Elsewhere see :rule[D4]        |
+| The server serves an older directory    | Refused with both versions named (:rule[D4])       |
 | The directory does not verify           | Refused before the caller sees it                  |
 | A publish under another identity key    | `403`, with no detail                              |
 | The secure element refuses or is absent | An error that names it, never a software signature |
@@ -180,6 +183,7 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 - Rollback, in peering: `capsule-sdk/src/peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`.
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
+- The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
 - What a directory says about a manifest: `capsule-server/src/upload/authority/tests.rs`, `capsule-server/src/album/tests.rs::a_revoked_device_may_not_sign_new_manifests`, `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`, `capsule-core/src/crypto/verify_derivative/tests.rs::accepts_a_derivative_dated_before_its_device_was_added`.
 - Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.

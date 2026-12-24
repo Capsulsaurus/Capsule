@@ -51,6 +51,7 @@ mod newer;
 mod newer_epochs;
 mod open;
 mod organize;
+mod own_directory;
 mod places;
 mod provenance;
 mod rebase;
@@ -280,6 +281,21 @@ pub enum LifecycleError {
     /// contradict its own history.
     #[error("account id cannot be rebound: {0}")]
     AccountRebind(String),
+    /// The server offered an older directory of this account than one this library already took, or
+    /// another one of the same version.
+    #[error(
+        "the server's list of the account's devices is version {offered}, and this library has \
+         seen version {seen}"
+    )]
+    DirectoryRolledBack {
+        /// The newest version this library took from the server.
+        seen: u64,
+        /// The version refused.
+        offered: u64,
+    },
+    /// This library's own device cannot be removed from the account here.
+    #[error("a device cannot remove itself")]
+    OwnDevice,
     /// The account's keys are being replaced, and that is not finished.
     #[error("the replacement of the account's keys is not finished")]
     KeysUnfinished,
