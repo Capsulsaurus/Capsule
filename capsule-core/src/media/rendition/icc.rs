@@ -98,28 +98,29 @@ fn tone(data: &[u8], x: f64) -> Option<f64> {
                 }
             }
         }
-        // (a x + b)^g above d and c x below it, with the parameters a kind leaves out.
+        // (scale x + offset)^power + above from `start` on, and slope x + below before it.
         b"para" => {
             let kind = u16_at(data, 8)?;
             let parameter = |index: usize| fixed_at(data, 12 + 4 * index);
-            let g = parameter(0)?;
-            Some(match kind {
-                0 => x.powf(g),
+            let power = parameter(0)?;
+            match kind {
+                0 => Some(x.powf(power)),
                 3 | 4 => {
-                    let (a, b, c, d) = (parameter(1)?, parameter(2)?, parameter(3)?, parameter(4)?);
-                    let (e, f) = if kind == 4 {
+                    let (scale, offset) = (parameter(1)?, parameter(2)?);
+                    let (slope, start) = (parameter(3)?, parameter(4)?);
+                    let (above, below) = if kind == 4 {
                         (parameter(5)?, parameter(6)?)
                     } else {
                         (0.0, 0.0)
                     };
-                    if x >= d {
-                        (a * x + b).powf(g) + e
+                    Some(if x >= start {
+                        (scale * x + offset).powf(power) + above
                     } else {
-                        c * x + f
-                    }
+                        slope * x + below
+                    })
                 }
-                _ => return None,
-            })
+                _ => None,
+            }
         }
         _ => None,
     }
