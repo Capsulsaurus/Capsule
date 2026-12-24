@@ -180,7 +180,7 @@ E3. After an epoch change a client that holds a library re-announces the signed 
 
 E4. The server verifies a re-announced manifest with the write authority an upload's envelope passes, except the clock-drift check: the caller signed it, may write to its album, and its device is listed and unrevoked in the directory version in force now. It can restore only what its owner's devices signed.
 
-E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally. A blob filed only under other owners or albums is answered the same way, because a manifest can name an address its signer never held.
+E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally. A blob filed only under other owners or albums is answered the same way, and so is a predecessor's address that holds anything but a manifest of this asset, because a manifest can name an address its signer never held.
 
 E6. A held deletion is re-announced like any other head and restores a tombstone under the retention floor it signed. It is never refused for bytes nobody needs any more.
 
@@ -197,7 +197,7 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 - Anchor: `capsule-server/src/ledger/anchored/tests.rs::a_ledger_behind_or_against_its_anchor_takes_no_appends_until_reanchored`, `capsule-server/src/ledger/rebuild/tests.rs::an_anchor_mismatch_is_not_reanchored`.
 - Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`, `capsule-server/src/ledger/rebuild/tests.rs::a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed`.
 - Purges: `capsule-server/src/ledger/rebuild/tests.rs::a_confirmation_never_confirms_a_concurrent_pass_s_refused_purge`.
-- Re-announce: `capsule-server/src/sync/reannounce/tests.rs::write_authority_is_decided_as_an_upload_decides_it`, `capsule-server/src/sync/reannounce/tests.rs::a_held_delete_restores_its_row_as_a_tombstone`.
+- Re-announce: `capsule-server/src/sync/reannounce/tests.rs::write_authority_is_decided_as_an_upload_decides_it`, `capsule-server/src/sync/reannounce/tests.rs::a_held_delete_restores_its_row_as_a_tombstone`, `capsule-server/src/sync/reannounce/tests.rs::what_the_store_holds_at_a_named_predecessor_is_not_told`.
 - Clients: `capsule-sdk/src/sync/position/tests.rs::a_higher_epoch_resyncs_from_the_start_to_the_end_of_the_feed`, `capsule-sdk/src/ffi/tests/sync.rs::ffi_reannounce_sends_what_the_feed_does_not_list`, `capsule-cli/src/remote/tests.rs::a_resync_does_not_take_back_a_held_delete`.
 - Not tested: a failing flush on append, and the whole path from a lost disk to a resynced client.
 

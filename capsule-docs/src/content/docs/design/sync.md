@@ -84,7 +84,7 @@ C2. Each album has its own strictly increasing sequence, minted in the transacti
 
 C3. A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it. The cursor, the marks and the epoch are kept together, so a client cannot hold one without the others. The native bindings hand them over as one opaque value.
 
-C4. An entry whose signed record is of a later protocol date or schema than the client implements is kept byte for byte and not applied. The rest of its page applies. The date the feed gives beside the record is signed by nobody and decides nothing, because a server could stop a whole feed by raising it on one entry.
+C4. An entry whose signed record is of a later protocol date or schema than the client implements is kept byte for byte and not applied. The rest of its page applies. The date the feed gives beside the record is signed by nobody and decides nothing, because a server could stop a whole feed by raising it on one entry. What is kept outlasts a resync. It gives way only to an entry that follows it or is itself from a newer version, or to the server's purge, because a server that lost it may serve what came before. The Swift app does not keep the entry yet: it counts it, moves on, and needs a newer entry or a resync to see it again ([#1793](https://github.com/Capsulsaurus/Capsule/issues/1793)).
 
 C5. The cursor carries the owner's sync epoch. After a rebuild changes it, an older cursor is refused `error.sync.cursor_stale`, and the client drops its cursor and marks, resyncs from zero and keeps everything it holds.
 
@@ -92,7 +92,7 @@ C6. A client resyncs only to an epoch above the one it persisted. The number is 
 
 C7. Across a resync the client keeps each asset's chain head. An entry that is that head is a no-op, one that descends from it applies, and anything else is kept as held, shown and re-announced, deletions included ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)). A purge ends an asset already deleted here and takes back nothing else.
 
-C8. :rule[C6] and :rule[C7] hold in every client, by one implementation of each: the SDK's position for the epoch, and the core's judgement of where an entry stands in its asset's chain, which the web client reaches through the wasm module. The web client keeps the head of every asset it was served, deleted ones too, and re-announces nothing, because it holds no library.
+C8. :rule[C6] and :rule[C7] hold in every client, by one implementation of each: the SDK's position for the epoch, and the core's judgement of where an entry stands in its asset's chain, which the web client reaches through the wasm module. The web client keeps the head of every asset it was served, deleted ones too, and re-announces nothing, because it holds no library. It keeps its cursor, epoch, marks and heads once per account that signed in to the browser, and signing out clears none of them: one account's epoch would read as a rewind to another, and an account that comes back is still held to its own.
 
 C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at. An entry that does not verify is kept with its reason and judged again, and what was verified before it stands.
 

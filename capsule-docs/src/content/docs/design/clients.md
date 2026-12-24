@@ -65,13 +65,13 @@ Two devices of one person are rarely updated on the same day. An older client re
 
 :::rules[Newer state]{complete}
 
-E1. A structure above the client's maximum version is kept byte for byte and never applied. The asset keeps the last state this client did apply.
+E1. A structure above the client's maximum version is kept byte for byte and never applied. The asset keeps the last state this client did apply. Nothing here replaces or removes files a newer version wrote: not a backup or a peer's copy, which is refused and named, not a feed entry, not a repair, and not a purge. The Swift app does not keep a newer entry of the feed yet ([#1793](https://github.com/Capsulsaurus/Capsule/issues/1793)).
 
 E2. The asset is shown, with a notice that a newer version made it. It is not hidden and not reported as damaged. One this client cannot read is listed by its id. The native apps do not show it yet ([#1793](https://github.com/Capsulsaurus/Capsule/issues/1793)).
 
 E3. Unknown keys inside a known schema survive every rewrite at every depth.
 
-E4. Editing a structure the client cannot fully represent is refused behind the same notice. That includes the earlier state of an asset whose newer one the sync feed served: an edit of it would fork the asset.
+E4. Editing or purging an asset the client cannot fully represent is refused behind the same notice. That includes the earlier state of an asset whose newer one the sync feed served: an edit of it would fork the asset. An expired delete waits too (:rule[design/organization/deletion#E5]).
 
 :::
 
@@ -277,7 +277,7 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 ## Validation
 
 - Verification: `capsule-core/src/crypto/verify_asset/tests.rs::reject_forged_chain_stale_prior`, `capsule-core/src/crypto/verify_asset/tests.rs::reject_reader_signed_no_write_capability`, `capsule-library/src/lifecycle/sync_apply/tests.rs::tampered_entries_quarantine_with_named_reasons`.
-- Newer state: :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/newer/tests.rs::a_readable_asset_of_a_later_protocol_is_shown_and_not_edited`, `capsule-library/src/lifecycle/newer/tests.rs::an_unreadable_asset_of_a_newer_version_is_named_and_not_damage`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-cli/src/tui/library/catalogue/tests.rs::an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited`. Also `capsule-library/src/lifecycle/sync_apply/tests.rs::a_manifest_of_a_newer_schema_is_held_not_applied`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_fields_are_preserved_and_signed`, `capsule-sdk/src/albums/tests.rs::album_writes_under_a_latched_floor_never_leave`.
+- Newer state: :rule[E1]: `capsule-library/src/lifecycle/newer/tests.rs::an_older_backup_or_peer_copy_never_replaces_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::a_feed_record_is_not_adopted_over_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::no_writer_of_an_assets_files_replaces_what_a_newer_version_wrote`, `capsule-cli/src/remote/tests.rs::a_resync_keeps_what_is_held_from_a_newer_version`, `capsule-cli/src/syncstore/tests.rs::what_a_newer_version_made_is_let_go_only_by_what_follows_it`. :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/newer/tests.rs::a_readable_asset_of_a_later_protocol_is_shown_and_not_edited`, `capsule-library/src/lifecycle/newer/tests.rs::an_unreadable_asset_of_a_newer_version_is_named_and_not_damage`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-cli/src/tui/library/catalogue/tests.rs::an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited`. Also `capsule-library/src/lifecycle/sync_apply/tests.rs::a_manifest_of_a_newer_schema_is_held_not_applied`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_fields_are_preserved_and_signed`, `capsule-sdk/src/albums/tests.rs::album_writes_under_a_latched_floor_never_leave`.
 - Decoding: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_panicking_decoder_is_caught_at_the_boundary`, and the `media_decode` fuzz target.
 - Response: `capsule-cli/src/tui/driver/tests.rs::every_press_that_sends_an_action_changes_the_next_frame`.
 - Benchmark: `xtask/src/bench_apps/tests.rs::another_device_platform_or_library_size_is_refused`, `xtask/src/bench_apps/tests.rs::a_baselined_metric_that_disappears_fails_the_gate`.
