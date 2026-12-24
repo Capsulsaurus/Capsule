@@ -90,6 +90,7 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);

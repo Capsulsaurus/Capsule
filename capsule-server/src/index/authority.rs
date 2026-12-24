@@ -51,6 +51,9 @@ pub struct WritePrecondition {
     pub owner: OwnerId,
     /// The protocol date the album answered with.
     pub protocol_pin: String,
+    /// Whether the write is a delete by the album's owner, the one write that goes on after the
+    /// account ended (keys C3).
+    pub owners_delete: bool,
 }
 
 /// Which half of a [`WritePrecondition`] no longer holds.
@@ -92,7 +95,11 @@ impl WritePrecondition {
 
     /// Invariant 7's half, by the check every route and finalization make.
     fn judge_device(&self, directory: Option<&PublishedDirectory>) -> Result<(), AuthorityFault> {
-        let decoded = directory.and_then(|published| {
+        let outlives_the_account =
+            self.owners_delete && self.uploader.as_str() == self.owner.as_str();
+        let in_force =
+            directory.filter(|published| outlives_the_account || published.revoked.is_none());
+        let decoded = in_force.and_then(|published| {
             capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document)
                 .map_err(|error| {
                     tracing::error!(user = %self.uploader, %error, "a stored device directory does not decode");

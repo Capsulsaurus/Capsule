@@ -7807,6 +7807,14 @@
     "message": "Too many people are using this right now. Please try again in a little while.",
     "context": "HTTP 429 on the account routes (two-factor codes, sign-in, token refresh, recovery fetches): the limiter that protects the route is counting as many callers as it can hold, so a new one is refused until the time in Retry-After. Not the caller's fault and not an outage."
   },
+  "error.auth.account_id_used": {
+    "message": "This server has already used that library's account id, so it cannot adopt it. Your library is unchanged.",
+    "context": "HTTP 409 on POST /v1/auth/account-id: the id the library signs under is, or once was, an account's on this server. Nothing changed. The library can still be used with another server."
+  },
+  "error.auth.account_in_use": {
+    "message": "This account is already in use, so it cannot take over your library's id. Create a new account for this library.",
+    "context": "HTTP 409 on POST /v1/auth/account-id: the account has published a device list, holds a photo, link, album or recovery backup, or changed its id before. Nothing changed. A new account, registered for the library, can take its id."
+  },
   "error.auth.credential_stale": {
     "message": "Confirm it's you by signing in again, then retry.",
     "context": "HTTP 403 on POST /v1/auth/totp/enroll, PUT /v1/auth/escrow and PUT /v1/auth/escrow/identity: the session is valid, but nobody has presented a credential on it in the last few minutes, and turning on two-factor authentication or replacing the recovery backup asks for one. The client asks for the password (or the identity provider sign-in) again and retries."
@@ -7903,6 +7911,10 @@
     "message": "That email or password can't be used. Passwords need at least 12 characters.",
     "context": "HTTP 400 on POST /v1/auth/register: the address is not usable or the password is under the length floor. A length floor and no composition rule — the password authenticates a session, not the master key, and composition rules push people towards shorter, more guessable passwords."
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "This device could not prove that it holds the new account's key. Check the server address and try again.",
+    "context": "HTTP 400 on POST /v1/auth/register: the identity key could not be read, or its signature is not over this address and this server's published id. No account was created. It means the client signed for another server name, or something between the client and the server changed the request."
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "That didn't confirm as you. Nothing was logged out.",
     "context": "HTTP 401 on POST /v1/auth/logout/all: a proof was presented but did not verify — an unknown, spent, or expired challenge; an account with no published device directory, and so no identity anchor to check against; or a signature that does not verify under that anchor. Every reason is surfaced identically so the endpoint is not an oracle over which accounts have published a directory, and no session is revoked."
@@ -7975,6 +7987,10 @@
     "message": "Capsule ran into an unexpected problem.",
     "context": "Client-side code for an error the app never expected to see (something other than a typed Capsule error was thrown). Presented as a defect: offer a support report rather than a retry."
   },
+  "error.directory.account_ended": {
+    "message": "The owner ended this account. It cannot add anything new.",
+    "context": "HTTP 410 on publishing a device list for an account whose owner published a revocation certificate. Permanent: nothing takes it back. What the account already holds can still be read, exported and deleted."
+  },
   "error.directory.identity_mismatch": {
     "message": "This device list is signed by a different account key.",
     "context": "HTTP 403 on POST /v1/auth/devices/directory (threat-model invariant 23): the document is well-formed and correctly signed, but under a key that is not this account's identity anchor. The anchor is established by the account's first published directory and is immutable after it. The refusal deliberately says nothing about the stored anchor."
@@ -7986,6 +8002,10 @@
   "error.directory.not_published": {
     "message": "This account hasn't published a device list yet.",
     "context": "HTTP 404 on GET /v1/auth/devices/directory/{user_id}: the account has never published a signed DeviceDirectory. Not an error state for the caller so much as a fact about the target — a client that cannot resolve a device key cannot verify that account's manifests, and this says why."
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "This device doesn't have your account's current recovery key. Sync it and try again.",
+    "context": "HTTP 403 on POST /v1/auth/devices/directory: the document drops the account's recovery key, or names one that is neither the key in force nor the one the published directory names. Nothing was published. A client reads the recovery status, puts that key in the directory and publishes again."
   },
   "error.directory.unavailable": {
     "message": "Capsule couldn't reach the device list. Please try again.",
@@ -8091,6 +8111,10 @@
     "message": "This account's recovery backup has no room for another album's keys.",
     "context": "HTTP 409 on PUT /v1/auth/escrow/albums/{album_id} (#741): storing this album's key escrow would take the account past the server's per-account bound on escrowed albums (slot count or total bytes). Nothing was written; the album's assets are held back from upload until its keys can be escrowed. Client-neutral: every client shows this code."
   },
+  "error.escrow.generation_conflict": {
+    "message": "Your recovery backup was changed on another device. Refresh and try again.",
+    "context": "HTTP 409 on PUT /v1/auth/escrow and PUT /v1/auth/escrow/albums/{album_id}: the store is not the next generation of what is held, so another device stored first or a waiting change took effect. Nothing was written. The client reads what is in force and builds on that."
+  },
   "error.escrow.identity_not_stored": {
     "message": "This account's recovery backup does not include its identity key, so this device cannot be recovered as the same account. Set recovery up again from a device where this account's library still opens, then recover with the new recovery secret.",
     "context": "HTTP 404 on GET /v1/auth/escrow/identity (#544): this account has never stored its user identity key sealed under the master key, so a recovered device cannot open as the same account even if the master-key escrow is present. Distinct from error.escrow.not_stored because the remedy differs: the escrow exists but is not enough on its own. Setting recovery up (the CLI's `capsule auth escrow`, #624) stores both under a new recovery secret, which is why the message says to recover with the new one. Client-neutral: every client shows this code."
@@ -8102,6 +8126,10 @@
   "error.escrow.not_stored": {
     "message": "No recovery backup is saved for this account.",
     "context": "HTTP 404 on GET /v1/auth/escrow: this account has never stored a wrapped master key. Distinct from a store failure so a client can tell \"you have no recovery backup\" from \"we could not read it\" — the first is a setup prompt and the second is a retry."
+  },
+  "error.escrow.proof_invalid": {
+    "message": "This device could not prove that it may change your recovery backup.",
+    "context": "HTTP 403 on PUT /v1/auth/escrow and PUT /v1/auth/escrow/albums/{album_id}: the store is not signed by a key the server knows as the account's. For the recovery backup that is the recovery key in force or the identity key; for an album's keys, a device in the account's published directory that is not revoked. Nothing was written."
   },
   "error.escrow.unavailable": {
     "message": "Capsule couldn't reach the recovery backup. Please try again.",

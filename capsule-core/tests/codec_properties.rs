@@ -65,6 +65,7 @@ fn listed(key: &HybridSigningKey) -> DeviceDirectory {
             revoked_at: None,
             unknown: BTreeMap::new(),
         }],
+        recovery: None,
         unknown: BTreeMap::new(),
     }
     .sign(key)

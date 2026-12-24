@@ -283,6 +283,7 @@ impl AccountRegistry for PostgresAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> DirectoryFuture<'a, Registration> {
         Box::pin(async move {
@@ -298,14 +299,16 @@ impl AccountRegistry for PostgresAccounts {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "INSERT INTO accounts \
-                       (user_id, email, display_name, credential, created_at, updated_at) \
-                     VALUES ($1, $2, NULL, $3, $4, $4) \
+                       (user_id, email, display_name, credential, created_at, updated_at, \
+                        identity_key) \
+                     VALUES ($1, $2, NULL, $3, $4, $4, $5) \
                      ON CONFLICT (email) DO NOTHING",
                     [
                         Value::from(user.as_str().to_owned()),
                         Value::from(email.to_owned()),
                         Value::from(stored),
                         Value::from(to_micros(at)),
+                        Value::from(identity_key.to_vec()),
                     ],
                 ))
                 .await
@@ -316,6 +319,29 @@ impl AccountRegistry for PostgresAccounts {
             }
             tracing::info!(%user, "an account was created");
             Ok(Registration::Created(user.clone()))
+        })
+    }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let found = self
+                .connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT identity_key FROM accounts WHERE user_id = $1",
+                    [Value::from(user.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("reading an account's identity anchor"))
+                .map_err(store_unavailable)?;
+            found
+                .map(|row| {
+                    row.try_get::<Option<Vec<u8>>>("", "identity_key")
+                        .map_err(PORT.failing("reading an account's identity anchor"))
+                        .map_err(store_unavailable)
+                })
+                .transpose()
+                .map(Option::flatten)
         })
     }
 }

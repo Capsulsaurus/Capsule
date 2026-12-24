@@ -58,6 +58,7 @@ fn directory_of(user: &str, origin_revoked: bool) -> DeviceDirectory {
             entry(ORIGIN, &origin_key(), origin_revoked),
             entry(DELEGATE, &delegate_key(), false),
         ],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&key(0x1D))

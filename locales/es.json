@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Este servidor ya ha usado el identificador de cuenta de esa biblioteca, así que no puede adoptarlo. Tu biblioteca no ha cambiado.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Esta cuenta ya está en uso, así que no puede tomar el identificador de tu biblioteca. Crea una cuenta nueva para esta biblioteca.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "Este dispositivo no pudo demostrar que tiene la clave de la cuenta nueva. Comprueba la dirección del servidor e inténtalo de nuevo.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "No se pudo confirmar que eres tú. No se cerró ninguna sesión.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Esta lista de dispositivos está firmada con una clave de cuenta diferente.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "Esta cuenta aún no ha publicado una lista de dispositivos.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "Este dispositivo no tiene la clave de recuperación actual de tu cuenta. Sincronízalo e inténtalo de nuevo.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule no pudo acceder a la lista de dispositivos. Inténtalo de nuevo.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "Tu copia de recuperación se cambió en otro dispositivo. Actualiza e inténtalo de nuevo.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "La copia de recuperación de esta cuenta no incluye su clave de identidad, así que este dispositivo no se puede recuperar como la misma cuenta. Vuelve a configurar la recuperación desde un dispositivo en el que la biblioteca de esta cuenta aún se abra y, después, recupera con el nuevo secreto de recuperación.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "No hay ninguna copia de recuperación guardada para esta cuenta.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "Este dispositivo no pudo demostrar que puede cambiar tu copia de recuperación.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule no pudo acceder a la copia de recuperación. Inténtalo de nuevo.",

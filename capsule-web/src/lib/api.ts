@@ -15,7 +15,6 @@ import type {
     OidcAuthorizeRequest,
     OidcCallbackRequest,
     ProfileResponse,
-    RegisterRequest,
     SecondFactorChallenge,
     SessionView,
     SignIn,
@@ -160,10 +159,6 @@ export async function login(body: {
         ? { ...body, device_token: deviceToken }
         : body;
     return readSignIn(await send((api) => api.login(request)));
-}
-
-export function register(body: RegisterRequest): Promise<TokenPair> {
-    return send((api) => api.register(body));
 }
 
 export async function logout(): Promise<void> {

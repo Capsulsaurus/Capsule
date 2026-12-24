@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule n\'a pas pu lire cette demande de mise à niveau d\'album.</string>
     <string name="error_album_upgrade_not_found">Cet album ne vous appartient pas ou n\'existe pas.</string>
     <string name="error_album_upgrade_proposer">Seul un appareil administrateur de ce compte peut mettre à niveau un album.</string>
+    <string name="error_auth_account_id_used">Ce serveur a déjà utilisé l\'identifiant de compte de cette bibliothèque et ne peut donc pas l\'adopter. Votre bibliothèque est inchangée.</string>
+    <string name="error_auth_account_in_use">Ce compte est déjà utilisé et ne peut donc pas reprendre l\'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque.</string>
     <string name="error_auth_at_capacity">Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.</string>
     <string name="error_auth_credential_stale">Confirmez votre identité en vous reconnectant, puis réessayez.</string>
     <string name="error_auth_current_password_invalid">Ce n\'est pas votre mot de passe actuel.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Trop de tentatives. Veuillez patienter et réessayer.</string>
     <string name="error_auth_registration_at_capacity">Ce serveur gère trop d\'inscriptions en ce moment. Veuillez réessayer sous peu.</string>
     <string name="error_auth_registration_invalid">Cette adresse e-mail ou ce mot de passe ne peut pas être utilisé. Les mots de passe doivent comporter au moins 12 caractères.</string>
+    <string name="error_auth_registration_proof_invalid">Cet appareil n\'a pas pu prouver qu\'il détient la clé du nouveau compte. Vérifiez l\'adresse du serveur et réessayez.</string>
     <string name="error_auth_revoke_proof_invalid">Votre identité n\'a pas pu être confirmée. Aucune session n\'a été déconnectée.</string>
     <string name="error_auth_revoke_proof_required">Confirmez avec la clé de votre compte pour vous déconnecter de tous les appareils.</string>
     <string name="error_auth_session_expired">Votre session a pris fin. Veuillez vous reconnecter.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule n\'a pas pu accéder à ce fichier photo. Veuillez réessayer.</string>
     <string name="error_client_unclassified">Un problème est survenu.</string>
     <string name="error_client_unexpected">Capsule a rencontré un problème inattendu.</string>
+    <string name="error_directory_account_ended">Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter.</string>
     <string name="error_directory_identity_mismatch">Cette liste d\'appareils est signée par une autre clé de compte.</string>
     <string name="error_directory_malformed">La liste des appareils n\'a pas pu être lue.</string>
     <string name="error_directory_not_published">Ce compte n\'a pas encore publié de liste d\'appareils.</string>
+    <string name="error_directory_recovery_mismatch">Cet appareil n\'a pas la clé de récupération actuelle de votre compte. Synchronisez-le et réessayez.</string>
     <string name="error_directory_unavailable">Capsule n\'a pas pu accéder à la liste d\'appareils. Veuillez réessayer.</string>
     <string name="error_directory_unsupported_media_type">Cette liste d\'appareils n\'a pas pu être lue.</string>
     <string name="error_directory_untrusted_signature">La liste d\'appareils de ce compte n\'est pas signée par la clé de compte à laquelle cet appareil fait confiance.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Trop de tentatives d\'ajout d\'appareil. Veuillez patienter et réessayer.</string>
     <string name="error_enrollment_relay_malformed">La demande d\'ajout d\'appareil n\'a pas pu être lue.</string>
     <string name="error_escrow_album_keys_full">La sauvegarde de récupération de ce compte n\'a plus de place pour les clés d\'un autre album.</string>
+    <string name="error_escrow_generation_conflict">Votre sauvegarde de récupération a été modifiée sur un autre appareil. Actualisez et réessayez.</string>
     <string name="error_escrow_identity_not_stored">La sauvegarde de récupération de ce compte ne contient pas sa clé d\'identité : cet appareil ne peut donc pas être récupéré en tant que même compte. Configurez à nouveau la récupération depuis un appareil où la bibliothèque de ce compte s\'ouvre encore, puis effectuez la récupération avec le nouveau secret de récupération.</string>
     <string name="error_escrow_malformed">La sauvegarde de récupération n\'a pas pu être enregistrée.</string>
     <string name="error_escrow_not_stored">Aucune sauvegarde de récupération n\'est enregistrée pour ce compte.</string>
+    <string name="error_escrow_proof_invalid">Cet appareil n\'a pas pu prouver qu\'il peut modifier votre sauvegarde de récupération.</string>
     <string name="error_escrow_unavailable">Capsule n\'a pas pu accéder à la sauvegarde de récupération. Veuillez réessayer.</string>
     <string name="error_federation_album_not_found">Cet album est introuvable.</string>
     <string name="error_federation_audience_mismatch">Cette autorisation d\'accès concerne un autre album.</string>

@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "تعذّر على هذا الجهاز إثبات أنه يملك مفتاح الحساب الجديد. تحقّق من عنوان الخادم وحاول مرة أخرى.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "لم يتم التأكد من هويتك. لم يتم تسجيل الخروج من أي جهاز.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "قائمة الأجهزة هذه موقّعة بمفتاح حساب مختلف.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "لم ينشر هذا الحساب قائمة أجهزة بعد.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "لا يملك هذا الجهاز مفتاح الاسترداد الحالي لحسابك. زامنه وحاول مرة أخرى.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "تعذّر على Capsule الوصول إلى قائمة الأجهزة. يُرجى المحاولة مرة أخرى.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "تم تغيير نسخة الاسترداد الاحتياطية على جهاز آخر. حدّث الصفحة وحاول مرة أخرى.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "لا تتضمن النسخة الاحتياطية للاسترداد في هذا الحساب مفتاح الهوية، لذا لا يمكن استرداد هذا الجهاز بوصفه الحساب نفسه. أعد إعداد الاسترداد من جهاز لا تزال مكتبة هذا الحساب تُفتح عليه، ثم استرد باستخدام سر الاسترداد الجديد.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "لا توجد نسخة احتياطية للاسترداد محفوظة لهذا الحساب.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "تعذّر على هذا الجهاز إثبات أنه يحق له تغيير نسخة الاسترداد الاحتياطية.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "تعذّر على Capsule الوصول إلى النسخة الاحتياطية للاسترداد. يُرجى المحاولة مرة أخرى.",

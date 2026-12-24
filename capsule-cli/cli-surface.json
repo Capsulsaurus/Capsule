@@ -36,6 +36,52 @@
           "name": "activity"
         },
         {
+          "about": "End your account for good, when you cannot take it back from somebody who has its keys",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "End your account for good, when you cannot take it back from somebody who has its keys\n\nFor when a device was taken and you no longer have the recovery secret. With the secret, use 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing new from the account afterwards. You can still read, export and delete what it holds. Nothing takes this back.",
+          "name": "end-account"
+        },
+        {
           "about": "Set up recovery for a library: bind it to the signed-in account and store its recovery backup under a new recovery secret",
           "args": [
             {
@@ -60,9 +106,27 @@
               "takes_value": false
             },
             {
-              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working",
+              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working seven days later, or at once with --current-secret",
               "id": "replace",
               "long": "replace",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --replace, prompt for the current recovery secret, so that the new one takes effect at once",
+              "id": "current_secret",
+              "long": "current-secret",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the current recovery secret from the next line of stdin instead of prompting",
+              "id": "current_secret_stdin",
+              "long": "current-secret-stdin",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -208,6 +272,18 @@
               ]
             },
             {
+              "help": "Recover from this recovery kit, or its printed part typed into a file, with no server",
+              "id": "kit",
+              "long": "kit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
               "help": "Read the recovery secret from the first line of stdin instead of prompting",
               "id": "recovery_secret_stdin",
               "long": "recovery-secret-stdin",
@@ -229,8 +305,142 @@
           "name": "recover"
         },
         {
-          "about": "Create a Capsule account and sign in",
+          "about": "Show how the account's recovery backup stands, or stop a change to it",
           "args": [
+            {
+              "help": "Path to the Capsule library, to compare the backup with the one it last saw",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Stop the change that waits, and keep the current recovery secret",
+              "id": "cancel",
+              "long": "cancel",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Check that you still have the recovery secret, on this device and without sending it",
+              "id": "check",
+              "long": "check",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Store the backup again from this library's copy, on a server that lost it",
+              "id": "restore",
+              "long": "restore",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --cancel or --check, read the recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: the backup in force, how it differs from the one this library last saw, and the seconds until a change takes effect",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show how the account's recovery backup stands, or stop a change to it\n\nA new recovery secret stored without the current one waits seven days. Every sync says so, and --cancel stops it with the current secret.",
+          "name": "recovery"
+        },
+        {
+          "about": "Write a recovery kit: your account's recovery backup, for you to keep",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Where to write the kit; the file must not exist",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout, with the part to print",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Write a recovery kit: your account's recovery backup, for you to keep\n\nThe kit replaces the server's copy if the server is lost. It opens nothing without the recovery secret, so keep the two apart. The command also prints a short part to put on paper, which brings the account back without its album keys.",
+          "name": "recovery-kit"
+        },
+        {
+          "about": "Create a Capsule account for a library and sign in",
+          "args": [
+            {
+              "help": "Path to the Capsule library the account is for",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
             {
               "help": "Account email (prompted when omitted)",
               "id": "email",
@@ -251,9 +461,83 @@
               "repeatable": false,
               "required": false,
               "takes_value": false
+            },
+            {
+              "help": "Read the library passphrase from the next line of stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; prompts and progress go to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
+          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.",
           "name": "register"
+        },
+        {
+          "about": "Replace the account's keys, after somebody copied or took one of your devices",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Replace the account's keys, after somebody copied or took one of your devices\n\nEvery other device is removed from the account and signed out, and its copy of the keys opens nothing that is stored from then on. Photos it could already read stay readable to it. Push what your other devices hold first: they come back only with 'capsule auth recover', into a new library. The recovery secret stays the same. A run that stops is finished by running it again.",
+          "name": "rotate-keys"
         },
         {
           "about": "Show authentication status",
@@ -500,6 +784,119 @@
       ]
     },
     {
+      "about": "Make sure that the people you share with are who they seem to be",
+      "name": "contact",
+      "subcommands": [
+        {
+          "about": "Show the safety number you and another person have in common, and whether you compared it",
+          "args": [
+            {
+              "help": "The other account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show the safety number you and another person have in common, and whether you compared it\n\nWorks for people you share an album with.",
+          "name": "show"
+        },
+        {
+          "about": "Confirm another person's key with the safety number they read to you",
+          "args": [
+            {
+              "help": "The other account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "The safety number the other person sees, in quotes or without spaces",
+              "id": "number",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "NUMBER"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Confirm another person's key with the safety number they read to you\n\nCompare in person or on a call, never through the server you both use. From then on this library refuses any other key of theirs until you compare again.",
+          "name": "verify"
+        }
+      ]
+    },
+    {
       "about": "Review a local library: flag assets, filter by flag, sweep rejects to trash",
       "args": [
         {
@@ -641,6 +1038,189 @@
         }
       ],
       "name": "demo"
+    },
+    {
+      "about": "Add, list and remove the devices of this account",
+      "name": "device",
+      "subcommands": [
+        {
+          "about": "Add another device to this account, from one that has the library",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Add another device to this account, from one that has the library\n\nShows a code to enter on the other device with 'capsule device join'. Then both devices show a safety code: compare them before you confirm. The new device gets the account's keys and can do all that this one can.",
+          "name": "add"
+        },
+        {
+          "about": "Make this machine a device of the signed-in account, with the code another device shows",
+          "args": [
+            {
+              "help": "The code 'capsule device add' shows, long or eight digits",
+              "id": "code",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "CODE"
+              ]
+            },
+            {
+              "help": "Where to create the library: a path that does not exist, or an empty directory",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the new library's passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "join"
+        },
+        {
+          "about": "List the account's devices, removed ones included",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the devices as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Remove a device from the account",
+          "args": [
+            {
+              "help": "The device's id, from 'capsule device list'",
+              "id": "device_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DEVICE_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Remove a device from the account\n\nFrom then on the server refuses what it uploads. For a device you still have, or that is broken. It does not lock out somebody who took or copied the device: for that, run 'capsule auth rotate-keys'.",
+          "name": "remove"
+        }
+      ]
     },
     {
       "about": "Print the address of the documentation for this version of Capsule",

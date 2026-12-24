@@ -14,16 +14,14 @@
 //! identity key. Its MITM variant swaps B's keys on the relay: the codes diverge and A aborts
 //! before it signs anything.
 //!
-//! Out of reach and not exercised here: the master-key transfer under a channel key (no
-//! ephemeral key agreement is defined yet), and B's MLS joins and `libraries match`, which wait
-//! on server-side membership (#405).
+//! Case 20 runs the commands, with the transfer of the account's keys. Out of reach: B's MLS joins,
+//! which wait on delivery between devices (#1787).
 
 use capsule_core::crypto::keys::{DeviceDirectory, SAFETY_CODE_DIGITS};
-use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PASSWORD, PROTOCOL_VERSION, Server};
-use capsule_library::lifecycle::{EnrollmentPayload, Workspace, enrollment_safety_code};
+use capsule_e2e::{Device, PASSWORD, PROTOCOL_VERSION, Server};
+use capsule_library::lifecycle::{EnrollmentPayload, NewDevice, enrollment_safety_code};
 use capsule_sdk::rest;
 use capsule_sdk::rest::types::{ReauthenticateRequest, RedeemRequest, RelayRequest};
-use tempfile::TempDir;
 
 /// A gated operation's required parameters: this build's protocol date and nothing else.
 macro_rules! gated {
@@ -79,15 +77,6 @@ fn relay(direction: &str, payload: &str) -> RelayRequest {
         direction: direction.to_owned(),
         payload: payload.to_owned(),
     }
-}
-
-/// The new device's own library: a fresh one on its own root, holding nothing of A's account —
-/// B has received no master key, and the ceremony needs only the device keys it generated.
-fn new_device_library() -> (TempDir, Workspace) {
-    let root = tempfile::tempdir().expect("a temp library root");
-    let workspace = Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF)
-        .expect("the new device's library");
-    (root, workspace)
 }
 
 /// Relay one ceremony payload in its wire form.
@@ -284,12 +273,12 @@ async fn e2e_case_12_the_client_ceremony_admits_the_new_device_over_the_relay() 
     let mut a = Device::register(&server, "initiator").await;
     let initiator = a.generated(&server);
     let b = enrollee(&server);
-    let (_b_root, b_library) = new_device_library();
+    let new_device = NewDevice::generate();
     let channel = open_channel(&server, &a).await;
     let before = a.directory().core.directory_version;
 
     // 1. B commits to the keys it will reveal, before it has seen anything of A's.
-    let b_keys = b_library.enrollment_enrollee_keys();
+    let b_keys = new_device.advertised().clone();
     send(
         &b,
         &channel,
@@ -371,16 +360,10 @@ async fn e2e_case_12_the_client_ceremony_admits_the_new_device_over_the_relay() 
     assert!(received.verify(&a_seen_by_b.user_ik_public));
     assert_eq!(received.core.user_id, a_seen_by_b.user_id);
     let admitted = received
-        .device(&b_library.device_id())
+        .device(&b_keys.device_id)
         .expect("the enrollee is in the directory it received");
     assert_eq!(admitted.dsk_public, b_keys.dsk_public);
-    assert_eq!(
-        admitted
-            .dek_public
-            .as_ref()
-            .map(|dek| dek.as_bytes().to_vec()),
-        Some(b_library.device_dek_public())
-    );
+    assert_eq!(admitted.dek_public.as_ref(), Some(&b_keys.dek_public));
     assert_eq!(admitted.revoked_at, None);
     assert!(received.device(&a.workspace.device_id()).is_some());
 
@@ -399,15 +382,15 @@ async fn e2e_case_12_a_relay_that_swaps_the_enrollee_keys_diverges_the_codes_and
     let b = enrollee(&server);
     // Whoever holds the channel id can post to it: the man in the middle needs no account.
     let mitm = enrollee(&server);
-    let (_b_root, b_library) = new_device_library();
-    let (_m_root, mallory) = new_device_library();
+    let new_device = NewDevice::generate();
+    let mallory = NewDevice::generate();
     let channel = open_channel(&server, &a).await;
     let before: DeviceDirectory = a.directory();
 
     // The relay carries M's commitment toward A in place of B's, and later M's keys in place of
     // B's: a consistent swap, so the commitment alone cannot catch it.
-    let b_keys = b_library.enrollment_enrollee_keys();
-    let m_keys = mallory.enrollment_enrollee_keys();
+    let b_keys = new_device.advertised().clone();
+    let m_keys = mallory.advertised().clone();
     send(
         &mitm,
         &channel,
@@ -474,6 +457,6 @@ async fn e2e_case_12_a_relay_that_swaps_the_enrollee_keys_diverges_the_codes_and
         .await
         .expect("the published directory still fetches");
     assert_eq!(on_server, before, "nothing was published");
-    assert!(on_server.device(&mallory.device_id()).is_none());
+    assert!(on_server.device(&mallory.advertised().device_id).is_none());
     assert_channel_gone(&b, &channel, TO_ENROLLEE).await;
 }

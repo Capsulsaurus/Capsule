@@ -2111,6 +2111,7 @@ pub async fn an_enrollment_redeems_by_either_spelling_and_burns_both(h: &dyn Har
     let fallback = EnrollmentCode::new("0123456789");
     let record = PendingEnrollment {
         user_id: UserId::new("enroll-user"),
+        channel_id: ChannelId::new("enroll-channel"),
         code: code.clone(),
         text_fallback: fallback.clone(),
         issued_at: base(),
@@ -2168,6 +2169,7 @@ pub async fn an_enrollment_expires_with_its_store(h: &dyn Harness) {
         store
             .issue(PendingEnrollment {
                 user_id: UserId::new("enroll-expiry-user"),
+                channel_id: ChannelId::new("enroll-expiry-channel"),
                 code: code.clone(),
                 text_fallback: fallback.clone(),
                 issued_at: base(),

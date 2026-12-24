@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "現在、利用者が多すぎます。しばらくしてからもう一度お試しください。",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "本人確認ができませんでした。ログアウトは行われていません。",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "所有者がこのアカウントを終了しました。新しいものは追加できません。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "このデバイス一覧は別のアカウントキーで署名されています。",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "このアカウントはまだデバイス一覧を公開していません。",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "このデバイスにはアカウントの現在の復元キーがありません。同期してからもう一度お試しください。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule はデバイス一覧にアクセスできませんでした。もう一度お試しください。",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "復元用バックアップが別のデバイスで変更されました。更新してもう一度お試しください。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "このアカウントのリカバリーバックアップには ID キーが含まれていないため、このデバイスを同じアカウントとして復元できません。このアカウントのライブラリをまだ開けるデバイスでリカバリーを再設定し、新しいリカバリーシークレットで復元してください。",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "このアカウントにはリカバリーバックアップが保存されていません。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "このデバイスが復元用バックアップを変更できることを証明できませんでした。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule はリカバリーバックアップにアクセスできませんでした。もう一度お試しください。",

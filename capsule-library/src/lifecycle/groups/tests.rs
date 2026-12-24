@@ -358,3 +358,37 @@ fn a_replayed_assertion_does_not_undo_leaving() {
     }
     assert!(ws.album_group_assertion(&album).is_none());
 }
+
+/// Whoever holds the keys of an ended account signs what they like. What came before stays.
+#[test]
+fn an_ended_account_adds_nothing_to_a_group() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let mut bob = fast_workspace(bob_lib.path());
+    let album = bob.create_album("Bob").unwrap();
+    bob.create_album_group(album, "Trip", "bob.tld").unwrap();
+    let held = bob.album_group_assertion(&album).unwrap().clone();
+    let id = bob.user_id();
+    alice
+        .trust_author(id, &bob.user_ik_public(), bob.device_directory())
+        .unwrap();
+    alice
+        .merge_album_group_assertion(album, &held, &id)
+        .unwrap();
+    alice
+        .note_revocation(id, &bob.revoke_own_account())
+        .unwrap();
+    bob.rename_album_group(album, "Taken over").unwrap();
+    let later = bob.album_group_assertion(&album).unwrap().clone();
+    assert!(matches!(
+        alice.merge_album_group_assertion(album, &later, &id),
+        Err(LifecycleError::UntrustedAuthor {
+            reason: super::super::AuthorRefusal::Ended,
+            ..
+        })
+    ));
+    alice
+        .merge_album_group_assertion(album, &held, &id)
+        .unwrap();
+    assert_eq!(alice.album_group_assertion(&album), Some(&held));
+}

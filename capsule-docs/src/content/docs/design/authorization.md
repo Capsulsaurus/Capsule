@@ -163,7 +163,9 @@ F1. Issuing an enrollment code requires a fresh credential. Otherwise a stolen s
 
 F2. Beginning TOTP enrolment requires one. Otherwise a thief binds an authenticator and locks the owner out.
 
-F3. Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
+F3. Storing or replacing the escrow requires one, beside the signature that authorizes it (:rule[design/backup-recovery#E4]). The first escrow needs only a device's keys, so a fresh credential keeps a thief who has the device alone from making it.
+
+F6. Changing an account's id requires one (:rule[design/authentication#N1]). Otherwise a thief gives a new account an id of the thief's choice.
 
 F4. A refresh carries the credential instant forward and never resets it. Re-authentication resets it, by password or through a provider (:rule[design/oidc#O15]), and so does changing the password, which proves the current one. A provider sign-in is as fresh as the provider says it is (:rule[design/oidc#O14]).
 

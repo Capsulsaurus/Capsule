@@ -39,6 +39,7 @@ impl Harness {
                 &format!("{name}@example.test"),
                 "correct horse battery staple",
                 &user,
+                b"key",
                 Timestamp::UNIX_EPOCH,
             )
             .await

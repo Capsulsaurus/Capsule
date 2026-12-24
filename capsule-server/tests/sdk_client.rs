@@ -38,6 +38,7 @@ use capsule_server::quota::{QuotaContext, QuotaLimits};
 use capsule_server::store::{AssetId, BlobRole, Clock};
 use capsule_server::upload::{UploadContext, UploadPolicy};
 use jiff::Timestamp;
+use support::owner_keys::Owner;
 use support::{EMAIL, Fixture, PASSWORD, PROTOCOL_VERSION, album, owner};
 
 /// Bind the fixture's own context to an ephemeral port and return its base URL.
@@ -521,6 +522,7 @@ async fn the_sdk_completes_a_real_second_factor_over_a_socket() {
 /// router happens to render a `404` for a path it does not serve.
 #[tokio::test]
 async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
+    use capsule_core::crypto::escrow_write::RootBlobs;
     use capsule_core::crypto::primitives::Argon2Params;
     use capsule_core::crypto::pwkdf;
     use capsule_sdk::recovery::{RecoveryClient, RecoveryError};
@@ -535,6 +537,8 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
     const SECRET: &[u8] = b"correct horse battery staple";
 
     let fixture = Fixture::working();
+    let owner = Owner::seeded();
+    owner.publish(&fixture, 1, false).await;
     let bearer = fixture.bearer().await;
     let base_url = serve(&fixture).await;
     let client =
@@ -552,9 +556,22 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
 
     // ── The SDK writes; the contract's route is where it landed ───────────────────────────
     let master = [0x5Au8; 32];
-    let blob = pwkdf::wrap_with(pwkdf::WrapPurpose::RecoveryEscrow, &master, SECRET, params)
-        .expect("the master key wraps");
-    client.store_escrow(&blob).await.expect("the escrow stores");
+    let wrap = |secret: &[u8]| {
+        pwkdf::wrap_with(pwkdf::WrapPurpose::RecoveryEscrow, &master, secret, params)
+            .expect("the master key wraps")
+    };
+    let blobs = |blob: &pwkdf::WrappedSecret| RootBlobs {
+        wrapped_master: capsule_core::cbor::to_canonical_vec(blob).expect("the wrap encodes"),
+        sealed_identity: b"\x00 sealed identity \xff".to_vec(),
+    };
+    let (one, two) = (owner.secret("one"), owner.secret("two"));
+    let blob = wrap(SECRET);
+    let escrow = owner.root_of(blobs(&blob), 1, &one, None);
+    let stored = client
+        .store_escrow(&escrow)
+        .await
+        .expect("the escrow stores");
+    assert_eq!((stored.generation, stored.effective_in), (1, None));
 
     let response = fixture
         .client
@@ -565,9 +582,7 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
     let seen = response.assert_status(kynos::http::StatusCode::OK).bytes();
     assert_eq!(
         seen.as_ref(),
-        capsule_core::cbor::to_canonical_vec(&blob)
-            .expect("the wrap encodes")
-            .as_slice(),
+        escrow.to_bytes().as_slice(),
         "the bytes the SDK stored must be readable at `/v1/auth/escrow` — the path the \
          committed document declares, which is the assertion the old tests could not make"
     );
@@ -585,15 +600,45 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
         master,
     );
 
+    assert_eq!(
+        cache.sealed_identity().expect("it holds one"),
+        b"\x00 sealed identity \xff"
+    );
+
+    // The identity key alone does not displace it: the change waits, and the status says so.
+    let waiting = owner.root_of(blobs(&wrap(b"two")), 2, &two, None);
+    let stored = client.store_escrow(&waiting).await.expect("it is taken");
+    assert!(stored.effective_in.is_some(), "{stored:?}");
+    let standing = client.standing().await.expect("the status reads");
+    let standing = standing.expect("an escrow is stored");
+    assert_eq!(standing.current.seen.generation, 1);
+    assert_eq!(standing.current.signed_by, "identity");
+    assert_eq!(standing.recovery.as_ref(), Some(&one.1));
+    let (pending, seconds) = standing.pending.expect("a change waits");
+    assert_eq!(pending.seen.generation, 2);
+    assert_ne!(pending.seen.digest, standing.current.seen.digest);
+    assert_eq!(Some(seconds), stored.effective_in);
+
+    // Another account's keys do not sign for this one, and a generation is stored once.
+    let stranger = Owner::seeded();
+    let theirs = stranger.root_of(blobs(&blob), 2, &stranger.secret("one"), None);
+    let refused = client.store_escrow(&theirs).await.expect_err("not its key");
+    assert!(
+        matches!(refused, RecoveryError::Unproven { .. }),
+        "{refused:?}"
+    );
+    let refused = client
+        .store_escrow(&escrow)
+        .await
+        .expect_err("stored before");
+    assert!(
+        matches!(refused, RecoveryError::GenerationConflict { .. }),
+        "{refused:?}"
+    );
+
     // A rotation seeded at the contract's route is the one the SDK sees next — the read half
     // pinned to the same path, without relying on a refusal to prove it.
-    let rotated = pwkdf::wrap_with(
-        pwkdf::WrapPurpose::RecoveryEscrow,
-        &master,
-        b"a different secret entirely",
-        params,
-    )
-    .expect("the master key re-wraps");
+    let rotated = wrap(b"a different secret entirely");
     fixture
         .client
         .put("/v1/auth/escrow")
@@ -601,7 +646,9 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
         .header("accept", "application/json")
         .body(
             "application/octet-stream",
-            capsule_core::cbor::to_canonical_vec(&rotated).expect("the wrap encodes"),
+            owner
+                .root_of(blobs(&rotated), 2, &two, Some(&one))
+                .to_bytes(),
         )
         .send()
         .await
@@ -618,105 +665,6 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
     );
 }
 
-/// The sealed identity round trip (#544), over a socket, pinned to the contract's route the same
-/// way the escrow case above is: what the SDK stored is read back at
-/// `/v1/auth/escrow/identity`, and what was seeded there is what the SDK fetches.
-#[tokio::test]
-async fn the_sdk_stores_and_fetches_a_sealed_identity_over_a_socket() {
-    use capsule_sdk::recovery::{RecoveryClient, RecoveryError};
-
-    const PATH: &str = "/v1/auth/escrow/identity";
-    let fixture = Fixture::working();
-    let bearer = fixture.bearer().await;
-    let base_url = serve(&fixture).await;
-    let client =
-        RecoveryClient::new(session(&base_url).await, &base_url).expect("an API root parses");
-
-    // Nothing stored yet: its own typed state and its own code, not the escrow's.
-    let missing = client
-        .fetch_sealed_identity()
-        .await
-        .expect_err("a fresh account has stored no sealed identity");
-    assert!(
-        matches!(missing, RecoveryError::IdentityNotStored),
-        "got {missing:?}"
-    );
-    assert_eq!(
-        missing.error_code(),
-        Some(capsule_i18n::error_codes::ESCROW_IDENTITY_NOT_STORED)
-    );
-
-    // The SDK writes; the contract's route is where it landed.
-    let sealed = b"\x00 sealed identity \xff".to_vec();
-    let stored = client
-        .store_sealed_identity(&sealed)
-        .await
-        .expect("the sealed identity stores");
-    assert!(!stored.replaced, "the account's first");
-    let response = fixture
-        .client
-        .get(PATH)
-        .header("authorization", &bearer)
-        .send()
-        .await;
-    let seen = response.assert_status(kynos::http::StatusCode::OK).bytes();
-    assert_eq!(seen.as_ref(), sealed.as_slice());
-    assert_eq!(
-        client
-            .fetch_sealed_identity()
-            .await
-            .expect("and comes back"),
-        sealed
-    );
-
-    // A reseal seeded at the contract's route is the one the SDK sees next, and storing one
-    // more through the SDK reports the replacement.
-    let resealed = b"resealed under a rotated master key".to_vec();
-    fixture
-        .client
-        .put(PATH)
-        .header("authorization", &bearer)
-        .header("accept", "application/json")
-        .body("application/octet-stream", resealed.clone())
-        .send()
-        .await
-        .assert_status(kynos::http::StatusCode::OK);
-    assert_eq!(
-        client
-            .fetch_sealed_identity()
-            .await
-            .expect("the reseal comes back"),
-        resealed
-    );
-    assert!(
-        client
-            .store_sealed_identity(&sealed)
-            .await
-            .expect("stores again")
-            .replaced
-    );
-
-    // An empty seal is refused like an empty escrow, with the server's code.
-    let refused = client
-        .store_sealed_identity(&[])
-        .await
-        .expect_err("an empty body cannot be a sealed identity");
-    assert!(
-        matches!(&refused, RecoveryError::Malformed { .. }),
-        "got {refused:?}"
-    );
-    assert_eq!(
-        refused.error_code(),
-        Some(capsule_i18n::error_codes::ESCROW_MALFORMED)
-    );
-
-    // The escrow slot was never touched.
-    assert!(matches!(
-        client.fetch_escrow().await,
-        Err(RecoveryError::NotEnrolled)
-    ));
-}
-
 /// The album key escrows (#741), over a socket and pinned to the contract's routes: what the SDK
 /// stores lands under `/v1/auth/escrow/albums/{album_id}`, what was seeded there is what the SDK
 /// lists, byte for byte, and the server's refusals arrive typed with their codes.
@@ -726,6 +674,8 @@ async fn the_sdk_stores_and_lists_album_key_escrows_over_a_socket() {
     use uuid::Uuid;
 
     let fixture = Fixture::working();
+    let owner = Owner::seeded();
+    owner.publish(&fixture, 1, false).await;
     let bearer = fixture.bearer().await;
     let base_url = serve(&fixture).await;
     let client =
@@ -743,13 +693,13 @@ async fn the_sdk_stores_and_lists_album_key_escrows_over_a_socket() {
     let second = Uuid::from_u128(0x0198_f3c2_0000_7000_8000_0000_0000_00a1);
     let sealed = b"\x00 album keys \xff".to_vec();
     let stored = client
-        .store_album_keys(first, &sealed)
+        .store_album_keys(first, &owner.album(&first.to_string(), 1, sealed.clone()))
         .await
         .expect("an album's keys store");
     assert!(!stored.replaced, "the album's first");
     assert!(
         client
-            .store_album_keys(first, &sealed)
+            .store_album_keys(first, &owner.album(&first.to_string(), 2, sealed.clone()))
             .await
             .expect("and store again")
             .replaced
@@ -762,16 +712,19 @@ async fn the_sdk_stores_and_lists_album_key_escrows_over_a_socket() {
         .put(&format!("/v1/auth/escrow/albums/{second}"))
         .header("authorization", &bearer)
         .header("accept", "application/json")
-        .body("application/octet-stream", seeded.clone())
+        .body(
+            "application/octet-stream",
+            owner.album(&second.to_string(), 1, seeded.clone()),
+        )
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK);
     let listed = client.list_album_keys().await.expect("the listing reads");
-    let listed: Vec<(Uuid, Vec<u8>)> = listed
+    let listed: Vec<(Uuid, u64, Vec<u8>)> = listed
         .into_iter()
-        .map(|entry| (entry.album_id, entry.blob))
+        .map(|entry| (entry.album_id, entry.generation, entry.blob))
         .collect();
-    assert_eq!(listed, vec![(second, seeded), (first, sealed)]);
+    assert_eq!(listed, vec![(second, 1, seeded), (first, 2, sealed)]);
 
     let refused = client
         .store_album_keys(first, &[])
@@ -1102,8 +1055,15 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
         },
     )
     .expect("the master key wraps");
+    let owner = Owner::seeded();
+    owner.publish(&fixture, 1, false).await;
+    let blobs = capsule_core::crypto::escrow_write::RootBlobs {
+        wrapped_master: capsule_core::cbor::to_canonical_vec(&blob).expect("the wrap encodes"),
+        sealed_identity: b"sealed".to_vec(),
+    };
+    let escrow = owner.root_of(blobs, 1, &owner.secret("one"), None);
     let refused = client
-        .store_escrow(&blob)
+        .store_escrow(&escrow)
         .await
         .expect_err("a write from outside the window is refused");
     assert!(
@@ -1143,7 +1103,7 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
     // The same write on the admitting listener lands: the window was the only difference.
     RecoveryClient::new(session, &admitting)
         .expect("an API root parses")
-        .store_escrow(&blob)
+        .store_escrow(&escrow)
         .await
         .expect("this build's protocol date is inside the default window");
 }

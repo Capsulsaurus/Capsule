@@ -1,19 +1,21 @@
-//! The master-key escrow surface, and the sealed identity beside it (#544).
+//! The master-key escrow surface.
 //!
-//! Two operations on one blob per account: store it, and fetch it back. There is no delete —
-//! see below. The same two operations exist a second time at `/v1/auth/escrow/identity`, for
-//! the account's user identity key sealed under its master key: the other half of what a
-//! recovered device needs to open as the account it recovers. [`crate::escrow`] says why it is
-//! a second slot and not a second root; on the wire it is the escrow's twin, with the same
-//! media type, the same scoping, the same ceiling and the same refusals, except that a missing
-//! one is `error.escrow.identity_not_stored` — a different remedy from a missing escrow.
+//! Three operations on one record per account, the wrapped master key with the sealed identity it
+//! opens: store it, fetch it back, and ask how it stands. There is no delete — see below.
 //!
-//! A third pair holds the account's **album keys** (#741): `PUT /v1/auth/escrow/albums/{album_id}`
+//! Another pair holds the account's **album keys** (#741): `PUT /v1/auth/escrow/albums/{album_id}`
 //! stores one album's whole key state, sealed by the client under the master key, in a slot of
 //! that album's own, and `GET /v1/auth/escrow/albums` lists every one the account holds, each
 //! blob standard-base64 in a JSON listing. The listing is never a `404`: an account with no
 //! albums escrowed is an empty list, which is what a recovery of an account that never created
 //! an album has to read.
+//!
+//! # A session does not suffice to store
+//!
+//! Every store is signed by the account's keys and names the generation after the stored one
+//! ([`crate::escrow::authority`]). A new recovery secret that only the identity key signs waits
+//! seven days, during which the status says so to every device and the current recovery key can
+//! override it.
 //!
 //! [`crate::escrow`] owns the port, the single-active-escrow rule and the reason replacement is
 //! one store operation. This module is the wire shape and its refusals.
@@ -37,12 +39,14 @@
 //!
 //! | Status | Verdict |
 //! | --- | --- |
-//! | store `200` | the escrow is held; the body says whether it displaced one |
-//! | store `403 error.auth.credential_stale` | the master key's and the identity's slots alone: nobody has presented a credential on this session recently. Checked before the body, so a client can ask with an empty one. The album slots are not gated, because every push writes them |
-//! | store `400 error.escrow.malformed` | empty, or past the coarse ceiling — the only judgement the server is entitled to make |
+//! | store `200` | the escrow is held; the body says whether it displaced one, or in how many seconds it will |
+//! | store `403 error.auth.credential_stale` | the root slot alone: nobody has presented a credential on this session recently. Checked before the body, so a client can ask with an empty one. The album slots are not gated, because every push writes them |
+//! | store `400 error.escrow.malformed` | empty, past the coarse ceiling, or not a signed record |
+//! | store `403 error.escrow.proof_invalid` | the account's keys did not sign it, or the account has published no directory to know them by |
+//! | store `409 error.escrow.generation_conflict` | another device stored first; the body carries the generation in force |
 //! | store `415` | the body is not `application/octet-stream`; [`crate::body`] replaces the framework's uncoded rejection |
 //! | fetch `404 error.escrow.not_stored` | this account has escrowed nothing |
-//! | identity fetch `404 error.escrow.identity_not_stored` | this account has stored no sealed identity |
+//! | status `404 error.escrow.not_stored` | the same |
 //! | album keys store `400 error.album.invalid_id` | the path's album id is not a canonical UUID |
 //! | album keys store `400 error.escrow.malformed` | empty, or past the album keys' own ceiling |
 //! | album keys store `409 error.escrow.album_keys_full` | the account's album key escrows are at their slot or byte bound |
@@ -50,29 +54,35 @@
 //! | `401` / `403` | the framework's, through `Auth` |
 //! | `503 error.escrow.unavailable` | the store could not answer |
 //!
-//! No `409`. Storing an escrow over an existing one is the *documented* operation, not a
-//! conflict, and answering `409` would make a client's guided re-wrap fail on the one path it
-//! exists for.
+//! Storing over an existing escrow is the *documented* operation, so the `409` is not about that:
+//! it says that the record the client built on is no longer the one in force.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use capsule_core::crypto::escrow_write::{AlbumEscrow, RootAuthority, RootEscrow};
+use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
 use capsule_i18n::error_codes;
+use jiff::Timestamp;
 use kynos::extract::body::binary::Binary;
 use kynos::http::media::MediaType;
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::is_canonical_album_id;
 use crate::auth::{AccessToken, AuthenticatedSession};
 use crate::body::{CodedMedia, OpaqueBody};
 use crate::counter::{CounterContext, CounterKey, budgets};
+use crate::directory::DeviceDirectoryContext;
+use crate::escrow::authority::{RootReject, judge_root};
 use crate::escrow::{
-    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, MalformedEscrow, Replaced,
-    admissible, admissible_album_keys,
+    AlbumKeyRecord, AlbumKeysStored, EscrowContext, MalformedEscrow, Replaced, RootRecord,
+    RootStored, admissible, admissible_album_keys,
 };
 use crate::problem::RetryAfterHeader;
-use crate::store::{AlbumId, UserId};
+use crate::store::{AlbumId, StoreError, UserId};
 
 /// The recovery surface: the one blob a server holds that can reconstruct a library.
 #[derive(Tag)]
@@ -116,6 +126,12 @@ pub struct StoreEscrowResponse {
     /// A rotation and a first escrow are different events for a client: one completes account
     /// setup, and the other means the previous recovery secret has stopped working.
     pub replaced: bool,
+    /// The generation of the record stored. The next store names the one after it.
+    pub generation: u64,
+    /// In how many seconds it takes effect, when it does not at once: the account has a recovery
+    /// key, and it did not sign this change. Until then the earlier record stays in force.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_in: Option<u64>,
 }
 
 /// Why an escrow was not stored.
@@ -139,6 +155,27 @@ pub enum StoreEscrowRejection {
         /// What was wrong, in English.
         detail: String,
         /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The account's keys did not sign this store.
+    #[error("this change to the recovery backup is not signed by the account's keys")]
+    #[problem(status = 403, title = "Escrow not signed")]
+    ProofInvalid {
+        /// The stable client-dispatch key.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The slot moved on since the client read it.
+    #[error("the recovery backup is at generation {stored}; build on that one")]
+    #[problem(status = 409, title = "Escrow generation conflict")]
+    GenerationConflict {
+        /// The generation in force.
+        #[problem(extension)]
+        stored: u64,
+        /// The stable client-dispatch key.
         #[problem(extension)]
         code: crate::problem::Code,
     },
@@ -207,55 +244,129 @@ super::limited_on_accounts!(FetchEscrowRejection);
 pub async fn store_escrow(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(directories): Inject<DeviceDirectoryContext>,
     Inject(activity): Inject<ActivityContext>,
     body: EscrowBody,
 ) -> Result<Json<StoreEscrowResponse>, StoreEscrowRejection> {
     require_fresh(&credential, &escrow)?;
     let user = UserId::new(credential.user.as_str());
     let blob = body.into_vec();
-
     admissible(&blob).map_err(|error| {
         tracing::info!(%user, %error, "an escrow was refused");
         StoreEscrowRejection::malformed(&error)
+    })?;
+    let signed = RootEscrow::from_bytes(&blob).map_err(|error| {
+        tracing::info!(%user, %error, "an escrow was refused: it is not a signed record");
+        StoreEscrowRejection::Malformed {
+            detail: "the body is not a signed escrow".to_owned(),
+            code: error_codes::ESCROW_MALFORMED.into(),
+        }
     })?;
 
     // Truncated to the microsecond before it is stored, so the instant this response echoes is
     // the instant every adapter keeps: the durable one holds microseconds, and a `stored_at`
     // that disagreed with the held one would manufacture the false stale-cache verdict the
     // field exists to prevent.
-    let stored_at = crate::postgres::time::stored(escrow.clock().now());
-    let replaced = escrow
+    let now = crate::postgres::time::stored(escrow.clock().now());
+    let unavailable = |error: StoreError| {
+        tracing::error!(%error, %user, "the escrow store could not store");
+        StoreEscrowRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
+            code: error_codes::ESCROW_UNAVAILABLE.into(),
+        }
+    };
+    let slot = escrow
         .escrows()
-        .store(EscrowRecord {
-            user_id: user.clone(),
-            blob,
-            stored_at,
-        })
+        .fetch_root(&user, now)
         .await
-        .map_err(|error| {
-            tracing::error!(%error, %user, "the escrow store could not store");
-            StoreEscrowRejection::Unavailable {
-                retry: RetryAfterHeader::outage(),
-                code: error_codes::ESCROW_UNAVAILABLE.into(),
-            }
+        .map_err(unavailable)?;
+    let published = directories
+        .store()
+        .fetch(&user)
+        .await
+        .map_err(unavailable)?;
+    let identity = published
+        .as_ref()
+        .and_then(|published| HybridVerifyingKey::from_bytes(&published.identity_key).ok());
+    let named = published
+        .and_then(|published| {
+            capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document).ok()
+        })
+        .and_then(|directory| directory.core.recovery)
+        .map(|recovery| recovery.anchor);
+    let effective_at = user_uuid(&user)
+        .ok_or(RootReject::Unproven)
+        .and_then(|id| {
+            judge_root(
+                &signed,
+                id,
+                slot.as_ref(),
+                identity.as_ref(),
+                named.as_ref(),
+                now,
+            )
+        })
+        .map_err(|refused| {
+            tracing::warn!(%user, %refused, "an escrow was refused");
+            StoreEscrowRejection::refused(refused)
         })?;
+
+    let generation = signed.generation();
+    // The generation the judgement was made over is checked again inside the store, with the
+    // write: a concurrent store moves it, and so does a waiting change that takes effect.
+    let stored = escrow
+        .escrows()
+        .store_root(
+            RootRecord {
+                user_id: user.clone(),
+                escrow: blob,
+                generation,
+                stored_at: now,
+            },
+            slot.as_ref().map(|slot| slot.current.generation),
+            now,
+            effective_at,
+        )
+        .await
+        .map_err(unavailable)?;
 
     // A replacement is a credential change: the recovery secret the old wrap opened under stops
     // working. The event names no key material, only that it happened and which session did it.
-    if replaced == Replaced::Yes {
-        activity
-            .record(
-                &user,
+    let (replaced, events): (bool, &[ActivityKind]) = match stored {
+        RootStored::Conflict(at) => {
+            return Err(StoreEscrowRejection::refused(RootReject::Conflict { at }));
+        }
+        RootStored::Locked => (false, &[ActivityKind::EscrowChangeStarted]),
+        RootStored::Stored {
+            replaced: Replaced::No,
+            ..
+        } => (false, &[]),
+        RootStored::Stored {
+            replaced: Replaced::Yes,
+            cancelled: false,
+        } => (true, &[ActivityKind::EscrowReplaced]),
+        RootStored::Stored {
+            replaced: Replaced::Yes,
+            cancelled: true,
+        } => (
+            true,
+            &[
+                ActivityKind::EscrowChangeCancelled,
                 ActivityKind::EscrowReplaced,
-                Some(&credential.session),
-                None,
-            )
+            ],
+        ),
+    };
+    for event in events {
+        activity
+            .record(&user, *event, Some(&credential.session), None)
             .await;
     }
 
     Ok(Json(StoreEscrowResponse {
-        stored_at: stored_at.to_string(),
-        replaced: replaced == Replaced::Yes,
+        stored_at: now.to_string(),
+        replaced,
+        generation,
+        effective_in: effective_at.map(|at| seconds_until(at, now)),
     }))
 }
 
@@ -280,7 +391,7 @@ pub async fn fetch_escrow(
         .await?;
     let held = escrow
         .escrows()
-        .fetch(&user)
+        .fetch_root(&user, escrow.clock().now())
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not answer");
@@ -307,163 +418,139 @@ pub async fn fetch_escrow(
             None,
         )
         .await;
-    tracing::debug!(%user, bytes = held.blob.len(), "serving an escrow");
-    Ok(Binary::new(held.blob))
+    tracing::debug!(%user, bytes = held.current.escrow.len(), "serving an escrow");
+    Ok(Binary::new(held.current.escrow))
 }
 
-/// What storing a sealed identity did.
+/// How the escrow in force, or the change that waits, was stored.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct StoreSealedIdentityResponse {
+pub struct EscrowRevision {
+    /// Its generation; 0 for one stored before stores were signed.
+    pub generation: u64,
     /// When the server accepted it, RFC 3339.
     pub stored_at: String,
-    /// Whether this displaced an earlier sealed identity — a reseal after a master-key
-    /// rotation, rather than the account's first.
-    pub replaced: bool,
+    /// The hash of its two blobs, lowercase hex: what a device compares with the one it last saw.
+    pub digest: String,
+    /// The key that authorized it: `recovery`, `identity`, or `none` for an unsigned one.
+    pub signed_by: String,
+    /// The recovery key it names, as standard base64 of its canonical CBOR. A device puts this
+    /// anchor in the account's directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
-/// Why a sealed identity was not returned.
-#[derive(Debug, thiserror::Error, ApiError)]
-pub enum FetchSealedIdentityRejection {
-    /// Too many fetches of this account's recovery material. Wait until `retry_after`.
-    #[error("the recovery backup was fetched too often; try again later")]
-    #[problem(status = 429, title = "Too many attempts")]
-    RateLimited {
-        /// The stable catalog code.
-        #[problem(extension)]
-        code: crate::problem::Code,
-        /// How long to wait before retrying, in seconds. An upper bound: one limiter window.
-        #[problem(extension)]
-        retry_after: u64,
-        /// The `Retry-After` header.
-        #[problem(headers)]
-        retry: RetryAfterHeader,
-    },
+/// How an account's recovery backup stands.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct EscrowStatus {
+    /// The one in force.
+    pub current: EscrowRevision,
+    /// A change that waits. Every device shows it, and the recovery secret in force stops it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<EscrowRevision>,
+    /// In how many seconds the waiting change takes effect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_in: Option<u64>,
+}
 
-    /// This account has stored no sealed identity.
-    #[error("no sealed identity has been stored for this account")]
+/// Why the status was not returned.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum EscrowStatusRejection {
+    /// This account has escrowed nothing.
+    #[error("no escrow has been stored for this account")]
     #[problem(status = 404, title = "Not found")]
     NotStored {
-        /// The stable catalog code.
+        /// The stable client-dispatch key.
         #[problem(extension)]
         code: crate::problem::Code,
     },
 
     /// The store could not answer.
-    #[error("the sealed identity could not be read")]
+    #[error("the escrow could not be read")]
     #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
-        /// The stable catalog code.
+        /// The stable client-dispatch key.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// The `Retry-After` header.
+        /// When to try again.
         #[problem(headers)]
         retry: RetryAfterHeader,
     },
 }
 
-super::limited_on_accounts!(FetchSealedIdentityRejection);
-
-/// Store the caller's user identity key sealed under their master key, replacing whatever they
-/// had.
+/// Say how the caller's recovery backup stands, without serving it.
 ///
-/// The sealed identity is ciphertext the server cannot open — it opens only under the master
-/// key, which the escrow holds wrapped under a secret the server never sees. It is stored
-/// independently of the escrow: a recovery-secret rotation replaces the escrow and leaves this
-/// alone, and storing this never touches the escrow. Refused exactly as an escrow is: empty or
-/// past the same coarse ceiling.
-#[kynos::put(
-    "/v1/auth/escrow/identity",
-    operation_id = "store_sealed_identity",
-    tag = EscrowTag
-)]
-pub async fn store_sealed_identity(
+/// It holds nothing to guess at, so it is neither budgeted nor logged: a device asks on every
+/// sync, compares the digest with the one it last saw, and tells its owner of a change it did not
+/// make and of one that waits.
+#[kynos::get("/v1/auth/escrow/status", operation_id = "escrow_status", tag = EscrowTag)]
+pub async fn escrow_status(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
-    body: EscrowBody,
-) -> Result<Json<StoreSealedIdentityResponse>, StoreEscrowRejection> {
-    require_fresh(&credential, &escrow)?;
+) -> Result<Json<EscrowStatus>, EscrowStatusRejection> {
     let user = UserId::new(credential.user.as_str());
-    let blob = body.into_vec();
-
-    admissible(&blob).map_err(|error| {
-        tracing::info!(%user, %error, "a sealed identity was refused");
-        StoreEscrowRejection::malformed(&error)
-    })?;
-
-    // Truncated to the microsecond for the same reason the escrow's is: the instant echoed is
-    // the instant every adapter keeps.
-    let stored_at = crate::postgres::time::stored(escrow.clock().now());
-    let replaced = escrow
+    let now = escrow.clock().now();
+    let slot = escrow
         .escrows()
-        .store_identity(EscrowRecord {
-            user_id: user.clone(),
-            blob,
-            stored_at,
-        })
+        .fetch_root(&user, now)
         .await
         .map_err(|error| {
-            tracing::error!(%error, %user, "the escrow store could not store a sealed identity");
-            StoreEscrowRejection::Unavailable {
+            tracing::error!(%error, %user, "the escrow store could not answer");
+            EscrowStatusRejection::Unavailable {
                 retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
+        })?
+        .ok_or_else(|| EscrowStatusRejection::NotStored {
+            code: error_codes::ESCROW_NOT_STORED.into(),
         })?;
-
-    Ok(Json(StoreSealedIdentityResponse {
-        stored_at: stored_at.to_string(),
-        replaced: replaced == Replaced::Yes,
+    tracing::debug!(%user, generation = slot.current.generation, waiting = slot.pending.is_some(), "reporting an escrow's status");
+    Ok(Json(EscrowStatus {
+        current: revision(&slot.current),
+        effective_in: slot
+            .pending
+            .as_ref()
+            .map(|pending| seconds_until(pending.effective_at, now)),
+        pending: slot
+            .pending
+            .as_ref()
+            .map(|pending| revision(&pending.record)),
     }))
 }
 
-/// Fetch the caller's sealed identity, verbatim.
-///
-/// Byte for byte, like the escrow: the client opens it under the master key it recovered, and
-/// a re-encoded seal is a seal that no longer opens.
-#[kynos::get(
-    "/v1/auth/escrow/identity",
-    operation_id = "fetch_sealed_identity",
-    tag = EscrowTag
-)]
-pub async fn fetch_sealed_identity(
-    Auth(credential): Auth<AccessToken>,
-    Inject(escrow): Inject<EscrowContext>,
-    Inject(activity): Inject<ActivityContext>,
-    Inject(counters): Inject<CounterContext>,
-) -> Result<Binary<OctetStream>, FetchSealedIdentityRejection> {
-    let user = UserId::new(credential.user.as_str());
-    counters
-        .admit(
-            &CounterKey::RecoveryFetch(user.clone()),
-            budgets::RECOVERY_FETCH,
-        )
-        .await?;
-    let held = escrow
-        .escrows()
-        .fetch_identity(&user)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %user, "the escrow store could not answer for a sealed identity");
-            FetchSealedIdentityRejection::Unavailable { retry: RetryAfterHeader::outage(),
-                code: error_codes::ESCROW_UNAVAILABLE.into(),
-            }
-        })?
-        .ok_or_else(|| {
-            tracing::debug!(%user, "no sealed identity has been stored for this account");
-            FetchSealedIdentityRejection::NotStored {
-                code: error_codes::ESCROW_IDENTITY_NOT_STORED.into(),
-            }
-        })?;
+fn revision(record: &RootRecord) -> EscrowRevision {
+    let escrow = RootEscrow::from_bytes(&record.escrow).ok();
+    let write = escrow.as_ref().and_then(|escrow| escrow.write.as_ref());
+    EscrowRevision {
+        generation: record.generation,
+        stored_at: record.stored_at.to_string(),
+        digest: escrow
+            .as_ref()
+            .map_or_default(|escrow| Hash32(escrow.blobs.digest()).to_hex()),
+        signed_by: match write.map(|write| write.authority) {
+            Some(RootAuthority::Recovery) => "recovery",
+            Some(RootAuthority::Identity) => "identity",
+            None => "none",
+        }
+        .to_owned(),
+        recovery: write.map(|write| {
+            STANDARD.encode(
+                capsule_core::cbor::to_canonical_vec(&write.recovery)
+                    .expect("a recovery anchor serializes"),
+            )
+        }),
+    }
+}
 
-    activity
-        .record(
-            &user,
-            ActivityKind::SealedIdentityFetched,
-            Some(&credential.session),
-            None,
-        )
-        .await;
-    tracing::debug!(%user, bytes = held.blob.len(), "serving a sealed identity");
-    Ok(Binary::new(held.blob))
+/// The whole seconds from `now` to `at`, rounded up, so that a client that waits them out does not
+/// come back early.
+fn seconds_until(at: Timestamp, now: Timestamp) -> u64 {
+    u64::try_from(at.duration_since(now).as_millis())
+        .unwrap_or(0)
+        .div_ceil(1_000)
+}
+
+fn user_uuid(user: &UserId) -> Option<Uuid> {
+    Uuid::parse_str(user.as_str()).ok()
 }
 
 /// Refuse a session nobody has presented a credential on recently.
@@ -484,6 +571,18 @@ fn require_fresh(
 }
 
 impl StoreEscrowRejection {
+    fn refused(refused: RootReject) -> Self {
+        match refused {
+            RootReject::Conflict { at } => Self::GenerationConflict {
+                stored: at,
+                code: error_codes::ESCROW_GENERATION_CONFLICT.into(),
+            },
+            RootReject::Unproven => Self::ProofInvalid {
+                code: error_codes::ESCROW_PROOF_INVALID.into(),
+            },
+        }
+    }
+
     /// The body cannot be an escrow.
     fn malformed(error: &MalformedEscrow) -> Self {
         Self::Malformed {
@@ -541,6 +640,27 @@ pub enum StoreAlbumKeysRejection {
     #[problem(status = 409, title = "Album key escrows full")]
     Full {
         /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// No device of the account signed this store.
+    #[error("this album key escrow is not signed by a device of the account")]
+    #[problem(status = 403, title = "Escrow not signed")]
+    ProofInvalid {
+        /// The stable client-dispatch key.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The slot moved on since the client read it.
+    #[error("the album's keys are at generation {stored}; build on that one")]
+    #[problem(status = 409, title = "Escrow generation conflict")]
+    GenerationConflict {
+        /// The generation in force.
+        #[problem(extension)]
+        stored: u64,
+        /// The stable client-dispatch key.
         #[problem(extension)]
         code: crate::problem::Code,
     },
@@ -612,6 +732,7 @@ pub enum ListAlbumKeysRejection {
 pub async fn store_album_keys(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(directories): Inject<DeviceDirectoryContext>,
     Path(path): Path<AlbumKeysPath>,
     body: EscrowBody,
 ) -> Result<Json<StoreAlbumKeysResponse>, StoreAlbumKeysRejection> {
@@ -632,6 +753,37 @@ pub async fn store_album_keys(
         }
     })?;
 
+    let signed = AlbumEscrow::from_bytes(&blob).map_err(|error| {
+        tracing::info!(%user, %album, %error, "an album key escrow was refused: it is not a signed record");
+        StoreAlbumKeysRejection::Malformed {
+            detail: "the body is not a signed album key escrow".to_owned(),
+            code: error_codes::ESCROW_MALFORMED.into(),
+        }
+    })?;
+    let unavailable = |error: StoreError| {
+        tracing::error!(%error, %user, %album, "the escrow store could not store album keys");
+        StoreAlbumKeysRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
+            code: error_codes::ESCROW_UNAVAILABLE.into(),
+        }
+    };
+    let directory = directories
+        .store()
+        .fetch(&user)
+        .await
+        .map_err(unavailable)?
+        .and_then(|published| {
+            capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document).ok()
+        });
+    let signed_by_a_device = Uuid::parse_str(album.as_str())
+        .is_ok_and(|id| directory.is_some_and(|directory| signed.verify(id, &directory)));
+    if !signed_by_a_device {
+        tracing::warn!(%user, %album, device = %signed.device_id, "an album key escrow was refused: no device of the account signed it");
+        return Err(StoreAlbumKeysRejection::ProofInvalid {
+            code: error_codes::ESCROW_PROOF_INVALID.into(),
+        });
+    }
+
     // Truncated to the microsecond for the escrow's reason: the instant echoed is the instant
     // every adapter keeps.
     let stored_at = crate::postgres::time::stored(escrow.clock().now());
@@ -640,21 +792,25 @@ pub async fn store_album_keys(
         .store_album_keys(AlbumKeyRecord {
             user_id: user.clone(),
             album_id: album.clone(),
+            generation: signed.generation,
             blob,
             stored_at,
         })
         .await
-        .map_err(|error| {
-            tracing::error!(%error, %user, %album, "the escrow store could not store album keys");
-            StoreAlbumKeysRejection::Unavailable {
-                retry: RetryAfterHeader::outage(),
-                code: error_codes::ESCROW_UNAVAILABLE.into(),
-            }
-        })?;
-    let AlbumKeysStored::Stored(replaced) = stored else {
-        return Err(StoreAlbumKeysRejection::Full {
-            code: error_codes::ESCROW_ALBUM_KEYS_FULL.into(),
-        });
+        .map_err(unavailable)?;
+    let replaced = match stored {
+        AlbumKeysStored::Stored(replaced) => replaced,
+        AlbumKeysStored::Full => {
+            return Err(StoreAlbumKeysRejection::Full {
+                code: error_codes::ESCROW_ALBUM_KEYS_FULL.into(),
+            });
+        }
+        AlbumKeysStored::Conflict(stored) => {
+            return Err(StoreAlbumKeysRejection::GenerationConflict {
+                stored,
+                code: error_codes::ESCROW_GENERATION_CONFLICT.into(),
+            });
+        }
     };
 
     Ok(Json(StoreAlbumKeysResponse {

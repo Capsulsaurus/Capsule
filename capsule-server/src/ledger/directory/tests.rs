@@ -42,6 +42,7 @@ pub(crate) fn document(
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices,
+        recovery: None,
         unknown: Default::default(),
     };
     capsule_core::cbor::to_canonical_vec(&core.sign(ik)).expect("a directory serializes")
@@ -458,6 +459,77 @@ async fn a_version_with_no_usable_copy_vouches_for_nothing_and_is_reported() {
             directory_seq: missing
         })
     );
+}
+
+/// A rotated identity key is followed when the recovery key the last version named signed it, and
+/// what either key vouched for still verifies. Another key at the same place is not followed, and
+/// neither is one signed by a recovery key only the new version names.
+#[tokio::test]
+async fn a_rotation_the_recovery_key_signed_moves_the_anchor() {
+    use capsule_core::crypto::primitives::Argon2Params;
+    use capsule_core::crypto::recovery_key::{
+        ChangedKey, DirectoryRecovery, KeyChange, RecoveryAnchor,
+    };
+    let cheap = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let mint = |secret: &[u8]| RecoveryAnchor::mint(secret, cheap, USER).expect("derives");
+    let (named, stranger) = (mint(b"named"), mint(b"stranger"));
+    let old = HybridSigningKey::generate();
+    let (key, second) = (HybridSigningKey::generate(), HybridSigningKey::generate());
+    let (a, b) = (Uuid::from_u128(0xA), Uuid::from_u128(0xB));
+    let offer = |ik: &HybridSigningKey, version, by: Option<&_>, devices| {
+        let (signer, anchor): &(HybridSigningKey, RecoveryAnchor) = by.unwrap_or(&named);
+        let changes = by.map(|_| {
+            KeyChange::sign(
+                signer,
+                USER,
+                ChangedKey::Identity,
+                old.verifying_key(),
+                ik.verifying_key(),
+                version,
+            )
+        });
+        let core = DirectoryCore {
+            user_id: USER,
+            directory_version: version,
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            devices,
+            recovery: Some(DirectoryRecovery {
+                anchor: anchor.clone(),
+                changes: changes.into_iter().collect(),
+            }),
+            unknown: Default::default(),
+        };
+        capsule_core::cbor::to_canonical_vec(&core.sign(ik)).expect("a directory serializes")
+    };
+    for (by, followed) in [(&named, true), (&stranger, false)] {
+        let new = HybridSigningKey::generate();
+        let fixture = Fixture::new();
+        let first = offer(&old, 1, None, vec![device(a, &key, ADDED, None)]);
+        publish(
+            &fixture.ledger,
+            &fixture.signer,
+            &old,
+            USER,
+            1,
+            first,
+            at(0),
+        )
+        .await;
+        let before = fixture.other(USER).await;
+        let next = offer(&new, 2, Some(by), vec![device(b, &second, ADDED, None)]);
+        publish(&fixture.ledger, &fixture.signer, &new, USER, 2, next, at(0)).await;
+        let after = fixture.other(USER).await;
+        let history = fixture.history(&[USER]).await;
+        let owner = owner_of(USER);
+        let earlier = manifest(USER, a, &key, SIGNED);
+        assert_eq!(history.verify(&earlier, position(&owner, before)), Ok(()));
+        let later = history.verify(&manifest(USER, b, &second, SIGNED), position(&owner, after));
+        assert_eq!(later.is_ok(), followed, "{later:?}");
+    }
 }
 
 /// When the earliest version has no usable copy, the account's identity key is unknown: a later

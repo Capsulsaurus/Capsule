@@ -8,6 +8,7 @@ audit:
   basis: sha256:a990186df3dc3ae992f068e66385860bd5b9427d3c3cb8b16f089848d3929266
   review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
+  - capsule-core/src/crypto/account_revocation.rs
   - capsule-core/src/crypto/keys/master.rs
   - capsule-core/src/crypto/keys/master/**
   - capsule-core/src/crypto/keys/keystore.rs
@@ -50,7 +51,7 @@ Open an entry to see how each key is made, what opens it and where it is specifi
 
     - **Device encryption key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, public :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"} or :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}
 
-      Enrollment will hand this device its keys by encapsulating to it (:rule[design/device-enrollment#A5]). Nothing else uses it, and nothing does today ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
+      Enrollment hands this device its keys by encapsulating to it (:rule[design/device-enrollment#A5]). Nothing else uses it ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
 
     - **Album escrow**: one sealed blob per album
 
@@ -104,7 +105,7 @@ K5. Every key is generated on a client from the operating system's generator.
 
 K6. Every asymmetric key a user or device holds is hybrid, and both halves must verify, except the MLS leaf key ([](/design/cryptography/devices/#the-mls-leaf-key)).
 
-K7 (planned #1477). The default album's id is derived from the account's first master key and then stored, sealed beside the identity key. Nothing re-derives it. Today it is derived on demand, so rotating the master key would change it.
+K7. The default album's id is derived from the account's first master key and then stored, sealed with the identity key. Nothing derives it again, so another master key keeps the album. A seal made before the id was stored holds the key alone, and opening it derives the id that build used.
 
 :::
 
@@ -120,11 +121,11 @@ I1. An account has one hybrid signing key, drawn at account creation and indepen
 
 I2. Its private half is stored only sealed under the master key, for that account's id.
 
-I3 (planned #1581). Contacts compare identity keys by safety numbers. The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
+I3. Contacts compare identity keys by safety numbers ([](/design/cryptography/devices/#safety-numbers)). The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
 
-I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
+I4. An account is ended by a revocation certificate that its identity key signs, served to anyone at `/.well-known/capsule/account-revocations/{user_id}`. It is irreversible and the last resort when the recovery secret is lost too. It names no successor, because a thief with the key could name one.
 
-I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
+I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, a change of account id, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
 
 :::
 
@@ -138,9 +139,9 @@ A device keeps its account in one file. The master key in it is wrapped under th
 
 R1. The server never holds the master key in the clear. A device stores it wrapped under the library passphrase, and the server stores it wrapped under the recovery secret ([](/design/backup-recovery/#master-key-escrow)).
 
-R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow. Enrollment does not transfer it yet, so the escrow is the only way today.
+R2. A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow.
 
-R3. The sealed identity is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
+R3. The sealed identity holds the identity key and the default album's id, and is stored in one record with the escrow. The two are replaced together, so no crash leaves a wrapped master key beside an identity it does not open.
 
 R4. Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)).
 
@@ -192,7 +193,7 @@ The record says what it is sealed under because that will change. When the maste
 
 ### Delegated/Sponsored accounts
 
-An account whose keys a sponsor holds is a draft with open flaws, and nothing of it is built. It is designed, and its damage bound stated, in [](/design/protocol/identity/sponsored-accounts/).
+An account whose keys a sponsor holds is a draft. Only its signed records are built, and nothing uses them. It is designed, and its damage bound stated, in [](/design/protocol/identity/sponsored-accounts/).
 
 ## Key Rotation and Revocation
 
@@ -202,12 +203,12 @@ An account whose keys a sponsor holds is a draft with open flaws, and nothing of
 | Album key       | A new epoch ([](/design/cryptography/album-keys/#rotation))                                           |
 | Device          | Revoked in the directory, then removed from its groups ([](/design/cryptography/devices/#revocation)) |
 | Recovery secret | The escrow is wrapped again under the new secret. The master key is unchanged                         |
-| Master key      | :rule[T1]                                                                                             |
+| Master key      | [](#replacing-the-accounts-keys)                                                                      |
 | Identity key    | [](#identity-rotation)                                                                                |
 
-:::rules[Master-key rotation]{complete planned="#1583"}
+:::rules[Master-key rotation]{complete}
 
-T1. Rotation wraps and seals everything the master key protects again (device wraps, the sealed identity and the ids stored with it, every album escrow, live library settings) and discards the old key only then. Signed-in sessions are unaffected.
+T1. Rotation wraps and seals again everything the master key protects: the device's own files, the sealed identity and the ids stored with it, and every album escrow, the ones of albums this device does not hold included. The one exception is the drop key of an upload link, which the server never lets change. The old key is therefore kept, sealed under the new one, and after the rotation it opens those and nothing else.
 
 :::
 
@@ -220,40 +221,87 @@ seed         = HKDF-SHA512(ikm = Argon2id(recovery_secret, recovery_salt), salt 
 recovery_key = hybrid Ed25519 + ML-DSA-65 signing key from seed
 ```
 
-The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. :adr[0028] has the alternatives.
+The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. :adr[0028] and :adr[0053] have the alternatives.
 
-```mermaid title="Replacing an identity or recovery key (planned)"
+```mermaid title="Replacing an identity or recovery key"
 stateDiagram-v2
     state "Keys in force" as Force
     state "Change announced, locked 7 days" as Locked
-    [*] --> Force: first directory publish pins IK and recovery key
+    [*] --> Force: first escrow, after the secret is typed back
     Force --> Force: signed by the recovery key, at once
     Force --> Locked: recovery key change signed by the IK alone
     Locked --> Force: cancelled by the current recovery key
     Locked --> Force: lock expires, change takes effect
 ```
 
-:::rules[Identity rotation]{complete planned="#1361"}
+:::rules[Identity rotation]{complete}
 
-Z1. The anchor stores `recovery_salt` and the Argon2id parameters, within the bounds of [](/design/cryptography/primitives/#password-based-kdf). The salt differs from the escrow's, so the escrow key and the recovery key never share an Argon2id output.
+Z1. The anchor is the recovery public key with its salt and Argon2id parameters, within the bounds of [](/design/cryptography/primitives/#password-based-kdf). The salt differs from the escrow's, so the escrow key and the recovery key never share an Argon2id output.
 
 Z2. The recovery private key exists only while the user enters the secret.
 
-Z3. An identity rotation names the user, the old and new IK and the directory version, and is signed by the recovery key. The server replaces the account's anchor on nothing else. A peer that pinned the recovery key accepts the new IK and shows the change.
+Z3. An identity change names the user, the old and new key and the directory version, and is signed by the recovery key. The directory carries every change, newest last. The server replaces the account's anchor on nothing else, and ends every other session when it does. A peer that pinned the recovery key follows the change and shows it.
 
-Z4. A new recovery key signed by the current one takes effect at once. One signed by the IK alone takes effect after a 7-day lock, announced on every device, and the current recovery key can cancel it.
+Z4. A new recovery key signed by the current one takes effect at once. One signed by the identity key alone takes effect 7 days after it was stored. Every device announces it while it waits, storing another starts the 7 days again, and the current recovery key cancels it by storing the escrow again.
 
-Z5. The escrow is wrapped again under the rule of :rule[Z4], so a thief with only a device can start a change but cannot finish one the user sees.
+Z5. The recovery key and the escrow change in one write ([](/design/backup-recovery/#master-key-escrow)), so they never name two secrets. A thief with only a device can start a change but cannot finish one the user sees.
 
-Z6. Until the user has typed the secret back once, a resumed setup replaces the recovery key and the escrow under the IK at once ([](/design/device-enrollment/#unconfirmed-setup)). Confirmation is one-way.
+Z6. An account with no recovery key takes its first one under the identity key alone, at once. A client stores it only after the user typed the secret back, so an account never names a secret nobody is known to hold.
 
-Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the IK alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change.
+Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the identity key alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change. A peer that compared the safety number takes neither kind of change until its user compares again (:rule[design/cryptography/devices#N3]).
 
-Z8. The first directory publish pins the recovery key, and the directory's signed core carries it, so a peer can follow a later rotation without trusting anew.
+Z8. The directory's signed core carries the recovery key in force, so a peer can follow a later rotation without trusting anew. A publish may keep the key the last one named or take the one in force, and may neither drop it nor name another. Only an account's first directory on a server that has no escrow for it brings its key along: that server lost the account, and takes the escrow back under the key the directory names. A device names a key only after it checked that the account's own keys signed the escrow it comes from, never on the server's word. An escrow older than one it saw does not count. Nor does one the identity key alone signed, when the directory names another key and the device never saw an escrow before, since it may be the one that key replaced. The user who types its secret vouches for it.
 
 :::
 
 The recovery public key lets its holder test a guess at the recovery secret offline, for one Argon2id evaluation each, and every peer has it. The server can already do so with the escrow. Against a secret of at least 128 random bits this is infeasible. The recovery key is therefore no second root ([](/design/backup-recovery/#single-root-invariant)): it is a public commitment to the same secret.
+
+What this does not stop:
+
+- **A thief after the server lost everything.** Then neither the directory nor the escrow is there to say which recovery key is the owner's, and whoever holds the identity key and a session can name one first.
+- **A thief before setup.** The identity key alone sets the first recovery key. Until the owner sets up recovery, whoever copies a device can do it first.
+- **A thief after the secret is lost.** An owner without the recovery secret waits 7 days for a new one, and a thief with the identity key can store another change each time and restart the wait. Neither wins. What remains is a new account.
+- **A server that sides with the thief.** It can skip the lock, and keep serving a peer the old directory. A peer that saw the rotation is not turned back, and one that did not sees nothing.
+- **A crash between the escrow and the directory.** Another device then names the new key, without the old one's signature. Peers get the warning of :rule[Z7] though the owner did nothing wrong.
+
+### Replacing the Account's Keys
+
+The master key opens the identity key, so replacing one of the two alone gains nothing. `capsule auth rotate-keys` replaces both. It needs the recovery secret, which stays the same, and a device that may stop at any moment. Two things must therefore never happen: that new keys are in force and nobody holds them, and that the old keys open the new ones.
+
+So the recovery backup changes first. It then holds both new keys under the recovery secret, and the public half of the identity key they replace. Whoever has the secret can finish from there.
+
+```mermaid title="Replacing both keys"
+sequenceDiagram
+    participant D as Trusted device
+    participant S as Server
+    D->>S: escrow with the new keys, signed by the recovery key
+    D->>S: directory under the new identity key, every other device revoked
+    S->>S: end every other session
+    D->>D: the library takes the new keys, in one write
+    D->>S: every album escrow, sealed under the new master key
+    D->>S: escrow that no longer names the replaced identity key
+    D->>S: next push: a new epoch in every album
+```
+
+:::rules[Replacing the keys]{complete}
+
+Y1. New keys are stored in the escrow before anything is signed or sealed with them, and nothing sealed under the old master key ever holds them.
+
+Y2. A run that stopped is finished by another, on the same library with the recovery secret, or by a recovery onto a new device. Both read how far it got from the escrow, the directory and the library, and neither makes new keys again.
+
+Y3. Two devices cannot both begin. The second finds the generation of the escrow taken, and when it runs again it finishes what the first began.
+
+Y4. Until the end, what does not open under the new master key is opened under the one before it. The end is stored in the escrow and in the library, and from then on it is not.
+
+Y5. A device finishes only from an escrow whose keys name its own as replaced. A device that the account went on without is told to recover.
+
+Y6. At the end every album is due a new epoch, which the next push of the whole library opens.
+
+:::
+
+The other devices are out, with whatever they had not pushed. Each comes back by a recovery into a new library.
+
+What this does not stop: a thief who also has the recovery secret, who can do all of this first. Files that guests send through an upload link made before, which the old master key opens, so those links have to be revoked. And album keys: until the epoch of :rule[Y6], what is written stays readable to whoever had the old ones and can get the ciphertext.
 
 ### Taking the Root Off the Devices
 
@@ -273,13 +321,23 @@ Any device may then suspend another at once, and only the root removes or reinst
 
 Whoever has the master key can open the identity key, so a compromised master key and a compromised enrolled device are one event.
 
-:::rules[Response to compromise]{complete planned="#1361, #1583"}
+:::rules[Response to compromise]{complete}
 
-C1. From a device the user trusts, with the recovery secret, in this order: rotate the identity key and publish a directory that revokes every device not enrolled again since; rotate the master key; open a new epoch in every album the account belongs to ([](/design/mls-resilience/#group-re-keying-ceremony)).
+C1. From a device the user trusts, with the recovery secret: replace the identity key and the master key, which revokes every other device, and then push, which opens a new epoch in every album the account owns. An album of another account is that owner's to re-key ([](/design/mls-resilience/#group-re-keying-ceremony)).
 
-C2. A user who has lost the recovery secret as well can only reset the account.
+C2. A user who has lost the recovery secret as well can only end the account (`capsule auth end-account`, :rule[I4]) and register a new one.
+
+C3. The server takes a certificate only from the account's current identity key. From then on it refuses every directory of the account and every upload, roster and album upgrade its devices sign, and ends every other session. Reading and exporting go on, and so does deleting: a device the last directory lists may still sign the owner's own delete, and nothing else. A delete that follows an edit the server never got cannot be taken, because the edit is refused.
+
+C4. A client checks a certificate against the identity key it pinned, keeps it across restarts, and then takes nothing new from the account. What the account signed before still verifies. That covers its albums' group documents too. A certificate it could not judge, because it had pinned no key, is judged again once the user compares the safety number.
 
 :::
+
+What ending an account does not do:
+
+- **It proves nothing about who asked.** A thief with the identity key can end the account too. The owner loses writes and keeps everything else.
+- **It does not reach a contact by itself.** A client asks when its user looks the contact up (`capsule contact show`), and a hostile server can answer that there is no certificate. The owner tells their contacts outside Capsule.
+- **It binds only the server that has it.** Deleting the account there deletes the certificate, and so does a server that loses its database: it brings the account back from its files as it was before, and the owner ends it again with the same command. Clients that saw the certificate keep it.
 
 What the attacker already has stays readable. What its devices signed before revocation stays in the history, under their names. Writes after the response are clean.
 
@@ -326,16 +384,17 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 ## Validation
 
 - A wrong passphrase, a swapped seal or another account's id never unlocks: `capsule-core/src/crypto/keys/keystore/tests.rs::wrong_passphrase_fails_to_unlock`, `exchanged_identity_and_device_seals_do_not_unlock`, `an_account_file_naming_other_ids_does_not_unlock`, `a_sealed_identity_refuses_another_account_id`.
+- The default album outlives its master key: `capsule-core/src/crypto/keys/keystore/tests.rs::another_master_key_keeps_the_default_album`, `a_seal_without_a_stored_album_derives_its_id`.
 - The escrow keeps what it must: `capsule-core/src/crypto/keys/albumstore/tests.rs::a_read_only_album_never_supersedes_an_escrow_that_carries_its_seeds`.
 - Recovery adopts albums first: `capsule-library/src/lifecycle/album/tests.rs::a_recovered_library_adopts_every_escrowed_album_before_ensure_album`.
 - An everyday write verifies only under the device it names: `capsule-core/src/crypto/keys/directory/tests.rs::an_authored_object_verifies_only_under_the_device_it_names`, `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`.
 
-Not tested, because unbuilt: master-key rotation, identity rotation and its lock, and the stored default album id.
+- The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
+- A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
+- Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
+- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_goes_on_after_the_account_ended`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
 
 ## Gaps
 
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
-- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
-- [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
-- [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
-- [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.
+- [#1386](https://github.com/Capsulsaurus/Capsule/issues/1386): sponsored accounts.

@@ -10,7 +10,9 @@ use capsule_core::federation::{
 use capsule_core::sidecar::Merged;
 use uuid::Uuid;
 
-use super::{FeedCreates, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339};
+use super::{
+    AuthorRefusal, FeedCreates, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339,
+};
 
 impl Workspace {
     // ── Aggregated federated albums ──────────────────────────────────────
@@ -131,7 +133,8 @@ impl Workspace {
     ///
     /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under a device of
     /// `author`, the account whose album it is, and [`LifecycleError::UnknownAuthor`] when this
-    /// device does not hold that account's devices ([`trust_author`](Self::trust_author)).
+    /// device does not hold that account's devices ([`trust_author`](Self::trust_author)), and
+    /// [`LifecycleError::UntrustedAuthor`] for a new one of an account that was ended.
     /// Nothing is merged.
     pub fn merge_album_group_assertion(
         &mut self,
@@ -295,7 +298,8 @@ impl Workspace {
         self.group_assertions.insert(album_id, assertion);
     }
 
-    /// Refuse an assertion no device of the account `author` signed.
+    /// Refuse an assertion no device of the account `author` signed, and a new one of an account
+    /// that was ended.
     fn require_signed(
         &self,
         album_id: &Uuid,
@@ -303,6 +307,17 @@ impl Workspace {
         author: &Uuid,
     ) -> Result<()> {
         if assertion.verify(album_id, &self.author_directory(author)?) {
+            let held = self
+                .group_versions
+                .get(album_id)
+                .is_some_and(|versions| versions.contains(&assertion.version_hash()));
+            if !held && self.author_ended(author)? {
+                tracing::warn!(%album_id, %author, "album-group: the account was ended; nothing new is taken");
+                return Err(LifecycleError::UntrustedAuthor {
+                    user_id: *author,
+                    reason: AuthorRefusal::Ended,
+                });
+            }
             return Ok(());
         }
         tracing::warn!(%album_id, %author, "album-group: assertion does not verify; refused");

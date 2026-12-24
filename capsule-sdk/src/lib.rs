@@ -28,6 +28,7 @@ pub mod cohort;
 pub mod deadline;
 pub mod directory;
 pub mod drop_links;
+pub mod enrollment;
 pub mod events;
 pub mod federation;
 pub mod fetch;

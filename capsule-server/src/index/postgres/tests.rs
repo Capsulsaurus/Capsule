@@ -269,7 +269,7 @@ mod postgres_conformance {
     async fn a_change_of_authority_waits_for_a_write_in_flight() {
         use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait, Value};
 
-        use crate::directory::{DeviceDirectoryStore, PublishOutcome};
+        use crate::directory::PublishOutcome;
         use crate::index::{AssetIndex, OpAction, OpOutcome};
 
         let Some(database) = testing::start("the Postgres write-authority order").await else {
@@ -299,7 +299,7 @@ mod postgres_conformance {
             index.apply_op_under(delete, &authority),
             async {
                 testing::until_waiting(&database, "%FROM assets WHERE asset_id%FOR UPDATE%").await;
-                stores.directories.publish(revoked).await
+                crate::directory::conformance::publish_next(&stores.directories, revoked).await
             },
             async {
                 testing::until_waiting(&database, "%xact_lock(hashtext('device_directories%").await;

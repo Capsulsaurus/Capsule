@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "이 서버는 해당 라이브러리의 계정 ID를 이미 사용한 적이 있어 받아들일 수 없습니다. 라이브러리는 변경되지 않았습니다.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "이 계정은 이미 사용 중이라 라이브러리의 ID를 이어받을 수 없습니다. 이 라이브러리용 새 계정을 만드세요.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "이 기기가 새 계정의 키를 가지고 있음을 증명하지 못했습니다. 서버 주소를 확인하고 다시 시도하세요.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "본인 확인에 실패했습니다. 로그아웃된 기기는 없습니다.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "소유자가 이 계정을 종료했습니다. 새로운 항목을 추가할 수 없습니다.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "이 기기 목록은 다른 계정 키로 서명되었습니다.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "이 계정은 아직 기기 목록을 게시하지 않았습니다.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "이 기기에 계정의 현재 복구 키가 없습니다. 동기화한 후 다시 시도하세요.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule이 기기 목록에 접근하지 못했습니다. 다시 시도해 주세요.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "다른 기기에서 복구 백업이 변경되었습니다. 새로 고친 후 다시 시도하세요.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "이 계정의 복구 백업에 ID 키가 포함되어 있지 않아 이 기기를 같은 계정으로 복구할 수 없습니다. 이 계정의 보관함이 아직 열리는 기기에서 복구를 다시 설정한 다음, 새 복구 비밀 키로 복구하세요.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "이 계정에 저장된 복구 백업이 없습니다.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "이 기기가 복구 백업을 변경할 수 있음을 증명하지 못했습니다.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule이 복구 백업에 접근하지 못했습니다. 다시 시도해 주세요.",

@@ -17,7 +17,7 @@
 //! advance over the last accepted one, and the identity key must be the account's anchor, the key
 //! of the first accepted offer. The copy is trusted only once its document hashes to what the
 //! signed entry recorded and verifies, as a directory for that account, under the key beside it
-//! ([`crate::directory::project_version`]), so a copy cannot be swapped for another document, and
+//! ([`crate::directory::read_directory`]), so a copy cannot be swapped for another document, and
 //! the key beside it can only be one the document verifies under.
 //!
 //! An offer whose copy is missing or unusable is still in force from its position if its version
@@ -44,8 +44,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use capsule_core::crypto::hash::hash_bytes;
-use capsule_core::crypto::keys::DeviceDirectory;
+use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
 use capsule_core::crypto::provenance::AssetManifest;
+use capsule_core::crypto::recovery_key::follow;
 use capsule_core::crypto::verify_asset::{RejectReason, verify_device_signature};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -262,6 +263,8 @@ impl DirectoryHistory {
         verified: &[LedgerEntry],
     ) -> Result<(), LedgerError> {
         let mut anchor: Option<Vec<u8>> = None;
+        // The recovery key the last accepted version names, which alone can move the anchor.
+        let mut recovery: Option<HybridVerifyingKey> = None;
         // Set when an offer with no usable copy came before any anchor was known.
         let mut anchor_unknown = false;
         let mut stored: Option<u64> = None;
@@ -294,11 +297,19 @@ impl DirectoryHistory {
                     });
                 }
                 Ok((identity_key, directory)) => {
-                    if anchor.as_ref().is_some_and(|held| *held != identity_key) {
+                    if anchor.as_ref().is_some_and(|held| {
+                        *held != identity_key
+                            && !rotated(held, recovery.as_ref(), &directory, &identity_key)
+                    }) {
                         tracing::debug!(%owner, seq = offer.ledger_seq, "a ledgered directory offer was under another identity key; the store refused it");
                         continue;
                     }
-                    anchor.get_or_insert(identity_key);
+                    anchor = Some(identity_key);
+                    recovery = directory
+                        .core
+                        .recovery
+                        .as_ref()
+                        .map(|recovery| recovery.anchor.key.clone());
                     points.push(Point {
                         seq: offer.ledger_seq,
                         recorded_at,
@@ -397,18 +408,29 @@ fn check_copy(
     if hash_bytes(&copy.document) != offer.document_hash {
         return Err(DirectoryFault::HashMismatch);
     }
-    let version = crate::directory::project_version(
+    let directory = crate::directory::read_directory(
         &copy.document,
         &UserId::new(owner.as_str()),
         &copy.identity_key,
     )
     .map_err(|_| DirectoryFault::Unverifiable)?;
-    if version != offer.directory_version {
+    if directory.core.directory_version != offer.directory_version {
         return Err(DirectoryFault::VersionMismatch);
     }
-    let directory = capsule_core::cbor::from_slice::<DeviceDirectory>(&copy.document)
-        .map_err(|_| DirectoryFault::Undecodable)?;
     Ok((copy.identity_key, directory))
+}
+
+/// Whether `directory`, which verifies under `to`, follows a history anchored to `from`: the
+/// recovery key that history last named signed the new identity key into the old one's place.
+fn rotated(
+    from: &[u8],
+    recovery: Option<&HybridVerifyingKey>,
+    directory: &DeviceDirectory,
+    to: &[u8],
+) -> bool {
+    HybridVerifyingKey::from_bytes(from).is_ok_and(|from| {
+        follow(&from, recovery, directory).is_some_and(|at| at.identity.to_bytes() == to)
+    })
 }
 
 #[cfg(test)]

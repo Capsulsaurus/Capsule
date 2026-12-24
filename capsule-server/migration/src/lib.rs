@@ -67,6 +67,14 @@
 //! - `000045` (#1511, #1473, #1637): a drop keeps every field its key wrap binds and loses its
 //!   readable file name, and `drop_links` gains the sealed private half of the Drop Key.
 //! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped.
+//! - `000047` (#1441): `accounts.identity_key`, the key an account registered with.
+//! - `000048` (#1720): `used_account_ids`, the ids an account left or was deleted under.
+//! - `000049` (#1361, #1444): `escrows` holds the wrapped master key and the sealed identity as one
+//!   signed, numbered record, with the change that waits to replace it.
+//! - `000050` (#1582): `enrollment_codes` names the relay channel each code will open.
+//! - `000051` (#1584): `device_directories` holds the certificate that ended an account.
+//! - `000052` (#1720): `used_account_ids.kept_for`, the key that may have a deleted account's id
+//!   again.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -215,6 +223,12 @@ migrations![
     m20260902_000044_subscription_failing_since,
     m20260902_000045_drop_bound_fields,
     m20260902_000046_let_go_addresses,
+    m20260902_000047_identity_anchor,
+    m20260902_000048_used_account_ids,
+    m20260902_000049_signed_escrows,
+    m20260902_000050_enrollment_channel,
+    m20260902_000051_account_revocation,
+    m20260902_000052_released_account_ids,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

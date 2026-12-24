@@ -353,6 +353,13 @@ const FORMATS: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Recovery kit",
+        declared: "{RECOVERY_KIT_FORMAT}",
+        constants: &[("RECOVERY_KIT_FORMAT", "capsule-core/src/backup/kit.rs")],
+        bump: "File or printed layout change",
+        class: "R",
+    },
+    Row {
         scheme: "Device cohort",
         declared: "{DEVICE_COHORT_V1}, and on Linux {MACHINE_ID_PREHASH_V1}",
         constants: &[

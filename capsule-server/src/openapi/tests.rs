@@ -269,6 +269,9 @@ const INSTANTS: &[(&str, &str)] = &[
     // judges this against a clock.
     ("DeprecationResponse", "cutoff"),
     ("DropPassphraseProof", "sent_at"),
+    // Which key signed the store, not a time.
+    ("EscrowRevision", "signed_by"),
+    ("EscrowRevision", "stored_at"),
     ("EscrowedAlbumKeys", "stored_at"),
     ("FederatedReportRequest", "reported_at"),
     ("FederatedReportResponse", "received_at"),
@@ -294,7 +297,6 @@ const INSTANTS: &[(&str, &str)] = &[
     ("StorageVerdictResponse", "checked_at"),
     ("StoreAlbumKeysResponse", "stored_at"),
     ("StoreEscrowResponse", "stored_at"),
-    ("StoreSealedIdentityResponse", "stored_at"),
     ("SubscriptionView", "failing_since"),
     ("SubscriptionView", "issued_at"),
     ("SubscriptionView", "subscribed_at"),

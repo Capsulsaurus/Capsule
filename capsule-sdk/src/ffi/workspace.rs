@@ -39,10 +39,11 @@ use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::VerifyOutcome as RecoveryVerdict;
 use capsule_core::crypto::encryption::Unreadable;
+use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
-    HardwareBackedSigner, HardwareKeyAgreement, HardwareSigner, HardwareSignerError, P256HybridDek,
-    Signer, encapsulate_to_p256_public,
+    HardwareBackedSigner, HardwareKeyAgreement, HardwareSigner, HardwareSignerError,
+    HybridSigningKey, P256HybridDek, Signer, encapsulate_to_p256_public,
 };
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::provenance::ProvenanceRecord;
@@ -57,6 +58,7 @@ use capsule_library::lifecycle::{
 };
 use jiff::Timestamp;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::{FfiError, FfiUploadRequest};
 use crate::sync::reannounce::{HeldManifest, held_manifests};
@@ -266,6 +268,28 @@ impl HardwareKeyAgreement for ForeignKeyAgreement {
 fn parse_ml_seed(bytes: &[u8]) -> Result<[u8; 32], FfiError> {
     bytes.try_into().map_err(|_| FfiError::InvalidArgument {
         detail: "ml_seed must be exactly 32 bytes".into(),
+    })
+}
+
+/// An escrow about to be replaced, with the secret that opens it.
+#[derive(uniffi::Record)]
+pub struct FfiReplacedEscrow {
+    /// The bytes [`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returned.
+    pub escrow: Vec<u8>,
+    /// Its recovery secret.
+    pub recovery_secret: Vec<u8>,
+}
+
+impl FfiReplacedEscrow {
+    fn recovery_key(self, ws: &Workspace) -> Result<Option<HybridSigningKey>, FfiError> {
+        let secret = Zeroizing::new(self.recovery_secret);
+        Ok(ws.open_recovery_key(&read_escrow(&self.escrow)?, &secret)?)
+    }
+}
+
+fn read_escrow(bytes: &[u8]) -> Result<RootEscrow, FfiError> {
+    RootEscrow::from_bytes(bytes).map_err(|e| FfiError::InvalidArgument {
+        detail: format!("these bytes are not an escrow: {e}"),
     })
 }
 
@@ -2021,8 +2045,13 @@ impl FfiWorkspace {
         })
     }
 
-    /// Mint the **master-key escrow blob** under `recovery_secret`, as opaque canonical CBOR —
+    /// Mint the account's **signed escrow** under `recovery_secret`, as opaque canonical CBOR —
     /// the bytes [`FfiSession::escrow_put`](crate::ffi::FfiSession::escrow_put) stores.
+    ///
+    /// `generation` is one above the one in force
+    /// ([`FfiSession::escrow_standing`](crate::ffi::FfiSession::escrow_standing)), or 1. `replaces`
+    /// is the escrow in force with its secret. With it the new one takes effect at once; without
+    /// it the server makes a replacement wait.
     ///
     /// The master key never crosses this boundary: it is wrapped inside `capsule-core` and only
     /// the wrapped blob comes out. `recovery_secret` is the ≥128-bit secret shown to the user
@@ -2031,12 +2060,41 @@ impl FfiWorkspace {
         &self,
         recovery_secret: Vec<u8>,
         tier: FfiDeviceTier,
+        generation: u64,
+        replaces: Option<FfiReplacedEscrow>,
     ) -> Result<Vec<u8>, FfiError> {
         self.with(|ws| {
-            let blob = ws.escrow_master_key(&recovery_secret, tier.into())?;
-            capsule_core::cbor::to_canonical_vec(&blob).map_err(|e| FfiError::Workspace {
-                detail: format!("encoding the escrow blob failed: {e}"),
-            })
+            let current = replaces.map_or(Ok(None), |held| held.recovery_key(ws))?;
+            let params = DeviceTier::from(tier).params();
+            let escrow =
+                ws.sign_root_escrow(&recovery_secret, params, generation, current.as_ref())?;
+            Ok(escrow.to_bytes())
+        })
+    }
+
+    /// Name the recovery key of `escrow`, the one in force, in the account's device directory.
+    /// Returns the directory to publish, or nothing when it is named already. An escrow no key of
+    /// the account signed is refused.
+    ///
+    /// `replaces` is the escrow it replaced, with its secret, when the caller has them: other
+    /// accounts then follow the change without a warning.
+    pub fn adopt_recovery_key(
+        &self,
+        escrow: Vec<u8>,
+        replaces: Option<FfiReplacedEscrow>,
+    ) -> Result<Option<Vec<u8>>, FfiError> {
+        let escrow = read_escrow(&escrow)?;
+        self.with(|ws| {
+            let current = replaces.map_or(Ok(None), |held| held.recovery_key(ws))?;
+            ws.adopt_recovery_key(&escrow, current.as_ref())?
+                .map(|directory| {
+                    capsule_core::cbor::to_canonical_vec(&directory).map_err(|e| {
+                        FfiError::Workspace {
+                            detail: format!("encoding the device directory failed: {e}"),
+                        }
+                    })
+                })
+                .transpose()
         })
     }
 
@@ -2053,10 +2111,12 @@ impl FfiWorkspace {
         blob: Vec<u8>,
         recovery_secret: Vec<u8>,
     ) -> Result<bool, FfiError> {
-        let blob =
-            capsule_core::cbor::from_slice(&blob).map_err(|e| FfiError::InvalidArgument {
-                detail: format!("escrow blob is not a canonical WrappedSecret: {e}"),
-            })?;
+        let escrow = read_escrow(&blob)?;
+        let blob = capsule_core::cbor::from_slice(&escrow.blobs.wrapped_master).map_err(|e| {
+            FfiError::InvalidArgument {
+                detail: format!("the escrow holds no wrapped master key: {e}"),
+            }
+        })?;
         self.with(|ws| match ws.verify_escrow(&blob, &recovery_secret) {
             RecoveryVerdict::Verified => Ok(true),
             RecoveryVerdict::NotVerified => Ok(false),

@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule no pudo leer esa solicitud de actualización del álbum.</string>
     <string name="error_album_upgrade_not_found">Ese álbum no es tuyo o no existe.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo administrador de esta cuenta puede actualizar un álbum.</string>
+    <string name="error_auth_account_id_used">Este servidor ya ha usado el identificador de cuenta de esa biblioteca, así que no puede adoptarlo. Tu biblioteca no ha cambiado.</string>
+    <string name="error_auth_account_in_use">Esta cuenta ya está en uso, así que no puede tomar el identificador de tu biblioteca. Crea una cuenta nueva para esta biblioteca.</string>
     <string name="error_auth_at_capacity">Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento.</string>
     <string name="error_auth_credential_stale">Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo.</string>
     <string name="error_auth_current_password_invalid">Esa no es tu contraseña actual.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Demasiados intentos. Espera e inténtalo de nuevo.</string>
     <string name="error_auth_registration_at_capacity">Este servidor está gestionando demasiados registros en este momento. Inténtalo de nuevo en breve.</string>
     <string name="error_auth_registration_invalid">Ese correo electrónico o contraseña no se pueden usar. Las contraseñas deben tener al menos 12 caracteres.</string>
+    <string name="error_auth_registration_proof_invalid">Este dispositivo no pudo demostrar que tiene la clave de la cuenta nueva. Comprueba la dirección del servidor e inténtalo de nuevo.</string>
     <string name="error_auth_revoke_proof_invalid">No se pudo confirmar que eres tú. No se cerró ninguna sesión.</string>
     <string name="error_auth_revoke_proof_required">Confirma con la clave de tu cuenta para cerrar sesión en todos los dispositivos.</string>
     <string name="error_auth_session_expired">Tu sesión ha finalizado. Vuelve a iniciar sesión.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule no pudo acceder a ese archivo de foto. Inténtalo de nuevo.</string>
     <string name="error_client_unclassified">Algo salió mal.</string>
     <string name="error_client_unexpected">Capsule se encontró con un problema inesperado.</string>
+    <string name="error_directory_account_ended">El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo.</string>
     <string name="error_directory_identity_mismatch">Esta lista de dispositivos está firmada con una clave de cuenta diferente.</string>
     <string name="error_directory_malformed">No se pudo leer la lista de dispositivos.</string>
     <string name="error_directory_not_published">Esta cuenta aún no ha publicado una lista de dispositivos.</string>
+    <string name="error_directory_recovery_mismatch">Este dispositivo no tiene la clave de recuperación actual de tu cuenta. Sincronízalo e inténtalo de nuevo.</string>
     <string name="error_directory_unavailable">Capsule no pudo acceder a la lista de dispositivos. Inténtalo de nuevo.</string>
     <string name="error_directory_unsupported_media_type">No se pudo leer esa lista de dispositivos.</string>
     <string name="error_directory_untrusted_signature">La lista de dispositivos de esta cuenta no está firmada con la clave de cuenta en la que confía este dispositivo.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Demasiados intentos de añadir dispositivos. Espera e inténtalo de nuevo.</string>
     <string name="error_enrollment_relay_malformed">No se pudo leer la solicitud de añadir dispositivo.</string>
     <string name="error_escrow_album_keys_full">La copia de recuperación de esta cuenta no tiene espacio para las claves de otro álbum.</string>
+    <string name="error_escrow_generation_conflict">Tu copia de recuperación se cambió en otro dispositivo. Actualiza e inténtalo de nuevo.</string>
     <string name="error_escrow_identity_not_stored">La copia de recuperación de esta cuenta no incluye su clave de identidad, así que este dispositivo no se puede recuperar como la misma cuenta. Vuelve a configurar la recuperación desde un dispositivo en el que la biblioteca de esta cuenta aún se abra y, después, recupera con el nuevo secreto de recuperación.</string>
     <string name="error_escrow_malformed">No se pudo guardar la copia de recuperación.</string>
     <string name="error_escrow_not_stored">No hay ninguna copia de recuperación guardada para esta cuenta.</string>
+    <string name="error_escrow_proof_invalid">Este dispositivo no pudo demostrar que puede cambiar tu copia de recuperación.</string>
     <string name="error_escrow_unavailable">Capsule no pudo acceder a la copia de recuperación. Inténtalo de nuevo.</string>
     <string name="error_federation_album_not_found">No se pudo encontrar ese álbum.</string>
     <string name="error_federation_audience_mismatch">Esta concesión de acceso es para un álbum diferente.</string>

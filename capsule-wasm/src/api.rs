@@ -359,21 +359,6 @@ impl CapsuleApi {
         }
     }
 
-    /// `POST /v1/auth/register`.
-    #[wasm_bindgen(unchecked_return_type = "TokenResponse")]
-    pub async fn register(
-        &self,
-        #[wasm_bindgen(unchecked_param_type = "RegisterRequest")] body: JsValue,
-    ) -> Result<JsValue, JsValue> {
-        let body: rest::types::RegisterRequest = from_js(&body)?;
-        self.json(async |client: rest::Client| {
-            client
-                .register_user(handshake!(RegisterUserParamsRequired), body)
-                .await
-        })
-        .await
-    }
-
     /// `POST /v1/auth/login`.
     #[wasm_bindgen(unchecked_return_type = "SignIn")]
     pub async fn login(

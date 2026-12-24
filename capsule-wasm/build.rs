@@ -20,7 +20,6 @@ use serde_json::Value;
 /// The operations the web client calls, as `(method, path)` in the document.
 const KEPT: &[(&str, &str)] = &[
     // Signing in and out.
-    ("post", "/v1/auth/register"),
     ("post", "/v1/auth/login"),
     ("post", "/v1/auth/login/verify-totp"),
     ("post", "/v1/auth/oidc/authorize"),

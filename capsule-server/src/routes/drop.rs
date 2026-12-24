@@ -1871,6 +1871,7 @@ async fn adopt_claimed(
         album,
         owner: owner_id.clone(),
         protocol_pin,
+        owners_delete: false,
     };
 
     // The receipt is keyed by the drop id, which names no asset, so the binding is checked

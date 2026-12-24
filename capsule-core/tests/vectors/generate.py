@@ -272,6 +272,8 @@ OTHER_LABELS = [
     "backup-ledger-seal/v1",
     "backup-manifest-mac/v1",
     "capsule/software-signer/ed25519/v1",
+    "recovery-anchor/v1",
+    "enrollment-key-transfer/v1",
 ]
 
 

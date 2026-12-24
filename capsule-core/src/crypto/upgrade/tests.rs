@@ -25,6 +25,7 @@ fn directory() -> DeviceDirectory {
             revoked_at: None,
             unknown: BTreeMap::new(),
         }],
+        recovery: None,
         unknown: BTreeMap::new(),
     }
     .sign(&HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]))

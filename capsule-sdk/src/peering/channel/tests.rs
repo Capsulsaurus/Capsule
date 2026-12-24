@@ -70,6 +70,7 @@ fn trust(key: &HybridSigningKey) -> PinnedTrust {
             revoked_at: None,
             unknown: BTreeMap::default(),
         }],
+        recovery: None,
         unknown: BTreeMap::default(),
     };
     PinnedTrust {

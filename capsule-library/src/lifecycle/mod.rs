@@ -43,6 +43,7 @@ mod enrollment;
 mod groups;
 mod import;
 mod integrity;
+mod key_rotation;
 mod locate;
 mod metadata;
 mod mls_group;
@@ -50,10 +51,13 @@ mod newer;
 mod newer_epochs;
 mod open;
 mod organize;
+mod own_directory;
 mod places;
 mod provenance;
 mod rebase;
+mod recovery_copy;
 mod reseal;
+mod root_escrow;
 mod rotation;
 mod sharing;
 mod superseded;
@@ -68,6 +72,7 @@ use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
+use capsule_core::crypto::account_id::AccountIdProof;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
@@ -76,6 +81,7 @@ use capsule_core::crypto::keys::{
 };
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain};
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
@@ -91,15 +97,17 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::authors::AuthorRefusal;
+pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
-    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
+    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
+    enrollment_safety_code,
 };
 pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
+pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
@@ -107,6 +115,7 @@ pub use self::organize::{
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
@@ -273,6 +282,27 @@ pub enum LifecycleError {
     /// contradict its own history.
     #[error("account id cannot be rebound: {0}")]
     AccountRebind(String),
+    /// The server offered an older directory of this account than one this library already took, or
+    /// another one of the same version.
+    #[error(
+        "the server's list of the account's devices is version {offered}, and this library has \
+         seen version {seen}"
+    )]
+    DirectoryRolledBack {
+        /// The newest version this library took from the server.
+        seen: u64,
+        /// The version refused.
+        offered: u64,
+    },
+    /// The safety number the person compared is not the one of the key at hand.
+    #[error("the safety number is another one")]
+    SafetyNumberDiffers,
+    /// This library's own device cannot be removed from the account here.
+    #[error("a device cannot remove itself")]
+    OwnDevice,
+    /// The account's keys are being replaced, and that is not finished.
+    #[error("the replacement of the account's keys is not finished")]
+    KeysUnfinished,
     /// [`cross_sign_device`](Workspace::cross_sign_device) was refused: the device or its
     /// signing key is already in the directory, the entry arrived revoked, or the directory
     /// version cannot advance. The directory is left unchanged.
@@ -317,6 +347,10 @@ pub enum LifecycleError {
         /// Why it was refused.
         reason: AuthorRefusal,
     },
+    /// The recovery backup the server has in force is not signed by a key this device knows as
+    /// the account's. Its recovery key is not taken into the directory.
+    #[error("the recovery backup on the server is not this account's: {0}")]
+    UntrustedEscrow(String),
     /// Something is expected from an account whose devices this device has never seen
     /// ([`trust_author`](Workspace::trust_author)).
     #[error("this device does not know the devices of account {0}")]
@@ -742,6 +776,25 @@ impl Workspace {
         self.account.user_ik.verifying_key()
     }
 
+    /// The proof that registers `address` at the server that publishes itself as `server_id` and
+    /// anchors the account to this library's identity key.
+    ///
+    /// The key is on disk by now, since a library writes its account file before it opens. So a
+    /// registration whose answer is lost leaves an account this library can still finish setting
+    /// up.
+    pub fn registration_proof(&self, server_id: &str, address: &str) -> RegistrationProof {
+        tracing::info!(server_id, "signing a registration with the identity key");
+        RegistrationProof::sign(&self.account.user_ik, server_id, address)
+    }
+
+    /// The proof that asks the server that publishes itself as `server_id` to give account
+    /// `from` this library's own id.
+    pub fn account_id_proof(&self, server_id: &str, from: Uuid) -> AccountIdProof {
+        let to = self.account.user_id;
+        tracing::info!(server_id, %from, %to, "signing a change of account id with the identity key");
+        AccountIdProof::sign(&self.account.user_ik, server_id, from, to)
+    }
+
     /// This device's stable id — the `created_by_device` every manifest this workspace
     /// authors carries, and the [`DeviceEntry`](capsule_core::crypto::keys::DeviceEntry)
     /// key under which its signing key is published in the device directory.
@@ -801,9 +854,10 @@ impl Workspace {
         &self.directory
     }
 
-    /// The account's default album id (derived from the master key).
+    /// The account's default album id, derived once from its first master key and kept with its
+    /// identity.
     pub fn default_album_id(&self) -> Uuid {
-        self.account.master.derive_default_album_id()
+        self.account.default_album
     }
 
     /// The library root directory this workspace writes through. The streaming executor probes

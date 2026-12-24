@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Questo server ha già usato l'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Questo account è già in uso, quindi non può prendere l'ID della tua libreria. Crea un nuovo account per questa libreria.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "Questo dispositivo non è riuscito a dimostrare di avere la chiave del nuovo account. Controlla l'indirizzo del server e riprova.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "Non è stato possibile confermare la tua identità. Nessuna disconnessione effettuata.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Questo elenco di dispositivi è firmato con la chiave di un altro account.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "Questo account non ha ancora pubblicato un elenco di dispositivi.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "Questo dispositivo non ha la chiave di recupero attuale del tuo account. Sincronizzalo e riprova.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule non è riuscito a raggiungere l'elenco dei dispositivi. Riprova.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "Il backup di recupero è stato modificato su un altro dispositivo. Aggiorna e riprova.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "Il backup di ripristino di questo account non include la sua chiave di identità, quindi questo dispositivo non può essere ripristinato come lo stesso account. Configura di nuovo il ripristino da un dispositivo su cui la libreria di questo account si apre ancora, quindi esegui il ripristino con il nuovo segreto di ripristino.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "Nessun backup di ripristino salvato per questo account.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "Questo dispositivo non è riuscito a dimostrare di poter modificare il backup di recupero.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule non è riuscito a raggiungere il backup di ripristino. Riprova.",

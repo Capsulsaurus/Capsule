@@ -14,20 +14,18 @@
 //!   ([`EscrowCache`]), the stale-cache-aware [`verify`](RecoveryClient::verify), and the
 //!   [`guided_rewrap`](RecoveryClient::guided_rewrap) that takes a fresh, typed-back secret, re-wraps
 //!   the **same** master key, and replaces the server escrow through the server's
-//!   escrow endpoint. It also stores and fetches the **sealed identity** beside the escrow
-//!   ([`store_sealed_identity`](RecoveryClient::store_sealed_identity),
-//!   [`fetch_sealed_identity`](RecoveryClient::fetch_sealed_identity),
-//!   `/v1/auth/escrow/identity`, #544): the user identity key sealed under the master key,
-//!   which a recovered device opens beside the recovered master key to come up as the same
-//!   account. And it stores and lists the account's **album key escrows**
+//!   escrow endpoint. And it stores and lists the account's **album key escrows**
 //!   ([`store_album_keys`](RecoveryClient::store_album_keys),
 //!   [`list_album_keys`](RecoveryClient::list_album_keys), `/v1/auth/escrow/albums`, #741):
 //!   each album's keys sealed under the master key, which a recovered device adopts so it can
 //!   open the account's assets.
 //!
-//! The escrow blob on the wire is the opaque canonical-CBOR encoding of a
-//! [`WrappedSecret`] — byte-identical to what the server stores verbatim and to what the
-//! core restore path unwraps.
+//! What it stores is signed by the account's own keys, which a session does not have
+//! ([`capsule_core::crypto::escrow_write`]). A new recovery secret that only the identity key
+//! signs waits on the server, and [`standing`](RecoveryClient::standing) says so to every device.
+//!
+//! The escrow on the wire is the canonical CBOR of a [`RootEscrow`]: the wrapped master key, the
+//! identity sealed under it (#544) and the statement that authorizes the two.
 //!
 //! # The wire is the generated client, not a path this module builds
 //!
@@ -58,10 +56,14 @@ pub use cadence::{
     VerificationState,
 };
 use capsule_core::backup::{VerifyOutcome, split_seed_2of3, verify_recovery_secret};
+use capsule_core::crypto::escrow_write::{AlbumEscrow, RootEscrow};
+use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
-use capsule_core::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
+use capsule_core::crypto::pwkdf::WrappedSecret;
+use capsule_core::crypto::recovery_key::RecoveryAnchor;
 use capsule_core::crypto::rng;
 use capsule_i18n::error_codes;
+use capsule_library::lifecycle::{SeenEscrow, Workspace};
 use jiff::Timestamp;
 use tracing::instrument;
 use uuid::Uuid;
@@ -119,9 +121,9 @@ pub enum RecoveryError {
     /// The caller has no escrow stored yet (server returned a coded `404`). Enroll one first.
     #[error("no escrow stored for this account")]
     NotEnrolled,
-    /// The caller has stored no sealed identity (`GET /v1/auth/escrow/identity` answered a coded
-    /// `404`). The escrow alone cannot open the account as itself: a device that still holds the
-    /// identity has to store it ([`RecoveryClient::store_sealed_identity`]) first.
+    /// The caller's escrow holds no sealed identity, as one stored in two steps could. The escrow
+    /// alone cannot open the account as itself: a device that still holds the identity has to
+    /// store a new one first.
     #[error("no sealed identity stored for this account")]
     IdentityNotStored,
     /// The server refused the blob as one that cannot be an escrow at any version — empty or
@@ -131,6 +133,24 @@ pub enum RecoveryError {
     Malformed {
         /// The stable `error.*` catalog code the refusal carried.
         code: Option<String>,
+        /// English detail from the problem body.
+        detail: String,
+    },
+    /// The account's keys did not sign this store (`403`, `error.escrow.proof_invalid`): the
+    /// recovery key in force is another one, or this device is not in the account's directory.
+    #[error("the server does not take this store as the account's: {detail}")]
+    Unproven {
+        /// The stable `error.*` catalog code the refusal carried.
+        code: String,
+        /// English detail from the problem body.
+        detail: String,
+    },
+    /// Another device stored first (`409`, `error.escrow.generation_conflict`). Read what is in
+    /// force and build on it.
+    #[error("another device changed the escrow first: {detail}")]
+    GenerationConflict {
+        /// The stable `error.*` catalog code the refusal carried.
+        code: String,
         /// English detail from the problem body.
         detail: String,
     },
@@ -166,8 +186,8 @@ pub enum RecoveryError {
     /// stored and the old one still works.
     #[error("the new recovery secret was not typed back")]
     SecretNotTypedBack,
-    /// The (re-)wrap of the master key under the fresh secret failed in core.
-    #[error("re-wrapping the master key failed: {0}")]
+    /// The library could not wrap and sign the new escrow.
+    #[error("signing the new escrow failed: {0}")]
     Wrap(String),
     /// The server returned a status this client does not model as an escrow outcome — an
     /// unmodeled status, or the body-size backstop's `413` on a read.
@@ -197,12 +217,13 @@ impl RecoveryError {
             | Self::AlbumKeysFull { code, .. }
             | Self::Unavailable { code, .. }
             | Self::Unexpected { code, .. } => code.as_deref(),
+            Self::Unproven { code, .. } | Self::GenerationConflict { code, .. } => Some(code),
             Self::UpgradeRequired(refusal) => Some(refusal.error_code()),
             // The one code this module states rather than reads. `NotEnrolled` is a *state*
             // ("this account has escrowed nothing"), not a message, and the server's own code
             // for that state is this constant — see `capsule-server/src/routes/escrow.rs`.
             Self::NotEnrolled => Some(error_codes::ESCROW_NOT_STORED),
-            // The same reasoning, for the sealed identity's own `404` state.
+            // The same reasoning, for an escrow that holds no identity.
             Self::IdentityNotStored => Some(error_codes::ESCROW_IDENTITY_NOT_STORED),
             _ => None,
         }
@@ -221,6 +242,35 @@ pub struct EscrowStored {
     pub stored_at: Timestamp,
     /// Whether this displaced an earlier escrow.
     pub replaced: bool,
+    /// The generation stored.
+    pub generation: u64,
+    /// The seconds until it takes effect, when the recovery key in force did not sign it. The
+    /// earlier escrow opens until then.
+    pub effective_in: Option<u64>,
+}
+
+/// One escrow as the server's status names it: the one in force, or one that waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EscrowRevision {
+    /// Its generation and the hash of its blobs, which a device compares with what it last saw.
+    pub seen: SeenEscrow,
+    /// When the server accepted it, on the server's clock.
+    pub stored_at: Timestamp,
+    /// Which key authorized it: `recovery`, `identity`, or `none` for one stored before stores
+    /// were signed. The server's word, for a person to read.
+    pub signed_by: String,
+}
+
+/// How the account's escrow stands ([`RecoveryClient::standing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EscrowStanding {
+    /// The one in force.
+    pub current: EscrowRevision,
+    /// The recovery key it names, unless it is unsigned. The server's word: what a device puts in
+    /// the directory comes from the signed escrow itself.
+    pub recovery: Option<RecoveryAnchor>,
+    /// A change that waits, and the seconds until it takes effect.
+    pub pending: Option<(EscrowRevision, u64)>,
 }
 
 impl EscrowStored {
@@ -235,16 +285,6 @@ impl EscrowStored {
     }
 }
 
-/// What storing a sealed identity did: the server's `StoreSealedIdentityResponse`, read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SealedIdentityStored {
-    /// When the server accepted the blob, on the server's clock.
-    pub stored_at: Timestamp,
-    /// Whether this displaced an earlier sealed identity. Unlike an escrow replacement it retires
-    /// no secret: the identity key is the same one, sealed again.
-    pub replaced: bool,
-}
-
 /// What storing an album key escrow did: the server's `StoreAlbumKeysResponse`, read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlbumKeysStored {
@@ -256,13 +296,16 @@ pub struct AlbumKeysStored {
 
 /// One album's key escrow as the server holds it: the album's whole key state, sealed under the
 /// master key by `Workspace::album_key_escrow`, and opened by
-/// `Workspace::adopt_album_key_escrows`.
+/// `Workspace::adopt_album_key_escrows`. The seal is what a reader checks; the signature around it
+/// was for the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EscrowedAlbumKeys {
     /// The album the keys are of.
     pub album_id: Uuid,
     /// The sealed keys, exactly as stored.
     pub blob: Vec<u8>,
+    /// The generation of the slot; a store names the one after it.
+    pub generation: u64,
     /// When the server accepted them.
     pub stored_at: Timestamp,
 }
@@ -281,27 +324,51 @@ pub struct EscrowedAlbumKeys {
 /// nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EscrowCache {
+    escrow: RootEscrow,
     blob: WrappedSecret,
     stored_at: Option<Timestamp>,
 }
 
 impl EscrowCache {
-    /// Wrap an already-decoded escrow blob as the local cache, with no known `stored_at`.
-    #[must_use]
-    pub fn new(blob: WrappedSecret) -> Self {
-        Self {
+    /// Hold `escrow`, with no known `stored_at`.
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::Codec`] when its wrapped master key does not decode.
+    pub fn new(escrow: RootEscrow) -> Result<Self, RecoveryError> {
+        let blob = capsule_core::cbor::from_slice(&escrow.blobs.wrapped_master)
+            .map_err(|error| RecoveryError::Codec(error.to_string()))?;
+        Ok(Self {
+            escrow,
             blob,
             stored_at: None,
+        })
+    }
+
+    /// The same copy, whose server `stored_at` is known.
+    #[must_use]
+    pub fn at(self, stored_at: Timestamp) -> Self {
+        Self {
+            stored_at: Some(stored_at),
+            ..self
         }
     }
 
-    /// Wrap an escrow blob whose server `stored_at` is known — the blob this client just
-    /// stored, paired with the [`EscrowStored::stored_at`] the server answered.
+    /// The whole record: both blobs and the statement that authorized them.
     #[must_use]
-    pub fn with_stored_at(blob: WrappedSecret, stored_at: Timestamp) -> Self {
-        Self {
-            blob,
-            stored_at: Some(stored_at),
+    pub fn escrow(&self) -> &RootEscrow {
+        &self.escrow
+    }
+
+    /// The account's identity sealed under the master key.
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::IdentityNotStored`] when the escrow holds none.
+    pub fn sealed_identity(&self) -> Result<&[u8], RecoveryError> {
+        match self.escrow.blobs.sealed_identity.as_slice() {
+            [] => Err(RecoveryError::IdentityNotStored),
+            sealed => Ok(sealed),
         }
     }
 
@@ -326,9 +393,9 @@ impl EscrowCache {
 
     /// Decode an escrow cache from the opaque canonical-CBOR wire bytes.
     fn from_wire(bytes: &[u8]) -> Result<Self, RecoveryError> {
-        let blob: WrappedSecret = capsule_core::cbor::from_slice(bytes)
-            .map_err(|e| RecoveryError::Codec(e.to_string()))?;
-        Ok(Self::new(blob))
+        let escrow = RootEscrow::from_bytes(bytes)
+            .map_err(|error| RecoveryError::Codec(error.to_string()))?;
+        Self::new(escrow)
     }
 }
 
@@ -523,28 +590,26 @@ impl RecoveryClient {
         }
     }
 
-    /// Store or replace the caller's escrow blob (`PUT /v1/auth/escrow`). Single active
-    /// escrow: the server overwrites any prior blob in the same transaction.
+    /// Store or replace the caller's escrow (`PUT /v1/auth/escrow`), as
+    /// `Workspace::sign_root_escrow` signed it. Single active escrow: the server overwrites any
+    /// prior one in the same transaction.
     ///
-    /// The canonical CBOR goes on the wire verbatim. The answer comes back as
-    /// [`EscrowStored`]: `stored_at` for the stale-cache rule, `replaced` to tell a first
-    /// enrollment from a rotation.
+    /// The answer comes back as [`EscrowStored`]: `stored_at` for the stale-cache rule,
+    /// `replaced` to tell a first enrollment from a rotation, `effective_in` when it waits.
     ///
     /// # Errors
     ///
     /// The refusals `store_escrow_error` maps, and [`RecoveryError::InvalidResponse`] when
     /// the server's `stored_at` is not an RFC 3339 instant.
     #[instrument(skip_all)]
-    pub async fn store_escrow(&self, blob: &WrappedSecret) -> Result<EscrowStored, RecoveryError> {
-        let body = capsule_core::cbor::to_canonical_vec(blob)
-            .map_err(|e| RecoveryError::Codec(e.to_string()))?;
+    pub async fn store_escrow(&self, escrow: &RootEscrow) -> Result<EscrowStored, RecoveryError> {
         let stored = self
             .client
             .store_escrow(
                 rest::StoreEscrowParamsRequired {
                     x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
                 },
-                rest::types::StoreEscrowBody::from(body),
+                rest::types::StoreEscrowBody::from(escrow.to_bytes()),
             )
             .await
             .map_err(store_escrow_error)?
@@ -553,82 +618,74 @@ impl RecoveryClient {
         tracing::info!(
             %stored_at,
             replaced = stored.replaced,
-            "escrow blob stored (single active escrow: any prior blob replaced)"
+            generation = stored.generation,
+            effective_in = ?stored.effective_in,
+            "escrow stored (single active escrow: any prior one replaced once it takes effect)"
         );
         Ok(EscrowStored {
             stored_at,
             replaced: stored.replaced,
+            generation: stored.generation,
+            effective_in: match stored.effective_in {
+                rest::Nullable::Value(seconds) => Some(seconds),
+                rest::Nullable::Null | rest::Nullable::Absent => None,
+            },
         })
     }
 
-    /// Store or replace the caller's **sealed identity** (`PUT /v1/auth/escrow/identity`): the
-    /// user identity key sealed under the master key, as `Workspace::sealed_identity` returns
-    /// it. The other half of what a recovered device needs beside the escrow — the identity is
-    /// random rather than master-derived, and the server pins it on first directory publish, so
-    /// a recovered device must carry this one rather than mint its own.
-    ///
-    /// Opaque on the wire and stored independently of the escrow: a
-    /// [`guided_rewrap`](Self::guided_rewrap) replaces the escrow and leaves this alone, because
-    /// re-wrapping the master key under a new recovery secret does not change the master key
-    /// the identity is sealed under.
+    /// How the account's escrow stands (`GET /v1/auth/escrow/status`), or `None` when nothing is
+    /// stored. Cheap, unbudgeted and holding nothing secret: a device asks on every sync.
     ///
     /// # Errors
     ///
-    /// The same refusals [`store_escrow`](Self::store_escrow) maps, under this operation's
-    /// statuses, and [`RecoveryError::InvalidResponse`] for an unreadable `stored_at`.
-    #[instrument(skip_all, fields(len = sealed.len()))]
-    pub async fn store_sealed_identity(
-        &self,
-        sealed: &[u8],
-    ) -> Result<SealedIdentityStored, RecoveryError> {
-        let stored = self
-            .client
-            .store_sealed_identity(
-                rest::StoreSealedIdentityParamsRequired {
-                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
-                },
-                rest::types::StoreSealedIdentityBody::from(sealed.to_vec()),
-            )
-            .await
-            .map_err(store_sealed_identity_error)?
-            .into_inner();
-        let stored_at = stored_instant(&stored.stored_at, "sealed identity")?;
-        tracing::info!(
-            %stored_at,
-            replaced = stored.replaced,
-            "sealed identity stored (one per account: any prior one replaced)"
-        );
-        Ok(SealedIdentityStored {
-            stored_at,
-            replaced: stored.replaced,
-        })
-    }
-
-    /// Fetch the caller's sealed identity (`GET /v1/auth/escrow/identity`), verbatim — the
-    /// bytes `Workspace::create_from_master` opens under the recovered master key.
-    ///
-    /// # Errors
-    ///
-    /// [`RecoveryError::IdentityNotStored`] on the coded `404`; otherwise the refusals
-    /// [`fetch_escrow`](Self::fetch_escrow) maps.
+    /// The credential and store refusals [`fetch_escrow`](Self::fetch_escrow) maps, and
+    /// [`RecoveryError::InvalidResponse`] for an instant or a recovery key that does not read.
     #[instrument(skip_all)]
-    pub async fn fetch_sealed_identity(&self) -> Result<Vec<u8>, RecoveryError> {
-        let bytes = self
+    pub async fn standing(&self) -> Result<Option<EscrowStanding>, RecoveryError> {
+        let answer = self
             .client
-            .fetch_sealed_identity(rest::FetchSealedIdentityParamsRequired {
+            .escrow_status(rest::EscrowStatusParamsRequired {
                 x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
             })
             .await
-            .map_err(fetch_sealed_identity_error)?
-            .into_inner();
-        tracing::debug!(len = bytes.len(), "fetched the sealed identity");
-        Ok(bytes.to_vec())
+            .map_err(escrow_status_error);
+        let status = match answer {
+            Ok(status) => status.into_inner(),
+            Err(RecoveryError::NotEnrolled) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let recovery = match &status.current.recovery {
+            rest::Nullable::Value(encoded) => Some(read_anchor(encoded)?),
+            rest::Nullable::Null | rest::Nullable::Absent => None,
+        };
+        let pending = match (status.pending, status.effective_in) {
+            (rest::Nullable::Value(pending), rest::Nullable::Value(seconds)) => {
+                let revision = read_revision(
+                    pending.generation,
+                    &pending.stored_at,
+                    pending.digest,
+                    pending.signed_by,
+                )?;
+                Some((revision, seconds))
+            }
+            _ => None,
+        };
+        Ok(Some(EscrowStanding {
+            current: read_revision(
+                status.current.generation,
+                &status.current.stored_at,
+                status.current.digest,
+                status.current.signed_by,
+            )?,
+            recovery,
+            pending,
+        }))
     }
 
     /// Store or replace one album's **key escrow** (`PUT /v1/auth/escrow/albums/{album_id}`,
-    /// #741): the album's whole key state sealed under the master key, as
-    /// `Workspace::album_key_escrow` returns it. One slot per album; storing it never touches
-    /// another album's, the escrow or the sealed identity.
+    /// #741): the album's whole key state sealed under the master key and signed by this device, as
+    /// `Workspace::sign_album_key_escrow` returns it. One slot per album; storing it never touches
+    /// another album's or the escrow.
     ///
     /// # Errors
     ///
@@ -636,11 +693,11 @@ impl RecoveryClient {
     /// ceiling, or an album id that is not canonical), the credential and store refusals
     /// [`store_escrow`](Self::store_escrow) maps, and [`RecoveryError::InvalidResponse`] for an
     /// unreadable `stored_at`.
-    #[instrument(skip(self, sealed), fields(len = sealed.len()))]
+    #[instrument(skip(self, escrow), fields(len = escrow.len()))]
     pub async fn store_album_keys(
         &self,
         album_id: Uuid,
-        sealed: &[u8],
+        escrow: &[u8],
     ) -> Result<AlbumKeysStored, RecoveryError> {
         let stored = self
             .client
@@ -649,7 +706,7 @@ impl RecoveryClient {
                 rest::StoreAlbumKeysParamsRequired {
                     x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
                 },
-                rest::types::StoreAlbumKeysBody::from(sealed.to_vec()),
+                rest::types::StoreAlbumKeysBody::from(escrow.to_vec()),
             )
             .await
             .map_err(store_album_keys_error)?
@@ -722,7 +779,7 @@ impl RecoveryClient {
             // blob and a failure is genuine on the first try.
             tracing::info!(%latest, "cached escrow predates the latest stored_at; refreshing first");
             let refreshed = self.fetch_escrow().await?;
-            *cache = EscrowCache::with_stored_at(refreshed.blob, latest);
+            *cache = refreshed.at(latest);
             let outcome = verify_recovery_secret(cache.blob(), passphrase, device_master);
             tracing::debug!(
                 ?outcome,
@@ -759,8 +816,8 @@ impl RecoveryClient {
         }
     }
 
-    /// Run the guided re-wrap (SSoT § On Repeated Failure): **re-wrap the same master key**
-    /// under `secret`, replace the server escrow (single active — the old blob is deleted, so
+    /// Run the guided re-wrap (SSoT § On Repeated Failure): **re-wrap the same master key**, the
+    /// one `workspace` holds, under `secret`, replace the server escrow (single active — the old blob is deleted, so
     /// the lost secret unwraps nothing), re-issue Shamir shares when enrolled, and surface the
     /// old-artifact guidance when the store displaced an earlier escrow. Wrap rotation, not key
     /// rotation: no data re-encryption, no blob-hash changes.
@@ -769,6 +826,10 @@ impl RecoveryClient {
     /// person typed back. Nothing is stored until the two match: the old escrow is gone once the
     /// new one is stored, so a secret copied wrong would have cost the account its recovery. Ask
     /// [`ensure_fresh`](Self::ensure_fresh) before showing it, so a refusal does not waste it.
+    ///
+    /// With `current`, the recovery key the old secret derives, it takes effect at once. Without it
+    /// the old secret keeps working until [`EscrowStored::effective_in`] has passed, and whoever
+    /// has it can stop the change.
     ///
     /// After this succeeds, the caller should
     /// [`rearm`](RecoveryCadence::rearm)`(now, RearmTrigger::SecretRotated)` its cadence
@@ -785,12 +846,20 @@ impl RecoveryClient {
         &self,
         secret: &MintedSecret,
         typed: &[u8],
-        device_master: &[u8; 32],
+        workspace: &Workspace,
+        current: Option<&HybridSigningKey>,
         tier: DeviceTier,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
-        self.guided_rewrap_with_params(secret, typed, device_master, tier.params(), shamir_enrolled)
-            .await
+        self.guided_rewrap_with_params(
+            secret,
+            typed,
+            workspace,
+            current,
+            tier.params(),
+            shamir_enrolled,
+        )
+        .await
     }
 
     /// The [`guided_rewrap`](Self::guided_rewrap) body with explicit Argon2id parameters
@@ -800,7 +869,8 @@ impl RecoveryClient {
         &self,
         secret: &MintedSecret,
         typed: &[u8],
-        device_master: &[u8; 32],
+        workspace: &Workspace,
+        current: Option<&HybridSigningKey>,
         params: Argon2Params,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
@@ -809,18 +879,18 @@ impl RecoveryClient {
             return Err(RecoveryError::SecretNotTypedBack);
         }
 
-        // Re-wrap the SAME master key under the fresh secret. `device_master` is an
-        // input, never rotated — the escrow is the only thing that changes.
-        let new_blob = pwkdf::wrap_with(
-            WrapPurpose::RecoveryEscrow,
-            device_master,
-            secret.as_bytes(),
-            params,
-        )
-        .map_err(|e| RecoveryError::Wrap(e.to_string()))?;
-
-        // Replace the server escrow (single active escrow — the old ciphertext is gone).
-        let stored = self.store_escrow(&new_blob).await?;
+        let at = self
+            .standing()
+            .await?
+            .map(|standing| standing.current.seen.generation);
+        let generation = workspace
+            .next_escrow_generation(at)
+            .map_err(|error| RecoveryError::Wrap(error.to_string()))?;
+        // The SAME master key under the fresh secret: the escrow is the only thing that changes.
+        let escrow = workspace
+            .sign_root_escrow(secret.as_bytes(), params, generation, current)
+            .map_err(|error| RecoveryError::Wrap(error.to_string()))?;
+        let stored = self.store_escrow(&escrow).await?;
         tracing::info!(
             stored_at = %stored.stored_at,
             replaced = stored.replaced,
@@ -834,7 +904,7 @@ impl RecoveryClient {
         });
 
         Ok(GuidedRewrap {
-            new_escrow: EscrowCache::with_stored_at(new_blob, stored.stored_at),
+            new_escrow: EscrowCache::new(escrow)?.at(stored.stored_at),
             stored,
             shamir,
             old_artifact_guidance: stored.old_artifact_guidance(),
@@ -900,8 +970,11 @@ fn store_escrow_error(error: rest::Error<rest::StoreEscrowError>) -> RecoveryErr
                 status: 426,
                 code: Some(problem.code.clone()),
             },
-            rest::StoreEscrowError::Status401(problem)
-            | rest::StoreEscrowError::Status403(problem) => refused(&problem),
+            rest::StoreEscrowError::Status403(problem) => forbidden_store(&problem),
+            rest::StoreEscrowError::Status401(problem) => refused(&problem),
+            rest::StoreEscrowError::Status409(problem) => {
+                conflict(&problem.code, problem.detail.as_deref())
+            }
             // A write that reached the server as TLS early data: re-sent later, it lands.
             rest::StoreEscrowError::Status425(problem)
             | rest::StoreEscrowError::Status503(problem) => unavailable(&problem),
@@ -920,27 +993,23 @@ fn store_escrow_error(error: rest::Error<rest::StoreEscrowError>) -> RecoveryErr
     }
 }
 
-/// Map a `GET /v1/auth/escrow/identity` refusal onto its typed variant: the escrow fetch's
-/// table, except that the coded `404` is the sealed identity's own state.
-fn fetch_sealed_identity_error(
-    error: rest::Error<rest::FetchSealedIdentityError>,
-) -> RecoveryError {
+/// Map a `GET /v1/auth/escrow/status` refusal onto its typed variant: the escrow fetch's table,
+/// with no budget.
+fn escrow_status_error(error: rest::Error<rest::EscrowStatusError>) -> RecoveryError {
     if let Some(refusal) = upgrade_required_of(&error) {
         return RecoveryError::UpgradeRequired(Box::new(refusal));
     }
     match error {
         rest::Error::Api(response) => match response.into_inner() {
-            rest::FetchSealedIdentityError::Status404(_) => RecoveryError::IdentityNotStored,
-            rest::FetchSealedIdentityError::Status400(problem) => RecoveryError::Malformed {
+            rest::EscrowStatusError::Status404(_) => RecoveryError::NotEnrolled,
+            rest::EscrowStatusError::Status400(problem) => RecoveryError::Malformed {
                 code: Some(problem.code.clone()),
                 detail: detail(&problem),
             },
-            rest::FetchSealedIdentityError::Status401(problem)
-            | rest::FetchSealedIdentityError::Status403(problem) => refused(&problem),
-            // `429` is the account's fetch budget: like an outage, the same call works later.
-            rest::FetchSealedIdentityError::Status429(problem)
-            | rest::FetchSealedIdentityError::Status503(problem) => unavailable(&problem),
-            rest::FetchSealedIdentityError::Status413(problem) => RecoveryError::Unexpected {
+            rest::EscrowStatusError::Status401(problem)
+            | rest::EscrowStatusError::Status403(problem) => refused(&problem),
+            rest::EscrowStatusError::Status503(problem) => unavailable(&problem),
+            rest::EscrowStatusError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),
             },
@@ -949,37 +1018,28 @@ fn fetch_sealed_identity_error(
     }
 }
 
-/// Map a `PUT /v1/auth/escrow/identity` refusal onto its typed variant — the escrow store's
-/// table, status for status.
-fn store_sealed_identity_error(
-    error: rest::Error<rest::StoreSealedIdentityError>,
-) -> RecoveryError {
-    if let Some(refusal) = upgrade_required_of(&error) {
-        return RecoveryError::UpgradeRequired(Box::new(refusal));
-    }
-    match error {
-        rest::Error::Api(response) => match response.into_inner() {
-            rest::StoreSealedIdentityError::Status400(problem)
-            | rest::StoreSealedIdentityError::Status415(problem) => RecoveryError::Malformed {
-                code: Some(problem.code.clone()),
-                detail: detail(&problem),
-            },
-            // Unreachable: every `426` is taken as `UpgradeRequired` above.
-            rest::StoreSealedIdentityError::Status426(problem) => RecoveryError::Unexpected {
-                status: 426,
-                code: Some(problem.code.clone()),
-            },
-            rest::StoreSealedIdentityError::Status401(problem)
-            | rest::StoreSealedIdentityError::Status403(problem) => refused(&problem),
-            rest::StoreSealedIdentityError::Status425(problem)
-            | rest::StoreSealedIdentityError::Status503(problem) => unavailable(&problem),
-            rest::StoreSealedIdentityError::Status413(problem) => RecoveryError::Malformed {
-                code: Some(problem.code.clone()),
-                detail: "the sealed identity exceeds the server's request-body limit".to_owned(),
-            },
-        },
-        other => wire_error(&other),
-    }
+/// Read one revision of the status: what a device compares, and an RFC 3339 `stored_at`.
+fn read_revision(
+    generation: u64,
+    stored_at: &str,
+    digest: String,
+    signed_by: String,
+) -> Result<EscrowRevision, RecoveryError> {
+    Ok(EscrowRevision {
+        stored_at: stored_instant(stored_at, "escrow")?,
+        seen: SeenEscrow { generation, digest },
+        signed_by,
+    })
+}
+
+/// Read the recovery key of a status: standard base64 of its canonical CBOR.
+fn read_anchor(encoded: &str) -> Result<RecoveryAnchor, RecoveryError> {
+    let unreadable =
+        |error: String| RecoveryError::InvalidResponse(format!("the recovery key: {error}"));
+    let bytes = BASE64_STANDARD
+        .decode(encoded)
+        .map_err(|error| unreadable(error.to_string()))?;
+    capsule_core::cbor::from_slice(&bytes).map_err(|error| unreadable(error.to_string()))
 }
 
 /// Read one entry of the album key listing: a UUID album id, a standard-base64 blob and an
@@ -999,9 +1059,15 @@ fn read_escrowed_album_keys(
         ))
     })?;
     let stored_at = stored_instant(&entry.stored_at, "album key escrow")?;
+    // One stored before stores were signed is the sealed keys alone.
+    let (blob, generation) = match AlbumEscrow::from_bytes(&blob) {
+        Ok(escrow) => (escrow.sealed, escrow.generation),
+        Err(_) => (blob, 0),
+    };
     Ok(EscrowedAlbumKeys {
         album_id,
         blob,
+        generation,
         stored_at,
     })
 }
@@ -1024,12 +1090,17 @@ fn store_album_keys_error(error: rest::Error<rest::StoreAlbumKeysError>) -> Reco
                 status: 426,
                 code: Some(problem.code.clone()),
             },
+            rest::StoreAlbumKeysError::Status409(problem)
+                if problem.code == error_codes::ESCROW_GENERATION_CONFLICT =>
+            {
+                conflict(&problem.code, problem.detail.as_deref())
+            }
             rest::StoreAlbumKeysError::Status409(problem) => RecoveryError::AlbumKeysFull {
                 code: Some(problem.code.clone()),
                 detail: detail(&problem),
             },
-            rest::StoreAlbumKeysError::Status401(problem)
-            | rest::StoreAlbumKeysError::Status403(problem) => refused(&problem),
+            rest::StoreAlbumKeysError::Status403(problem) => forbidden_store(&problem),
+            rest::StoreAlbumKeysError::Status401(problem) => refused(&problem),
             rest::StoreAlbumKeysError::Status425(problem)
             | rest::StoreAlbumKeysError::Status503(problem) => unavailable(&problem),
             rest::StoreAlbumKeysError::Status413(problem) => RecoveryError::Malformed {
@@ -1089,6 +1160,26 @@ fn refused(problem: &rest::types::CodedProblem) -> RecoveryError {
     RecoveryError::Unauthorized {
         code: Some(problem.code.clone()),
         detail: detail(problem),
+    }
+}
+
+/// A store's `403`: the account's keys did not sign it, or else the credential is refused.
+fn forbidden_store(problem: &rest::types::CodedProblem) -> RecoveryError {
+    if problem.code == error_codes::ESCROW_PROOF_INVALID {
+        RecoveryError::Unproven {
+            code: problem.code.clone(),
+            detail: detail(problem),
+        }
+    } else {
+        refused(problem)
+    }
+}
+
+/// The slot moved on since this device read it.
+fn conflict(code: &str, detail: Option<&str>) -> RecoveryError {
+    RecoveryError::GenerationConflict {
+        code: code.to_owned(),
+        detail: detail.unwrap_or(code).to_owned(),
     }
 }
 

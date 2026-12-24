@@ -16,6 +16,7 @@ async fn an_index_given_no_authority_refuses_a_requests_write() {
         album: row.album_id.clone(),
         owner: row.owner_id.clone(),
         protocol_pin: row.protocol_version.clone(),
+        owners_delete: false,
     };
     index.reserve(row).await.expect("reserve");
     let original = blob(BlobRole::Original, "bare-o");
@@ -45,6 +46,7 @@ fn the_owner_writes_without_a_seat_and_nobody_without_a_device() {
         album: AlbumId::new("album"),
         owner: OwnerId::new("owner"),
         protocol_pin: "2026-01-01".to_owned(),
+        owners_delete: false,
     };
     let album = AlbumRecord {
         album_id: authority.album.clone(),

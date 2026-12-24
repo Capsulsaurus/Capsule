@@ -168,6 +168,17 @@ impl DeviceSignerRecord {
         Ok(())
     }
 
+    /// Seal the record of the library at `root`, if it has one, under the master key in force.
+    pub(crate) fn reseal(root: &Path, account: &Account) -> Result<()> {
+        let Some(mut record) = Self::load(root)? else {
+            return Ok(());
+        };
+        let purpose = Self::purpose(account);
+        let seed = account.open_either(|master| master.open(purpose, &record.sealed_ml_seed))?;
+        record.sealed_ml_seed = account.master.seal(purpose, &seed);
+        record.persist(root)
+    }
+
     /// Remove a record left by a creation that stopped before its account file was written. Such
     /// a record is sealed under a master key that no account holds, so it can never open.
     pub(crate) fn remove_stale(root: &Path) -> Result<()> {
@@ -194,8 +205,7 @@ impl DeviceSignerRecord {
         element: Arc<dyn HardwareSigner>,
     ) -> Result<P256HybridSigningKey> {
         let ml_seed: [u8; 32] = account
-            .master
-            .open(Self::purpose(account), &self.sealed_ml_seed)?
+            .open_either(|master| master.open(Self::purpose(account), &self.sealed_ml_seed))?
             .as_slice()
             .try_into()
             .map_err(|_| CryptoError::Malformed("sealed device signer seed wrong length"))?;

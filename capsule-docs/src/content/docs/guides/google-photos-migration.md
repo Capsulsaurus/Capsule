@@ -45,8 +45,8 @@ Do not rename or reorganize anything: the importer relies on Google's layout.
 ## Step 3: Import your originals into a Capsule library
 
 :::caution[Will you ever back this library up to a server?]
-Then do steps 1 to 4 of [](/guides/user-guide/#set-up) first and import into that library. One that already holds photos
-cannot be tied to a server account afterwards, so you would have to import everything again.
+Do steps 1 to 4 of [](/guides/user-guide/#set-up) first if you can, and import into that library. You can also do steps 2
+to 4 afterwards, with a new account: one that is already in use cannot take over a library that holds photos.
 :::
 
 ```sh

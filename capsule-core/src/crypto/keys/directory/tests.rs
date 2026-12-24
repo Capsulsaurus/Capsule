@@ -25,6 +25,7 @@ fn core(version: u64, device: &HybridSigningKey) -> DirectoryCore {
         directory_version: version,
         updated_at: "2026-05-31T00:00:00Z".into(),
         devices: vec![entry(device, None)],
+        recovery: None,
         unknown: Default::default(),
     }
 }
@@ -609,6 +610,7 @@ fn verified_directories_take_only_what_the_identity_key_signed() {
             directory_version,
             updated_at: "2026-01-01T00:00:00Z".into(),
             devices: Vec::new(),
+            recovery: None,
             unknown: BTreeMap::new(),
         }
         .sign(&ik)

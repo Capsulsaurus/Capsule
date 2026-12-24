@@ -162,7 +162,7 @@ deny-check` refuses a source :rule[C3] does not name. :rule[C1] and :rule[C4] ar
 
 ## Gaps
 
-- 13 CLI commands have no `--json`: `auth escrow`, `auth recover`, `auth register`, `cull`, `demo`, `library info`,
+- 12 CLI commands have no `--json`: `auth escrow`, `auth recover`, `cull`, `demo`, `library info`,
   `library init`, `library rebuild`, `list`, `match`, `repair capture-time`, `reset` and `status`.
 - `--json` output has no version ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
 - The Swift import hashes with its own hasher, against :rule[C2] (:rule[design/threat-model/risks#R6]).
