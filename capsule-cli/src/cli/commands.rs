@@ -1030,7 +1030,7 @@ pub(crate) enum CostArg {
 pub(crate) enum RuleArg {
     /// Send it
     Allow,
-    /// Ask first
+    /// Ask first; the rule for `backup` holds it instead, until `capsule push --spend-data`
     Ask,
     /// Do not send it
     Deny,

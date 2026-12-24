@@ -120,7 +120,7 @@ A2. Interactive requests are the ones a person waits on: sign-in, a feed page, a
 
 A3. The policy is allow, ask or deny per class and connection class. Unmetered allows everything, adverse holds the bulk classes and offline holds everything, whatever the policy says. A bulk class that is denied is held, and any other is refused, because someone is waiting for the answer. The defaults for the two cost classes are the table below.
 
-A4. Ask raises one event per user action or batch, naming the class, the count, the estimated bytes and the connection class. The answers are once, always on this kind of network, and not now. A consent covers that batch on the current path generation and no other. One question is open at a time, it closes when its path is gone, and with nobody listening the work waits.
+A4. Ask raises one event per user action or batch, naming the class, the count, the estimated bytes and the connection class. The answers are once, always on this kind of network, and not now. A consent covers that batch on the current path generation and no other. One question is open at a time, it closes when its path is gone, and with nobody listening the work waits. A push is the exception: it raises no question yet, so a `backup` rule of ask holds it until :rule[A7] ([#1799](https://github.com/Capsulsaurus/Capsule/issues/1799)).
 
 A5. In the background, ask is hold.
 
