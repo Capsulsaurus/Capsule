@@ -600,6 +600,33 @@ fn a_third_file_joins_the_stack_the_held_pair_is_in() {
     assert_eq!(ws.db().list_stack_members(&stack).unwrap().len(), 3);
 }
 
+/// A member in the trash keeps its place, so that it can take it again, and the next one is
+/// numbered after it.
+#[test]
+fn a_new_file_joins_a_stack_whose_last_member_is_in_the_trash() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::write(src.path().join("a.jpg"), b"jpeg").unwrap();
+    fs::write(src.path().join("a.arw"), b"raw").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 2);
+    let stack = ws.db().query_timeline(0, 10).unwrap()[0]
+        .stack_id
+        .clone()
+        .unwrap();
+    let last = ws.db().list_stack_members(&stack).unwrap().pop().unwrap();
+    let last = Uuid::parse_str(&last.asset_id).unwrap();
+    ws.soft_delete(&last, 30).unwrap();
+
+    fs::write(src.path().join("a.heic"), b"heic").unwrap();
+    fs::write(src.path().join("z.jpg"), b"after it").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 2);
+    ws.restore(&last).unwrap();
+    let members = ws.db().list_stack_members(&stack).unwrap();
+    let orders: std::collections::BTreeSet<_> = members.iter().map(|m| m.sequence_order).collect();
+    assert_eq!((members.len(), orders.len()), (3, 3), "{members:?}");
+}
+
 /// A trashed photo is still a duplicate of itself, but a new file never hides behind it.
 #[test]
 fn a_new_file_never_stacks_behind_a_trashed_one() {

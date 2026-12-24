@@ -447,11 +447,10 @@ pub(crate) fn join_held_members(
         None => Vec::new(),
     };
     let has_primary = standing.iter().any(|m| m.role == StackRole::Primary);
-    let next_index = standing
-        .iter()
-        .filter_map(|m| m.member_index)
-        .max()
-        .map_or(0, |i| i as usize + 1);
+    let next_index = match joins {
+        Some(stack) => next_member_index(workspace, stack)?,
+        None => 0,
+    };
     let mut writes: Vec<(Uuid, MemberRole)> = members
         .iter()
         .filter(|(id, _)| membership_of(workspace, id).is_none())
@@ -501,6 +500,21 @@ pub(crate) fn join_held_members(
         "import: new files stacked with the members the library already held"
     );
     Ok(())
+}
+
+/// The first index no member of `stack` has, those in the trash included: a trashed member keeps
+/// its register and its row, and takes its place again when it is restored.
+fn next_member_index(workspace: &Workspace, stack: Uuid) -> Result<usize, ExecError> {
+    let registered = workspace.asset_ids().into_iter().filter_map(|id| {
+        let membership = workspace.asset(&id)?.sidecar.stack_membership.get()?;
+        let membership = membership.as_ref().filter(|m| m.stack_id == stack)?;
+        membership.member_index.map(|index| index as usize)
+    });
+    let rows = workspace.db().list_stack_members(&stack.to_string())?;
+    let indexed = rows
+        .iter()
+        .filter_map(|row| usize::try_from(row.sequence_order).ok());
+    Ok(registered.chain(indexed).max().map_or(0, |index| index + 1))
 }
 
 /// Persist the `asset_stacks` row + its members once the member assets exist in the index.

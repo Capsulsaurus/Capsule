@@ -69,7 +69,7 @@ P1. The planner writes nothing. It turns scanned files into what will be importe
 
 P2. A file already in the library, by the SHA-256 of its bytes, is skipped as a duplicate, and the report names the asset that holds it.
 
-P3. Every member of a candidate is compared, not only its primary file. The members the library does not hold are imported, and join the stack of the members it does, so a RAW copied later than its JPEG becomes the stack one import would have made. They stay outside it when the held member is in the trash or in another album.
+P3. Every member of a candidate is compared, not only its primary file. The members the library does not hold are imported, and join the stack of the members it does, so a RAW copied later than its JPEG becomes the stack one import would have made. They stay outside it when the held member is in the trash or in another album, and a member of that stack in the trash keeps its place.
 
 P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
 
