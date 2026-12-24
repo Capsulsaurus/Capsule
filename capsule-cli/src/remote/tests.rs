@@ -1508,6 +1508,64 @@ async fn an_album_waits_until_the_whole_feed_is_settled() {
     assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
 }
 
+/// The file called `name` somewhere below `dir`.
+fn file_below(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .find_map(|entry| match entry.path() {
+            path if path.is_dir() => file_below(&path, name),
+            path => (entry.file_name() == name).then_some(path),
+        })
+}
+
+/// D11: a photo the library cannot read, and whose album it cannot read either, keeps every album
+/// waiting until the feed gives its create or its purge, though the photo lies in an album that is
+/// not due.
+#[tokio::test]
+async fn an_unreadable_photo_of_an_unknown_album_is_settled_by_the_feed() {
+    for purged in [false, true] {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let trip = ws.create_album("Trip").expect("an album");
+        let photo = ws.import_bytes(trip, "one.jpg", b"one").expect("imported");
+        let other = ws.import_bytes(trip, "two.jpg", b"two").expect("imported");
+        let first = listed(&ws, &asset, 0);
+        let mut entry = listed(&ws, &photo, 0);
+        entry["sync_seq"] = 2.into();
+        if purged {
+            entry["change"] = "deleted".into();
+            entry["purged"] = true.into();
+            entry["manifest_cbor"] = "".into();
+        }
+        drop(ws);
+        let lib = scratch.0.join("library");
+        let chain = file_below(&lib, &format!("{}.provenance.cbor", photo.simple()));
+        // Records of a schema that says nothing this build reads.
+        std::fs::write(chain.expect("its chain"), b"\x81\xa1\x67version\x18\x63").expect("writes");
+        let params = capsule_core::crypto::primitives::Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut ws = Workspace::open(&lib, b"passphrase", params).expect("reopens");
+        assert!(ws.is_unread(&photo));
+
+        // Trip has a photo still to be sent, so only the default album is due.
+        let mut summary = PushSummary {
+            outcomes: vec![AssetPushOutcome::new(other, AssetPushStatus::Failed)],
+            ..Default::default()
+        };
+        let silent = feed_of(vec![first.clone()]).await;
+        rotate_after(&mut summary, &mut ws, &silent).await;
+        assert_eq!(summary.rotated_albums, 0, "{summary:#?}");
+        assert_eq!(summary.waiting_rotations.len(), 1);
+        let settled = feed_of(vec![first, entry]).await;
+        rotate_after(&mut summary, &mut ws, &settled).await;
+        assert_eq!(summary.rotated_albums, 1, "purged {purged}: {summary:#?}");
+    }
+}
+
 /// **A refused create is re-sealed and sent through the lane once more.** With a newer epoch to
 /// re-seal at, each asset whose create the server refused is re-sealed and pushed again, and a
 /// second refusal fails it as `create_refused`; with none, it fails as the `upload` refusal it

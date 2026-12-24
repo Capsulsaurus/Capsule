@@ -90,6 +90,12 @@ impl Workspace {
             .count()
     }
 
+    /// Whether this library has the files of `asset_id` and cannot read its chain, because a newer
+    /// version wrote it. Its create then counts as missing until a feed settles it.
+    pub fn is_unread(&self, asset_id: &Uuid) -> bool {
+        self.newer_unread.contains_key(asset_id)
+    }
+
     /// The assets a newer version of Capsule wrote: those [`open`](Self::open) found in this
     /// library, readable here or not, and those [`hold_newer`](Self::hold_newer) named.
     pub fn newer_assets(&self) -> &BTreeSet<Uuid> {
