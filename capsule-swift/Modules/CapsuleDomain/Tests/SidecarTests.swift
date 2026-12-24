@@ -183,18 +183,6 @@ struct SidecarTests {
         #expect(current.isWritableBy(maxKnownSchema: SidecarV1.currentSchema))
     }
 
-    @Test("GPS is export-rounded to roughly a kilometre by default")
-    func exportRounding() {
-        let precise = Gps(latitude: 51.501364, longitude: -0.141890, source: .exif)
-        let rounded = precise.roundedForExport
-        #expect(rounded.latitude == 51.5)
-        #expect(rounded.longitude == -0.14)
-        // The datum and source travel with the coordinate; rounding is not a
-        // conversion.
-        #expect(rounded.datum == precise.datum)
-        #expect(rounded.source == precise.source)
-    }
-
     @Test("a derived GPS fix requires explicit user confirmation before promotion")
     func derivedFixNeedsConfirmation() {
         #expect(GpsSource.derived.requiresUserConfirmation)

@@ -7,7 +7,7 @@ use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::GpsDatum;
-use crate::metadata::crdt::{AddId, Lww, OrSet, Stamp};
+use crate::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamp};
 use crate::sidecar::region::{Region, RegionShape, Regions, write_region};
 use crate::sidecar::{GpsSource, SIDECAR_SCHEMA_V1};
 
@@ -39,6 +39,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         uuid: Uuid::from_u128(0x7777),
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/jpeg".into(),
@@ -47,12 +48,15 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions,
         cull: Lww::new(),
         hidden: Lww::new(),
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
@@ -133,6 +137,7 @@ fn fix(lat: f64, lon: f64, source: GpsSource) -> Gps {
         lon,
         source,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     }
 }
 
@@ -169,9 +174,9 @@ fn every_fix(s: &SidecarV1) -> Vec<Gps> {
 }
 
 #[test]
-fn both_the_imported_and_the_user_location_are_rounded_by_default() {
+fn both_the_imported_and_the_user_location_are_snapped_by_default() {
     let library = sidecar_with_two_locations();
-    // Keep the history, so the superseded user edit is there to be rounded too.
+    // Keep the history, so the superseded user edit is there to be snapped too.
     let exported = sidecar_for_export(
         &library,
         ExportPrivacy {
@@ -182,16 +187,21 @@ fn both_the_imported_and_the_user_location_are_rounded_by_default() {
 
     let fixes = every_fix(&exported);
     assert_eq!(fixes.len(), 3, "the as-imported fix and both user edits");
-    for (lat, lon) in [(40.71, -74.01), (51.5, -0.12), (48.86, 2.29)] {
+    let imported = grid::snap(40.712_776, -74.005_974);
+    let chosen = grid::snap(51.500_729, -0.124_625);
+    for at in [imported, chosen, grid::snap(48.858_370, 2.294_481)] {
         assert!(
-            fixes.iter().any(|f| (f.lat, f.lon) == (lat, lon)),
-            "({lat}, {lon}) is the rounded form of one fix: {fixes:?}"
+            fixes.iter().any(|f| (f.lat, f.lon) == at),
+            "{at:?} is the snapped form of one fix: {fixes:?}"
         );
     }
-    assert_eq!(exported.gps, Some(fix(40.71, -74.01, GpsSource::Exif)));
+    assert_eq!(
+        exported.gps,
+        Some(fix(imported.0, imported.1, GpsSource::Exif))
+    );
     assert_eq!(
         exported.effective_gps(),
-        Some(&fix(51.5, -0.12, GpsSource::Manual))
+        Some(&fix(chosen.0, chosen.1, GpsSource::Manual))
     );
     assert!(
         exported.signature.is_none(),
@@ -234,18 +244,20 @@ fn full_gps_precision_is_kept_only_on_a_per_export_opt_in() {
 }
 
 /// The capture metadata (altitude, accuracy, GPS time, direction) locates a photo more finely
-/// than a rounded fix, so it leaves with full GPS only, and its strip alone unsigns the copy.
+/// than a snapped fix, so it leaves with full GPS only, and its strip alone unsigns the copy.
 #[test]
 fn gps_capture_metadata_leaves_only_with_full_gps() {
     use crate::sidecar::gps_capture::{Altitude, GpsCapture, HeightReference};
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut library = sidecar_with_a_named_face();
     library.regions.clear();
-    library.gps = Some(fix(40.71, -74.01, GpsSource::Exif)); // already coarse: nothing to round
+    let (lat, lon) = grid::snap(40.71, -74.01);
+    library.gps = Some(fix(lat, lon, GpsSource::Exif)); // on the grid: nothing to snap
     library.gps_capture = Some(GpsCapture {
         alt: Some(Altitude {
             m: 12.0,
             reference: HeightReference::Msl,
+            unknown: Default::default(),
         }),
         gps_time: Some("2024-05-01T03:04:05Z".into()),
         ..GpsCapture::default()
@@ -276,7 +288,8 @@ fn gps_capture_metadata_leaves_only_with_full_gps() {
 fn an_already_coarse_location_leaves_the_signature_in_place() {
     let mut library = sidecar_with_a_named_face();
     library.regions.clear();
-    library.gps = Some(fix(40.5, -74.25, GpsSource::Exif));
+    let (lat, lon) = grid::snap(40.5, -74.25);
+    library.gps = Some(fix(lat, lon, GpsSource::Exif));
     library.gps_user.set(
         None,
         Stamp::new(1, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1)),
@@ -294,7 +307,7 @@ fn an_already_coarse_location_leaves_the_signature_in_place() {
     assert_eq!(
         sidecar_for_export(&library, only_gps),
         library,
-        "nothing to round, so nothing was stripped"
+        "nothing to snap, so nothing was stripped"
     );
 }
 
@@ -302,6 +315,8 @@ const DEVICE: Uuid = Uuid::from_u128(0xD1);
 const OTHER_DEVICE: Uuid = Uuid::from_u128(0xD2);
 const SESSION: Uuid = Uuid::from_u128(0x5E);
 const SERIAL: &str = "SN-0042-SECRET";
+/// A name a person gave the file.
+const FILE_NAME: &str = "Bobs passport.jpg";
 /// A caption the user later rewrote, so it survives only in the superseded log.
 const REWRITTEN_CAPTION: &str = "Bob at the beach";
 
@@ -315,7 +330,9 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
     s.camera_id = Some(crate::sidecar::CameraId {
         model: "Example X100".into(),
         serial: SERIAL.into(),
+        unknown: Default::default(),
     });
+    s.original_filename = Some(FILE_NAME.into());
     let first = AddId {
         device: DEVICE,
         counter: 0,
@@ -334,6 +351,7 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
             tag: "sea".into(),
             model_id: "tagger".into(),
             model_version: "1".into(),
+            unknown: Default::default(),
         },
         AddId {
             device: DEVICE,
@@ -389,6 +407,7 @@ fn the_strict_copy_carries_no_row_of_the_privacy_table() {
         !contains(&bytes, SERIAL),
         "the camera serial does not leave"
     );
+    assert!(!contains(&bytes, FILE_NAME), "the file name does not leave");
     assert!(!contains(&bytes, "Alice"), "no personal contact tag leaves");
     assert!(
         !contains(&bytes, "unknown-to-this-reader"),
@@ -409,8 +428,8 @@ fn the_strict_copy_carries_no_row_of_the_privacy_table() {
     assert!(
         fixes
             .iter()
-            .all(|f| (round_coordinate(f.lat), round_coordinate(f.lon)) == (f.lat, f.lon)),
-        "every coordinate is rounded: {fixes:?}"
+            .all(|f| grid::snap(f.lat, f.lon) == (f.lat, f.lon)),
+        "every coordinate is on the grid: {fixes:?}"
     );
     assert!(
         exported.signature.is_none(),
@@ -469,6 +488,16 @@ fn each_identifier_is_kept_only_on_its_own_opt_in() {
     assert_eq!(serial.camera_id, library.camera_id);
     assert_eq!(serial.device_id, Uuid::nil());
     assert_eq!(serial.session_id, Uuid::nil());
+
+    let named = sidecar_for_export(
+        &library,
+        ExportPrivacy {
+            retain_original_filename: true,
+            ..ExportPrivacy::default()
+        },
+    );
+    assert_eq!(named.original_filename.as_deref(), Some(FILE_NAME));
+    assert_eq!(named.device_id, Uuid::nil());
 
     let device = sidecar_for_export(
         &library,
@@ -540,4 +569,19 @@ fn unknown_keys_leave_under_no_opt_in() {
     expected.unknown.clear();
     expected.unsign();
     assert_eq!(exported, expected, "every opted-in row is kept as it was");
+}
+
+/// Whatever a newer writer added may be the very thing the sender would strip, wherever it is.
+#[test]
+fn unknown_keys_inside_known_values_leave_under_no_opt_in() {
+    use crate::sidecar::sidecar_v1::tests::{from_a_newer_writer, populated};
+    let (bytes, taken) = from_a_newer_writer(&populated().to_canonical_vec());
+    let mut library = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert!(contains(&library.to_canonical_vec(), "zz_newer") && taken > 1);
+    let exported = sidecar_for_export(&library, ExportPrivacy::RETAIN_ALL);
+    assert!(!contains(&exported.to_canonical_vec(), "zz_newer"));
+    assert!(exported.signature.is_none());
+    library.unsign();
+    library.forget_unknown();
+    assert_eq!(exported, library, "and nothing else was stripped");
 }

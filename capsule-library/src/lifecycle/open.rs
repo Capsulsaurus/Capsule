@@ -15,7 +15,10 @@ use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCor
 use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
-use capsule_core::crypto::provenance::{Action, NewerVersion, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::provenance::{
+    Action, NewerVersion, ProvenanceChain, ProvenanceRecord, sealing_manifest,
+};
+use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::civil::Date;
@@ -30,6 +33,7 @@ use super::{
 };
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
+use crate::bounded::read_whole;
 use crate::utils::paths::write_durable;
 
 /// A device is treated as added far in the past so any import timestamp postdates it.
@@ -112,7 +116,7 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
         if !crate::library::paths::is_sidecar_file_name(&name) {
             continue;
         }
-        let bytes = match fs::read(path) {
+        let bytes = match read_whole(path) {
             Ok(b) => b,
             Err(e) => {
                 skipped += 1;
@@ -928,6 +932,7 @@ impl Workspace {
             );
         }
         self.restore_assets();
+        self.remove_unnamed_fetches();
         Ok(())
     }
 
@@ -1139,7 +1144,7 @@ impl Workspace {
         let album_id = head.core.album_id;
 
         // (2) The signed sidecar.
-        let sidecar_bytes = fs::read(dir.join(format!("{}.cbor", asset_id.simple())))
+        let sidecar_bytes = read_whole(&dir.join(format!("{}.cbor", asset_id.simple())))
             .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
         let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
@@ -1150,6 +1155,14 @@ impl Workspace {
             )));
         }
 
+        // One the chain does not seal is a version of the metadata that is not in effect, put back
+        // by a copy or a restore of the folder. An edit made over it would lose what came after.
+        if !sealing_manifest(chain.records()).is_some_and(|sealing| sidecar.is_sealed_by(sealing)) {
+            return Err(LifecycleError::Cbor(
+                "sidecar: it is not the one its provenance chain seals".into(),
+            ));
+        }
+
         // (3) `capture_utc` decides which media directory every subsequent write for this asset
         // resolves to, so it must reproduce the directory the files were actually found in. The
         // sidecar's own capture timestamp is the value the import used; if it disagrees with the
@@ -1157,8 +1170,8 @@ impl Workspace {
         // the paths keep resolving, and say so.
         let mut capture_utc = sidecar
             .capture_timestamp
-            .parse::<jiff::Timestamp>()
-            .map_or(0, |t: jiff::Timestamp| t.as_second());
+            .parse::<CaptureTime>()
+            .map_or(0, |time| time.order().as_second());
         if media_dir(&self.root, capture_utc) != dir {
             let from_dir = month_dir_timestamp(dir);
             tracing::warn!(
@@ -1185,7 +1198,7 @@ impl Workspace {
         // `export_backup` and upload need the blob, and both fail loudly on the empty value
         // rather than shipping a wrong one.
         let blob_path = dir.join(format!("{}.metadata.bin", asset_id.simple()));
-        let metadata_blob = match fs::read(&blob_path) {
+        let metadata_blob = match read_whole(&blob_path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::warn!(

@@ -21,6 +21,9 @@
 //! - **Live ⊔ live** takes the shape of the higher stamp (depth in signed history, then device,
 //!   then the hash of the shape) and the **union** of the two label OR-sets.
 //!
+//! - Keys inside a live region that this build does not know are kept from both; inside its shape,
+//!   they are part of the shape.
+//!
 //! Each component is a semilattice, so [`merge_regions`] is commutative, associative and
 //! idempotent. A merged register keeps no superseded log: every displaced label survives in the
 //! union, and a displaced shape is not a value a user authored alone.
@@ -31,11 +34,14 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use ciborium::value::Value;
+use serde::de::Error as _;
+use serde::ser::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::cbor;
+use crate::cbor::{self, OpenMap, OpenValue, Unknown};
 use crate::crypto::hash::{Hash32, hash_bytes};
 use crate::metadata::crdt::{Lww, OrSet, Stamp, Stamped};
 
@@ -122,20 +128,125 @@ impl RegionShape {
         }
         Ok(())
     }
-
-    fn hash(&self) -> Hash32 {
-        hash_bytes(&cbor::to_canonical_vec(self).expect("a region shape serializes"))
-    }
 }
 
 /// One labelled region of an image.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Region {
     /// The outline.
     pub shape: RegionShape,
+    /// Keys inside the outline that this build does not know, beside its coordinates on the wire.
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub shape_unknown: Unknown,
     /// The region's labels.
     pub labels: OrSet<String>,
+    /// Keys inside this value that this build does not know.
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+/// The coordinates each shape has, under its name.
+const CIRCLE_KEYS: [&str; 3] = ["cx", "cy", "r"];
+/// See [`CIRCLE_KEYS`].
+const RECT_KEYS: [&str; 4] = ["x", "y", "w", "h"];
+
+/// A shape with its unknown keys, as one value.
+struct Outline {
+    shape: RegionShape,
+    unknown: Unknown,
+}
+
+impl Serialize for Outline {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut shape = Value::serialized(&self.shape).map_err(S::Error::custom)?;
+        if let Value::Map(kinds) = &mut shape
+            && let [(_, Value::Map(coordinates))] = kinds.as_mut_slice()
+        {
+            let unknown = self.unknown.iter();
+            coordinates.extend(unknown.map(|(k, v)| (Value::Text(k.clone()), v.clone())));
+        }
+        shape.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Outline {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let refused = || D::Error::custom("a region shape is a circle or a rect, and one of them");
+        let Value::Map(kinds) = Value::deserialize(d)? else {
+            return Err(refused());
+        };
+        let Ok([(Value::Text(kind), Value::Map(coordinates))]) =
+            <[(Value, Value); 1]>::try_from(kinds)
+        else {
+            return Err(refused());
+        };
+        let keys = match kind.as_str() {
+            "circle" => CIRCLE_KEYS.as_slice(),
+            "rect" => RECT_KEYS.as_slice(),
+            _ => return Err(refused()),
+        };
+        let mut unknown = BTreeMap::new();
+        let mut known = Vec::new();
+        for (key, value) in coordinates {
+            match key {
+                Value::Text(key) if !keys.contains(&key.as_str()) => {
+                    if unknown.insert(key.clone(), value).is_some() {
+                        return Err(D::Error::custom(format!("duplicate {kind} field {key}")));
+                    }
+                }
+                key => known.push((key, value)),
+            }
+        }
+        let shape = Value::Map(vec![(Value::Text(kind), Value::Map(known))]);
+        Ok(Self {
+            shape: shape.deserialized().map_err(D::Error::custom)?,
+            unknown: Unknown::try_from(unknown).map_err(D::Error::custom)?,
+        })
+    }
+}
+
+impl Serialize for Region {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Encoded<'a> {
+            shape: Outline,
+            labels: &'a OrSet<String>,
+            #[serde(flatten)]
+            unknown: &'a Unknown,
+        }
+        Encoded {
+            shape: self.outline(),
+            labels: &self.labels,
+            unknown: &self.unknown,
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Region {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut map = OpenMap::deserialize_record("Region", &["shape", "labels"], d)?;
+        let outline: Outline = map.take::<_, D::Error>("shape")?;
+        Ok(Self {
+            shape: outline.shape,
+            shape_unknown: outline.unknown,
+            labels: map.take::<_, D::Error>("labels")?,
+            unknown: map.into_nested_unknown()?,
+        })
+    }
+}
+
+impl OpenValue for Region {
+    fn carry(&mut self, replaced: &Self) {
+        self.shape_unknown.carry(&replaced.shape_unknown);
+        self.labels.carry(&replaced.labels);
+        self.unknown.carry(&replaced.unknown);
+    }
+
+    fn forget_unknown(&mut self) -> usize {
+        self.shape_unknown.forget() + self.labels.forget_unknown() + self.unknown.forget()
+    }
 }
 
 impl Region {
@@ -143,18 +254,34 @@ impl Region {
     pub fn new(shape: RegionShape) -> Self {
         Self {
             shape,
+            shape_unknown: Unknown::default(),
             labels: OrSet::new(),
+            unknown: Unknown::default(),
         }
+    }
+
+    fn outline(&self) -> Outline {
+        Outline {
+            shape: self.shape,
+            unknown: self.shape_unknown.clone(),
+        }
+    }
+
+    /// The hash of the shape as it is encoded, the keys in it this build does not know included.
+    fn shape_hash(&self) -> Hash32 {
+        hash_bytes(&cbor::to_canonical_vec(&self.outline()).expect("a region shape serializes"))
     }
 }
 
 /// The order between two writes that both delete or both keep a region: depth, then device, then
-/// the hash of the shape, not of the labels, which merge. The time comes last, so that one write with two times has one
-/// winner; it decides nothing between two writes.
+/// the hash of the shape, not of the labels, which merge. The time and the keys beside it that this
+/// build does not know come last, so that one write with two of them has one winner; they decide
+/// nothing between two writes.
 fn later(a: &Stamped<Option<Region>>, b: &Stamped<Option<Region>>) -> Ordering {
-    fn key(write: &Stamped<Option<Region>>) -> (u64, Uuid, Option<Hash32>, &str) {
-        let shape = write.value.as_ref().map(|r| r.shape.hash());
-        (write.depth, write.by, shape, write.ts.as_str())
+    fn key(write: &Stamped<Option<Region>>) -> (u64, Uuid, Option<Hash32>, &str, &Unknown) {
+        let shape = write.value.as_ref().map(Region::shape_hash);
+        let ts = write.ts.as_str();
+        (write.depth, write.by, shape, ts, &write.unknown)
     }
     key(a).cmp(&key(b))
 }
@@ -172,6 +299,8 @@ fn join(a: &Stamped<Option<Region>>, b: &Stamped<Option<Region>>) -> Stamped<Opt
     if let (Some(region), Some(ra), Some(rb)) = (&mut joined.value, &a.value, &b.value) {
         region.labels = ra.labels.clone();
         region.labels.merge(&rb.labels);
+        region.unknown = ra.unknown.clone();
+        region.unknown.merge(&rb.unknown);
     }
     joined
 }
@@ -187,9 +316,12 @@ pub fn merge_region_register(
         (Some(x), None) | (None, Some(x)) => Some(x),
         (Some(x), Some(y)) => Some(join(&x, &y)),
     };
+    let mut unknown = a.unknown.clone();
+    unknown.merge(&b.unknown);
     Lww {
         current,
         superseded: Vec::new(),
+        unknown,
     }
 }
 
@@ -207,8 +339,12 @@ pub fn merge_regions(local: &mut Regions, other: &Regions) {
 
 /// Write `value` into a region register as a new local write: the register's current value
 /// becomes `value` at `stamp`, and nothing is logged as superseded — a local edit already folded
-/// the prior state into `value`.
-pub fn write_region(register: &mut Lww<Option<Region>>, value: Option<Region>, stamp: Stamp) {
+/// the prior state into `value`. The keys in the prior state that this build does not know are
+/// kept, as [`Lww::set`] keeps them.
+pub fn write_region(register: &mut Lww<Option<Region>>, mut value: Option<Region>, stamp: Stamp) {
+    if let Some(replaced) = register.get() {
+        value.carry(replaced);
+    }
     register.current = Some(stamp.on(value));
     register.superseded.clear();
 }
@@ -228,6 +364,7 @@ pub(crate) fn write_regions_again(
             depth: at,
             by,
             ts,
+            ..
         }) = &ours.current
         else {
             continue;
@@ -239,11 +376,13 @@ pub(crate) fn write_regions_again(
             continue;
         };
         if let Some(current) = live_region(register)
-            && current.shape != region.shape
+            && current.shape_hash() != region.shape_hash()
         {
+            // The join holds the labels and the unknown keys of both. The shape is mine alone.
             let again = Region {
                 shape: region.shape,
-                labels: current.labels.clone(),
+                shape_unknown: region.shape_unknown.clone(),
+                ..current.clone()
             };
             write_region(register, Some(again), Stamp::new(depth, ts.clone(), device));
         }

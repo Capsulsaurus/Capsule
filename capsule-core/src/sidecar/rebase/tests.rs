@@ -71,6 +71,24 @@ fn an_edit_to_the_same_field_is_made_again_and_wins() {
     assert_eq!(merged.caption.superseded[0].value, "B's");
 }
 
+/// A rating keeps no log, so the accepted history cannot show that it saw a write and moved on.
+/// Where the write was made can: one at or before the fork is history already.
+#[test]
+fn a_rating_made_apart_is_made_again_and_one_history_overwrote_is_not() {
+    let mut accepted = base();
+    accepted.rating.set(5, Stamp::new(2, TS, B));
+    let mut mine = base();
+    mine.rating.set(4, Stamp::new(2, TS, A));
+    let merged = accepted.with_unaccepted(&mine, FORK);
+    assert_eq!(merged.rating.get(), Some(&4));
+    assert_eq!(merged.rating.deepest(), FORK.next());
+
+    let mut mine = base();
+    mine.rating.set(3, Stamp::new(FORK.shared, TS, A));
+    let merged = accepted.with_unaccepted(&mine, FORK);
+    assert_eq!(merged.rating, accepted.rating);
+}
+
 /// The device's edit is on a base the server never accepted, so its depths are not positions in
 /// history. They must not beat an accepted write, nor leave a write deeper than the record.
 #[test]

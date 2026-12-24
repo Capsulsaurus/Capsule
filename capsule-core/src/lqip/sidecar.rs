@@ -23,6 +23,7 @@ impl Lqip {
             chromahash: self.as_bytes().to_vec(),
             format_version: LQIP_FORMAT_V1,
             dominant_color: self.dominant_color(),
+            unknown: Default::default(),
         }
     }
 }

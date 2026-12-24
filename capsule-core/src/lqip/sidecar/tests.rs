@@ -46,7 +46,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
     use crate::crypto::hash::Hash32;
     use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
     use crate::crypto::primitives::CRYPTO_SUITE_ID;
-    use crate::metadata::crdt::{Lww, OrSet};
+    use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
     use crate::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
@@ -58,6 +58,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         uuid: Uuid::from_u128(0xB14),
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-08-29T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-08-29T11:00:00Z".into(),
         content_type: "image/jpeg".into(),
@@ -66,12 +67,15 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Default::default(),
         cull: Lww::new(),
         hidden: Lww::new(),
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
@@ -122,6 +126,7 @@ fn render_sidecar_lqip_falls_back_to_dominant_color() {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
         format_version: LQIP_FORMAT_V1 + 999,
         dominant_color: [12, 34, 56],
+        unknown: Default::default(),
     };
     assert_eq!(
         render_sidecar_lqip(&future, 32, 32),
@@ -132,6 +137,7 @@ fn render_sidecar_lqip_falls_back_to_dominant_color() {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
         format_version: LQIP_FORMAT_V1,
         dominant_color: [65, 66, 67],
+        unknown: Default::default(),
     };
     assert_eq!(
         render_sidecar_lqip(&corrupt, 32, 32),

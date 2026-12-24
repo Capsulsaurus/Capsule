@@ -197,7 +197,7 @@ public struct SidecarV1: Sendable, Equatable, Identifiable {
     public var deviceID: DeviceID
     /// The session the import happened in (UUIDv7). Export-stripped by default.
     public var sessionID: SessionID
-    /// Geolocation. Export-rounded to ~1 km by default.
+    /// Geolocation. An export snaps it to a 1,000 m grid by default.
     public var gps: Gps?
     /// The **prior** provenance chain head — the record *preceding* the write
     /// that sealed this sidecar (*Metadata — Provenance Binding and Sealing

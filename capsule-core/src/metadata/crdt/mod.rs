@@ -5,7 +5,8 @@
 //! deterministic and commutative:
 //!
 //! - [`or_set::OrSet`] — tags, with `add_id` binding and reject-unobserved-remove.
-//! - [`lww::Lww`] — single-value registers (caption, rating) with a superseded log.
+//! - [`lww::Lww`] — single-value registers (caption, location) with a superseded log.
+//! - [`lww::LwwLatest`] — the same without the log (rating).
 //! - [`counter::Counter`] — the per-device monotonic `add_id` counter.
 //!
 //! [Metadata — Collaborative Metadata]: https://docs/design/metadata/#collaborative-metadata
@@ -15,5 +16,5 @@ mod lww;
 mod or_set;
 
 pub use counter::Counter;
-pub use lww::{Lww, SUPERSEDED_CAP, Stamp, Stamped};
+pub use lww::{Lww, LwwLatest, SUPERSEDED_CAP, Stamp, Stamped};
 pub use or_set::{AddId, OrSet, UnobservedRemove};

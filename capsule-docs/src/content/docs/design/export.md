@@ -104,7 +104,7 @@ O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a stati
 
 N1. One plan always gives the same names. The extension comes from the content type written and never from the source name.
 
-N2 (planned #1447). `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHMMSS` when none is recorded. The share preset always uses the capture time.
+N2. `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHMMSS` when none is recorded. The share preset always uses the capture time.
 
 N3. `title` is the first line of the caption, or else `original`. `sequential` is the prefix with a zero-padded counter in timeline order. `id` is the asset id.
 
@@ -216,4 +216,4 @@ Nothing is tested. The tests to write: names and parts from a plan; each preset 
 
 ## Gaps
 
-Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), imported file names [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), archives read in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), the location grid [#1497](https://github.com/Capsulsaurus/Capsule/issues/1497), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).
+Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), archives read in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).

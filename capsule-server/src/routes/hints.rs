@@ -53,6 +53,7 @@ mod bounds {
 /// Every field except `signature` is covered by the signature, in canonical CBOR with a fixed
 /// `context` — see [`HintClaim`].
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct PullHintRequest {
     /// The album's home server, which sends and signs the hint, as its own `server-info` names
     /// it.

@@ -122,9 +122,10 @@ fn sharing_code(e: &SharingError) -> &'static str {
         SharingError::ScopeUnavailable => err::SCOPE_UNAVAILABLE,
         SharingError::NotAuthentic => err::TAMPERED,
         SharingError::Unsupported => err::UNSUPPORTED,
-        SharingError::NotFound | SharingError::PassphraseCost | SharingError::Malformed(_) => {
-            err::MALFORMED
-        }
+        SharingError::NotFound
+        | SharingError::PassphraseCost
+        | SharingError::Malformed(_)
+        | SharingError::TooLarge(_) => err::MALFORMED,
     }
 }
 

@@ -263,6 +263,7 @@ impl From<Scope> for WireScope {
 
 /// The mint request.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct MintCapabilityRequest {
     /// The peer server the grant is for, as its own `server-info` names it (`other.tld`).
     pub peer: String,
@@ -1079,6 +1080,7 @@ mod report_bounds {
 /// Every field except `signature` is covered by the signature, in canonical CBOR — see
 /// [`ReportClaim`].
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct FederatedReportRequest {
     /// The peer filing the report, as its own `server-info` names it.
     pub reporting_server: String,

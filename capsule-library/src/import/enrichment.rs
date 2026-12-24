@@ -16,6 +16,7 @@
 //! | `description` | `caption` LWW register | exporter-authoritative |
 //! | `favorite` | `rating` LWW register = [`FAVORITE_RATING`] | exporter-authoritative |
 //! | `albums` | `tags_user` OR-set | exporter-authoritative |
+//! | `original_filename` | `original_filename`, of the primary member | wins over the archive's own file name |
 //!
 //! Two of those mappings are **not** stated by the design docs and are recorded here as the
 //! decision this change took, so a later change can revisit them deliberately:
@@ -57,7 +58,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::{GpsDatum, MemberRole};
+use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
 use crate::import::importers::{ExtractedImport, ExtractedMetadata};
@@ -65,13 +67,6 @@ use crate::lifecycle::SidecarEnrichment;
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
 pub const FAVORITE_RATING: u8 = 5;
-
-/// The caption bound the [metadata schema] fixes (`caption` ≤ 4096 bytes). A longer
-/// exporter description is truncated on a character boundary rather than dropped: the sidecar
-/// is a copy, and the exporter's own JSON remains the untruncated record.
-///
-/// [metadata schema]: https://docs/design/metadata/#sidecar-schema-v1
-pub const CAPTION_MAX_BYTES: usize = 4096;
 
 /// The folded exporter metadata of a whole export, keyed by **every** source path it covers.
 ///
@@ -96,8 +91,13 @@ impl SourceMetadataIndex {
     pub fn from_extracted(extracted: &ExtractedImport) -> Self {
         let mut by_path = BTreeMap::new();
         for entry in &extracted.entries {
-            for (path, _role) in &entry.candidate.members {
-                by_path.insert(path.clone(), entry.metadata.clone());
+            for (path, role) in &entry.candidate.members {
+                let mut metadata = entry.metadata.clone();
+                if *role != MemberRole::Primary {
+                    // The record names the photograph's primary file and no other.
+                    metadata.original_filename = None;
+                }
+                by_path.insert(path.clone(), metadata);
             }
         }
         Self { by_path }
@@ -131,7 +131,7 @@ impl SourceMetadataIndex {
 #[must_use]
 pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichment> {
     let enrichment = SidecarEnrichment {
-        capture_time: metadata.taken_time,
+        capture_time: metadata.taken_time.clone(),
         // Takeout publishes WGS-84 coordinates, so the datum stays the wire-absent default. The
         // fix is *not* tagged `Exif`: it was read out of the exporter's record, not out of these
         // file bytes, and the sidecar is signed — `Manual` is the honest provenance for a
@@ -141,20 +141,23 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
             lon: p.lon,
             source: GpsSource::Manual,
             datum: GpsDatum::Wgs84,
+            unknown: Default::default(),
         }),
         caption: metadata.description.as_deref().map(bounded_caption),
         rating: metadata.favorite.then_some(FAVORITE_RATING),
         tags: metadata.albums.clone(),
+        original_filename: metadata.original_filename.clone(),
     };
     (enrichment != SidecarEnrichment::default()).then_some(enrichment)
 }
 
-/// Truncate a description to [`CAPTION_MAX_BYTES`] on a character boundary.
+/// Truncate a description to [`MAX_CAPTION_BYTES`] on a character boundary, rather than drop it:
+/// the sidecar is a copy, and the exporter's own JSON remains the untruncated record.
 fn bounded_caption(text: &str) -> String {
-    if text.len() <= CAPTION_MAX_BYTES {
+    if text.len() <= MAX_CAPTION_BYTES {
         return text.to_string();
     }
-    let mut end = CAPTION_MAX_BYTES;
+    let mut end = MAX_CAPTION_BYTES;
     while !text.is_char_boundary(end) {
         end -= 1;
     }

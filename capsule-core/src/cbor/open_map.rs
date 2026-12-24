@@ -40,13 +40,21 @@ impl OpenMap {
         let Value::Map(entries) = Value::deserialize(d)? else {
             return Err(D::Error::custom(format!("{record} must be a map")));
         };
+        Self::from_entries(record, entries)
+    }
+
+    /// As [`deserialize`](Self::deserialize), from the map's entries.
+    pub(super) fn from_entries<E: Error>(
+        record: &'static str,
+        entries: Vec<(Value, Value)>,
+    ) -> Result<Self, E> {
         let mut fields = BTreeMap::new();
         for (key, value) in entries {
             let Value::Text(key) = key else {
-                return Err(D::Error::custom(format!("{record} has only text keys")));
+                return Err(E::custom(format!("{record} has only text keys")));
             };
             if fields.contains_key(&key) {
-                return Err(D::Error::custom(format!("duplicate {record} field {key}")));
+                return Err(E::custom(format!("duplicate {record} field {key}")));
             }
             fields.insert(key, value);
         }

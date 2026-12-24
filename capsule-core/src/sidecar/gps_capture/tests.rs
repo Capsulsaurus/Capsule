@@ -5,17 +5,21 @@ fn full() -> GpsCapture {
         alt: Some(Altitude {
             m: -3.5,
             reference: HeightReference::Msl,
+            unknown: Default::default(),
         }),
         accuracy: Some(GpsAccuracy {
             m: 4.8,
             kind: AccuracyKind::Bound,
+            unknown: Default::default(),
         }),
         gps_time: Some("2024-05-01T03:04:05.25Z".to_owned()),
         direction: Some(Bearing {
             deg: 271.25,
             reference: Some(NorthReference::Magnetic),
+            unknown: Default::default(),
         }),
         datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        unknown: Default::default(),
     }
 }
 
@@ -57,6 +61,7 @@ fn unset_fields_are_wire_absent() {
         direction: Some(Bearing {
             deg: 90.0,
             reference: None,
+            unknown: Default::default(),
         }),
         ..GpsCapture::default()
     };
@@ -94,19 +99,17 @@ fn an_unknown_closed_set_value_is_refused() {
     assert!(serde_json::from_value::<GpsCapture>(unknown).is_err());
 }
 
-/// A key a later version adds, at any depth, is a refusal to decode, never a silent drop that
-/// a re-sign would make permanent.
+/// A key a later version adds, at any depth, is kept, so a re-sign writes it back.
 #[test]
-fn an_unknown_key_at_any_depth_is_refused() {
+fn an_unknown_key_at_any_depth_is_kept() {
     for unknown in [
         serde_json::json!({ "heading_error": 3.0 }),
         serde_json::json!({ "alt": { "m": 1.0, "reference": "msl", "geoid": "egm96" } }),
         serde_json::json!({ "accuracy": { "m": 1.0, "kind": "bound", "vertical_m": 2.0 } }),
         serde_json::json!({ "direction": { "deg": 1.0, "source": "compass" } }),
     ] {
-        assert!(
-            serde_json::from_value::<GpsCapture>(unknown.clone()).is_err(),
-            "{unknown}"
-        );
+        let read: GpsCapture = serde_json::from_value(unknown.clone()).unwrap();
+        assert!(!read.is_empty(), "{unknown}");
+        assert_eq!(serde_json::to_value(&read).unwrap(), unknown);
     }
 }

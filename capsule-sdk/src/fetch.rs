@@ -56,7 +56,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use capsule_core::cbor;
 use capsule_core::crypto::authority::AlbumAuthority;
 use capsule_core::crypto::encryption::{
-    AddressCheck, ChunkHashes, StreamDecryptor, StreamError, StreamId, Unreadable,
+    AddressCheck, ChunkHashes, MAX_BLOB_LEN, StreamDecryptor, StreamError, StreamId, Unreadable,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
@@ -807,7 +807,8 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// ciphertext against its content address. The requests are as bounded as
     /// [`fetch_into`](Self::fetch_into)'s, but the result is the whole blob: for the small ones.
     /// An original takes [`fetch_into`](Self::fetch_into) or
-    /// [`fetch_to_file`](Self::fetch_to_file).
+    /// [`fetch_to_file`](Self::fetch_to_file). Bytes that do not hash to the address are dropped
+    /// and fetched once more.
     pub async fn fetch<B: BlobSource>(
         &self,
         source: &B,
@@ -835,7 +836,8 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// the memory a fetch holds is bounded by the window rather than the blob. The content
     /// address is computed incrementally and checked once the last byte has landed: until this
     /// returns `Ok`, what `sink` holds is **unverified** and a caller writing to a file must
-    /// discard it on any error. Composing the sink with a
+    /// discard it on any error. A sink cannot be taken back to its start, so the one repeat a
+    /// [`FetchError::IntegrityFailed`] is worth is the caller's. Composing the sink with a
     /// [`StreamDecryptor`] restores an
     /// original to plaintext in the same bounded memory, each STREAM chunk authenticated
     /// before it is written.
@@ -888,8 +890,25 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// retry engine and status classification as [`fetch`](Self::fetch). The blob may not grow
     /// past `limit` bytes: a source that keeps answering full windows gets
     /// [`FetchError::TooLarge`], never an unbounded buffer.
+    ///
+    /// Bytes that do not hash to the address are dropped and fetched once more.
     #[instrument(skip(self, source), fields(class = ?self.class))]
     pub async fn fetch_unsized<B: BlobSource>(
+        &self,
+        source: &B,
+        hash: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, FetchError> {
+        match self.fetch_unsized_once(source, hash, limit).await {
+            Err(FetchError::IntegrityFailed { .. }) => {
+                note_repeat(hash);
+                self.fetch_unsized_once(source, hash, limit).await
+            }
+            outcome => outcome,
+        }
+    }
+
+    async fn fetch_unsized_once<B: BlobSource>(
         &self,
         source: &B,
         hash: &str,
@@ -972,7 +991,23 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         Ok(bytes)
     }
 
+    /// The whole blob in memory, fetched once more when the first bytes are not the blob's.
     async fn run<B: BlobSource>(
+        &self,
+        source: &B,
+        hash: &str,
+        expected_len: u64,
+    ) -> Result<(Vec<u8>, Vec<TransferSignal>), FetchError> {
+        match self.run_once(source, hash, expected_len).await {
+            Err(FetchError::IntegrityFailed { .. }) => {
+                note_repeat(hash);
+                self.run_once(source, hash, expected_len).await
+            }
+            outcome => outcome,
+        }
+    }
+
+    async fn run_once<B: BlobSource>(
         &self,
         source: &B,
         hash: &str,
@@ -1048,8 +1083,9 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     ///
     /// # Errors
     ///
-    /// [`FetchError::ChunkHashesRefused`] when the server sent another list. The file may still
-    /// be fetched whole, where its content address decides.
+    /// [`FetchError::ChunkHashesRefused`] when the server sent another list, and
+    /// [`FetchError::TooLarge`], before anything is asked for, when the list would be over
+    /// [`MAX_BLOB_LEN`]. The file may still be fetched whole, where its content address decides.
     #[instrument(skip(self, source, chunk_root), fields(class = ?self.class))]
     pub async fn fetch_chunk_hashes<B: BlobSource>(
         &self,
@@ -1059,6 +1095,11 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         chunk_root: &Hash32,
     ) -> Result<ChunkHashes, FetchError> {
         let expected_len = ChunkHashes::wire_len(plaintext_size);
+        // The list is held whole. A file whose list is longer is no photo, and is fetched whole.
+        let limit = MAX_BLOB_LEN as u64;
+        if expected_len > limit {
+            return Err(FetchError::TooLarge { limit });
+        }
         let mut wire = Vec::new();
         self.pull(
             &ChunkHashLists(source),
@@ -1229,6 +1270,12 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
             }
         });
     }
+}
+
+/// Log the one repeat of a fetch whose bytes did not hash to `hash`. Damage on the way passes; a
+/// second mismatch is the server's copy and stands.
+fn note_repeat(hash: &str) {
+    tracing::warn!(hash, "the bytes were not the blob's; fetching it once more");
 }
 
 /// Where a fetch starts: the blob's first bytes a caller already holds, by their count and the
@@ -1599,7 +1646,7 @@ fn degrade(
 ///
 /// A derivative is decrypted as its windows arrive, so its ciphertext is never held whole. The
 /// plaintext leaves here only once the whole ciphertext matched its address and every chunk
-/// authenticated.
+/// authenticated. Bytes that are not the blob's are dropped and fetched once more.
 ///
 /// A blob that does not open is discarded as [`FetchError::Unreadable`] and is
 /// **not** re-fetched: [`fetch_blob_into`] has already verified the bytes against their content
@@ -1616,13 +1663,19 @@ async fn fetch_representation<S: BlobSource>(
     let Some(opening) = opening else {
         return fetch_blob(source, &blob.hash, blob.size).await;
     };
-    let mut sink = OpeningSink(Ok(StreamDecryptor::new(
-        &opening.file_key,
-        &opening.id,
-        Vec::new(),
-    )
-    .with_commitment(opening.key_commitment)));
-    fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await?;
+    let fresh = || {
+        let decryptor = StreamDecryptor::new(&opening.file_key, &opening.id, Vec::new());
+        OpeningSink(Ok(decryptor.with_commitment(opening.key_commitment)))
+    };
+    let mut sink = fresh();
+    match fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await {
+        Err(FetchError::IntegrityFailed { .. }) => {
+            note_repeat(&blob.hash);
+            sink = fresh();
+            fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await?;
+        }
+        outcome => outcome?,
+    }
     sink.0.and_then(StreamDecryptor::finish).map_err(|error| {
         let state = Unreadable::of_stream(&error, AddressCheck::Matches)
             .unwrap_or(Unreadable::SealedBad);

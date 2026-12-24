@@ -92,7 +92,8 @@ const MAX_COHORT_HASH_LEN: usize = 128;
 #[derive(Schema, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
-    /// The address the account is identified by.
+    /// The address the account is identified by. An address is at most 254 characters (RFC 5321).
+    #[schema(max_length = 254)]
     pub email: String,
 
     /// The password that will authenticate this account's **sessions**.
@@ -243,6 +244,7 @@ async fn charge_registration_source(
 /// Neither credential may be empty: the `Json` extractor refuses one with `422` before the
 /// handler, so it costs no password hash and counts as no attempt.
 #[derive(Schema, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LoginRequest {
     /// The account's email address.
     #[schema(min_length = 1)]
@@ -290,6 +292,7 @@ impl fmt::Debug for LoginRequest {
 /// `Debug` is hand-written, for the same reason as [`LoginRequest`]: this field is a live
 /// credential.
 #[derive(Schema, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RefreshRequest {
     /// The refresh token issued by a previous login or refresh.
     #[schema(min_length = 1)]

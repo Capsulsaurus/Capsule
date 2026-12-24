@@ -11,6 +11,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use super::ManifestCore;
 use crate::backup::BackupError;
+use crate::crypto::encryption::MAX_BLOB_LEN;
 use crate::crypto::hash::{Hash32, Sha256Hasher};
 
 /// The most of an entry's body held at once while it is streamed.
@@ -109,6 +110,16 @@ impl<S: Read + Seek> Entries<S> {
     /// The hash the MANIFEST commits `path` to, when it lists it.
     pub(super) fn hash_of(&self, path: &str) -> Option<Hash32> {
         self.index.get(path).and_then(|located| located.hash)
+    }
+
+    /// Refuse `path` when it is over the bound of a payload that is held whole, by its size alone.
+    pub(super) fn hold_whole(&self, path: &str) -> Result<(), BackupError> {
+        match self.index.get(path) {
+            Some(located) if located.size > MAX_BLOB_LEN as u64 => Err(BackupError::Corrupt(
+                format!("{path} is {} bytes, over the limit", located.size),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Every path, in the order the bodies lie in the source.

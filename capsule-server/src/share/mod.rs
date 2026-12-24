@@ -86,7 +86,7 @@ pub const OPAQUE_ID_HEX_LEN: usize = OPAQUE_ID_LEN * 2;
 /// asset, so 8 MiB holds an album link over tens of thousands of assets. Its base64 is under
 /// 11 MiB, inside the 32 MiB backstop the issue route's group carries
 /// ([`crate::limits::MAX_REQUEST_BODY_BYTES`]), so the cap is this check's and not a `413`.
-pub const MAX_SHARE_METADATA_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SHARE_METADATA_BYTES: usize = capsule_core::sharing::MAX_SHARE_RECORD_LEN;
 
 /// One share link, as the serving path needs it.
 ///

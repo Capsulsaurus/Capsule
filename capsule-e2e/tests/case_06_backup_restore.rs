@@ -50,7 +50,7 @@ use capsule_core::crypto::provenance::ProvenanceChain;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PASSWORD, PROTOCOL_VERSION, Server};
-use capsule_library::lifecycle::{LifecycleError, Workspace};
+use capsule_library::lifecycle::{LifecycleError, Workspace, fetch_staging_name};
 use capsule_sdk::auth::{AuthClient, Session};
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
@@ -944,7 +944,10 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     let staging = out.path().join(STAGING_DIR);
     std::fs::create_dir_all(&staging).expect("the staging directory");
     std::fs::write(
-        staging.join(format!("{}.opening", bundle.ciphertext_hash.to_hex())),
+        staging.join(fetch_staging_name(
+            &resumed_asset,
+            &bundle.ciphertext_hash.to_hex(),
+        )),
         &sources[&resumed_asset.to_string()][..PLAINTEXT_CHUNK],
     )
     .expect("the staging file writes");

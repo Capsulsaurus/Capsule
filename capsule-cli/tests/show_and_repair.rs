@@ -54,7 +54,7 @@ const FAST_KDF: Argon2Params = Argon2Params {
 };
 
 /// The EXIF capture instant baked into [`exif_jpeg`], as the sidecar renders it.
-const EXIF_CAPTURE: &str = "2019-03-04T05:06:07Z";
+const EXIF_CAPTURE: &str = "2019-03-04T05:06:07+00:00";
 
 // ── Scratch plumbing ─────────────────────────────────────────────────────────
 
@@ -440,8 +440,11 @@ fn repair_reports_by_default_and_corrects_under_apply() {
     let (broken, month_before) = {
         let mut ws = fx.reopen();
         let broken = fx.asset_for(&ws, broken_image);
-        ws.correct_imported_capture_timestamp(&broken, jiff::Timestamp::now())
-            .expect("reproduce the stamp from before the repair existed");
+        ws.correct_imported_capture_timestamp(
+            &broken,
+            capsule_library::exif::ResolvedCapture::outside(jiff::Timestamp::now()),
+        )
+        .expect("reproduce the stamp from before the repair existed");
         let month = fx.month_dir(&ws, broken);
         (broken, month)
     };

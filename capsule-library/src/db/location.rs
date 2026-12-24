@@ -10,7 +10,6 @@ use std::ops::RangeInclusive;
 
 use capsule_core::domain::{GpsDatum, Wgs84Location};
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
-use jiff::Timestamp;
 use rusqlite::{OptionalExtension as _, params};
 use uuid::Uuid;
 
@@ -40,9 +39,8 @@ impl LocationRow {
         Some(Self {
             location: sidecar.effective_gps()?.normalized()?,
             capture_utc: sidecar
-                .effective_capture_timestamp()
-                .parse()
-                .map_or(0, Timestamp::as_second),
+                .effective_capture_time()
+                .map_or(0, |time| time.order().as_second()),
         })
     }
 

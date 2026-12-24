@@ -984,7 +984,8 @@ pub fn query_picker() -> Option<Picker> {
     }
 }
 
-/// A capture instant as a list row prints it, in UTC.
+/// A capture time as a list row prints it: an instant in UTC, a floating time as its clock
+/// showed it.
 fn when(asset: &AssetEntry) -> String {
     asset.captured.map_or_else(
         || "undated         ".to_owned(),

@@ -11,13 +11,13 @@
 //! For every managed asset, re-read the original's EXIF and resolve it exactly as the
 //! importer does ([`resolve_timezone`] over [`extract_exif`]):
 //!
-//! - **No resolvable instant** — no EXIF, no `DateTimeOriginal`, or a floating one with
-//!   neither an `OffsetTimeOriginal` nor a fix to anchor it — is **skipped**. Nothing is
+//! - **No capture time** — no EXIF, or no `DateTimeOriginal` — is **skipped**. Nothing is
 //!   recoverable, and nothing is known to be broken: the importer would write the same value
-//!   today. (A floating time is not treated as UTC here for the same reason the importer does
-//!   not: that would be a guess signed as a fact.)
-//! - **An instant equal to the recorded one** is skipped: the asset is correct.
-//! - **An instant that differs** is *affected*. The comparison is against the sidecar's
+//!   today.
+//! - **A time equal to the recorded one** is skipped: the asset is correct. Two instants are
+//!   equal whatever offset each is written with, and a floating time equals only itself: an
+//!   earlier importer that could not store one wrote its own clock, or took it for UTC.
+//! - **A time that differs** is *affected*. The comparison is against the sidecar's
 //!   **as-imported** capture timestamp only — never against import time, and never against a
 //!   user's correction — so an asset genuinely imported the second it was taken is not
 //!   reported as broken, and a deliberate correction is not mistaken for a parser fault.
@@ -29,7 +29,7 @@
 //! By construction the pass is a no-op on a library imported after the parser fix: that importer
 //! already wrote the resolved instant wherever one existed, and where none existed this pass
 //! skips. Assets whose capture time came from a Takeout record (`CaptureSource::Folded`) have
-//! no EXIF instant of their own and are left alone.
+//! no EXIF time of their own and are left alone.
 //!
 //! ## The write
 //!
@@ -49,10 +49,10 @@
 
 use std::path::Path;
 
-use capsule_library::exif::{extract_exif, resolve_timezone};
+use capsule_core::domain::CaptureTime;
+use capsule_library::exif::{ResolvedCapture, extract_exif, resolve_timezone};
 use capsule_library::lifecycle::Workspace;
 use colored::Colorize as _;
-use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -69,17 +69,17 @@ pub struct RepairRequest {
 /// What re-reading one original's EXIF says about its recorded capture time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// The recorded value disagrees with the instant recovered from EXIF.
+    /// The recorded value disagrees with the one recovered from EXIF.
     Affected {
         /// The sidecar's capture timestamp, parsed; `None` when it does not parse.
-        recorded: Option<Timestamp>,
-        /// The instant the original's EXIF resolves to.
-        recovered: Timestamp,
+        recorded: Option<CaptureTime>,
+        /// What the original's EXIF says.
+        recovered: ResolvedCapture,
     },
-    /// The recorded value equals the recovered instant.
+    /// The recorded value equals the recovered one.
     Agrees,
-    /// The original carries no instant the importer could have resolved: nothing to recover.
-    NoInstant,
+    /// The original records no capture time: nothing to recover.
+    NoTime,
     /// The original could not be read at all.
     Unreadable(String),
 }
@@ -92,17 +92,18 @@ pub struct Affected {
     /// The sidecar's capture timestamp as written.
     pub recorded_text: String,
     /// The sidecar's capture timestamp, parsed; `None` when it does not parse.
-    pub recorded: Option<Timestamp>,
-    /// The instant the original's EXIF resolves to.
-    pub recovered: Timestamp,
+    pub recorded: Option<CaptureTime>,
+    /// What the original's EXIF says.
+    pub recovered: ResolvedCapture,
 }
 
 impl Affected {
-    /// Seconds from the recorded instant to the recovered one, when the recorded one parses.
+    /// Seconds from the recorded time to the recovered one, when the recorded one parses. Where
+    /// only one of them is an instant, the clock readings are compared.
     #[must_use]
     pub fn delta_seconds(&self) -> Option<i64> {
         self.recorded
-            .map(|recorded| self.recovered.as_second() - recorded.as_second())
+            .map(|recorded| seconds_between(&recorded, &self.recovered.time))
     }
 }
 
@@ -113,10 +114,10 @@ pub struct Detection {
     pub scanned: usize,
     /// Assets whose recorded capture time disagrees with their EXIF.
     pub affected: Vec<Affected>,
-    /// Assets whose recorded capture time equals their EXIF instant.
+    /// Assets whose recorded capture time equals their EXIF's.
     pub agrees: usize,
-    /// Assets with no recoverable instant.
-    pub no_instant: usize,
+    /// Assets whose original records no capture time.
+    pub no_time: usize,
     /// Assets whose original could not be read, with the reason.
     pub unreadable: Vec<(Uuid, String)>,
     /// Assets in trash, skipped without reading their originals.
@@ -151,6 +152,18 @@ pub enum RepairError {
     },
 }
 
+/// Whether two times are one, to the second an EXIF time has.
+fn says_the_same(a: &CaptureTime, b: &CaptureTime) -> bool {
+    a.instant_seconds() == b.instant_seconds() && seconds_between(a, b) == 0
+}
+
+fn seconds_between(from: &CaptureTime, to: &CaptureTime) -> i64 {
+    match (from.instant_seconds(), to.instant_seconds()) {
+        (Some(from), Some(to)) => to - from,
+        _ => to.local_seconds() - from.local_seconds(),
+    }
+}
+
 /// Compare one asset's recorded capture timestamp against what its original's EXIF resolves
 /// to, applying the importer's own resolution.
 #[tracing::instrument(skip_all, fields(original = %original.display()))]
@@ -168,22 +181,15 @@ pub fn detect_one(recorded: &str, original: &Path) -> Verdict {
             return Verdict::Unreadable(error.to_string());
         }
     };
-    let Some(secs) = resolve_timezone(&exif).capture_utc else {
-        tracing::debug!("repair: no resolvable EXIF instant; nothing to recover");
-        return Verdict::NoInstant;
+    let Some(recovered) = resolve_timezone(&exif) else {
+        tracing::debug!("repair: no EXIF capture time; nothing to recover");
+        return Verdict::NoTime;
     };
-    let Ok(recovered) = Timestamp::from_second(secs) else {
-        tracing::warn!(
-            secs,
-            "repair: EXIF instant out of range; treated as unrecoverable"
-        );
-        return Verdict::NoInstant;
-    };
-    let parsed = recorded.parse::<Timestamp>().ok();
-    if parsed.is_some_and(|recorded| recorded.as_second() == secs) {
+    let parsed = recorded.parse::<CaptureTime>().ok();
+    if parsed.is_some_and(|recorded| says_the_same(&recorded, &recovered.time)) {
         return Verdict::Agrees;
     }
-    tracing::debug!(recorded, %recovered, "repair: recorded capture time disagrees with EXIF");
+    tracing::debug!(recorded, recovered = %recovered.time, "repair: recorded capture time disagrees with EXIF");
     Verdict::Affected {
         recorded: parsed,
         recovered,
@@ -221,7 +227,7 @@ pub fn detect(ws: &Workspace) -> Detection {
                 recovered,
             }),
             Verdict::Agrees => detection.agrees += 1,
-            Verdict::NoInstant => detection.no_instant += 1,
+            Verdict::NoTime => detection.no_time += 1,
             Verdict::Unreadable(reason) => detection.unreadable.push((id, reason)),
         }
     }
@@ -229,7 +235,7 @@ pub fn detect(ws: &Workspace) -> Detection {
         scanned = detection.scanned,
         affected = detection.affected.len(),
         agrees = detection.agrees,
-        no_instant = detection.no_instant,
+        no_time = detection.no_time,
         unreadable = detection.unreadable.len(),
         trashed = detection.trashed.len(),
         "repair: capture-time detection complete"
@@ -247,7 +253,7 @@ pub fn apply(
     let budget = limit.unwrap_or(affected.len());
     let mut corrected = Vec::new();
     for item in affected.iter().take(budget) {
-        ws.correct_imported_capture_timestamp(&item.asset_id, item.recovered)
+        ws.correct_imported_capture_timestamp(&item.asset_id, item.recovered.clone())
             .map_err(|error| RepairError::Lifecycle {
                 asset_id: item.asset_id,
                 detail: error.to_string(),
@@ -318,7 +324,8 @@ pub fn render(request: RepairRequest, summary: &RepairSummary) -> String {
     }
 
     for item in &detection.affected {
-        let (asset_id, recorded, recovered) = (item.asset_id, &item.recorded_text, item.recovered);
+        let (asset_id, recorded, recovered) =
+            (item.asset_id, &item.recorded_text, &item.recovered.time);
         line(match item.delta_seconds() {
             Some(delta) => format!(
                 "  {asset_id}: recorded {recorded}, EXIF says {recovered} (off by {delta} s)"
@@ -364,12 +371,12 @@ pub fn render(request: RepairRequest, summary: &RepairSummary) -> String {
         line(NOTHING_TO_REPAIR.green().to_string());
     } else {
         line(format!(
-            "Capture-time repair: {} affected, {} corrected, {} already correct, {} without a \
-             recoverable EXIF instant, {} unreadable, {} in trash.",
+            "Capture-time repair: {} affected, {} corrected, {} already correct, {} without an \
+             EXIF capture time, {} unreadable, {} in trash.",
             detection.affected.len(),
             summary.corrected.len(),
             detection.agrees,
-            detection.no_instant,
+            detection.no_time,
             detection.unreadable.len(),
             detection.trashed.len(),
         ));

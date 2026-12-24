@@ -9,6 +9,7 @@ fn gps(lat: f64, lon: f64, datum: GpsDatum) -> Gps {
         lon,
         source: GpsSource::Exif,
         datum,
+        unknown: Default::default(),
     }
 }
 

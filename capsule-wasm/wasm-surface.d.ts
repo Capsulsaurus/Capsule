@@ -465,7 +465,7 @@ export interface RefreshRequest {
  */
 export interface RegisterRequest {
     /**
-     * The address the account is identified by.
+     * The address the account is identified by. An address is at most 254 characters (RFC 5321).
      */
     readonly email: string;
     /**
@@ -959,6 +959,11 @@ export class CapsuleApi {
      * `GET /s/{opaque_id}`.
      */
     shareMetadata(opaque_id: string): Promise<SharedMetadataResponse>;
+    /**
+     * `GET /s/{opaque_id}/blob/{hash}` for the link's own sealed record, which is held whole and
+     * so is read no further than its bound.
+     */
+    shareRecord(opaque_id: string, hash: string): Promise<Uint8Array>;
     /**
      * `GET /s/{opaque_id}/wrapped-secret`.
      */

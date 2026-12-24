@@ -130,7 +130,7 @@ Moving from another service is an import and not a new pipeline. A **source adap
 
 A1. Embedded EXIF wins over the exporter's metadata, except for what the exporter is the authority on: album membership, favourites and descriptions the user typed. The fold happens at extraction, so one archive gives the same plan on every run.
 
-A2. The capture time written is the file's EXIF instant, else the adapter's folded value, else the import clock. The raw exporter value is never used, as it would beat a floating EXIF time that should win.
+A2. The capture time written is the file's own EXIF time, with an offset or without (:rule[design/metadata#A8]), else the adapter's folded value, else the import clock. An exporter's instant never fills in the offset a camera left out: it is a different claim about the photo, and an exporter that read the same clock as UTC would confirm its own mistake.
 
 A3 (planned #1449). A Takeout archive is read in place. Today it must be extracted first.
 

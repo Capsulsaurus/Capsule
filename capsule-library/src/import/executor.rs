@@ -444,6 +444,7 @@ pub(crate) fn stack_membership(
             stack_role(role)
         },
         member_index: Some(seq as u32),
+        unknown: Default::default(),
     })
 }
 

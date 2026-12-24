@@ -4335,6 +4335,55 @@ fn every_response_of_every_operation_declares_the_protocol_window() {
     assert!(responses > 100, "only {responses} responses were walked");
 }
 
+/// The names of the component schemas `schema` refers to, itself and at any depth.
+fn referenced(schema: &serde_json::Value, schemas: &serde_json::Value, found: &mut Vec<String>) {
+    match schema {
+        serde_json::Value::Object(fields) => {
+            if let Some(name) = fields.get("$ref").and_then(|r| r.as_str()) {
+                let name = name.rsplit('/').next().expect("a component").to_owned();
+                if !found.contains(&name) {
+                    found.push(name.clone());
+                    referenced(&schemas[&name], schemas, found);
+                }
+            }
+            for value in fields.values() {
+                referenced(value, schemas, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                referenced(item, schemas, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// E1: every object a client can send in a JSON body refuses a field it does not declare, at any
+/// depth. A server that ignored one would answer as if it had done what was asked.
+#[test]
+fn every_request_body_refuses_an_undeclared_field() {
+    let document = capsule_server::openapi().expect("router describes itself");
+    let json = serde_json::to_value(&document).expect("a document serializes");
+    let schemas = &json["components"]["schemas"];
+
+    let mut names = Vec::new();
+    for (_, _, operation) in operations(&json) {
+        referenced(
+            &operation["requestBody"]["content"]["application/json"],
+            schemas,
+            &mut names,
+        );
+    }
+    names.retain(|name| schemas[name]["properties"].is_object());
+    assert!(names.len() > 30, "only {} bodies were found", names.len());
+    let open: Vec<_> = names
+        .iter()
+        .filter(|name| schemas[name]["additionalProperties"] != false)
+        .collect();
+    assert!(open.is_empty(), "these accept an unknown field: {open:?}");
+}
+
 /// Whether `method` is one the design holds to the handshake's grammar only.
 ///
 /// "Reads of any past version succeed" (threat-model/validation.md, Fail-Closed Rules): a

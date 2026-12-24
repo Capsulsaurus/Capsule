@@ -122,7 +122,7 @@ Each axis reads the effective value: the user's if set, else the imported one.
 
 :::rules[Axes]{complete planned="#1381"}
 
-X1 (planned #1447). Camera and lens are searchable once import records them.
+X1. Camera and lens are searchable. Import records them for a still, and not for a video.
 
 X2 (planned #1288). Recognised text is searchable once text recognition exists.
 
@@ -244,4 +244,4 @@ Nothing is tested. The tests to write: the parser fuzzed and round-tripped, with
 
 ## Gaps
 
-Lexical search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), camera facts [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), text recognition [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), a real model runner [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Lexical search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), text recognition [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), a real model runner [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

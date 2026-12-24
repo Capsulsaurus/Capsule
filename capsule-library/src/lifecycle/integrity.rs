@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
+use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest};
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use super::import::{create_dir_durable, sync_dir_entries};
 use super::newer::newer_files;
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
+use crate::bounded::read_whole;
 use crate::library::load_receipts;
 use crate::utils::paths::write_durable;
 
@@ -41,7 +43,8 @@ pub enum Damage {
     OriginalWithoutRecord,
     /// The sidecar of a chained asset is missing or does not decode.
     SidecarUnreadable,
-    /// The sidecar names another asset, or its signature does not verify.
+    /// The sidecar names another asset, its signature does not verify, or the chain beside it
+    /// seals another version.
     SidecarRefused,
     /// A sidecar with no chain beside it. It is reported and never touched.
     ChainMissing,
@@ -236,16 +239,19 @@ impl Workspace {
     /// What is wrong with the signed files of an asset this workspace opened, if anything.
     fn record_damage(&self, asset: &AssetState) -> Option<Damage> {
         // The file is read again: the held state is what it was when the library opened.
-        match self.read_sidecar(&self.sidecar_path(asset)) {
+        let sidecar = match self.read_sidecar(&self.sidecar_path(asset)) {
             None => return Some(Damage::SidecarUnreadable),
             Some(sidecar) if sidecar.uuid != asset.asset_id || !sidecar.verify(&self.directory) => {
                 return Some(Damage::SidecarRefused);
             }
-            Some(_) => {}
-        }
+            Some(sidecar) => sidecar,
+        };
         let Ok(chain) = read_chain(&self.provenance_path(asset)) else {
             return Some(Damage::ChainUnreadable);
         };
+        if !is_sealed_in(&sidecar, chain.records()) {
+            return Some(Damage::SidecarRefused);
+        }
         self.chain_stands(
             asset.asset_id,
             asset.album_id,
@@ -279,7 +285,7 @@ impl Workspace {
     }
 
     fn read_sidecar(&self, path: &Path) -> Option<SidecarV1> {
-        SidecarV1::from_canonical_slice(&fs::read(path).ok()?, SIDECAR_SCHEMA_V1).ok()
+        SidecarV1::from_canonical_slice(&read_whole(path).ok()?, SIDECAR_SCHEMA_V1).ok()
     }
 
     /// Whether the asset's original belongs on this device: the index says this device owns it,
@@ -339,18 +345,17 @@ impl Workspace {
         let Some(dir) = finding.path.parent() else {
             return Ok(false);
         };
-        if self
-            .read_sidecar(&finding.path)
-            .is_some_and(|held| held.uuid == id && held.verify(&self.directory))
-        {
-            return Ok(false);
-        }
         let chain_path = dir.join(format!("{}.provenance.cbor", id.simple()));
         let blob_path = dir.join(format!("{}.metadata.bin", id.simple()));
-        let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), fs::read(&blob_path)) else {
+        let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), read_whole(&blob_path)) else {
             tracing::error!("integrity: no sealed metadata here to rebuild the sidecar from");
             return Ok(false);
         };
+        if self.read_sidecar(&finding.path).is_some_and(|held| {
+            held.uuid == id && held.verify(&self.directory) && is_sealed_in(&held, chain.records())
+        }) {
+            return Ok(false);
+        }
         let Some(album) = chain.records().last().map(|r| r.manifest.core.album_id) else {
             return Ok(false);
         };
@@ -537,6 +542,11 @@ impl Workspace {
         tracing::info!(pruned, "integrity: cache entries of unknown assets removed");
         Ok(pruned)
     }
+}
+
+/// Whether `sidecar` is the version of the metadata the chain `records` seals.
+fn is_sealed_in(sidecar: &SidecarV1, records: &[ProvenanceRecord]) -> bool {
+    sealing_manifest(records).is_some_and(|sealing| sidecar.is_sealed_by(sealing))
 }
 
 #[cfg(test)]

@@ -56,6 +56,7 @@ impl Fixture {
                     stack_type: StackType::Burst,
                     role,
                     member_index: None,
+                    unknown: Default::default(),
                 }),
             )
             .expect("stack membership");

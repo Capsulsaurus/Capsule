@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule está creando las claves que protegen tu biblioteca. Cada paso aparece a continuación.",
   "app.enrollment.title": "Configurando este dispositivo",
   "app.export.action": "Exportar",
-  "app.export.disposition.reduced": "Reducida a una ciudad",
+  "app.export.disposition.reduced": "Solo la zona aproximada",
   "app.export.disposition.removed": "Eliminado",
   "app.export.disposition.retained": "Conservado",
   "app.export.field.camera_serial": "Número de serie de la cámara",

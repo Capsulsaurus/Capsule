@@ -1516,8 +1516,8 @@
     "context": "Toolbar button that starts the export."
   },
   "app.export.disposition.reduced": {
-    "message": "Reduced to a city",
-    "context": "What happens to the location: it is coarsened rather than removed, so a photo still says roughly where it was taken."
+    "message": "Approximate area only",
+    "context": "What happens to the location: it is moved to the nearest point of a one-kilometre grid rather than removed, so a photo still says roughly where it was taken."
   },
   "app.export.disposition.removed": {
     "message": "Removed",
@@ -1541,7 +1541,7 @@
   },
   "app.export.field.location": {
     "message": "Location",
-    "context": "Name of one detail removed when photos leave Capsule. Reduced to a city rather than removed outright."
+    "context": "Name of one detail removed when photos leave Capsule. Reduced to an approximate area rather than removed outright."
   },
   "app.export.field.session_id": {
     "message": "Session identifier",

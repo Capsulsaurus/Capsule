@@ -712,7 +712,11 @@ fn entry(ws: &Workspace, asset_id: Uuid) -> Option<AssetEntry> {
     Some(AssetEntry {
         asset_id,
         album_id: view.album_id,
-        captured: view.capture_timestamp.parse().ok(),
+        captured: view
+            .capture_timestamp
+            .parse::<capsule_core::domain::CaptureTime>()
+            .ok()
+            .map(|time| time.order()),
         ext: asset.ext.clone(),
         original: ws.original_path(&asset_id),
         hidden: view.hidden,

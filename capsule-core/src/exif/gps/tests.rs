@@ -51,6 +51,7 @@ fn msl(m: f64) -> Option<Altitude> {
     Some(Altitude {
         m,
         reference: HeightReference::Msl,
+        unknown: Default::default(),
     })
 }
 
@@ -83,6 +84,7 @@ fn iphone_6_keeps_altitude_and_direction_and_no_guessed_time() {
         Some(Bearing {
             deg: 40183.0 / 1728.0,
             reference: Some(NorthReference::True),
+            unknown: Default::default(),
         })
     );
     assert_eq!(capture.gps_time, None);
@@ -152,7 +154,7 @@ fn pixel_2_dop_stores_no_accuracy() {
     let capture = capture_of(&location);
     assert_eq!(capture.accuracy, None);
     assert_eq!(capture.gps_time.as_deref(), Some("2019-01-19T19:12:51Z"));
-    let altitude = capture.alt.unwrap();
+    let altitude = capture.alt.as_ref().unwrap();
     assert!(altitude.m == 0.0 && altitude.m.is_sign_positive());
 }
 
@@ -321,6 +323,7 @@ fn a_bad_auxiliary_tag_keeps_its_good_neighbours() {
             accuracy: Some(GpsAccuracy {
                 m: 4.8,
                 kind: AccuracyKind::Bound,
+                unknown: Default::default(),
             }),
             ..GpsCapture::default()
         }
@@ -352,6 +355,7 @@ fn fractional_gps_time_and_magnetic_direction() {
         Some(Bearing {
             deg: 90.25,
             reference: Some(NorthReference::Magnetic),
+            unknown: Default::default(),
         })
     );
 }
@@ -370,6 +374,7 @@ fn an_ellipsoidal_altitude_keeps_its_reference() {
         Some(Altitude {
             m: 120.0,
             reference: HeightReference::Ellipsoid,
+            unknown: Default::default(),
         })
     );
 }
@@ -604,13 +609,16 @@ fn a_real_gps_ifd_reaches_the_stored_location() {
             accuracy: Some(GpsAccuracy {
                 m: 6.5,
                 kind: AccuracyKind::Bound,
+                unknown: Default::default(),
             }),
             gps_time: Some("2021-06-07T14:03:09Z".to_owned()),
             direction: Some(Bearing {
                 deg: 180.0,
                 reference: Some(NorthReference::True),
+                unknown: Default::default(),
             }),
             datum_ambiguity: None,
+            unknown: Default::default(),
         })
     );
 }
