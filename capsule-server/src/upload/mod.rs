@@ -176,6 +176,11 @@ impl UploadContext {
         &self.quota
     }
 
+    /// The blob store, for a response body that outlives the request's borrow of this context.
+    pub fn blob_handle(&self) -> Arc<dyn BlobStore> {
+        Arc::clone(&self.blobs)
+    }
+
     /// Where a guest drop's link gets its caps back ([`reservation::refund_drop_logged`]).
     pub fn drops(&self) -> &dyn DropStore {
         self.drops.as_ref()

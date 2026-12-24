@@ -91,7 +91,7 @@ pub(super) struct PreparedStill {
 impl PreparedStill {
     /// The outcome for bytes that yielded no pixels: EXIF dimensions only, no LQIP, no
     /// derivatives, and `status` carrying which of the reasons it was.
-    fn undecoded(
+    pub(super) fn undecoded(
         format: Option<StillFormat>,
         exif_dimensions: Option<Dimensions>,
         status: DerivativeStatus,

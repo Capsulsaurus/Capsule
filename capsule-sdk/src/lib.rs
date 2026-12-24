@@ -27,6 +27,8 @@ pub mod client;
 pub mod cohort;
 pub mod deadline;
 pub mod directory;
+pub mod drop_guest;
+pub mod drop_inbox;
 pub mod drop_links;
 pub mod enrollment;
 pub mod events;

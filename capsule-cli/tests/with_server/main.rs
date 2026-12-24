@@ -24,6 +24,8 @@ use capsule_sdk::albums::{AlbumClient, AlbumTransport};
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod drops;
+
 const NEW_PASSPHRASE: &str = "the new device's passphrase";
 
 /// One machine: a scratch home, signed in or not.

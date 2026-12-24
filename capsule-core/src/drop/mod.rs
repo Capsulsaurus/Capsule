@@ -26,7 +26,8 @@ use crate::crypto::encryption::{
 };
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{
-    DEK_CIPHERTEXT_LEN, DekKeypair, ESEED_LEN, SealedSecret, encapsulate_to_public_derand,
+    DEK_CIPHERTEXT_LEN, DEK_PUBLIC_LEN, DekKeypair, ESEED_LEN, SealedSecret,
+    encapsulate_to_public_derand,
 };
 use crate::crypto::label::Label;
 use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID};
@@ -111,6 +112,58 @@ impl UploadLink {
         }
     }
 }
+
+/// What a guest reads out of an upload link's fragment: the reverse of [`UploadLink::fragment`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestFragment {
+    /// The Drop Key's public half.
+    pub drop_pubkey: Vec<u8>,
+    /// For a link with a passphrase, the salt and the cost its verifier is derived with.
+    pub passphrase: Option<([u8; PASSPHRASE_SALT_LEN], Argon2Params)>,
+}
+
+impl GuestFragment {
+    /// Read `text`, the fragment without its `#`. `None` when it is not whole.
+    ///
+    /// The cost comes from whoever wrote the link, so one no shipped preset reaches is refused: it
+    /// would take a sender's memory for as long as it liked.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        use base64::Engine as _;
+        let mut fields = text.split('~');
+        let drop_pubkey = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(fields.next()?)
+            .ok()
+            .filter(|key| key.len() == DEK_PUBLIC_LEN)?;
+        let gate: Vec<&str> = fields.collect();
+        let passphrase = match gate.as_slice() {
+            [] => None,
+            [mem_kib, t_cost, p_cost, salt] => {
+                let cost =
+                    |field: &str, most: u32| field.parse().ok().filter(|n| (1..=most).contains(n));
+                let params = Argon2Params {
+                    mem_kib: cost(mem_kib, MAX_GUEST_MEM_KIB)?,
+                    t_cost: cost(t_cost, MAX_GUEST_PASSES)?,
+                    p_cost: cost(p_cost, MAX_GUEST_PASSES)?,
+                };
+                let mut bytes = [0; PASSPHRASE_SALT_LEN];
+                hex::decode_to_slice(salt, &mut bytes).ok()?;
+                Some((bytes, params))
+            }
+            _ => return None,
+        };
+        Some(Self {
+            drop_pubkey,
+            passphrase,
+        })
+    }
+}
+
+/// The most memory a link may ask a sender's key derivation for: 1 GiB.
+const MAX_GUEST_MEM_KIB: u32 = 1024 * 1024;
+
+/// The most passes, and the most lanes, a link may ask for.
+const MAX_GUEST_PASSES: u32 = 16;
 
 /// Identifies a provisioned upload link: its opaque id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -465,10 +518,40 @@ pub fn seal_drop(
     content_type: &str,
     filename: Option<&str>,
 ) -> Result<SealedDrop, DropError> {
+    let mut ciphertext = Vec::new();
+    let descriptor = seal_drop_from(
+        plaintext,
+        &mut ciphertext,
+        drop_pubkey,
+        link,
+        content_type,
+        filename,
+    )?;
+    Ok(SealedDrop {
+        descriptor,
+        ciphertext,
+    })
+}
+
+/// [`seal_drop`] over a file that is read and written in pieces, for a sender that does not hold it
+/// whole. Returns the descriptor of what it wrote to `ciphertext`.
+///
+/// # Errors
+///
+/// As [`seal_drop`], and [`DropError::Crypto`] when the file cannot be read or written.
+pub fn seal_drop_from(
+    plaintext: impl std::io::Read,
+    ciphertext: impl std::io::Write,
+    drop_pubkey: &[u8],
+    link: UploadLinkId,
+    content_type: &str,
+    filename: Option<&str>,
+) -> Result<DropDescriptor, DropError> {
     // Every value the seal randomizes comes from the OS CSPRNG here, and nowhere else in a shipping
     // build can a caller supply one.
     seal_drop_with(
         plaintext,
+        ciphertext,
         drop_pubkey,
         link,
         content_type,
@@ -510,28 +593,34 @@ pub fn seal_drop_derand(
     filename: Option<&str>,
     randomness: &DropRandomness,
 ) -> Result<SealedDrop, DropError> {
-    seal_drop_with(
+    let mut ciphertext = Vec::new();
+    let descriptor = seal_drop_with(
         plaintext,
+        &mut ciphertext,
         drop_pubkey,
         link,
         content_type,
         filename,
         randomness,
-    )
+    )?;
+    Ok(SealedDrop {
+        descriptor,
+        ciphertext,
+    })
 }
 
 fn seal_drop_with(
-    plaintext: &[u8],
+    plaintext: impl std::io::Read,
+    ciphertext: impl std::io::Write,
     drop_pubkey: &[u8],
     link: UploadLinkId,
     content_type: &str,
     filename: Option<&str>,
     randomness: &DropRandomness,
-) -> Result<SealedDrop, DropError> {
+) -> Result<DropDescriptor, DropError> {
     let id = StreamId::without_epoch(randomness.nonce_prefix);
-    let mut ciphertext = Vec::new();
-    let (enc, _) = seal_stream(&randomness.k, id, plaintext, &mut ciphertext)
-        .map_err(|_| DropError::Crypto("the sealed file does not open"))?;
+    let (enc, _) = seal_stream(&randomness.k, id, plaintext, ciphertext)
+        .map_err(|_| DropError::Crypto("the file could not be sealed"))?;
     let mut descriptor = DropDescriptor {
         content_type: content_type.to_owned(),
         plaintext_size: enc.plaintext_size,
@@ -542,10 +631,7 @@ fn seal_drop_with(
     };
 
     write_drop_key(&mut descriptor, drop_pubkey, link, filename, randomness)?;
-    Ok(SealedDrop {
-        descriptor,
-        ciphertext,
-    })
+    Ok(descriptor)
 }
 
 /// The last step of [`seal_drop_derand`] on its own, over a descriptor a test altered.

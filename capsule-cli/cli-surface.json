@@ -1333,6 +1333,74 @@
       "name": "drop",
       "subcommands": [
         {
+          "about": "Accept files people sent you: each becomes an asset of an album, which every member of the album can open, and is pushed. One cut short is finished by running it again",
+          "args": [
+            {
+              "help": "The files' ids, from 'capsule drop list'",
+              "id": "drops",
+              "positional": true,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DROP_ID"
+              ]
+            },
+            {
+              "help": "Accept everything that waits",
+              "id": "all",
+              "long": "all",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library to add them to",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "The album they go into (default: Imports)",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: under `drops`, the asset each file became, whether it reached the server, and why one failed",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "adopt"
+        },
+        {
           "about": "Issue, list and revoke the links people upload through",
           "name": "link",
           "subcommands": [
@@ -1489,6 +1557,123 @@
               "name": "revoke"
             }
           ]
+        },
+        {
+          "about": "List the files people sent you that wait for you to accept them, oldest first",
+          "args": [
+            {
+              "help": "Path to the Capsule library whose keys open them",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: the files under `drops`, each with its id, its name, its type and size as its sender stated them, and whether it opens",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Delete files people sent you without accepting them. They are gone for good",
+          "args": [
+            {
+              "help": "The files' ids, from 'capsule drop list'",
+              "id": "drops",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DROP_ID"
+              ]
+            },
+            {
+              "help": "Delete them without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: under `drops`, whether each was deleted",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "reject"
+        },
+        {
+          "about": "Send files through an upload link somebody gave you. They are encrypted on this device, and neither an account nor a library is needed",
+          "args": [
+            {
+              "help": "The whole link, with what follows the #",
+              "id": "url",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "help": "The files to send",
+              "id": "files",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Read the link's passphrase from stdin instead of prompting",
+              "id": "link_passphrase_stdin",
+              "long": "link-passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: the link's id and, under `files`, whether each was sent",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "send"
         }
       ]
     },

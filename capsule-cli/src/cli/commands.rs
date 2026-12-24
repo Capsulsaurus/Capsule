@@ -1208,6 +1208,73 @@ pub(crate) enum ShareCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum DropCommands {
+    /// List the files people sent you that wait for you to accept them, oldest first
+    List {
+        /// Path to the Capsule library whose keys open them
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print one JSON document on stdout: the files under `drops`, each with its id, its
+        /// name, its type and size as its sender stated them, and whether it opens
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept files people sent you: each becomes an asset of an album, which every member of the
+    /// album can open, and is pushed. One cut short is finished by running it again
+    Adopt {
+        /// The files' ids, from 'capsule drop list'
+        #[arg(value_name = "DROP_ID", required_unless_present = "all")]
+        drops: Vec<String>,
+        /// Accept everything that waits
+        #[arg(long, conflicts_with = "drops")]
+        all: bool,
+        /// Path to the Capsule library to add them to
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// The album they go into (default: Imports)
+        #[arg(long, value_name = "ALBUM_ID")]
+        album: Option<Uuid>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print one JSON document on stdout: under `drops`, the asset each file became, whether
+        /// it reached the server, and why one failed
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete files people sent you without accepting them. They are gone for good
+    Reject {
+        /// The files' ids, from 'capsule drop list'
+        #[arg(value_name = "DROP_ID", required = true)]
+        drops: Vec<String>,
+        /// Delete them without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print one JSON document on stdout: under `drops`, whether each was deleted
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send files through an upload link somebody gave you. They are encrypted on this device, and
+    /// neither an account nor a library is needed
+    Send {
+        /// The whole link, with what follows the #
+        #[arg(value_name = "URL")]
+        url: String,
+        /// The files to send
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+        /// Read the link's passphrase from stdin instead of prompting
+        #[arg(long)]
+        link_passphrase_stdin: bool,
+        /// Print one JSON document on stdout: the link's id and, under `files`, whether each was
+        /// sent
+        #[arg(long)]
+        json: bool,
+    },
     /// Issue, list and revoke the links people upload through
     Link {
         #[command(subcommand)]

@@ -12,6 +12,7 @@ use capsule_library::lifecycle::LifecycleError;
 use capsule_sdk::albums::{AlbumError, LifecycleOpError};
 use capsule_sdk::auth::AuthError;
 use capsule_sdk::directory::DirectoryError;
+use capsule_sdk::drop_guest::GuestError;
 use capsule_sdk::drop_links::DropLinkError;
 use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::fetch::FetchError;
@@ -278,6 +279,7 @@ fn classify(error: &(dyn std::error::Error + 'static)) -> Option<Class> {
         LifecycleOpError,
         ShareError,
         DropLinkError,
+        GuestError,
         DatasetError,
         LifecycleError,
         ShareCommandError,
@@ -528,6 +530,20 @@ impl Classify for DropLinkError {
             Self::Unauthorized => Kind::NotAuthenticated,
             Self::UpgradeRequired(_) => Kind::Refused,
             Self::BadAnswer(_) | Self::Transport(_) => Kind::Unreachable,
+            Self::Content(error) => return error.classify(),
+        };
+        (kind, owned(self.error_code()))
+    }
+}
+
+impl Classify for GuestError {
+    fn classify(&self) -> Class {
+        let kind = match self {
+            Self::NotALink => Kind::Usage,
+            Self::NotFound | Self::Refused { status: 0, .. } => Kind::Refused,
+            Self::Refused { status, .. } => Kind::of_status(*status),
+            Self::Transport(_) | Self::Unconfirmed => Kind::Unreachable,
+            Self::Read(_) => Kind::Failed,
         };
         (kind, owned(self.error_code()))
     }

@@ -124,7 +124,7 @@ pub use self::sync_apply::{
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{
     DerivativeBlob, OPAQUE_CONTENT_TYPE, OriginalChanged, OriginalCiphertext, UploadBundle,
-    WIRE_ORIGINAL_CONTENT_TYPES, wire_content_type,
+    WIRE_ORIGINAL_CONTENT_TYPES, guess_content_type, wire_content_type,
 };
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;

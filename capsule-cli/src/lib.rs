@@ -53,6 +53,7 @@ pub mod db;
 pub mod demo;
 mod device;
 mod docs;
+mod drop_inbox;
 pub mod drop_links;
 pub mod edit;
 mod failure;
@@ -1093,6 +1094,13 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Drop ──────────────────────────────────────────────────────────
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
+        Commands::Drop {
+            command:
+                command @ (DropCommands::List { .. }
+                | DropCommands::Adopt { .. }
+                | DropCommands::Reject { .. }
+                | DropCommands::Send { .. }),
+        } => Box::pin(drop_inbox::run(command)).await?,
         Commands::Drop {
             command: DropCommands::Link { command },
         } => match command {

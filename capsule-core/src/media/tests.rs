@@ -4481,3 +4481,16 @@ fn a_panicking_encoder_is_caught_like_a_panicking_decoder() {
         "an unwind from anywhere in generation becomes a reported error, never an abort"
     );
 }
+
+/// AVIF alone goes to a decoder that is not Rust code, so it alone is kept from a stranger's file.
+#[test]
+fn only_avif_needs_the_platforms_decoder() {
+    assert!(StillFormat::Avif.needs_platform_decoder());
+    for format in SUPPORTED_STILL_FORMATS {
+        assert_eq!(
+            format.needs_platform_decoder(),
+            *format == StillFormat::Avif,
+            "{format}"
+        );
+    }
+}

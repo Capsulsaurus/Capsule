@@ -133,8 +133,14 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   Copy the URL when it is printed: it cannot be shown again.
 - `capsule drop link list` lists your links and what each has taken, and
   `capsule drop link revoke <id>` closes one.
-- No client can open what arrives yet
-  ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+- `capsule drop list --library ./photos` lists what arrived. The sender chose the name and the
+  type, so read them as a stranger's words.
+- `capsule drop adopt --library ./photos <id>` adds a file to your library and pushes it. `--all`
+  takes everything, and `--album <id>` puts it in an album, where every member can open it. If it
+  is cut short, run it again.
+- `capsule drop reject <id>` deletes a file for good.
+- `capsule drop send <url> <file>...` sends files through a link somebody gave you, without a
+  browser or an account.
 
 ## Check who you share with
 
