@@ -113,7 +113,8 @@ async fn a_published_directory_is_served_back_byte_for_byte() {
     );
 }
 
-/// Invariant 23: a version that does not strictly advance is refused and changes nothing.
+/// Invariant 23: a version that does not strictly advance is refused and changes nothing, and so is
+/// one that jumps.
 #[tokio::test]
 async fn a_non_advancing_version_is_refused_and_leaves_the_stored_document_alone() {
     let fixture = Fixture::working();
@@ -123,8 +124,9 @@ async fn a_non_advancing_version_is_refused_and_leaves_the_stored_document_alone
     publish(&fixture, &bearer, &ik, held.clone(), StatusCode::OK).await;
 
     // Equal is refused too. A republished version could carry a *different* device list under
-    // the same number, which is the rollback wearing the right version.
-    for version in [5_u64, 4, 1] {
+    // the same number, which is the rollback wearing the right version. One out of reach would
+    // leave the owner no next version to revoke a device with.
+    for version in [5_u64, 4, 1, 5 + (1 << 16) + 1, u64::MAX] {
         let problem: Value = publish(
             &fixture,
             &bearer,

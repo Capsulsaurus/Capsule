@@ -216,12 +216,13 @@ pub enum PublishRejection {
         code: crate::problem::Code,
     },
 
-    /// Invariant 23: the version does not strictly advance.
+    /// Invariant 23: the version does not strictly advance, or it is further ahead than any number
+    /// of device changes explains.
     ///
     /// Carries both numbers. That is not a disclosure — the caller may fetch their own
     /// directory and read the stored version anyway — and it is the difference between a client
     /// that re-reads and republishes and one that retries the same losing document forever.
-    #[error("directory version {submitted} does not advance the stored version {stored}")]
+    #[error("directory version {submitted} does not follow the stored version {stored}")]
     #[problem(status = 409, title = "Directory version conflict")]
     VersionConflict {
         /// The version currently in force.
@@ -482,6 +483,11 @@ async fn succession(
             },
             NotASuccessor::Identity => PublishRejection::IdentityMismatch {
                 code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+            },
+            NotASuccessor::TooFarAhead { stored } => PublishRejection::VersionConflict {
+                stored,
+                submitted: directory.core.directory_version,
+                code: error_codes::DIRECTORY_VERSION_CONFLICT.into(),
             },
         }
     })

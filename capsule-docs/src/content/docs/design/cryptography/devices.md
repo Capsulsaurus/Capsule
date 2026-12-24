@@ -93,7 +93,7 @@ The document omits the identity key, because a document that names its own signe
 
 D1. The user's identity key signs the directory. It covers every device entry, including keys a newer writer added.
 
-D2. `directory_version` rises on every change. The server refuses a publish that does not advance it.
+D2. `directory_version` rises on every change. The server refuses a publish that does not advance it, and one more than 65,536 ahead of the version in force. No account changes its devices that often, so a device that was offline for long still passes. Without the bound, whoever copied the identity key could publish the highest number there is, and the owner could remove no device any more.
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
@@ -200,6 +200,7 @@ An operator who restores the server from an old backup brings an old directory b
 | Failure                                 | Outcome                                            |
 | --------------------------------------- | -------------------------------------------------- |
 | The server serves an older directory    | Refused with both versions named (:rule[D4])       |
+| A version too far ahead                 | `409` with the version in force (:rule[D2])        |
 | The directory does not verify           | Refused before the caller sees it                  |
 | A publish under another identity key    | `403`, with no detail                              |
 | The secure element refuses or is absent | An error that names it, never a software signature |

@@ -182,3 +182,17 @@ fn another_identity_key_needs_the_recovery_key_in_force() {
         Err(NotASuccessor::Identity)
     );
 }
+
+/// A version at the end of the numbers would leave the owner no next one to revoke a device with.
+#[test]
+fn a_version_does_not_jump_out_of_the_owners_reach() {
+    let ik = HybridSigningKey::generate();
+    let before = published(&directory(7, None, vec![], &ik), &ik);
+    for (stored, held) in [(None, 0), (Some(&before), 7)] {
+        let at = |version| judged(stored, None, &directory(version, None, vec![], &ik), &ik);
+        assert!(at(held + MAX_VERSION_JUMP).is_ok());
+        for far in [held + MAX_VERSION_JUMP + 1, u64::MAX] {
+            assert_eq!(at(far), Err(NotASuccessor::TooFarAhead { stored: held }));
+        }
+    }
+}
