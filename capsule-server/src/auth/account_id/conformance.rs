@@ -57,7 +57,7 @@ async fn adopt(h: &dyn Harness, from: &UserId, to: &UserId, key: &[u8]) -> Adopt
         .expect("answers")
 }
 
-async fn publish(h: &dyn Harness, user: &UserId) {
+pub(super) async fn publish(h: &dyn Harness, user: &UserId) {
     let outcome = h
         .directories()
         .publish(

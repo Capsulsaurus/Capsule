@@ -32,15 +32,17 @@ const HOLDS_SOMETHING: &str = "SELECT \
     OR EXISTS (SELECT 1 FROM quota_attributions WHERE user_id = $1) AS answer";
 
 /// Whether the id `$1` is or was somebody's: a live account, one that is gone, or one that left
-/// something behind.
+/// something behind. An id kept for the key `$2` is free to it: the account that had it published
+/// nothing, so a ledger it left holds at most a directory no store took.
 const USED: &str = "SELECT \
     EXISTS (SELECT 1 FROM accounts WHERE user_id = $1) \
-    OR EXISTS (SELECT 1 FROM used_account_ids WHERE user_id = $1) \
     OR EXISTS (SELECT 1 FROM device_directories WHERE user_id = $1) \
     OR EXISTS (SELECT 1 FROM assets WHERE owner_id = $1) \
     OR EXISTS (SELECT 1 FROM albums WHERE owner_id = $1) \
     OR EXISTS (SELECT 1 FROM album_members WHERE user_id = $1) \
-    OR EXISTS (SELECT 1 FROM owner_ledger_heads WHERE owner_id = $1) AS answer";
+    OR (NOT EXISTS (SELECT 1 FROM used_account_ids WHERE user_id = $1 AND kept_for = $2) \
+      AND (EXISTS (SELECT 1 FROM used_account_ids WHERE user_id = $1) \
+        OR EXISTS (SELECT 1 FROM owner_ledger_heads WHERE owner_id = $1))) AS answer";
 
 /// What an account that holds nothing still keeps, and takes with it: its history, its known
 /// devices, and what an operator decided about it.
@@ -140,12 +142,16 @@ impl PostgresAccountIds {
         if registered.is_some_and(|key| key != adoption.identity_key) {
             return Ok(AdoptOutcome::AnotherKey);
         }
-        for (question, id, outcome) in [
-            (HOLDS_SOMETHING, from, AdoptOutcome::NotEmpty),
-            (USED, to, AdoptOutcome::IdUsed),
+        let key = || Value::from(adoption.identity_key.clone());
+        for (question, outcome) in [
+            (
+                statement(HOLDS_SOMETHING, [from.into()]),
+                AdoptOutcome::NotEmpty,
+            ),
+            (statement(USED, [to.into(), key()]), AdoptOutcome::IdUsed),
         ] {
             let yes: bool = transaction
-                .query_one_raw(statement(question, [id.into()]))
+                .query_one_raw(question)
                 .await
                 .map_err(&failed)?
                 .ok_or_else(|| PORT.undecodable("a question was not answered"))?
@@ -160,12 +166,7 @@ impl PostgresAccountIds {
             .execute_raw(statement(
                 "UPDATE accounts SET user_id = $2, identity_key = $3, updated_at = $4 \
                  WHERE user_id = $1",
-                [
-                    from.into(),
-                    to.into(),
-                    adoption.identity_key.clone().into(),
-                    to_micros(adoption.at).into(),
-                ],
+                [from.into(), to.into(), key(), to_micros(adoption.at).into()],
             ))
             .await
             .map_err(&failed)?;
@@ -182,6 +183,13 @@ impl PostgresAccountIds {
                 .await
                 .map_err(&failed)?;
         }
+        transaction
+            .execute_raw(statement(
+                "DELETE FROM used_account_ids WHERE user_id = $1",
+                [to.into()],
+            ))
+            .await
+            .map_err(&failed)?;
         transaction
             .execute_raw(statement(
                 "INSERT INTO used_account_ids (user_id, replaced_by, used_until) \

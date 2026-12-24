@@ -73,6 +73,8 @@
 //!   signed, numbered record, with the change that waits to replace it.
 //! - `000050` (#1582): `enrollment_codes` names the relay channel each code will open.
 //! - `000051` (#1584): `device_directories` holds the certificate that ended an account.
+//! - `000052` (#1720): `used_account_ids.kept_for`, the key that may have a deleted account's id
+//!   again.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -226,6 +228,7 @@ migrations![
     m20260902_000049_signed_escrows,
     m20260902_000050_enrollment_channel,
     m20260902_000051_account_revocation,
+    m20260902_000052_released_account_ids,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

@@ -89,7 +89,7 @@ I4. An account created through an identity provider is anchored by its first dir
 
 I5. The account's recovery key is pinned by its first escrow and not by a publish. A publish may name that key and no other, but for the first directory on a server that lost the account (:rule[design/cryptography/keys#Z8]).
 
-I6. An account that registered a key and publishes no directory is deleted 7 days after registration, with its sessions and settings. It cannot have written an asset, so nothing is lost and the address is free again. An account a provider created or is linked to is never deleted for this, nor is one registered before registration carried a key, nor one that holds an asset, a share or a drop link. A publish and the deletion exclude each other, and whichever is first wins.
+I6. An account that registered a key and publishes no directory is deleted 7 days after registration, or after it adopted a library's id if that was later, with its sessions and settings. It cannot have written an asset, so nothing is lost and the address is free again. An account a provider created or is linked to is never deleted for this, nor is one registered before registration carried a key, nor one that holds an asset, a share or a drop link. A publish and the deletion exclude each other, and whichever is first wins.
 
 I7. The client persists its master key and identity key before it registers, so a crash resumes setup instead of orphaning the anchor.
 
@@ -105,7 +105,7 @@ N1. The request names the id the library signs under, and carries the identity k
 
 N2. Only an account that holds nothing changes its id, and only once. One with a device directory, an asset, an album, an album membership, a share or upload link, or any escrow is refused.
 
-N3. An id that is or ever was an account's on this server is refused, those of deleted accounts and the ids that accounts left included.
+N3. An id that is or ever was an account's on this server is refused, those of deleted accounts and the ids that accounts left included. One exception: an id whose account was deleted before it published (:rule[I6]) stays free for the identity key that held it. A library signs under that id for good, and could otherwise never be on this server.
 
 N4. The change is one transaction, and excludes a publish for either id. The account's history, its second factor, its known devices, its quota limits and any suspension follow it. Every session of it ends, and the caller gets a new one.
 
@@ -243,7 +243,7 @@ A directory or session store that cannot answer is a server error, never a refus
 ## Validation
 
 - Registration proof: `capsule-core/src/crypto/registration/tests.rs::a_proof_names_its_server_and_its_address`, `auth.rs::a_registration_without_a_valid_proof_creates_nothing` and `directory.rs::a_registered_accounts_first_directory_is_under_the_key_it_registered`.
-- A library's id: `directory.rs::an_account_that_holds_nothing_takes_its_librarys_id_once`, `an_id_is_not_taken_from_another_account_or_under_another_key` and `a_stale_session_does_not_change_an_account_id`, `capsule-server/src/auth/account_id/conformance.rs` over both adapters, and `capsule-cli/tests/escrow_publishes_directory.rs::a_library_that_began_offline_is_backed_up_and_recovered` end to end.
+- A library's id: `directory.rs::an_account_that_holds_nothing_takes_its_librarys_id_once`, `an_id_is_not_taken_from_another_account_or_under_another_key` and `a_stale_session_does_not_change_an_account_id`, `capsule-server/src/auth/account_id/conformance.rs` over both adapters, `capsule-server/src/auth/account_id/tests.rs::an_id_is_never_lost_to_the_library_that_signs_under_it`, and `capsule-cli/tests/escrow_publishes_directory.rs::a_library_that_began_offline_is_backed_up_and_recovered` end to end.
 - Unpublished accounts: `capsule-server/src/store/sweep/tests.rs::only_an_account_that_registered_a_key_and_never_published_is_deleted` and `a_publish_under_way_keeps_its_account`.
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.

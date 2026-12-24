@@ -63,13 +63,16 @@ pub const SWEPT_TABLES: [(&str, &str); 11] = [
 /// How long an account may stay without a published directory.
 pub const UNPUBLISHED_ACCOUNT_TTL: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-/// An account row `a` that registered with a key and never published.
+/// An account row `a` that registered with a key and never published. One that took its library's
+/// id counts from then: until it has, its client cannot publish.
 ///
 /// Not one a provider created or an operator linked, which its first publish anchors whenever it
 /// comes, and not one from before registration carried a key. An account that holds an asset, a
 /// share or a drop link is left, whatever the rest says: this deletes accounts, never content.
 const UNPUBLISHED: &str = "a.identity_key IS NOT NULL AND a.oidc_issuer IS NULL \
     AND a.created_at <= $1 \
+    AND NOT EXISTS (SELECT 1 FROM used_account_ids u \
+      WHERE u.replaced_by = a.user_id AND u.used_until > $1) \
     AND NOT EXISTS (SELECT 1 FROM device_directories d WHERE d.user_id = a.user_id) \
     AND NOT EXISTS (SELECT 1 FROM assets s WHERE s.owner_id = a.user_id) \
     AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.owner_id = a.user_id) \
@@ -78,8 +81,9 @@ const UNPUBLISHED: &str = "a.identity_key IS NOT NULL AND a.oidc_issuer IS NULL 
 /// What goes with a swept account: everything a client can store before it publishes.
 ///
 /// `albums` is among them because a client derives its default album's id from its master key,
-/// and would find it taken by nobody when it registered again.
-const ACCOUNT_ROWS: [(&str, &str); 10] = [
+/// and would find it taken by nobody when it registered again. The two standings are because the
+/// id may come back with another account, which brings its own.
+const ACCOUNT_ROWS: [(&str, &str); 12] = [
     ("auth_sessions", "user_id"),
     ("revoke_all_challenges", "user_id"),
     ("enrollment_codes", "user_id"),
@@ -90,6 +94,8 @@ const ACCOUNT_ROWS: [(&str, &str); 10] = [
     ("album_key_escrows", "user_id"),
     ("album_members", "user_id"),
     ("albums", "owner_id"),
+    ("quota_usage", "user_id"),
+    ("moderation_standing", "user_id"),
 ];
 
 /// The default batch: large enough to drain a day's backlog in a few hundred statements, small
@@ -222,19 +228,22 @@ impl ExpirySweeper {
             ))
             .await
             .map_err(&failed)?;
-        let deleted = transaction
-            .execute_raw(Statement::from_sql_and_values(
+        let Some(deleted) = transaction
+            .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                format!("DELETE FROM accounts a WHERE {UNPUBLISHED} AND a.user_id = $2"),
+                format!(
+                    "DELETE FROM accounts a WHERE {UNPUBLISHED} AND a.user_id = $2 \
+                     RETURNING a.identity_key"
+                ),
                 [Value::from(before), Value::from(user.to_owned())],
             ))
             .await
             .map_err(&failed)?
-            .rows_affected();
-        if deleted == 0 {
+        else {
             tracing::debug!(user, "an account published before it was swept");
             return Ok(false);
-        }
+        };
+        let key: Vec<u8> = deleted.try_get("", "identity_key").map_err(&failed)?;
         for (table, column) in ACCOUNT_ROWS {
             transaction
                 .execute_raw(Statement::from_sql_and_values(
@@ -245,18 +254,32 @@ impl ExpirySweeper {
                 .await
                 .map_err(&failed)?;
         }
-        // The id stays used, so nobody can ask for it (`auth::account_id`).
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO used_account_ids (user_id, used_until) VALUES ($1, $2)",
-                [
+        // The id a library was created with, or took, is kept for the key that library signs
+        // under, and for nobody else (`auth::account_id`). What it was before is no account's now.
+        for (sql, values) in [
+            (
+                "UPDATE used_account_ids SET replaced_by = NULL WHERE replaced_by = $1",
+                vec![Value::from(user.to_owned())],
+            ),
+            (
+                "INSERT INTO used_account_ids (user_id, used_until, kept_for) \
+                 VALUES ($1, $2, $3)",
+                vec![
                     Value::from(user.to_owned()),
                     Value::from(to_micros(self.clock.now())),
+                    Value::from(key),
                 ],
-            ))
-            .await
-            .map_err(&failed)?;
+            ),
+        ] {
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    sql,
+                    values,
+                ))
+                .await
+                .map_err(&failed)?;
+        }
         transaction.commit().await.map_err(&failed)?;
         tracing::info!(user, "deleted an account that never published a directory");
         Ok(true)
