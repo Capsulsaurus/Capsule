@@ -8,14 +8,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { type DataCost, readableSize } from '@/lib/connection';
-
-/** What is about to be sent, and what the connection costs. */
-export interface SpendRequest {
-    cost: DataCost;
-    count: number;
-    bytes: number;
-}
+import {
+    type DataCost,
+    readableSize,
+    type SpendRequest,
+} from '@/lib/connection';
 
 /** The question asked before an upload on a connection that costs something. */
 export function SpendDataDialog({

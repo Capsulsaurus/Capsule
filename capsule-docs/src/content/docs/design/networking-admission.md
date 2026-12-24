@@ -116,7 +116,7 @@ The layer sits at the transport seam, so a hand-written path cannot skip it and 
 
 A1. Every request has a class, the user's rule for that class decides, and an upload tier opens by the same rule. The SDK maps each generated operation to a default, a test fails on an operation that has none, and an operation that serves several classes defaults to its most restrictive one, which the caller may raise. A caller says what a transfer is for; it never says that a transfer is allowed.
 
-A2. Interactive requests are the ones a person waits on: sign-in, a feed page, a control operation, a single metadata record. Bulk requests carry the priority of the transfer scheduler ([](/design/transfer/download/)).
+A2. Interactive requests are the ones a person waits on: sign-in, a feed page, a control operation, a single metadata record. They keep their class inside a transfer of another, so a token refresh is not dropped with it. Bulk requests carry the priority of the transfer scheduler ([](/design/transfer/download/)).
 
 A3. The policy is allow, ask or deny per class and connection class. Unmetered allows everything, adverse holds the bulk classes and offline holds everything, whatever the policy says. A bulk class that is denied is held, and any other is refused, because someone is waiting for the answer. The defaults for the two cost classes are the table below.
 
@@ -130,7 +130,7 @@ A7. Force-sync answers once for every bulk class on the current generation. On t
 
 A8. Cancellation is per request. When the reason for a request goes, or its path stops allowing it, its body stream is dropped at once and a resume reads server truth. What costs little is finished once started.
 
-A9. A web page has only what the browser reports. It asks before an upload the visitor started when the browser says the data saver is on or the link is cellular, and does not ask where the browser reports nothing.
+A9. A web page has only what the browser reports. It asks before an upload the visitor started, a retry included, when the browser says the data saver is on or the link is cellular, and does not ask where the browser reports nothing.
 
 :::
 

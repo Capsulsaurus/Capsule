@@ -7,12 +7,20 @@ import init, { decodeFrame } from '@/generated/wasm-decode/capsule_wasm';
 import type { Answer, Job } from './frame';
 
 const ready = init();
+// A failure is told to each still that waits on it, below.
+ready.catch(() => {});
 
 const answer = (message: Answer, transfer: Transferable[] = []) =>
     postMessage(message, { transfer });
 
 addEventListener('message', async ({ data }: MessageEvent<Job>) => {
-    await ready;
+    try {
+        await ready;
+    } catch {
+        // The module did not load: this worker is of no use, and the next one tries again.
+        answer({ error: 'crashed' });
+        return;
+    }
     try {
         const decoded = decodeFrame(new Uint8Array(data.bytes), data.extension);
         const { width, height, sourceDepth, srgbAssumed, rendered } = decoded;

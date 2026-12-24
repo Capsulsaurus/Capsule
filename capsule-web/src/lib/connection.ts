@@ -30,6 +30,28 @@ export function dataCost(
     return null;
 }
 
+/** What is about to be sent, and what the connection costs. */
+export interface SpendRequest {
+    cost: DataCost;
+    count: number;
+    bytes: number;
+}
+
+/** What to ask before sending files of these `sizes`, or `null` when nothing is to be asked. */
+export function spendRequest(
+    sizes: number[],
+    source: unknown = globalThis.navigator,
+): SpendRequest | null {
+    const cost = dataCost(source);
+    return (
+        cost && {
+            cost,
+            count: sizes.length,
+            bytes: sizes.reduce((sum, size) => sum + size, 0),
+        }
+    );
+}
+
 /** `bytes` as a size a person reads: the unit and rounding, for `Intl.NumberFormat`. */
 export function readableSize(bytes: number): {
     value: number;
