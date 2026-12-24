@@ -326,7 +326,7 @@ C1. From a device the user trusts, with the recovery secret: replace the identit
 
 C2. A user who has lost the recovery secret as well can only end the account (`capsule auth end-account`, :rule[I4]) and register a new one.
 
-C3. The server takes a certificate only from the account's current identity key. From then on it refuses every directory of the account and every upload, roster and album upgrade its devices sign, and ends every other session. Reading, exporting and deleting go on.
+C3. The server takes a certificate only from the account's current identity key. From then on it refuses every directory of the account and every upload, roster and album upgrade its devices sign, and ends every other session. Reading and exporting go on, and so does deleting: a device the last directory lists may still sign the owner's own delete, and nothing else. A delete that follows an edit the server never got cannot be taken, because the edit is refused.
 
 C4. A client checks a certificate against the identity key it pinned, keeps it across restarts, and then takes nothing new from the account. What the account signed before still verifies.
 

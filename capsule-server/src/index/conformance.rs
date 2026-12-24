@@ -3275,6 +3275,7 @@ impl Stand<'_> {
             album: row.album_id,
             owner: row.owner_id,
             protocol_pin: row.protocol_version,
+            owners_delete: false,
         }
     }
 
@@ -3421,6 +3422,61 @@ async fn refuses_every_write(
     );
     for refused in [&record_draft, &replace_draft, &member_draft] {
         assert_eq!(logged(receipts, &refused.upload_id).await, None, "{case}");
+    }
+}
+
+/// Once the owner's account ended, the index takes their delete and refuses every other write. A
+/// member's delete is not the owner's, whatever the caller claims of it.
+pub async fn an_owners_delete_outlives_the_account(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
+) {
+    let fault = AuthorityFault::DeviceNotAuthorized;
+    let mut cases = Vec::new();
+    for case in ["ended-owner", "ended-member"] {
+        let mut authority = stand.provision(case).await;
+        if case == "ended-owner" {
+            authority.uploader = UserId::new(authority.owner.as_str());
+            ok(
+                publish_next(
+                    stand.directories,
+                    stand_directory(&authority.uploader, 1, true, false),
+                )
+                .await,
+                "publish a directory",
+            );
+        }
+        ok(
+            stand
+                .directories
+                .revoke(&authority.uploader, &[7; 32], b"certificate".to_vec())
+                .await,
+            "end an account",
+        );
+        cases.push((case, authority));
+    }
+    for (n, (case, authority)) in cases.iter().enumerate() {
+        let refused = format!("{case}-refused");
+        refuses_every_write(index, receipts, signer, &refused, authority, fault).await;
+        let (asset, _) = publish(index, case, 1).await;
+        let head = head_of(index, &asset).await;
+        let hash = capsule_core::crypto::hash::hash_bytes(case.as_bytes());
+        let delete = op(case, 1, OpAction::Delete, head, hash);
+        let claimed = WritePrecondition {
+            owners_delete: true,
+            ..authority.clone()
+        };
+        let outcome = ok(
+            index.apply_op_under(delete, &claimed).await,
+            "apply a delete",
+        );
+        if n == 0 {
+            assert!(matches!(outcome, OpOutcome::Applied { .. }), "{outcome:?}");
+        } else {
+            assert_eq!(outcome, OpOutcome::Unauthorized(fault));
+        }
     }
 }
 
@@ -3724,6 +3780,7 @@ pub async fn run_custody(
     applying_with_a_receipt_commits_both(index, receipts, signer, stand).await;
     a_write_whose_authority_lapsed_is_refused(index, receipts, signer, stand).await;
     a_committed_write_is_held_after_its_authority_lapses(index, receipts, signer, stand).await;
+    an_owners_delete_outlives_the_account(index, receipts, signer, stand).await;
 }
 
 /// A signer for the custody cases.

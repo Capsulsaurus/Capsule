@@ -1065,6 +1065,55 @@ async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
         .assert_status(StatusCode::UNAUTHORIZED);
 }
 
+/// What the server's own authority says of an ended account's device: in force for nothing, and
+/// still known for the owner's delete.
+#[tokio::test]
+async fn an_ended_accounts_device_is_known_for_a_delete_only() {
+    use capsule_core::crypto::keys::DeviceEntry;
+    use capsule_server::upload::WriteAuthority as _;
+
+    let fixture = Fixture::working();
+    let ik = ik();
+    let first = bearer(&fixture).await;
+    let device = Uuid::from_u128(0xD1);
+    let core = DirectoryCore {
+        user_id: account(),
+        directory_version: 1,
+        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        devices: vec![DeviceEntry {
+            device_id: device,
+            dsk_public: HybridSigningKey::generate().verifying_key(),
+            dek_public: None,
+            added_at: "2026-01-01T00:00:00Z".to_owned(),
+            revoked_at: None,
+            unknown: Default::default(),
+        }],
+        recovery: None,
+        unknown: Default::default(),
+    };
+    let document = capsule_core::cbor::to_canonical_vec(&core.sign(&ik)).expect("encodes");
+    publish(&fixture, &first, &ik, document, StatusCode::OK).await;
+    let authority = capsule_server::album::authority::ProvisionedAuthority::new(
+        fixture.albums.clone(),
+        fixture.directories.clone(),
+        fixture.members.clone(),
+        fixture.clock.clone(),
+    );
+    for ended in [false, true] {
+        if ended {
+            let signed = certificate(&ik, account());
+            end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+        }
+        let caller = user();
+        let writes = authority.device_in_force(&caller, device).await;
+        assert_eq!(writes.expect("answers").is_some(), !ended);
+        for (named, known) in [(device, true), (Uuid::from_u128(0xD2), false)] {
+            let deletes = authority.device_for_owners_delete(&caller, named).await;
+            assert_eq!(deletes.expect("answers").is_some(), known);
+        }
+    }
+}
+
 /// A session alone ends nothing: the account's own identity key signs, for this account.
 #[tokio::test]
 async fn only_the_accounts_identity_key_ends_it() {

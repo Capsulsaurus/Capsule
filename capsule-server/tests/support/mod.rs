@@ -3439,6 +3439,8 @@ pub(crate) struct TestAuthority {
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
     unavailable: AtomicBool,
+    /// Accounts their owner ended: no device in force, and the last directory still known.
+    ended: Mutex<std::collections::BTreeSet<String>>,
     /// Forget a device as soon as the next lookup of it has answered.
     forget_after_lookup: AtomicBool,
 }
@@ -3548,7 +3550,22 @@ impl TestAuthority {
         );
     }
 
-    /// `user`'s directory in force, or `None` when no case gave them a device.
+    /// End `user`'s account, as its revocation certificate does.
+    pub(crate) fn end_account(&self, user: &UserId) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user.as_str().to_owned());
+    }
+
+    fn has_ended(&self, user: &UserId) -> bool {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(user.as_str())
+    }
+
+    /// `user`'s last directory, or `None` when no case gave them a device.
     fn directory(&self, user: &UserId) -> Option<capsule_core::crypto::keys::DeviceDirectory> {
         use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
 
@@ -3633,10 +3650,10 @@ impl AuthorityFacts for TestAuthority {
         if self.is_down() {
             return SwitchableIndex::refuse();
         }
-        let device = DeviceInForce::judge(
-            self.directory(&authority.uploader).as_ref(),
-            authority.device,
-        );
+        let directory = self
+            .directory(&authority.uploader)
+            .filter(|_| authority.owners_delete || !self.has_ended(&authority.uploader));
+        let device = DeviceInForce::judge(directory.as_ref(), authority.device);
         let albums = self.albums();
         let shares = self.shares();
         let album = authority.album.as_str().to_owned();
@@ -3714,7 +3731,25 @@ impl WriteAuthority for TestAuthority {
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            Ok(self.directory(user))
+            Ok(self.directory(user).filter(|_| !self.has_ended(user)))
+        })
+    }
+
+    fn last_directory<'a>(
+        &'a self,
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
+        Box::pin(async move {
+            if self.is_down() {
+                return Err(AuthorityError::unavailable(REFUSAL));
+            }
+            let directory = self.directory(user);
+            if self.forget_after_lookup.swap(false, Ordering::SeqCst)
+                && let Some(entry) = directory.iter().flat_map(|held| &held.core.devices).next()
+            {
+                self.revoke_device(user, entry.device_id);
+            }
+            Ok(directory)
         })
     }
 }

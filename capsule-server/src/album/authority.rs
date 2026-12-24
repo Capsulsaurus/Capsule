@@ -149,15 +149,24 @@ impl WriteAuthority for ProvisionedAuthority {
         &'a self,
         user: &'a UserId,
     ) -> AuthorityFuture<'a, Option<DeviceDirectory>> {
-        Box::pin(async move { self.published_directory(user).await })
+        Box::pin(async move { self.published_directory(user, false).await })
+    }
+
+    fn last_directory<'a>(
+        &'a self,
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<DeviceDirectory>> {
+        Box::pin(async move { self.published_directory(user, true).await })
     }
 }
 
 impl ProvisionedAuthority {
-    /// `user`'s published device directory, decoded, or `None` when there is none.
+    /// `user`'s published device directory, decoded, or `None` when there is none. An account
+    /// that has ended has none, unless `even_ended`.
     async fn published_directory(
         &self,
         user: &UserId,
+        even_ended: bool,
     ) -> Result<Option<DeviceDirectory>, AuthorityError> {
         let Some(published) = self
             .directories
@@ -167,7 +176,7 @@ impl ProvisionedAuthority {
                 tracing::error!(%error, %user, "the device directory store could not answer");
                 unavailable(&error)
             })?
-            .filter(|published| published.revoked.is_none())
+            .filter(|published| even_ended || published.revoked.is_none())
         else {
             tracing::info!(%user, "no device directory in force, so none of its devices may write");
             return Ok(None);
