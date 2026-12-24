@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -209,8 +209,21 @@ const STEP_2_TO_3: Step = Step {
     ddl: &[Ddl::Always(SYNC_VERDICT)],
 };
 
+/// When a held entry was first found to wait for a key another device holds, in unix seconds by this
+/// device's clock. Null for an entry that waits for something else, and for one held by a build from
+/// before this step until it is judged again.
+const KEY_WAIT: &str = "ALTER TABLE synced_held ADD COLUMN waiting_since BIGINT;";
+
+/// v3 → v4: how long an asset has waited for its key.
+const STEP_3_TO_4: Step = Step {
+    from: 3,
+    to: 4,
+    name: "v3_to_v4_key_wait",
+    ddl: &[Ddl::Always(KEY_WAIT)],
+};
+
 /// Every shipped step, in ascending order. Append only.
-pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2, STEP_2_TO_3];
+pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2, STEP_2_TO_3, STEP_3_TO_4];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that
 /// must still be there. The first created only the dormant tables adoption drops; the last added

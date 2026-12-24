@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::super::fast_workspace;
 use super::*;
+use crate::lifecycle::FeedCreates;
 
 fn imported_asset(ws: &mut Workspace, bytes: &[u8]) -> (Uuid, Uuid) {
     let src = TempDir::new().unwrap();
@@ -159,6 +160,40 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
         decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
         plaintext
     );
+}
+
+/// A record signed after a rotation names the album's new epoch. The link has to name the one the
+/// file's key comes from, for a photo and for an adopted drop.
+#[test]
+fn a_link_opens_a_file_whose_record_is_of_a_later_epoch() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, dropped, _) = adopted_drop(&mut ws, b"\xFF\xD8\xFF a guest's photo");
+    let photo = src.path().join("photo.jpg");
+    std::fs::write(&photo, b"\xFF\xD8\xFF a photo of the album").unwrap();
+    let own = ws.import_asset(album, &photo).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
+    for asset in [dropped, own] {
+        ws.tag_add(&asset, "dusk").unwrap();
+    }
+    for scope in [
+        ShareScope::Album(album),
+        ShareScope::Asset(own),
+        ShareScope::Asset(dropped),
+    ] {
+        let material = ws.scope_material(scope).unwrap();
+        for asset in ws.shared_assets(scope, ExportPrivacy::default()).unwrap() {
+            let key = material.file_key(&asset.asset_id).unwrap();
+            let served = ws
+                .upload_bundle(&asset.asset_id)
+                .unwrap()
+                .original
+                .to_vec()
+                .unwrap();
+            decrypt_asset_vec(&key, &asset.stream_id(), &served).unwrap();
+        }
+    }
 }
 
 /// A tampered `wrapped` manifest in the shared album: its key sealed under another AMK,
@@ -328,7 +363,7 @@ fn a_published_album_link_opens_every_covered_asset() {
         ws.import_asset(album_id, &path).unwrap()
     };
     let before = import(&mut ws, "before.jpg", b"\xFF\xD8\xFF before rotation");
-    ws.rotate_epoch(album_id).unwrap();
+    ws.rotate_epoch(album_id, &FeedCreates::default()).unwrap();
     let after = import(&mut ws, "after.jpg", b"\xFF\xD8\xFF after rotation");
     let trashed = import(&mut ws, "trashed.jpg", b"\xFF\xD8\xFF in trash");
     ws.soft_delete(&trashed, 30).unwrap();

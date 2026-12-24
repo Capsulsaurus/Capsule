@@ -5,6 +5,7 @@ use super::{
     RebuildReport, ScrubReport, mode, render_block, render_collection, render_peer, render_pin,
     render_purge, render_rebuild, render_reports, render_scrub, render_size_repair,
 };
+use crate::federation::conformance::peer_key;
 use crate::federation::{BlockOutcome, Blocked, PeerId, PeerRecord, PinOutcome};
 
 #[test]
@@ -106,18 +107,19 @@ fn a_peer_record_shows_its_key_tier_and_block_with_free_text_escaped() {
         "peer not recorded: other.test\n"
     );
 
+    let key = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        peer_key(0).to_bytes(),
+    );
     let record = PeerRecord {
         server_id: peer.clone(),
-        signing_key: Some([0; 32]),
+        signing_key: Some(peer_key(0)),
         first_seen_at: now,
         blocked_at: Some(now),
         note: Some("line\u{1b}[2Jbreak".to_owned()),
     };
     let shown = render_peer(&peer, Some(&record), now).to_string();
-    assert!(
-        shown.contains("signing key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
-        "{shown}"
-    );
+    assert!(shown.contains(&format!("signing key: {key}")), "{shown}");
     assert!(shown.contains("tier: probation"), "{shown}");
     assert!(shown.contains("blocked since:"), "{shown}");
     assert!(

@@ -534,7 +534,7 @@ export interface ServerInfoResponse {
      */
     readonly signing_algorithm: string;
     /**
-     * The raw Ed25519 public key this server's tokens verify under, base64.
+     * The hybrid public key this server's tokens verify under, base64 (Ed25519 ‖ ML-DSA-65).
      */
     readonly signing_key: string;
 }

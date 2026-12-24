@@ -200,14 +200,14 @@ A separate operation format would be a new design with its own protocol version.
 Grouping is where two devices disagree most visibly, because the same album then looks different on each. The requirement
 is :rule[design/metadata#F1]; this is how each structure meets it, and the list is closed.
 
-| Structure                                       | Mechanism                                       | Why it converges                                                             | Today                                                                         |
-| ----------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Tags                                            | OR-set                                          | Union of adds and of removes                                                 | Holds, given unique add ids                                                   |
-| Regions                                         | Map of registers, each with a set of labels     | A delete is final; live writes keep the higher shape and the union of labels | Holds                                                                         |
-| Single values                                   | Register                                        | Depends on [](#register-order)                                               | Holds                                                                         |
-| Smart albums, unnamed people, aggregated albums | Computed views                                  | Nothing is stored: membership is a function of the inputs                    | Smart albums: label term only. Aggregated albums built. People not built      |
-| People corrections                              | Registers in the settings document              | People are a function of faces and corrections                               | Not built                                                                     |
-| Album membership                                | One home album and ordered lifecycle operations | A replayed move does nothing; concurrent moves are ordered by MLS commits    | Not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) |
+| Structure                                       | Mechanism                                       | Why it converges                                                             | Today                                                                              |
+| ----------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Tags                                            | OR-set                                          | Union of adds and of removes                                                 | Holds, given unique add ids                                                        |
+| Regions                                         | Map of registers, each with a set of labels     | A delete is final; live writes keep the higher shape and the union of labels | Holds                                                                              |
+| Single values                                   | Register                                        | Depends on [](#register-order)                                               | Holds                                                                              |
+| Smart albums, unnamed people, aggregated albums | Computed views                                  | Nothing is stored: membership is a function of the inputs                    | Smart albums: label term only. Aggregated albums built. People not built           |
+| People corrections                              | Registers in the settings document              | People are a function of faces and corrections                               | Not built                                                                          |
+| Album membership                                | One home album and ordered lifecycle operations | A replayed move does nothing; concurrent moves are ordered by MLS commits    | Moves are not built ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)) |
 
 :::rules[Grouping]{complete}
 
@@ -261,7 +261,7 @@ one sidecar: the two-device tests hand the records over themselves.
 
 ## Gaps
 
-- Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+- Album members over MLS ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).
 - The CLI applies no other device's record to its library ([#1775](https://github.com/Capsulsaurus/Capsule/issues/1775)).

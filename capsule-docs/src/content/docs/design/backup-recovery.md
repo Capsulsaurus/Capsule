@@ -93,7 +93,7 @@ The master key opens the account, but not its photos: an album's keys are export
 
 :::rules[Album key escrow]{complete}
 
-K1. One blob per album holds every epoch's key, the write and admin seeds, and the album's authority, sealed under the master key and bound to the album's id. A recovered device can read and write as the one that escrowed it.
+K1. One blob per album holds every epoch's key, the write and admin seeds, and the album's signed ledger, sealed under the master key and bound to the album's id. A recovered device can read and write as the one that escrowed it. The album's MLS group is not in it, nor in a backup (:rule[design/cryptography/album-keys#A5]).
 
 K2. Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
 
@@ -111,7 +111,7 @@ K7. An escrow that opens but is inconsistent refuses the recovery and the new li
 
 :::
 
-Two devices that rotate the same album independently each hold an epoch the other lacks. Neither may replace the other's escrow, so the second device's new assets are held back until they are reconciled, which waits for group membership ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+Two devices that rotate the same album independently each hold an epoch the other lacks. Neither may replace the other's escrow, so the second device's new assets are held back until they are reconciled, which waits for group membership ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 
 ### Recovery Kit
 

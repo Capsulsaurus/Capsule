@@ -249,7 +249,7 @@ pub async fn run() -> Result<()> {
     tracing::trace!("Parsed CLI arguments: {:#?}", cli);
     remote::RemoteConfig::from_env().trust_configured_ca();
     match cli.command {
-        Some(command) => dispatch(command).await,
+        Some(command) => Box::pin(dispatch(command)).await,
         // `cli::parse` lets a bare invocation through only on a terminal.
         None => tui::run().await,
     }
@@ -2354,7 +2354,10 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
             asset.detail
         );
     }
-    if let Some(line) = syncstore::server_behind_advice(unverified) {
+    for line in syncstore::server_behind_advice(unverified)
+        .into_iter()
+        .chain(syncstore::overdue_advice(unverified))
+    {
         println!("{}", line.yellow());
     }
 }

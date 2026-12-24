@@ -60,6 +60,6 @@ fn the_text_of_every_label_is_pinned() {
     let digest = crate::crypto::hash::hash_bytes(all().join("\n").as_bytes());
     assert_eq!(
         digest.to_hex(),
-        "01ef142d883e81f50f0a9f234e3a334908c1a5b135c4f53287b47cccecf8f93a"
+        "1e9349e359639a0932b78c2d336012eba695e32afddd2bddc9b9b8bd5f018c75"
     );
 }

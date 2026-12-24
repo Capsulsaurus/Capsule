@@ -52,7 +52,6 @@ pub mod worker;
 pub use self::jobs::{InMemoryPullJobs, JobState, PullJobs};
 pub use self::pulled::{InMemoryPulledAlbums, PulledAlbums};
 pub use self::puller::{RemotePuller, RemotePullerParts};
-pub use self::signer::{Ed25519RequestSigner, RequestSigner};
 pub use self::worker::{
     HintOutcome, JobOutcome, JobSource, PULL_DEADLINE, PullFailure, PullReport, PullWorker,
     PullWorkerParts, Puller, TickReport,

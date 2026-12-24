@@ -36,6 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use capsule_cli::db::LocalDb;
 use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig, RemoteError};
 use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope, STAGING_DIR,
@@ -44,13 +45,13 @@ use capsule_cli::session::SessionStore;
 use capsule_core::crypto::encryption::{
     CIPHERTEXT_CHUNK, HEADER_LEN, PLAINTEXT_CHUNK, ciphertext_len,
 };
-use capsule_core::crypto::keys::MasterKey;
+use capsule_core::crypto::keys::{Account, MasterKey};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::provenance::ProvenanceChain;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PASSWORD, PROTOCOL_VERSION, Server};
-use capsule_library::lifecycle::{LifecycleError, Workspace, fetch_staging_name};
+use capsule_library::lifecycle::{FeedCreates, LifecycleError, Workspace, fetch_staging_name};
 use capsule_sdk::auth::{AuthClient, Session};
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
@@ -851,7 +852,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
 
     // Rotations after the setup: each push escrows the new epoch before its asset leaves. Each
     // epoch is pushed before the album rotates past it, because invariant 18 refuses a create
-    // below the album's highest accepted epoch and no client path re-seals one yet (#822).
+    // below the album's highest accepted epoch, and this is about the escrow.
     let pushed = remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("the push runs");
@@ -861,7 +862,9 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     );
     assert_eq!(pushed.verified_assets, sources.len(), "{pushed:#?}");
     for (epoch, seed) in [(2_u8, 3_u8), (3, 4)] {
-        a.workspace.rotate_epoch(trip).expect("the album rotates");
+        a.workspace
+            .rotate_epoch(trip, &FeedCreates::default())
+            .expect("the album rotates");
         import_into(
             &mut a,
             &mut sources,
@@ -996,23 +999,44 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         }
     }
 
-    // B falls behind: A rotates `Trip` once more and pushes. B's next push must not replace
-    // A's escrow with its shorter one — that would cost a later recovery the newest epoch.
-    a.workspace.rotate_epoch(trip).expect("the album rotates");
+    // B falls behind: A rotates `Trip` once more and pushes a photo of the new epoch, while B
+    // imports one under the old epoch. B's next push must not replace A's escrow with its shorter
+    // one, which would cost a later recovery the newest epoch: the recovery below still opens every
+    // one of A's. It takes the new epoch from it, and
+    // the photo the server refuses under the old epoch is sealed again and sent (#1491).
+    let staged = home_b.path().join("stranded.jpg");
+    std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
+    let stranded = b.import_asset(trip, &staged).expect("B imports");
+    a.workspace
+        .rotate_epoch(trip, &FeedCreates::default())
+        .expect("the album rotates");
+    let staged = home_b.path().join("ahead.jpg");
+    std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
+    a.workspace.import_asset(trip, &staged).expect("A imports");
     remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("A pushes the new epoch's escrow");
     let behind = remote::push(&remote, &store_b, &mut b, PushOptions::default())
         .await
         .expect("B's push runs");
-    assert_eq!(
-        behind.album_keys_escrowed, 0,
-        "a device behind stores nothing"
-    );
+    let sent = behind
+        .outcomes
+        .iter()
+        .find(|o| o.asset_id == stranded.to_string())
+        .expect("B's asset is reported");
+    assert_eq!(sent.status, AssetPushStatus::Verified, "{sent:#?}");
+    assert!(sent.resealed, "{sent:#?}");
 
-    // B then rotates on its own: its epoch 5 is not A's. The escrow is left as A wrote it, and
+    // Both then rotate on their own: B's epoch 5 is not A's. The escrow is left as A wrote it, and
     // B's asset in that album is held back rather than sent under a key no recovery could find.
-    b.rotate_epoch(trip).expect("B rotates on its own");
+    a.workspace
+        .rotate_epoch(trip, &FeedCreates::default())
+        .expect("A rotates");
+    remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
+        .await
+        .expect("A escrows its epoch");
+    b.rotate_epoch(trip, &FeedCreates::default())
+        .expect("B rotates on its own");
     let staged = home_b.path().join("diverged.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
     let held_back = b.import_asset(trip, &staged).expect("B imports");
@@ -1056,6 +1080,144 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         plan.to_store.is_empty() && plan.uncovered.is_empty(),
         "C holds exactly A's albums, its newest epoch included"
     );
+}
+
+/// D1 of #1532's review: `capsule push`, `sync`, a revocation, the scheduled rotation, and a
+/// restore. Device A made every photo but one. Device B has only synced them when A is revoked, so
+/// nobody admits A's photos by itself any more, and the rotation on B has to. A sync into a fresh
+/// store and a restore then still show all of them, the one A edited included.
+#[tokio::test]
+async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
+    let server = Server::boot().await;
+    let mut a = Device::register(&server, "revoked-maker").await;
+    let album = a.workspace.default_album_id();
+    let mut sources: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    import_into(&mut a, &mut sources, album, "plain.jpg", 1);
+    let edited = import_into(&mut a, &mut sources, album, "edited.jpg", 2);
+    let home = tempfile::tempdir().expect("the CLI homes");
+    let store_a = SessionStore::new(home.path().join("a.json"));
+    let session = a.session.export().await.expect("a live session exports");
+    store_a.save(&session).expect("the session persists");
+    let remote = RemoteConfig {
+        auth_endpoint: server.auth_base(),
+        sync_endpoint: server.base_url().to_owned(),
+        upload_endpoint: server.upload_base(),
+        albums_endpoint: server.albums_base(),
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+    };
+    let mut shown = String::new();
+    let show = |secret: &MintedSecret| {
+        shown = secret.to_hex();
+        true
+    };
+    remote::auth_escrow(
+        &remote,
+        &store_a,
+        &mut a.workspace,
+        false,
+        DeviceTier::LowRam,
+        show,
+    )
+    .await
+    .expect("the account is escrowed");
+    for _ in 0..2 {
+        // The first run sends the creates. The edit goes with the second.
+        remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
+            .await
+            .expect("A pushes");
+        a.workspace
+            .set_caption(&edited, "the harbour")
+            .expect("A edits");
+    }
+
+    let store_b = SessionStore::new(home.path().join("b.json"));
+    let signed_in = a.login_again(&server).await;
+    let session = signed_in.export().await.expect("a live session exports");
+    store_b.save(&session).expect("the session persists");
+    let root = home.path().join("library");
+    let mut b = remote::auth_recover(&remote, &store_b, &root, &shown, PASSPHRASE, FAST_KDF)
+        .await
+        .expect("B joins the account");
+    let sync_into = async |name: &str, b: &mut Workspace| {
+        let db = LocalDb::open(&home.path().join(name)).expect("a sync store");
+        remote::sync(&remote, &store_b, &db, Some(b), 10, false, false)
+            .await
+            .expect("B syncs")
+    };
+    let seen = sync_into("before.sqlite", &mut b).await;
+    assert!(seen.unverified.is_empty() && seen.applied == 2, "{seen:#?}");
+    assert!(b.asset_ids().is_empty(), "a sync adopts nothing");
+    let staged = home.path().join("own.jpg");
+    std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
+    let own = b.import_asset(album, &staged).expect("B imports");
+    sources.insert(own.to_string(), synthetic_jpeg());
+
+    let push_at = async |days: i64, b: &mut Workspace| {
+        let run = remote::PushRun {
+            rotate_at: Some(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days)),
+            ..remote::PushRun::default()
+        };
+        remote::push_run(&remote, &store_b, b, PushOptions::default(), run)
+            .await
+            .expect("B pushes")
+    };
+    // The first run starts B's count, and at the second the album is due. A is live, so it waits.
+    push_at(0, &mut b).await;
+    let pushed = push_at(31, &mut b).await;
+    assert_eq!(pushed.rotated_albums, 0, "{pushed:#?}");
+    assert!(pushed.waiting_rotations.is_empty(), "{pushed:#?}");
+
+    // The account revokes every device but B.
+    let recovery =
+        RecoveryClient::new(signed_in.clone(), server.base_url()).expect("the API root parses");
+    let escrow = recovery.fetch_escrow().await.expect("the escrow");
+    let secret = &remote::recovery_secret_candidates(&shown)[0];
+    let master = capsule_core::backup::recover_master_key(escrow.blob(), secret)
+        .expect("the recovery secret opens the escrow");
+    let account = Account::open_sealed_identity(
+        &MasterKey::from_bytes(*master),
+        b.user_id(),
+        &b.sealed_identity(),
+    )
+    .expect("the identity key");
+    let mut core = b.device_directory().core.clone();
+    core.directory_version += 1;
+    for device in &mut core.devices {
+        if device.device_id != b.device_id() {
+            device.revoked_at = Some(jiff::Timestamp::now().to_string());
+        }
+    }
+    DirectoryClient::new(signed_in, &server.auth_base())
+        .publish(&core.sign(&account), &b.user_ik_public())
+        .await
+        .expect("the revocation is published");
+
+    let pushed = push_at(31, &mut b).await;
+    assert!(pushed.waiting_rotations.is_empty(), "{pushed:#?}");
+    assert_eq!(pushed.rotated_albums, 1, "{pushed:#?}");
+
+    let seen = sync_into("after.sqlite", &mut b).await;
+    assert!(seen.unverified.is_empty() && seen.applied == 3, "{seen:#?}");
+    let out = tempfile::tempdir().expect("a restore directory");
+    let options = RestoreOptions {
+        scope: RestoreScope::Library,
+        out: out.path().to_path_buf(),
+        connection: ConnectionClass::Unmetered,
+        range_window: RESTORE_RANGE_WINDOW,
+    };
+    let restored = remote::restore(&remote, &store_b, &b, &options)
+        .await
+        .expect("B restores");
+    assert_eq!(
+        (restored.restored, restored.failed),
+        (3, 0),
+        "{restored:#?}"
+    );
+    for outcome in &restored.outcomes {
+        let path = outcome.path.as_ref().expect("a restored path");
+        let written = std::fs::read(path).expect("the restored original reads");
+        assert!(written == sources[&outcome.asset_id]);
+    }
 }
 
 /// Import a distinct original seeded by `seed` into `album` on `device`, recording its bytes in

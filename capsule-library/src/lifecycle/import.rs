@@ -1259,6 +1259,7 @@ impl Workspace {
             chunk_root: enc.chunk_root,
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
+            key_epoch: None,
             metadata_blob_hash: Some(metadata_blob_hash),
             metadata_key_commitment: blob_commitment(&metadata_blob),
             created_by_user: self.account.user_id,
@@ -1453,7 +1454,8 @@ impl Workspace {
             blobs: release_blobs(asset),
             verify_asset_accepted: self
                 .verify(&asset_id)
-                .is_ok_and(|outcome| outcome == VerifyOutcome::Accept),
+                .is_ok_and(|outcome| outcome == VerifyOutcome::Accept)
+                && self.create_is_admitted(asset),
         }))
     }
 

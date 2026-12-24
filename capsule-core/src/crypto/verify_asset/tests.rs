@@ -52,10 +52,9 @@ impl Fixture {
         }
         .sign(&ik);
 
-        // Authority attests epoch 1 (AMK present) and epoch 2 (AMK present).
+        // The album is at epoch 1, whose AMK is present. Nothing attests `write2`.
         let authority = ReferenceAuthority::new(Uuid::from_u128(ALBUM), admin.verifying_key())
-            .with_epoch(&admin, AmkVersion(1), &write1.verifying_key(), true)
-            .with_epoch(&admin, AmkVersion(2), &write2.verifying_key(), true);
+            .with_epoch(&admin, AmkVersion(1), &write1.verifying_key(), true);
 
         Self {
             device,
@@ -83,6 +82,7 @@ impl Fixture {
             chunk_root: Hash32([0; 32]),
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
+            key_epoch: None,
             // Present exactly on the metadata-bearing actions, so `structural_ok` (checked
             // before any signature) holds for every otherwise-valid fixture.
             metadata_blob_hash: action.binds_metadata_blob().then_some(Hash32([0x4D; 32])),
@@ -198,6 +198,9 @@ impl AlbumAuthority for UntrustedAuthorityMock {
     }
     fn has_amk(&self, _: AmkVersion) -> bool {
         true
+    }
+    fn admission(&self, _: AmkVersion, _: &Uuid, _: &Hash32) -> Admission {
+        Admission::Open
     }
     fn admin_chain_verifies(&self) -> bool {
         false
@@ -450,7 +453,7 @@ fn reject_removed_writer_wrong_epoch_key() {
 fn reject_wrong_epoch_above_ceiling() {
     let f = Fixture::new();
     let mut core = f.core(Action::Create, None);
-    core.amk_version = AmkVersion(99); // above the attested ceiling of 2
+    core.amk_version = AmkVersion(99); // above the attested ceiling of 1
     let m = core.sign(&f.device, &f.write1).unwrap();
     assert_eq!(
         f.verify(&m, None),
@@ -929,4 +932,68 @@ fn the_diagnosis_requires_every_other_step_to_hold() {
         .unwrap();
     assert_eq!(f.verify(&fine, Some(head)), VerifyOutcome::Accept);
     assert_eq!(diagnose(&f, &fine, Some(head)), None);
+}
+
+// ── Closed epochs ───────────────────────────────────────────────────────────
+
+/// What `f`'s album says of `create` once epoch 2 is open.
+fn after_closing(
+    f: &mut Fixture,
+    admitted: &[&AssetManifest],
+    create: &AssetManifest,
+) -> VerifyOutcome {
+    let creates: Vec<_> = admitted
+        .iter()
+        .map(|m| (m.core.file_id, m.statement_hash()))
+        .collect();
+    f.authority.record_creates(creates);
+    f.authority
+        .attest_epoch(&f.admin, AmkVersion(2), &f.write2.verifying_key(), true);
+    f.verify(create, None)
+}
+
+/// A removed writer keeps the write key of its last epoch, and both signatures of what it signs
+/// with it verify for ever. Only what the epoch admitted before it closed is accepted.
+#[test]
+fn a_create_signed_after_its_epoch_closed_is_held() {
+    let mut f = Fixture::new();
+    let timely = f.valid_create();
+    let mut core = f.core(Action::Create, None);
+    core.file_id = Uuid::from_u128(0xBAD);
+    let late = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        after_closing(&mut f, &[&timely], &late),
+        VerifyOutcome::Pending(PendingReason::NotAdmitted)
+    );
+    assert_eq!(f.verify(&timely, None), VerifyOutcome::Accept);
+}
+
+/// The admitted create is the statement and not the asset id: another create of the same asset is
+/// late, and the same one signed again is not.
+#[test]
+fn an_admitted_create_cannot_be_exchanged_for_another_of_the_asset() {
+    let mut f = Fixture::new();
+    let timely = f.valid_create();
+    let mut core = f.core(Action::Create, None);
+    core.plaintext_size += 1;
+    let other = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        after_closing(&mut f, &[&timely], &other),
+        VerifyOutcome::Pending(PendingReason::NotAdmitted)
+    );
+    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
+}
+
+/// Only creates are judged by the closing: a later action hangs from a head already accepted.
+#[test]
+fn a_later_action_of_a_closed_epoch_is_judged_by_its_chain() {
+    let mut f = Fixture::new();
+    let create = f.valid_create();
+    let head = Hash32([5; 32]);
+    let update = f
+        .core(Action::MetadataUpdate, Some(head))
+        .sign(&f.device, &f.write1)
+        .unwrap();
+    after_closing(&mut f, &[&create], &create);
+    assert_eq!(f.verify(&update, Some(head)), VerifyOutcome::Accept);
 }

@@ -460,10 +460,13 @@ const STORAGE: &[Row] = &[
     },
     Row {
         scheme: "MLS group state",
-        declared: "none",
-        constants: &[],
-        bump: "None stated",
-        class: "—",
+        declared: "{GROUP_STATE_VERSION}",
+        constants: &[(
+            "GROUP_STATE_VERSION",
+            "capsule-core/src/crypto/authority/openmls_authority/mod.rs",
+        )],
+        bump: "Encoding change, OpenMLS's own storage included",
+        class: "R",
     },
     Row {
         scheme: "Server migrations",
@@ -620,6 +623,11 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
         "MAX_ROSTER_VERSION",
         "capsule-server/src/membership/mod.rs",
         "a limit on an album's own counter",
+    ),
+    (
+        "ALBUM_CONTEXT",
+        "capsule-core/src/crypto/authority/openmls_authority/context.rs",
+        "the codepoint of a group-context extension",
     ),
     (
         "NO_IMAGE_PROTOCOL",

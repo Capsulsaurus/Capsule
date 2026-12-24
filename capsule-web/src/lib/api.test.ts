@@ -304,7 +304,7 @@ describe('the OIDC sign-in', () => {
             },
             protocol_version: { min: '2026-01-01', max: '2026-12-31' },
             signing_key: 'key',
-            signing_algorithm: 'ed25519',
+            signing_algorithm: 'hybrid-ed25519-mldsa65',
             deprecations: [],
         });
         serve(() =>

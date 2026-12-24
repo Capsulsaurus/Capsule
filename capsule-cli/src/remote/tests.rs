@@ -1365,7 +1365,8 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     }
     let assets = ws.asset_ids();
     if run.rotate {
-        ws.rotate_epoch(album).unwrap();
+        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
+            .unwrap();
     }
 
     let mock = LaneMock {
@@ -1390,6 +1391,130 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     .await
     .expect("the run reaches its assets");
     (summary, assets, mock, scratch)
+}
+
+/// Rotate what is due of `ws` an interval from now, after a run that left `summary`.
+async fn rotate_after(summary: &mut PushSummary, ws: &mut Workspace, at: &(RemoteConfig, Session)) {
+    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
+    let (remote, session) = at;
+    summary
+        .rotate_due_albums(remote, session.clone(), ws, due)
+        .await
+        .expect("the keystore is written");
+}
+
+/// The album is due to rotate when the run ends. It rotates if the server has all of it, and not
+/// while an asset or a record of it is still to be sent.
+#[tokio::test]
+async fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    // The feed lists what the library holds itself, so nothing of it has to be verified.
+    let at = feed_of(vec![listed(&ws, &asset, 0)]).await;
+    let sent = AssetPushOutcome::new(asset, AssetPushStatus::Verified);
+    let mut deferred = sent.clone();
+    deferred.deferred = 1;
+    let failed = AssetPushOutcome::new(asset, AssetPushStatus::Failed);
+    for left in [deferred, failed] {
+        let mut summary = PushSummary {
+            outcomes: vec![left],
+            ..Default::default()
+        };
+        rotate_after(&mut summary, &mut ws, &at).await;
+        assert_eq!(summary.rotated_albums, 0);
+    }
+    let failure = TrashFailure {
+        kind: "unavailable",
+        code: None,
+        message: String::new(),
+        permanent: false,
+        retention_until: None,
+    };
+    let mut summary = PushSummary {
+        outcomes: vec![sent],
+        live_records: vec![failed_trash(asset, failure)],
+        ..Default::default()
+    };
+    rotate_after(&mut summary, &mut ws, &at).await;
+    assert_eq!(summary.rotated_albums, 0);
+    summary.live_records.clear();
+    rotate_after(&mut summary, &mut ws, &at).await;
+    assert_eq!(summary.rotated_albums, 1);
+    assert!(summary.waiting_rotations.is_empty());
+}
+
+/// D1 of #1532's review: an epoch closes only over a feed that was read to its head and holds
+/// nothing that may still verify. Here the feed fails, then a photo whose create cannot be read
+/// arrives while the first page is judged. Once the server purged that photo the album rotates.
+#[tokio::test]
+async fn an_album_waits_until_the_whole_feed_is_settled() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let album = ws.default_album_id().to_string();
+    let elsewhere = Scratch::new();
+    let (mut theirs, foreign) = trash_library(&elsewhere);
+    theirs.set_caption(&foreign, "edited").expect("edited");
+    // An edited head, whose create the server does not serve.
+    let mut unread = listed(&theirs, &foreign, 1);
+    unread["album_id"] = album.clone().into();
+    let mut purged = unread.clone();
+    purged["change"] = "deleted".into();
+    purged["purged"] = true.into();
+    purged["manifest_cbor"] = "".into();
+    purged["sync_seq"] = 3.into();
+    let first = listed(&ws, &asset, 0);
+
+    let failing = remote_at(
+        &serve_mock(|line| {
+            let status = if line.starts_with("GET /v1/sync") {
+                400
+            } else {
+                404
+            };
+            (status, "application/json", "{}".to_owned())
+        })
+        .await,
+    );
+    // Each later page is there only once the one before was taken.
+    let paged = async |pages: Vec<serde_json::Value>| {
+        remote_at(
+            &serve_mock(move |line| {
+                if !line.starts_with("GET /v1/sync") {
+                    return (404, "application/json", "{}".to_owned());
+                }
+                let at = (0..pages.len())
+                    .rev()
+                    .find(|at| line.contains(&format!("cursor=page-{at}")))
+                    .map_or(0, |at| at + 1);
+                let page = serde_json::json!({
+                    "entries": pages.get(at).into_iter().collect::<Vec<_>>(),
+                    "next_cursor": format!("page-{at}"),
+                    "has_more": false,
+                });
+                (200, "application/json", page.to_string())
+            })
+            .await,
+        )
+    };
+    let unsettled = paged(vec![first.clone(), unread.clone()]).await;
+    let settled = paged(vec![first, unread, purged]).await;
+
+    for (at, reason) in [
+        (&failing, RotationWaitReason::FeedUnread),
+        (&unsettled, RotationWaitReason::CreatesUnsettled),
+    ] {
+        let mut summary = PushSummary::default();
+        rotate_after(&mut summary, &mut ws, at).await;
+        assert_eq!(summary.rotated_albums, 0);
+        let [wait] = &summary.waiting_rotations[..] else {
+            panic!("{summary:#?}");
+        };
+        assert_eq!((&wait.album_id, wait.reason), (&album, reason), "{wait:?}");
+        assert!(custody_line(&summary).contains("1 albums are due for new keys"));
+    }
+    let mut summary = PushSummary::default();
+    rotate_after(&mut summary, &mut ws, &settled).await;
+    assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
 }
 
 /// **A refused create is re-sealed and sent through the lane once more.** With a newer epoch to
@@ -3210,7 +3335,7 @@ fn server_info_record(password_disabled: Option<bool>) -> String {
         "auth": auth,
         "protocol_version": { "min": "2025-01-01", "max": "2026-01-01" },
         "signing_key": "AAAA",
-        "signing_algorithm": "Ed25519",
+        "signing_algorithm": "hybrid-ed25519-mldsa65",
         "deprecations": [],
     })
     .to_string()
@@ -3564,6 +3689,84 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
         syncstore::list_assets(&db, true).await.expect("rows").len(),
         1
     );
+}
+
+/// #1586: an asset of an album whose key is not here waits, and the wait is counted from the first
+/// sync that found it, through one that had no library to judge it with. After a week it is
+/// reported, with what brings the key.
+#[tokio::test]
+async fn an_asset_whose_key_does_not_come_is_reported_after_a_week() {
+    let (theirs, mine) = (Scratch::new(), Scratch::new());
+    let (other_ws, asset) = trash_library(&theirs);
+    let (ws, _) = trash_library(&mine);
+    let db = crate::db::test_support::open(&mine.0.join("sync.sqlite")).await;
+    let sync_once = async |library: Option<&Workspace>, seq: u64| {
+        let mut entry = listed(&other_ws, &asset, 0);
+        entry["sync_seq"] = seq.into();
+        let (remote, session) = feed_of(vec![entry]).await;
+        sync_with(&remote, &db, session, library, 10, false, true)
+            .await
+            .expect("the sync")
+    };
+    let first = sync_once(Some(&ws), 1).await;
+    let since = first.unverified[0].waiting_since.clone();
+    assert_eq!(first.unverified[0].reason, "unknown_album");
+    assert!(since.is_some() && !first.unverified[0].overdue);
+
+    let unjudged = sync_once(None, 2).await;
+    assert_eq!(unjudged.unverified[0].reason, "library_not_open");
+    assert_eq!(unjudged.unverified[0].waiting_since, since);
+
+    let began: jiff::Timestamp = since.unwrap().parse().unwrap();
+    let limit = began + syncstore::KEY_WAIT_LIMIT;
+    for (at, overdue) in [
+        (limit - jiff::SignedDuration::from_secs(1), false),
+        (limit, true),
+    ] {
+        let held = syncstore::unverified_at(&db, at).await.expect("reads");
+        assert_eq!(held[0].overdue, overdue);
+        let advice = syncstore::overdue_advice(&held);
+        assert_eq!(
+            advice.is_some_and(|line| line.contains("capsule push")),
+            overdue
+        );
+    }
+}
+
+/// D3 of #1532's review: once the key is there and something else is missing, no key is waited for,
+/// and a later wait for one starts anew.
+#[tokio::test]
+async fn a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason() {
+    let scratch = Scratch::new();
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    let page: SyncPage = {
+        let (ws, asset) = trash_library(&scratch);
+        let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+        let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session).unwrap();
+        let mut state =
+            SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+        consumer.pull_into(&mut state, 10).await.unwrap()
+    };
+    let hold_as = async |reason: &'static str| {
+        let hold = crate::syncverify::Hold {
+            state: crate::syncverify::HoldState::Pending,
+            reason,
+            detail: String::new(),
+        };
+        let held = HashMap::from([(page.entries[0].asset_id.clone(), hold)]);
+        syncstore::persist_page(&db, &page, &HashSet::new(), &held)
+            .await
+            .expect("kept");
+        let kept = syncstore::unverified(&db).await.expect("reads");
+        assert_eq!(kept[0].reason, reason);
+        kept[0].waiting_since.is_some()
+    };
+    for judged in ["not_admitted", "newer_manifest_version", "server_behind"] {
+        assert!(hold_as("awaiting_keys").await);
+        assert!(hold_as("history_unavailable").await);
+        assert!(!hold_as(judged).await, "{judged}");
+        assert!(!hold_as("history_unavailable").await);
+    }
 }
 
 /// An asset an older build listed, which the server serves from before the head this device took:

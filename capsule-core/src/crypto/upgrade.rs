@@ -166,7 +166,7 @@ pub struct SignedUpgradeIntent {
 
 impl SignedUpgradeIntent {
     /// Verify the proposer's DSK hybrid signature (Ed25519 **and** ML-DSA) against the device
-    /// directory — the same trust resolution `verify_leaf_binding` uses — and that the intent is for
+    /// directory — the same trust resolution `verify_leaf` uses — and that the intent is for
     /// `album_id`. A stale, forged, or wrong-device signature, a revoked proposer and an intent
     /// for another album are rejected before any quiescence state is entered.
     ///

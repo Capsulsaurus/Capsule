@@ -21,17 +21,20 @@
 //! [`ServerChainView`] — the classification (behind / ahead / forked) that the real delivery
 //! service would compute by comparing commit hashes against its persisted chain.
 
-use openmls::group::CommitMessageBundle;
-use openmls::prelude::tls_codec::Deserialize as _;
-use openmls::prelude::{LeafNodeParameters, MlsMessageIn, MlsMessageOut};
+use std::collections::BTreeMap;
+
+use openmls::prelude::MlsMessageOut;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::super::AlbumAuthority;
-use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest};
+use super::commit::{CommitMessages, CommitPlan};
+use super::identity::{self, LeafIdentity};
+use super::messages::{SignedHandshake, SignedKeyPackage};
+use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result};
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
-use crate::crypto::keys::HybridSigningKey;
+use crate::crypto::keys::VerifiedDirectories;
 
 /// The content hash of an MLS commit message — its identity on the server-authoritative chain.
 /// Suite-fixed SHA-256 over the commit's wire bytes; two applications of the same commit share a
@@ -96,10 +99,20 @@ pub enum ServerChainView {
 pub enum RekeyReason {
     /// An album admin manually initiated a full re-key.
     AdminInitiated,
-    /// Automatic response to a suspected compromise (every leaf rotates; fresh AMK + write-tier).
+    /// Response to a suspected compromise.
     SuspectedCompromise,
     /// Optional scheduled rotation for a long-lived album (deployment policy).
     ScheduledRotation,
+}
+
+impl RekeyReason {
+    /// Whether the re-key replaces the leaf of every member. An attacker who holds a member's leaf
+    /// secrets follows any commit that leaves that leaf in place, so only a schedule, which
+    /// suspects nobody, does with less.
+    #[must_use]
+    pub fn replaces_every_leaf(self) -> bool {
+        !matches!(self, Self::ScheduledRotation)
+    }
 }
 
 /// The resume state of an in-flight re-keying ceremony (two phases: the re-key commit, then the
@@ -111,6 +124,11 @@ pub(super) struct RekeyState {
     pub intent_id: Uuid,
     /// Why the re-key was triggered.
     pub reason: RekeyReason,
+    /// The commit, kept until the ceremony is finished: a member it removed has no other way back
+    /// than the Welcome beside it.
+    pub commit: SignedHandshake,
+    /// The Welcome, when the commit replaced the leaves.
+    pub welcome: Option<SignedHandshake>,
 }
 
 /// The artifacts a completed re-key produces, for delivery over the (out-of-scope) transport.
@@ -119,10 +137,15 @@ pub struct RekeyOutcome {
     pub intent_id: Uuid,
     /// Why the re-key was triggered.
     pub reason: RekeyReason,
-    /// The re-key commit (phase 1), for delivery to the other members.
-    pub commit: MlsMessageOut,
+    /// The re-key commit (phase 1), for delivery to the other members. When it replaced the leaves
+    /// it evicts each of them, and is how they learn to look for the Welcome.
+    pub commit: SignedHandshake,
+    /// The `Welcome` by which every member comes back, when the re-key replaced the leaves. A
+    /// member takes it with [`rejoin_via_welcome`](OpenMlsAuthority::rejoin_via_welcome).
+    pub welcome: Option<SignedHandshake>,
     /// The fresh epoch's [`AlbumKeyDistribution`](super::AlbumKeyDistribution) (all members) and
-    /// [`WriteTierDistribution`](super::WriteTierDistribution) (writers) — phase 2.
+    /// [`WriteTierDistribution`](super::WriteTierDistribution) (writers), and the history when the members come back by
+    /// a Welcome — phase 2.
     pub key_delivery: Vec<MlsMessageOut>,
 }
 
@@ -204,7 +227,11 @@ impl OpenMlsAuthority {
     /// - [`Unrecoverable`](ReconcileOutcome::Unrecoverable) — a provable fork, or a missed commit
     ///   that will not apply (e.g. this member was removed) — re-bootstrap.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, local_epoch = self.mls_epoch()))]
-    pub fn reconcile_with_server(&mut self, view: ServerChainView) -> Result<ReconcileOutcome> {
+    pub fn reconcile_with_server(
+        &mut self,
+        view: ServerChainView,
+        directories: &VerifiedDirectories,
+    ) -> Result<ReconcileOutcome> {
         let local_epoch = self.mls_epoch();
         match view {
             ServerChainView::UpToDate => {
@@ -218,14 +245,15 @@ impl OpenMlsAuthority {
                 let mut applied = Vec::with_capacity(missed_commits.len());
                 for bytes in missed_commits {
                     let commit_hash = CommitHash(hash::hash_bytes(&bytes));
-                    let message =
-                        MlsMessageIn::tls_deserialize_exact(bytes.as_slice()).map_err(|e| {
-                            OpenMlsAuthorityError::Resilience(format!(
-                                "missed commit failed to deserialize: {e:?}"
-                            ))
-                        })?;
-                    match self.process_commit(message) {
+                    let message = SignedHandshake::from_bytes(&bytes).map_err(|e| {
+                        OpenMlsAuthorityError::Resilience(format!(
+                            "missed commit failed to deserialize: {e}"
+                        ))
+                    })?;
+                    match self.process_commit(&message, directories) {
                         Ok(_) => applied.push(commit_hash),
+                        // The caller's to fetch, and no fault of the chain.
+                        Err(e @ OpenMlsAuthorityError::NoDirectory(_)) => return Err(e),
                         Err(e) => {
                             // A missed commit that will not apply (evicted, corrupt) is unrecoverable
                             // by replay — the member re-bootstraps.
@@ -263,75 +291,139 @@ impl OpenMlsAuthority {
 
     /// The full group re-keying ceremony (mls-resilience.md § Group re-keying ceremony): mint a
     /// fresh epoch (new AMK + write-tier key) for the whole group as one `intent_id`-keyed
-    /// operation, and prepare the fresh epoch's broadcast. Epoch rotation is the primitive; this is
-    /// the doc-specified orchestration. Assets are **not** re-encrypted (content-addressed; prior
-    /// AMKs are retained for reading history) — the ceremony re-attests the fresh epoch's write-tier
-    /// and re-broadcasts the fresh AMK, which is what makes pre-compromise keys useless post-rekey.
+    /// operation, and prepare the fresh epoch's broadcast. Assets are **not** re-encrypted
+    /// (content-addressed; prior AMKs are retained for reading history).
+    ///
+    /// `packages` holds one fresh KeyPackage for every other device in the album when `reason`
+    /// [replaces every leaf](RekeyReason::replaces_every_leaf), and nothing otherwise.
+    ///
+    /// # Errors
+    ///
+    /// As [`begin_rekey`](Self::begin_rekey).
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, ?reason))]
-    pub fn rekey_group(&mut self, ids: IdSource<'_>, reason: RekeyReason) -> Result<RekeyOutcome> {
-        let (intent_id, commit) = self.begin_rekey(ids, reason)?;
-        let key_delivery = self.finish_rekey()?;
-        tracing::info!(album_id = %self.album_id, %intent_id, epoch = self.ceiling, "group re-keyed");
-        Ok(RekeyOutcome {
-            intent_id,
-            reason,
-            commit,
-            key_delivery,
-        })
+    pub fn rekey_group(
+        &mut self,
+        ids: IdSource<'_>,
+        reason: RekeyReason,
+        packages: &[SignedKeyPackage],
+        directories: &VerifiedDirectories,
+    ) -> Result<RekeyOutcome> {
+        self.begin_rekey(ids, reason, packages, directories)?;
+        self.finish_rekey()
     }
 
-    /// Phase 1 of the re-key: mint the fresh epoch via a self-update commit (fresh epoch secrets ⇒
-    /// fresh AMK, fresh minted write-tier), record the resume state, and return the commit for the
-    /// other members. The single commit is the atomic cutover — until a member applies it, the album
-    /// stays on the prior epoch, so a partial run never leaves two live write-tier keys.
+    /// Phase 1 of the re-key: commit the fresh epoch and record the resume state, which keeps the
+    /// commit for [`finish_rekey`](Self::finish_rekey). The single commit is the atomic cutover —
+    /// until a member applies it, the album stays on the prior epoch, so a partial run never leaves
+    /// two live write-tier keys. Export the state before anything of the outcome is sent.
+    ///
+    /// After a suspected compromise the commit removes every other leaf and adds each device again
+    /// from its fresh KeyPackage, and this device's leaf takes a new signature key too. No secret
+    /// an attacker took from any leaf then opens the new epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenMlsAuthorityError::NoFreshKeyPackage`] names every device that has none, before
+    /// anything is committed: one leaf left in place would leave the attacker in.
+    /// [`OpenMlsAuthorityError::NotEntitled`] when another than the owner replaces the leaves, or a
+    /// package is of a device that has no leaf.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, ?reason))]
     pub fn begin_rekey(
         &mut self,
         ids: IdSource<'_>,
         reason: RekeyReason,
-    ) -> Result<(Uuid, MlsMessageOut)> {
+        packages: &[SignedKeyPackage],
+        directories: &VerifiedDirectories,
+    ) -> Result<Uuid> {
         self.ensure_not_tombstoned()?;
+        let plan = if reason.replaces_every_leaf() {
+            self.replacing_every_leaf(packages, directories)?
+        } else {
+            CommitPlan::default()
+        };
         let intent_id = ids.uuid_v7();
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        let commit = self
-            .group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map(CommitMessageBundle::into_commit)
-            .map_err(|e| OpenMlsAuthorityError::Resilience(format!("re-key commit: {e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::Resilience(format!("re-key merge: {e:?}")))?;
-        self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
-        self.rekey_pending = Some(RekeyState { intent_id, reason });
+        let CommitMessages { commit, welcome } = self.stage(plan)?;
+        self.merge_staged()?;
+        self.rekey_pending = Some(RekeyState {
+            intent_id,
+            reason,
+            commit,
+            welcome,
+        });
         tracing::info!(album_id = %self.album_id, %intent_id, epoch = self.ceiling, "re-key phase 1 committed (fresh AMK + write-tier)");
-        Ok((intent_id, commit))
+        Ok(intent_id)
     }
 
-    /// Phase 2 of the re-key: broadcast the fresh epoch's AMK + write-tier private half and clear the
-    /// resume state. Idempotent — resuming after the intent already completed is a no-op returning no
-    /// messages. The commit is **not** re-produced here (it merged in phase 1), so a resume after a
-    /// crash never advances the epoch a second time.
+    /// The commit that exchanges the leaf of every other member for the one in its package.
+    fn replacing_every_leaf(
+        &self,
+        packages: &[SignedKeyPackage],
+        directories: &VerifiedDirectories,
+    ) -> Result<CommitPlan> {
+        let mut fresh = BTreeMap::new();
+        for package in packages {
+            let add = identity::verify_key_package(package, &self.identity.provider, directories)?;
+            fresh.insert(add.who, add);
+        }
+        let mut plan = CommitPlan {
+            fresh_signer: true,
+            ..CommitPlan::default()
+        };
+        let mut without = Vec::new();
+        for (index, leaf) in self.group.treesync().full_leaves() {
+            if index == self.group.own_leaf_index() {
+                continue;
+            }
+            let who = LeafIdentity::of(leaf.credential())?;
+            // A package made of the keys the leaf already has replaces nothing.
+            let add = fresh.remove(&who).filter(|add| {
+                let new = add.key_package.leaf_node();
+                new.encryption_key() != leaf.encryption_key()
+                    && new.signature_key() != leaf.signature_key()
+            });
+            match add {
+                Some(add) => {
+                    plan.adds.push(add);
+                    plan.removals.push(index);
+                }
+                None => without.push(who.device_id),
+            }
+        }
+        if !without.is_empty() {
+            tracing::warn!(album_id = %self.album_id, devices = ?without, "re-key refused: members without a fresh KeyPackage");
+            return Err(OpenMlsAuthorityError::NoFreshKeyPackage(without));
+        }
+        if let Some(stranger) = fresh.keys().next() {
+            return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                "a re-key adds nobody, and device {} has no leaf",
+                stranger.device_id
+            )));
+        }
+        Ok(plan)
+    }
+
+    /// Phase 2 of the re-key: prepare the broadcast of the fresh epoch's keys, hand it back with
+    /// what phase 1 committed, and clear the resume state. The commit is **not** made again (it
+    /// merged in phase 1), so a resume after a crash never advances the epoch a second time.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
-    pub fn finish_rekey(&mut self) -> Result<Vec<MlsMessageOut>> {
+    pub fn finish_rekey(&mut self) -> Result<RekeyOutcome> {
         let state = self.rekey_pending.take().ok_or_else(|| {
             OpenMlsAuthorityError::Resilience("no re-key in progress to finish".into())
         })?;
-        if self.completed_intents.contains(&state.intent_id) {
-            return Ok(Vec::new()); // already broadcast — idempotent no-op
-        }
         let version = self.epoch_ceiling();
-        let key_delivery = vec![
-            self.build_key_distribution(version)?,
-            self.build_write_tier_distribution(version)?,
-        ];
+        let mut key_delivery = self.deliver_epoch(version)?;
+        if state.welcome.is_some() {
+            key_delivery.push(self.build_history_bundle(version)?);
+        }
         self.completed_intents.insert(state.intent_id);
-        tracing::info!(album_id = %self.album_id, intent_id = %state.intent_id, "re-key phase 2 broadcast");
-        Ok(key_delivery)
+        tracing::info!(album_id = %self.album_id, intent_id = %state.intent_id, epoch = version.0, "group re-keyed");
+        Ok(RekeyOutcome {
+            intent_id: state.intent_id,
+            reason: state.reason,
+            commit: state.commit,
+            welcome: state.welcome,
+            key_delivery,
+        })
     }
 
     /// Resume an interrupted re-key on restart (crash-resume): if a re-key was mid-flight
@@ -339,13 +431,12 @@ impl OpenMlsAuthority {
     /// complete phase 2; otherwise `None`. The `intent_id` guarantees the epoch is never advanced a
     /// second time.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
-    pub fn resume_rekey(&mut self) -> Result<Option<Vec<MlsMessageOut>>> {
-        if self.rekey_pending.is_some() {
-            tracing::info!(album_id = %self.album_id, "resuming interrupted re-key");
-            Ok(Some(self.finish_rekey()?))
-        } else {
-            Ok(None)
+    pub fn resume_rekey(&mut self) -> Result<Option<RekeyOutcome>> {
+        if self.rekey_pending.is_none() {
+            return Ok(None);
         }
+        tracing::info!(album_id = %self.album_id, "resuming interrupted re-key");
+        self.finish_rekey().map(Some)
     }
 
     /// Whether a re-key is mid-flight (its commit merged but its broadcast not yet sent).
@@ -353,3 +444,6 @@ impl OpenMlsAuthority {
         self.rekey_pending.is_some()
     }
 }
+
+#[cfg(test)]
+mod tests;

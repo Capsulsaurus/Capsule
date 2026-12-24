@@ -1,0 +1,177 @@
+//! The rotation a push over the whole library ends with
+//! ([Rotation](https://docs/design/cryptography/album-keys/#rotation)).
+//!
+//! Closing an epoch fixes what it admitted, so the device that closes one must have read the
+//! account's feed to its head. The feed is read page by page, and every create of an album that is
+//! due and that the library does not hold is verified as it comes. The read ends with a page that
+//! holds nothing more, asked for after the last create was judged, so a create that arrives
+//! meanwhile is on a page of its own. Where the feed cannot be read, or holds a create that may
+//! still verify, the album stays at its epoch and the summary says so. The push itself has done its
+//! work by then and does not fail for it.
+
+use std::collections::HashSet;
+
+use capsule_library::lifecycle::{FeedCreates, LifecycleError, Workspace};
+use capsule_sdk::auth::Session;
+use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
+use capsule_sdk::net::ConnectionClass;
+use capsule_sdk::sync::{FeedEntry, SyncConsumer, SyncCursor, SyncState, fetch_history};
+use serde::Serialize;
+use uuid::Uuid;
+
+use super::{
+    DEFAULT_SYNC_PAGE_SIZE, PushSummary, RemoteConfig, RemoteError, blob_source, refresh_directory,
+};
+use crate::peering_state::feed_asset_uuid;
+use crate::syncstore;
+
+/// An album that was due to rotate and stays at its epoch. The next push tries again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RotationWait {
+    /// The album.
+    pub album_id: String,
+    /// The stable reason.
+    pub reason: RotationWaitReason,
+    /// What was found, in English.
+    pub detail: String,
+}
+
+/// Why an album that is due does not rotate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationWaitReason {
+    /// The account's device list or its feed could not be read to the end.
+    FeedUnread,
+    /// The feed holds photos of the album that this device could not verify yet.
+    CreatesUnsettled,
+    /// The album's keys do not let this device open an epoch.
+    Refused,
+}
+
+impl RotationWait {
+    fn new(album_id: Uuid, reason: RotationWaitReason, detail: impl ToString) -> Self {
+        Self {
+            album_id: album_id.to_string(),
+            reason,
+            detail: detail.to_string(),
+        }
+    }
+}
+
+impl PushSummary {
+    /// Rotate the albums of `workspace` that are due at `now`, but for those with something this
+    /// run left to send.
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError::Lifecycle`] when the keystore cannot be written.
+    pub(super) async fn rotate_due_albums(
+        &mut self,
+        remote: &RemoteConfig,
+        session: Session,
+        workspace: &mut Workspace,
+        now: jiff::Timestamp,
+    ) -> Result<(), RemoteError> {
+        let unsettled: HashSet<Uuid> = self.unsettled_albums(workspace);
+        let due = workspace.albums_due(now, &unsettled)?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        let feed = match feed_creates(remote, session, workspace, &due).await {
+            Ok(Some(feed)) => feed,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, due = due.len(), "the feed was not read to its head; no album rotates");
+                let wait =
+                    |id: &Uuid| RotationWait::new(*id, RotationWaitReason::FeedUnread, &error);
+                self.waiting_rotations = due.iter().map(wait).collect();
+                return Ok(());
+            }
+        };
+        let done = workspace.rotate_albums(&due, &feed)?;
+        self.rotated_albums = done.rotated.len();
+        self.waiting_rotations = done
+            .waiting
+            .into_iter()
+            .map(|(album_id, error)| {
+                let reason = match error {
+                    LifecycleError::CreatesUnsettled { .. } => RotationWaitReason::CreatesUnsettled,
+                    _ => RotationWaitReason::Refused,
+                };
+                RotationWait::new(album_id, reason, error)
+            })
+            .collect();
+        Ok(())
+    }
+}
+
+/// Read the account's feed to its head for the creates of the albums `due` that `workspace` does
+/// not hold. `None` when the account has another device, and no album may rotate.
+///
+/// The device list comes first: it says whether there is another device, and by whom a create may
+/// be signed.
+async fn feed_creates(
+    remote: &RemoteConfig,
+    session: Session,
+    workspace: &mut Workspace,
+    due: &[Uuid],
+) -> Result<Option<FeedCreates>, RemoteError> {
+    refresh_directory(remote, session.clone(), workspace, false).await?;
+    if workspace.has_another_device() {
+        tracing::debug!("the account has another device; no album rotates on the schedule");
+        return Ok(None);
+    }
+    let chains = blob_source(remote, session.clone());
+    let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
+    let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
+    let mut state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+    let mut feed = FeedCreates::default();
+    loop {
+        let page = consumer
+            .pull_into(&mut state, DEFAULT_SYNC_PAGE_SIZE)
+            .await?;
+        if page.entries.is_empty() {
+            return Ok(Some(feed));
+        }
+        for entry in &page.entries {
+            let album = feed_asset_uuid(&entry.album_id).filter(|album| due.contains(album));
+            if let Some(album) = album {
+                note_entry(workspace, &chains, &fetcher, &mut feed, album, entry).await?;
+            }
+        }
+    }
+}
+
+/// Note in `feed` the create of the asset `entry` names, unless the library holds it.
+async fn note_entry(
+    workspace: &Workspace,
+    chains: &HttpBlobSource,
+    fetcher: &RangedFetcher,
+    feed: &mut FeedCreates,
+    album: Uuid,
+    entry: &FeedEntry,
+) -> Result<(), RemoteError> {
+    let Some(asset) = feed_asset_uuid(&entry.asset_id) else {
+        tracing::warn!(%album, "a feed entry names no asset; it has no create to admit");
+        return Ok(());
+    };
+    if syncstore::is_bare_purge(entry) {
+        feed.purged(&asset);
+        return Ok(());
+    }
+    let held = workspace.asset(&asset).is_some() || workspace.purged_chain(&asset).is_some();
+    if held || feed.holds(&asset) {
+        return Ok(());
+    }
+    match fetch_history(fetcher, chains, &entry.manifest_cbor).await {
+        Ok(earlier) => {
+            let create = earlier.first().unwrap_or(&entry.manifest_cbor);
+            workspace.note_feed_create(feed, album, asset, create)?;
+        }
+        Err(error) => {
+            tracing::warn!(%album, %asset, %error, "the create of a feed entry could not be read");
+            feed.unsettle(album, asset);
+        }
+    }
+    Ok(())
+}

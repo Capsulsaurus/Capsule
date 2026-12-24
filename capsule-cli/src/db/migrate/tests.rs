@@ -12,6 +12,7 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226",
     "6d8664762888e8677fd8801a3c2d537847e176fb2dfe68b2371ab7d4066ffb00",
     "57c48ee34e6023aca54a0550f97e39ad789ff7cebfae02e2eef7c67b08ea6bcf",
+    "ca7d549aa6770971ea8e2dc8cc84f1d4cdd9d85c6154e5e2afb61804f1d5d049",
 ];
 
 fn render(step: &Step) -> String {
@@ -143,7 +144,7 @@ fn a_fresh_database_gets_the_current_schema_and_stamp() {
             from: 0,
             to: SCHEMA_VERSION,
             adopted: false,
-            applied: vec![STEP_0_TO_1.name, STEP_1_TO_2.name, STEP_2_TO_3.name],
+            applied: STEPS.iter().map(|step| step.name).collect(),
         }
     );
     assert_eq!(read_user_version(&conn).expect("reads"), SCHEMA_VERSION);
@@ -188,7 +189,10 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
     )
     .expect("writes version 1 rows");
     let outcome = migrate(&mut conn).expect("migrates");
-    assert_eq!(outcome.applied, [STEP_1_TO_2.name, STEP_2_TO_3.name]);
+    assert_eq!(
+        outcome.applied,
+        STEPS[1..].iter().map(|step| step.name).collect::<Vec<_>>()
+    );
     let cursor: (Vec<u8>, Option<i64>, bool) = conn
         .query_row(
             "SELECT cursor, epoch, resyncing FROM sync_cursor",

@@ -16,8 +16,7 @@
 //!
 //! # The signing key is the one that signs
 //!
-//! `server-info` publishes the server's operational Ed25519 key: classical only, per the
-//! [operational-signature carve-out](../../../capsule-docs/src/content/docs/design/cryptography/primitives.md), and the key a
+//! `server-info` publishes the server's hybrid [operational key](crate::auth::operational), and the key a
 //! federation capability token is verified against offline by the peer holding it. Today the
 //! same key signs this server's own session tokens, which is not a coincidence — the operator
 //! supplies one `JWT_ED25519_DER` and guides/self-hosting.md derives the rest from it.
@@ -201,7 +200,7 @@ impl ServerInfo {
     /// The facts a deployment always has: who it is, where its API is, what it speaks, and the
     /// key its tokens verify under.
     ///
-    /// `signing_key` is the raw Ed25519 public key, and callers are expected to read it from
+    /// `signing_key` is the hybrid public key, and callers are expected to read it from
     /// the signer rather than to hold a copy — see this module's documentation.
     pub fn new(
         server_id: impl Into<String>,
@@ -325,7 +324,7 @@ impl ServerInfo {
         &self.protocol
     }
 
-    /// The raw Ed25519 public key this server's tokens verify under.
+    /// The hybrid public key this server's tokens verify under.
     pub fn signing_key(&self) -> &[u8] {
         &self.signing_key
     }

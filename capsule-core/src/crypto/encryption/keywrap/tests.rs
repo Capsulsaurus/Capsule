@@ -127,6 +127,7 @@ fn manifest_core(
         key_mode,
         wrapped_file_key: wrapped.map(WrappedFileKey),
         metadata_blob_hash: None,
+        key_epoch: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
         created_by_device: Uuid::from_u128(0xD1),

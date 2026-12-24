@@ -25,13 +25,14 @@
 //!   `media/`, indexed, so the verbs above work on it as on an import.
 //!
 //! Clients store **plaintext** locally (original + signed sidecar + provenance chain);
-//! encryption produces the artifacts that cross a boundary. Offline epoch rotation is supported
-//! ([`rotate_epoch`](Workspace::rotate_epoch)); the MLS membership ceremony (`Welcome`,
-//! add/remove) remains deferred (see `SLICES.md`).
+//! encryption produces the artifacts that cross a boundary. An album is founded as an MLS
+//! group with one member, and [`rotate_epoch`](Workspace::rotate_epoch) opens its next epoch. Adding
+//! a second member is #1787.
 //!
 //! [`verify_asset`]: capsule_core::crypto::verify_asset::verify_asset
 //! [`ReferenceAuthority`]: capsule_core::crypto::authority::ReferenceAuthority
 
+mod admission;
 mod album;
 mod authors;
 mod backup;
@@ -44,12 +45,15 @@ mod import;
 mod integrity;
 mod locate;
 mod metadata;
+mod mls_group;
+mod newer_epochs;
 mod open;
 mod organize;
 mod places;
 mod provenance;
 mod rebase;
 mod reseal;
+mod rotation;
 mod sharing;
 mod superseded;
 mod sync_apply;
@@ -59,6 +63,7 @@ mod upload;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
@@ -81,8 +86,9 @@ use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
+pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::AuthorRefusal;
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
@@ -100,6 +106,7 @@ pub use self::organize::{
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::rotation::{ROTATION_INTERVAL, Rotations};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
@@ -124,6 +131,23 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
+    /// The album did not take this device's admission of a late create.
+    #[error(transparent)]
+    Admission(#[from] capsule_core::crypto::authority::AdmissionRefused),
+    /// The album's MLS group could not be founded, read or moved on.
+    #[error(transparent)]
+    Group(#[from] capsule_core::crypto::authority::OpenMlsAuthorityError),
+    /// The account's feed holds creates that this device could not verify yet, so closing the
+    /// album's epoch could leave out honest ones. Nothing changed.
+    #[error(
+        "album {album_id} stays at its epoch: {creates} photo(s) on the server could not be verified yet"
+    )]
+    CreatesUnsettled {
+        /// The album.
+        album_id: Uuid,
+        /// How many there are.
+        creates: usize,
+    },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.
@@ -314,6 +338,7 @@ type Result<T> = std::result::Result<T, LifecycleError>;
 /// its content keys and no capabilities — see [`AlbumStore`](capsule_core::crypto::keys::AlbumStore).
 /// That state is modelled honestly here rather than papered over by minting fresh signing keys
 /// that attest nothing and no peer trusts.
+#[derive(Clone)]
 pub struct AlbumKeys {
     /// Album id.
     pub album_id: Uuid,
@@ -328,6 +353,11 @@ pub struct AlbumKeys {
     pub admin: Option<HybridSigningKey>,
     /// The current (highest) epoch — the one new imports are written under.
     pub current_epoch: u32,
+    /// The album's MLS group as this device last left it, or `None` where the album runs on the
+    /// admin-signed ledger alone. Opened only to move it on.
+    pub(super) group: Option<Zeroizing<Vec<u8>>>,
+    /// When this device opened the current epoch, in unix seconds, or began to count.
+    pub(super) epoch_opened_at: Option<i64>,
 }
 
 /// The AMKs are zeroed here; the signing keys zero themselves.
@@ -535,7 +565,7 @@ pub struct Workspace {
     /// by default; a [hardware-backed signer](capsule_core::crypto::keys::HardwareBackedSigner) when
     /// the device key lives in a secure element. The account's own software DSK is retained
     /// (sealed) but unused for signing when a hardware signer is supplied.
-    device_signer: Box<dyn Signer>,
+    device_signer: Arc<dyn Signer>,
     directory: DeviceDirectory,
     /// The `client_version` / `generated_by_client` this workspace stamps on every manifest and
     /// derivative it authors. Defaults to the bare-core
@@ -547,11 +577,10 @@ pub struct Workspace {
     albums: HashMap<Uuid, AlbumKeys>,
     /// Per-album write authority behind the [`AlbumAuthority`](capsule_core::crypto::authority::AlbumAuthority)
     /// seam (`&Authority` coerces to `&dyn AlbumAuthority` at every `verify_asset` call site). The
-    /// offline [`ReferenceAuthority`](capsule_core::crypto::authority::ReferenceAuthority) is the shipped
-    /// default; the enum lets the live
-    /// [`OpenMlsAuthority`](capsule_core::crypto::authority::OpenMlsAuthority) drop in without the
-    /// lifecycle naming a concrete backend. **Persisted** alongside the album keys in
-    /// [`AlbumStore`](capsule_core::crypto::keys::AlbumStore) and restored on open — without
+    /// [`ReferenceAuthority`](capsule_core::crypto::authority::ReferenceAuthority), the album's
+    /// signed ledger, is what this library founds. The enum lets an album that is judged by its MLS
+    /// group drop in without the lifecycle naming a concrete backend. **Persisted** alongside the
+    /// album keys in [`AlbumStore`](capsule_core::crypto::keys::AlbumStore) and restored on open — without
     /// it a reopened library could hold an AMK and still not verify a single manifest.
     authorities: HashMap<Uuid, Authority>,
     /// What this build could not use of an album's persisted authority and signing seeds, by

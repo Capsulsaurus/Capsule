@@ -70,4 +70,4 @@ Nothing is tested.
 ## Gaps
 
 - [#1295](https://github.com/Capsulsaurus/Capsule/issues/1295): comments and reactions.
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): they need albums that are MLS groups.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): they need albums whose groups have members.

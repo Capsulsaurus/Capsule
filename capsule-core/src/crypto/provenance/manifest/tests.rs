@@ -18,6 +18,7 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
@@ -134,6 +135,28 @@ fn structural_rule_wrapped_file_key_present_iff_wrapped() {
     c.key_mode = KeyMode::Derived;
     c.wrapped_file_key = Some(WrappedFileKey(vec![0xAB; WRAPPED_LEN]));
     assert!(!c.sign(&dev(), &wt()).unwrap().structural_ok());
+}
+
+/// The epoch of the file key is written only where it is not the epoch of the record, and by nothing
+/// that brings its own file.
+#[test]
+fn structural_rule_key_epoch_is_an_earlier_one_of_a_kept_file() {
+    let allowed = |action, key_epoch| {
+        let mut core = valid_core(action);
+        core.amk_version = AmkVersion(3);
+        core.key_epoch = key_epoch;
+        core.sign(&dev(), &wt()).unwrap().structural_ok()
+    };
+    for action in [Action::MetadataUpdate, Action::Delete, Action::TrashRestore] {
+        assert!(allowed(action, None));
+        assert!(allowed(action, Some(AmkVersion(1))));
+        assert!(!allowed(action, Some(AmkVersion(3))));
+        assert!(!allowed(action, Some(AmkVersion(4))));
+    }
+    for action in [Action::Create, Action::Replace] {
+        assert!(allowed(action, None));
+        assert!(!allowed(action, Some(AmkVersion(1))));
+    }
 }
 
 /// A replacement is the client's own content, so its key is derived however consistent the two

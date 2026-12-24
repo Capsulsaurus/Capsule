@@ -13,6 +13,7 @@
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord, RecordDecodeError};
+use capsule_core::crypto::verify_asset::{PendingReason, RejectReason};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
@@ -82,7 +83,7 @@ impl Hold {
     /// The hold of an entry no library was open to judge.
     #[must_use]
     pub fn no_library() -> Self {
-        Self::pending("library_not_open", "no library was open to verify it")
+        Self::pending(Self::NO_LIBRARY, "no library was open to verify it")
     }
 
     /// The hold of an asset synced by a build that verified nothing, until the feed has been drained
@@ -104,6 +105,32 @@ impl Hold {
             "the server serves no record that follows the one this device synced before",
         )
     }
+
+    /// The album is held here, and the epoch the asset is of, or its key, is not.
+    pub(crate) const AWAITING_KEYS: &'static str = "awaiting_keys";
+    /// No key of the album is held here.
+    pub(crate) const UNKNOWN_ALBUM: &'static str = "unknown_album";
+
+    /// Whether the entry waits for a key that another device holds.
+    pub(crate) fn waits_for_a_key(&self) -> bool {
+        [Self::AWAITING_KEYS, Self::UNKNOWN_ALBUM].contains(&self.reason)
+    }
+
+    /// Whether nothing was judged of the entry, so that what it waited for before still stands.
+    pub(crate) fn judged_nothing(&self) -> bool {
+        [
+            Self::NO_LIBRARY,
+            Self::NO_RECORD,
+            Self::HISTORY_UNAVAILABLE,
+            Self::LIBRARY_UNREADABLE,
+        ]
+        .contains(&self.reason)
+    }
+
+    const NO_LIBRARY: &'static str = "library_not_open";
+    const NO_RECORD: &'static str = "no_record";
+    const HISTORY_UNAVAILABLE: &'static str = "history_unavailable";
+    const LIBRARY_UNREADABLE: &'static str = "library_unreadable";
 
     /// The reason of [`server_behind`](Self::server_behind).
     pub(crate) const SERVER_BEHIND: &'static str = "server_behind";
@@ -163,7 +190,7 @@ impl Judge<'_> {
         let library = self.library.ok_or_else(Hold::no_library)?;
         if claim.record.is_empty() {
             return Err(Hold::pending(
-                "no_record",
+                Hold::NO_RECORD,
                 "the server serves no record for it",
             ));
         }
@@ -211,7 +238,7 @@ impl Judge<'_> {
         }
         let mut records = fetch_history(self.fetcher, self.chains, &claim.record)
             .await
-            .map_err(|error| Hold::pending("history_unavailable", error.to_string()))?;
+            .map_err(|error| Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string()))?;
         if let Some(verified) = verified {
             let at = records
                 .iter()
@@ -236,7 +263,7 @@ impl Judge<'_> {
         // What only this workspace can fail at says nothing about the entry.
         let judged = library
             .verify_remote_chain(album, records, claim.original, verified)
-            .map_err(|error| Hold::pending("library_unreadable", error.to_string()))?;
+            .map_err(|error| Hold::pending(Hold::LIBRARY_UNREADABLE, error.to_string()))?;
         match judged {
             Ok(()) | Err(SyncApplyOutcome::Applied(_)) => Ok(()),
             // The library purged it, so a delete takes nothing back.
@@ -244,7 +271,12 @@ impl Judge<'_> {
                 Ok(())
             }
             Err(SyncApplyOutcome::Pending(reason)) => {
-                Err(Hold::pending("awaiting_keys", format!("{reason:?}")))
+                let code = match reason {
+                    PendingReason::NotAdmitted => "not_admitted",
+                    PendingReason::AmkNotYetLocal => Hold::AWAITING_KEYS,
+                    PendingReason::NewerManifestVersion => "newer_manifest_version",
+                };
+                Err(Hold::pending(code, format!("{reason:?}")))
             }
             Err(SyncApplyOutcome::Quarantined(reason)) => Err(hold_of(&reason)),
         }
@@ -255,7 +287,7 @@ impl Judge<'_> {
 fn hold_of(reason: &QuarantineReason) -> Hold {
     let detail = format!("{reason:?}");
     match reason {
-        QuarantineReason::UnknownAlbum(_) => Hold::pending("unknown_album", detail),
+        QuarantineReason::UnknownAlbum(_) => Hold::pending(Hold::UNKNOWN_ALBUM, detail),
         QuarantineReason::UnsupportedRecordVersion { .. } => {
             Hold::pending("unsupported_record_version", detail)
         }
@@ -264,9 +296,17 @@ fn hold_of(reason: &QuarantineReason) -> Hold {
             Hold::quarantined("legacy_inherited_device", detail)
         }
         QuarantineReason::Purged(_) => Hold::quarantined("purged", detail),
+        // An epoch the album's ledger here does not name. Another device may have opened it, and its
+        // keys come with the album's escrow.
+        QuarantineReason::Rejected(RejectReason::WrongEpoch) => {
+            Hold::pending(Hold::AWAITING_KEYS, detail)
+        }
         QuarantineReason::Rejected(_)
         | QuarantineReason::Binding(_)
         | QuarantineReason::MalformedSidecar(_)
         | QuarantineReason::SidecarSignature => Hold::quarantined("rejected", detail),
     }
 }
+
+#[cfg(test)]
+mod tests;

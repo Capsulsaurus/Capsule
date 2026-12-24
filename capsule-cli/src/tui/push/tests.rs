@@ -96,19 +96,19 @@ fn outcome(asset: &str, failure: Option<(&'static str, &str)>) -> AssetPushOutco
     }
 }
 
-fn summary(outcomes: Vec<AssetPushOutcome>) -> PushSummary {
+fn summary(outcomes: Vec<AssetPushOutcome>) -> Box<PushSummary> {
     let failed = outcomes
         .iter()
         .filter(|o| o.status == AssetPushStatus::Failed)
         .count();
-    PushSummary {
+    Box::new(PushSummary {
         assets: outcomes.len(),
         verified_assets: outcomes.len() - failed,
         failed_assets: failed,
         receipts: outcomes.iter().map(|o| o.receipts).sum(),
         outcomes,
         ..PushSummary::default()
-    }
+    })
 }
 
 fn watch() -> Vec<Effect> {

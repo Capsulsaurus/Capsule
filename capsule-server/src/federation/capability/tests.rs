@@ -39,12 +39,10 @@ fn payload(token: &str) -> Value {
 fn resigned(token: &str, key: &[u8], edit: impl FnOnce(&mut Value)) -> String {
     let mut claims = payload(token);
     edit(&mut claims);
-    jsonwebtoken::encode(
-        &Header::new(Algorithm::EdDSA),
-        &claims,
-        &EncodingKey::from_ed_der(key),
-    )
-    .expect("the edited claims sign")
+    OperationalKey::from_pkcs8(key)
+        .expect("the key parses")
+        .sign_token(SignedKind::FederationCapability, &claims)
+        .expect("the edited claims sign")
 }
 
 #[test]
@@ -274,8 +272,7 @@ fn every_mutation_of_a_claim_is_refused_with_its_reason() {
 
 #[test]
 fn a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa() {
-    // The same key signs both, and the two verifiers still cannot be confused: a session
-    // token carries `iss = capsule-api` and a `kind`, a capability neither.
+    // The same key signs both, and each is signed as its own kind.
     let clock = Arc::new(ManualClock::default());
     let key = der();
     let codec = CapabilityCodec::from_pkcs8(&key, SERVER, clock.clone()).expect("parses");
@@ -293,7 +290,7 @@ fn a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa() {
     assert_eq!(
         codec.verify(&issued.access_token),
         Err(CapabilityError::Unreadable),
-        "a session token has no aud, which the capability codec requires"
+        "a session token is signed as another kind"
     );
 
     let minted = codec.mint(&request()).expect("it mints");
@@ -341,12 +338,9 @@ fn nothing_prints_a_token_or_a_key() {
     assert!(rendered.contains("<redacted>"), "{rendered}");
 }
 
-/// The issuer's key as `verify_received` takes it: the raw thirty-two bytes.
-fn issuer_key(codec: &CapabilityCodec) -> [u8; 32] {
-    codec
-        .public_key()
-        .try_into()
-        .expect("an Ed25519 public key is thirty-two bytes")
+/// The issuer's key as `verify_received` takes it.
+fn issuer_key(codec: &CapabilityCodec) -> HybridVerifyingKey {
+    codec.verifying_key()
 }
 
 #[test]

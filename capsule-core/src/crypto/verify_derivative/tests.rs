@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
-use crate::crypto::authority::ReferenceAuthority;
+use crate::crypto::authority::{Admission, ReferenceAuthority};
 use crate::crypto::hash;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::p256::MockP256Element;
@@ -198,6 +198,9 @@ fn rejects_an_untrusted_authority() {
         }
         fn has_amk(&self, _: AmkVersion) -> bool {
             true
+        }
+        fn admission(&self, _: AmkVersion, _: &Uuid, _: &Hash32) -> Admission {
+            Admission::Open
         }
         fn admin_chain_verifies(&self) -> bool {
             false

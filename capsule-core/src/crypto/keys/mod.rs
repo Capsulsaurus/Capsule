@@ -34,6 +34,7 @@ pub use albumstore::{
 };
 pub use directory::{
     Author, DekPublic, DeviceDirectory, DeviceEntry, DirectoryCore, DirectoryError,
+    VerifiedDirectories,
 };
 // The in-memory secure-element doubles, for `capsule-library`'s and the FFI's tests. Never in a
 // shipping build: `test-support` rides dev-dependencies only.

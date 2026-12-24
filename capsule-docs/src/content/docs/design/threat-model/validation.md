@@ -217,7 +217,7 @@ read is never reported as sealed bad at source before a whole-blob address check
 C14. Every response body is capped after content decoding, per operation, before it is parsed. No
 allocation is sized from a length the server or a peer states.
 
-C15 (planned #1360). An `AlbumKeyDistribution` is accepted only if it equals the receiver's own export for that epoch,
+C15. An `AlbumKeyDistribution` is accepted only if it equals the receiver's own export for that epoch,
 and never overwrites a held key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 
 :::
@@ -325,10 +325,9 @@ A2 (planned #1482). A stack edit stages every file and renames them together. An
 A3 (planned #1293, #1482). A batch metadata change (a time correction, a duplicate merge, a rule action, a stack-wide
 hide or trash) is staged and committed together under the same rule.
 
-A4 (planned #1359). An epoch bump and its write-tier rotation are one MLS commit. The MLS authority does this; no
-production album runs on it.
+A4. An epoch bump and its write-tier rotation are one MLS commit. The keys, the group and the ledger's attestation reach the album keystore in one write.
 
-A5 (planned #1359). An album upgrade is one MLS commit, the tombstone.
+A5 (planned #1787). An album upgrade is one MLS commit, the tombstone.
 
 A6. A lifecycle manifest and its provenance are the same act, because the entry is the manifest and its chain link.
 
@@ -344,7 +343,7 @@ The index names one test for each server check. For the rest:
 - :rule[C10]: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. :rule[C11]: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
 - :rule[F1]: `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`. :rule[H1]: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`.
 - :rule[I1]: `capsule-server/tests/ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`. :rule[A1]: `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`.
-- :rule[A4]: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::write_tier_distribution_must_match_the_chain_attestation`.
+- :rule[A4]: `capsule-core/src/crypto/authority/openmls_authority/delivery/tests.rs::a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
 
 :rule[B1] has no test of its own, and no test compares the idempotency table with the surfaces.
 

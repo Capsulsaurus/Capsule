@@ -76,8 +76,9 @@ impl Workspace {
                 .get(&asset.album_id)
                 .ok_or(SharingError::ScopeUnavailable)?;
             let head = head_core(asset);
-            if !album.amks.contains_key(&head.amk_version.0) {
-                tracing::warn!(%asset_id, epoch = head.amk_version.0, "share link: no album key of the asset's epoch");
+            let epoch = head.file_key_epoch().0;
+            if !album.amks.contains_key(&epoch) {
+                tracing::warn!(%asset_id, epoch, "share link: no album key of the asset's epoch");
                 return Err(SharingError::ScopeUnavailable);
             }
             let file_key = self.original_file_key(album, head).map_err(|e| {

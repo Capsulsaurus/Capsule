@@ -9,13 +9,13 @@ use capsule_core::crypto::provenance::Action;
 use jiff::Timestamp;
 
 use super::*;
+use crate::auth::OperationalKey;
 use crate::federation::capability::{CapabilityCodec, MintRequest, Scope};
 use crate::federation::pull::fixtures::{
     METADATA, PIN, album, asset, core, entry, now, page_json, record,
 };
 use crate::federation::pull::pulled::{InMemoryPulledAlbums, PeerCachingBudget, PulledAlbum};
 use crate::federation::pull::remote::rest;
-use crate::federation::pull::signer::Ed25519RequestSigner;
 use crate::federation::rejected_hashes::{InMemoryRejectedHashes, RejectedHashBounds};
 use crate::federation::scheme::{REQUEST_SIGNATURE_HEADER, RequestClaim, RequestSignature};
 use crate::federation::{InMemoryPeers, InMemorySubscriptions};
@@ -190,7 +190,7 @@ struct Harness {
     subscriptions: Arc<InMemorySubscriptions>,
     pulled: Arc<InMemoryPulledAlbums>,
     rejected: Arc<dyn RejectedHashes>,
-    signer: Arc<Ed25519RequestSigner>,
+    signer: Arc<OperationalKey>,
     puller: RemotePuller,
 }
 
@@ -226,7 +226,7 @@ impl Harness {
         let clock = Arc::new(ManualClock::new(now()));
         let issuer = CapabilityCodec::from_pkcs8(&pkcs8(), HOME, clock.clone()).expect("a codec");
         let peers = Arc::new(InMemoryPeers::new());
-        let key: [u8; 32] = issuer.public_key().try_into().expect("32 bytes");
+        let key = issuer.verifying_key();
         peers
             .pin(&PeerId::new(HOME), key, Timestamp::UNIX_EPOCH)
             .await
@@ -234,7 +234,7 @@ impl Harness {
         let subscriptions = Arc::new(InMemorySubscriptions::new());
         let pulled =
             Arc::new(InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), budget));
-        let signer = Arc::new(Ed25519RequestSigner::from_pkcs8(&pkcs8()).expect("a signer"));
+        let signer = Arc::new(OperationalKey::from_pkcs8(&pkcs8()).expect("a signer"));
         let home = Arc::new(HomeServer::default());
         let puller = RemotePuller::new(RemotePullerParts {
             subscriptions: subscriptions.clone(),
@@ -407,7 +407,7 @@ async fn every_request_goes_to_the_pinned_origin_presenting_a_signed_capability(
             &signature.nonce,
         );
         signature
-            .verify(&claim, &harness.signer.public_key())
+            .verify(&claim, &harness.signer.verifying_key())
             .expect("the home server's verifier admits it");
         assert!(signature.is_fresh(now()));
     }

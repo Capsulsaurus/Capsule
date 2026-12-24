@@ -28,6 +28,7 @@ fn record(action: Action, prior: Option<Hash32>) -> ProvenanceRecord {
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
@@ -293,6 +294,34 @@ fn only_the_create_introduces_a_wrapped_file_key() {
         follows(&adopted, record_with(Action::Replace, after_adopted, wrap)),
     ];
     assert_eq!(refused, [const { Err(ChainError::FileKeyChanged) }; 5]);
+}
+
+/// The album may move on between two records. The file key stays the one of the epoch the file was
+/// sealed in, and the record that names another one is refused.
+#[test]
+fn a_later_record_keeps_the_epoch_of_the_file_key() {
+    use crate::crypto::keys::AmkVersion;
+    let create = record(Action::Create, None);
+    let sealed_in = create.manifest.core.amk_version;
+    let later = AmkVersion(sealed_in.0 + 1);
+    let after = Some(create.record_hash());
+    let edit = |key_epoch: Option<AmkVersion>| {
+        record_with(Action::MetadataUpdate, after, |core| {
+            core.amk_version = later;
+            core.key_epoch = key_epoch;
+        })
+    };
+    let kept = edit(Some(sealed_in));
+    let replaced = record_with(Action::Replace, after, |core| core.amk_version = later);
+    for next in [&kept, &replaced] {
+        assert_eq!(follows(&create, next.clone()), Ok(()));
+        let derived_in = next.manifest.core.stream_id().key_epoch;
+        assert_eq!(derived_in, next.manifest.core.file_key_epoch().0);
+    }
+    assert_eq!(
+        follows(&create, edit(None)),
+        Err(ChainError::FileKeyChanged)
+    );
 }
 
 /// A client's database keeps the binding of a head, so its value for given fields never moves.

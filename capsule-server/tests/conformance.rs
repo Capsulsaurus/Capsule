@@ -3664,7 +3664,7 @@ async fn walk_every_declared_response() {
             .send()
             .await
             .assert_status(StatusCode::FORBIDDEN);
-        let key: [u8; 32] = home.public_key().try_into().expect("thirty-two bytes");
+        let key = home.verifying_key();
         fixture
             .peers
             .pin(&PeerId::new(HOME), key, fixture.clock.now())

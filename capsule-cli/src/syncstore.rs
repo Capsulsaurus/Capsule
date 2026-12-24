@@ -26,7 +26,7 @@ use capsule_library::lifecycle::VerifiedHead;
 use capsule_sdk::sync::{
     ChangeKind, FeedEntry, HeldHead, SyncCursor, SyncPage, SyncState, served_head,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::OptionalExtension;
 use thiserror::Error;
 use tracing::instrument;
@@ -38,6 +38,11 @@ use crate::syncverify::{Claim, Hold, HoldState};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;
+
+/// How long an asset waits for its album's key before the user is told
+/// ([Three Outcomes](https://docs/design/cryptography/write-authorization/#three-outcomes)). The key
+/// comes from another device of the account, which may be switched off for some days.
+pub const KEY_WAIT_LIMIT: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Everything the sync store can fail with.
 #[derive(Debug, Error)]
@@ -640,11 +645,26 @@ impl HeldRow {
              AND (tombstoned = 0 OR head IS NOT NULL)",
             [asset_id],
         )?;
+        // The wait goes on through a sync that judged nothing of the entry. Any other reason than a
+        // missing key ends it.
+        let waits = hold.waits_for_a_key();
+        let waiting_since: Option<i64> = if waits || hold.judged_nothing() {
+            conn.query_row(
+                "SELECT waiting_since FROM synced_held WHERE asset_id = ?1",
+                [asset_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten()
+            .or_else(|| waits.then(|| Timestamp::now().as_second()))
+        } else {
+            None
+        };
         conn.execute(
             "INSERT OR REPLACE INTO synced_held \
              (asset_id, album_id, sync_seq, kind, original_held, original, record, \
-              state, reason, detail) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+              state, reason, detail, waiting_since) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             rusqlite::params![
                 asset_id,
                 encode_id(&self.claim.album),
@@ -656,6 +676,7 @@ impl HeldRow {
                 hold.state.as_str(),
                 hold.reason,
                 hold.detail,
+                waiting_since,
             ],
         )?;
         Ok(())
@@ -698,6 +719,10 @@ pub struct Unverified {
     pub reason: String,
     /// What was found, in English.
     pub detail: String,
+    /// When it was first found to wait for its album's key (RFC 3339), while it waits for one.
+    pub waiting_since: Option<String>,
+    /// Whether it has waited longer than [`KEY_WAIT_LIMIT`].
+    pub overdue: bool,
 }
 
 impl Unverified {
@@ -709,7 +734,17 @@ impl Unverified {
             state: hold.state,
             reason: hold.reason.to_owned(),
             detail: hold.detail.clone(),
+            waiting_since: None,
+            overdue: false,
         }
+    }
+
+    /// The same, waiting for a key since `since` (unix seconds) and judged at `now`.
+    fn waiting(mut self, since: Option<i64>, now: Timestamp) -> Self {
+        let since = since.and_then(|since| Timestamp::from_second(since).ok());
+        self.waiting_since = since.map(|since| since.to_string());
+        self.overdue = since.is_some_and(|since| now.duration_since(since) >= KEY_WAIT_LIMIT);
+        self
     }
 }
 
@@ -727,7 +762,23 @@ pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
     verify
         .into_iter()
         .chain(server_behind_advice(unverified))
+        .chain(overdue_advice(unverified))
         .collect()
+}
+
+/// What to do about those of `unverified` whose key has not come for longer than
+/// [`KEY_WAIT_LIMIT`].
+#[must_use]
+pub fn overdue_advice(unverified: &[Unverified]) -> Option<String> {
+    let overdue = unverified.iter().filter(|asset| asset.overdue).count();
+    (overdue > 0).then(|| {
+        format!(
+            "{overdue} synced asset(s) have waited more than {} days for the key of their album. \
+             Run `capsule push` on a device that holds the album, then `capsule sync --library \
+             PATH` here.",
+            KEY_WAIT_LIMIT.as_hours() / 24
+        )
+    })
 }
 
 /// What to do about those of `unverified` that no sync can verify, because the server is behind.
@@ -753,16 +804,25 @@ pub fn server_behind_advice(unverified: &[Unverified]) -> Option<String> {
 ///
 /// [`SyncStoreError`] when the store cannot be read or holds an id that does not decode.
 pub async fn unverified(db: &LocalDb) -> Result<Vec<Unverified>, SyncStoreError> {
+    unverified_at(db, Timestamp::now()).await
+}
+
+/// [`unverified`], with how long each has waited judged at `now`.
+pub(crate) async fn unverified_at(
+    db: &LocalDb,
+    now: Timestamp,
+) -> Result<Vec<Unverified>, SyncStoreError> {
     let (held, older, resyncing) = db
         .call(|conn| {
             let held = conn
-                .prepare("SELECT asset_id, state, reason, detail FROM synced_held")?
+                .prepare("SELECT asset_id, state, reason, detail, waiting_since FROM synced_held")?
                 .query_map([], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -786,13 +846,16 @@ pub async fn unverified(db: &LocalDb) -> Result<Vec<Unverified>, SyncStoreError>
         })
         .await?;
     let mut assets = Vec::with_capacity(held.len() + older.len());
-    for (asset, state, reason, detail) in held {
-        assets.push(Unverified {
+    for (asset, state, reason, detail, since) in held {
+        let held = Unverified {
             asset: String::from_utf8_lossy(&decode_id(&asset)?).into_owned(),
             state: HoldState::from_name(&state),
             reason,
             detail,
-        });
+            waiting_since: None,
+            overdue: false,
+        };
+        assets.push(held.waiting(since, now));
     }
     let older_hold = if resyncing {
         Hold::never_judged()

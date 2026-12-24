@@ -626,7 +626,7 @@ impl Workspace {
         Ok(Self {
             root: root.to_path_buf(),
             account,
-            device_signer,
+            device_signer: device_signer.into(),
             directory,
             client_version: capsule_core::client_build::core_client_version(),
             counter,
@@ -824,7 +824,7 @@ impl Workspace {
         let mut ws = Self {
             root: root.to_path_buf(),
             account,
-            device_signer,
+            device_signer: device_signer.into(),
             directory,
             client_version: capsule_core::client_build::core_client_version(),
             counter,
