@@ -5,6 +5,59 @@
   "schema": 1,
   "subcommands": [
     {
+      "about": "Create an album. `capsule library list --view albums` lists them",
+      "name": "album",
+      "subcommands": [
+        {
+          "about": "Create an album in a library. `capsule push` takes it to the server with its first photo",
+          "args": [
+            {
+              "help": "What to call it",
+              "id": "name",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the new album's id and name as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "create"
+        }
+      ]
+    },
+    {
       "about": "Authentication commands",
       "name": "auth",
       "subcommands": [
@@ -1865,6 +1918,74 @@
       "name": "edit",
       "subcommands": [
         {
+          "about": "Replace an asset's caption",
+          "args": [
+            {
+              "help": "The caption",
+              "id": "text",
+              "positional": true,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "The asset: its id, or a prefix of at least 8 hex characters of its content hash",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET"
+              ]
+            },
+            {
+              "help": "Take the caption away",
+              "id": "clear",
+              "long": "clear",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "caption"
+        },
+        {
           "about": "Correct an asset's capture time; the original's capture time is kept beside it",
           "args": [
             {
@@ -2018,6 +2139,65 @@
             }
           ],
           "name": "location"
+        },
+        {
+          "about": "Give an asset 0 to 5 stars",
+          "args": [
+            {
+              "help": "How many stars; 0 for none",
+              "id": "stars",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "STARS"
+              ]
+            },
+            {
+              "help": "The asset: its id, or a prefix of at least 8 hex characters of its content hash",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "rating"
         }
       ]
     },
@@ -2245,6 +2425,18 @@
           "takes_value": true,
           "value_names": [
             "PATH"
+          ]
+        },
+        {
+          "help": "The album the files go into (default: Imports)",
+          "id": "album",
+          "long": "album",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "ALBUM_ID"
           ]
         },
         {

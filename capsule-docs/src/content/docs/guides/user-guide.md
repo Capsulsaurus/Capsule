@@ -73,6 +73,11 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 
 ## Organize
 
+- `capsule album create "Norway" --library ./photos` makes an album and prints its id.
+  `capsule import --album <id>` puts files straight into it, and
+  `capsule library list --library ./photos --view albums` lists the albums you have.
+- `capsule edit caption "Low tide" --asset <id> --library ./photos` sets a caption, `--clear` in place
+  of the text takes it away, and `capsule edit rating 4 --asset <id>` gives 0 to 5 stars.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,

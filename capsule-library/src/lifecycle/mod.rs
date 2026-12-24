@@ -109,6 +109,7 @@ pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
+pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
     FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
@@ -325,6 +326,9 @@ pub enum LifecycleError {
     /// A caption is longer than a sidecar stores. Nothing is appended.
     #[error("the caption is {0} bytes; the limit is {max}", max = MAX_CAPTION_BYTES)]
     CaptionTooLong(usize),
+    /// A rating is above the star scale. Nothing is appended.
+    #[error("a rating of {0} stars is above {MAX_RATING}")]
+    InvalidRating(u8),
     /// A region shape broke the normalized-coordinate contract.
     #[error(transparent)]
     InvalidRegion(#[from] RegionError),

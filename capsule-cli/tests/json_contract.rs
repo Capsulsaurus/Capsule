@@ -2246,3 +2246,79 @@ fn version_names_the_source_revision() {
     let commit = commit.trim_end_matches(".dirty");
     assert!(commit.len() >= 12 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
 }
+
+#[test]
+fn a_caption_and_a_rating_are_set_and_shown() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let edit = |args: &[&str]| run_json(&scratch, &[args, &["--asset", &asset]].concat());
+    let report = edit(&["edit", "caption", "Low tide"]);
+    assert_eq!(report["edit"], "caption");
+    assert_eq!(report["caption"], "Low tide");
+    assert_eq!(report["asset_id"], asset.as_str());
+    let report = edit(&["edit", "rating", "4"]);
+    assert_eq!(
+        (&report["edit"], &report["rating"]),
+        (&"rating".into(), &4.into())
+    );
+    let shown = run_json(&scratch, &["show", &asset]);
+    assert_eq!(shown["caption"], "Low tide", "{shown}");
+    assert_eq!(shown["rating"], 4, "{shown}");
+    let report = edit(&["edit", "caption", "--clear"]);
+    assert_eq!(report["caption"], Value::Null);
+}
+
+/// A new album takes an import, and an import into an album the library does not have does nothing.
+#[test]
+fn an_album_is_created_and_imported_into() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let created = run_json(&scratch, &["album", "create", "Norway"]);
+    assert_eq!(created["name"], "Norway");
+    let album = created["album_id"].as_str().expect("an id");
+
+    let photo = scratch.0.join("fjord.jpg");
+    std::fs::write(&photo, b"\xFF\xD8\xFF a fjord").expect("a photo");
+    let args = |album: &str| -> Vec<String> {
+        [
+            "import",
+            path(&photo),
+            "--album",
+            album,
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    let run = |album: &str| {
+        let args = args(album);
+        spawn(
+            &scratch,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            "off",
+        )
+    };
+    let out = run("0192f1a0-0000-7000-8000-000000000001");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "an unknown album is a usage error"
+    );
+    assert!(run(album).status.success());
+
+    let listed = run_json(&scratch, &["library", "list", "--view", "albums"]);
+    let albums = listed["albums"].as_array().expect("albums");
+    let norway = albums.iter().find(|entry| entry["name"] == "Norway");
+    let norway = norway.expect("the new album is listed").to_string();
+    assert!(norway.contains(album), "{norway}");
+    let photos = run_json(&scratch, &["library", "list"]);
+    assert_eq!(
+        photos["assets"].as_array().map(Vec::len),
+        Some(2),
+        "{photos}"
+    );
+}

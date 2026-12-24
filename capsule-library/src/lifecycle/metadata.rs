@@ -19,6 +19,9 @@ use super::{LifecycleError, Result, Workspace};
 use crate::db::DatabaseDriver;
 use crate::exif::ResolvedCapture;
 
+/// The most stars a rating has.
+pub const MAX_RATING: u8 = 5;
+
 impl Workspace {
     /// Add a user tag (OR-set) and emit a `metadata-update` provenance record.
     ///
@@ -90,6 +93,24 @@ impl Workspace {
         let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
             s.caption.set(caption, stamp);
+        })
+    }
+
+    /// Set the star rating (LWW register), 0 to [`MAX_RATING`], and emit a `metadata-update`
+    /// provenance record. 0 says that the asset has no stars.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::InvalidRating`] for more stars than the scale has, and nothing is
+    /// appended.
+    #[tracing::instrument(skip(self), fields(asset_id = %asset_id))]
+    pub fn set_rating(&mut self, asset_id: &Uuid, stars: u8) -> Result<()> {
+        if stars > MAX_RATING {
+            return Err(LifecycleError::InvalidRating(stars));
+        }
+        let stamp = self.next_stamp(asset_id)?;
+        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
+            s.rating.set(stars, stamp);
         })
     }
 

@@ -107,6 +107,20 @@ pub enum Edit {
         /// The asset.
         asset_id: Uuid,
     },
+    /// Replace the asset's caption.
+    SetCaption {
+        /// The asset.
+        asset_id: Uuid,
+        /// The new caption; empty for none.
+        caption: String,
+    },
+    /// Replace the asset's star rating.
+    SetRating {
+        /// The asset.
+        asset_id: Uuid,
+        /// 0 to 5; 0 for no stars.
+        stars: u8,
+    },
 }
 
 // Every float an `Edit` carries comes through a parser that refuses NaN (`parse_coordinate`,
@@ -125,6 +139,8 @@ impl Edit {
             Self::SetCaptureTime { .. } => "capture-time",
             Self::SetLocation { .. } => "location",
             Self::ClearLocation { .. } => "location-clear",
+            Self::SetCaption { .. } => "caption",
+            Self::SetRating { .. } => "rating",
         }
     }
 }
@@ -230,6 +246,12 @@ pub struct EditReport {
     /// when the original carried none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location_imported: Option<Option<FixReport>>,
+    /// The caption afterwards for a caption edit: `null` when the asset has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<Option<String>>,
+    /// The star rating afterwards, for a rating edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u8>,
 }
 
 impl EditReport {
@@ -246,6 +268,8 @@ impl EditReport {
             capture_timestamp_imported: None,
             location: None,
             location_imported: None,
+            caption: None,
+            rating: None,
         }
     }
 
@@ -393,6 +417,20 @@ pub fn apply(ws: &mut Workspace, edit: &Edit) -> Result<EditReport, EditError> {
             ws.clear_location(asset_id)?;
             location_report(ws, *asset_id, report)
         }
+        Edit::SetCaption { asset_id, caption } => {
+            ws.set_caption(asset_id, caption)?;
+            EditReport {
+                caption: Some(Some(caption.clone()).filter(|text| !text.is_empty())),
+                ..report.target(LabelTarget::Asset(*asset_id))
+            }
+        }
+        Edit::SetRating { asset_id, stars } => {
+            ws.set_rating(asset_id, *stars)?;
+            EditReport {
+                rating: Some(*stars),
+                ..report.target(LabelTarget::Asset(*asset_id))
+            }
+        }
     };
     tracing::info!(
         edit = report.edit,
@@ -460,6 +498,11 @@ pub fn summary(report: &EditReport) -> String {
                 .as_deref()
                 .unwrap_or("(unset)")
         ),
+        "caption" => match &report.caption {
+            Some(Some(text)) => format!("Caption now: {}", crate::printable(text)),
+            _ => "The photo has no caption now.".to_owned(),
+        },
+        "rating" => format!("Rating now {}/5.", report.rating.unwrap_or_default()),
         _ => format!(
             "Location now {}; the original's {} is kept.",
             report.location.as_ref().map_or_default(fix),

@@ -25,10 +25,10 @@ use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
 use capsule_sdk::deadline::shown_after;
 use cli::{
-    AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
-    EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
-    LibraryCommands, PathArgs, PeerCommands, PlacesCommands, RegionCommands, RepairCommands,
-    ShareCommands, SyncCommands, TrashCommands,
+    AlbumCommands, AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands,
+    DropLinkCommands, EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg,
+    LabelArgs, LabelCommands, LibraryCommands, PathArgs, PeerCommands, PlacesCommands,
+    RegionCommands, RepairCommands, ShareCommands, SyncCommands, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Input, Password};
@@ -443,6 +443,24 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
         },
 
+        // ── Album ─────────────────────────────────────────────────────────
+        Commands::Album { command } => match command {
+            AlbumCommands::Create {
+                name,
+                library,
+                passphrase_stdin,
+                json,
+            } => {
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                let album_id = ws.create_album(&name)?;
+                if json {
+                    print_json(&serde_json::json!({ "album_id": album_id, "name": name.trim() }))?;
+                } else {
+                    println!("{}", format!("Album '{name}' created: {album_id}").green());
+                }
+            }
+        },
+
         // ── Backup ────────────────────────────────────────────────────────
         Commands::Backup { command } => backup::run(command).await?,
 
@@ -526,6 +544,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             paths,
             provider,
             library,
+            album,
             r#move,
             force,
             passphrase_stdin,
@@ -549,6 +568,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
 
             let mut ws = open_workspace(&library, passphrase_stdin)?;
+            if let Some(album) = album.filter(|album| !ws.has_album(album)) {
+                return Err(usage(format!("This library has no album {album}.")));
+            }
 
             // Phase 1: Scan (plain tree) or extract (third-party export).
             if human {
@@ -571,9 +593,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                     ImportMode::Copy
                 },
                 force_reimport_duplicates: force,
-                // No explicit pick and no owner pointer on the CLI yet: bind the library's
-                // derived de facto album so the plan records the rule that fired.
-                album: DefaultAlbumContext::derived(ws.default_album_id()),
+                // No owner pointer on the CLI yet: without a pick the library's derived de facto
+                // album takes the files, and the plan records the rule that fired.
+                album: DefaultAlbumContext {
+                    explicit_pick: album,
+                    ..DefaultAlbumContext::derived(ws.default_album_id())
+                },
                 ..Default::default()
             };
 
@@ -1051,6 +1076,31 @@ async fn dispatch(command: Commands) -> Result<()> {
                         (false, _, _) => {
                             unreachable!("clap requires --lat and --lon unless --clear")
                         }
+                    })
+                })?;
+            }
+            EditCommands::Caption {
+                text,
+                asset,
+                clear: _,
+                library,
+            } => {
+                edit_library(&library, |ws| {
+                    Ok(edit::Edit::SetCaption {
+                        asset_id: show::resolve(ws, &asset)?,
+                        caption: text.unwrap_or_default(),
+                    })
+                })?;
+            }
+            EditCommands::Rating {
+                stars,
+                asset,
+                library,
+            } => {
+                edit_library(&library, |ws| {
+                    Ok(edit::Edit::SetRating {
+                        asset_id: show::resolve(ws, &asset)?,
+                        stars,
                     })
                 })?;
             }

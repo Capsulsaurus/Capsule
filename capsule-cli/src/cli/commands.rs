@@ -70,6 +70,9 @@ pub(crate) enum Commands {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
+        /// The album the files go into (default: Imports)
+        #[arg(long, value_name = "ALBUM_ID")]
+        album: Option<Uuid>,
         /// Move files: delete each source once the server holds it, which needs `--push`.
         /// Without it every source is kept.
         #[arg(long)]
@@ -277,6 +280,11 @@ pub(crate) enum Commands {
     Label {
         #[command(subcommand)]
         command: LabelCommands,
+    },
+    /// Create an album. `capsule library list --view albums` lists them
+    Album {
+        #[command(subcommand)]
+        command: AlbumCommands,
     },
     /// Mark or delete a circle or rectangle region on an asset
     Region {
@@ -1115,6 +1123,51 @@ pub(crate) enum EditCommands {
         clear: bool,
         #[command(flatten)]
         library: EditLibraryArgs,
+    },
+    /// Replace an asset's caption
+    Caption {
+        /// The caption
+        #[arg(value_name = "TEXT", required_unless_present = "clear")]
+        text: Option<String>,
+        /// The asset: its id, or a prefix of at least 8 hex characters of its content hash
+        #[arg(long, value_name = "ASSET")]
+        asset: String,
+        /// Take the caption away
+        #[arg(long, conflicts_with = "text")]
+        clear: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+    /// Give an asset 0 to 5 stars
+    Rating {
+        /// How many stars; 0 for none
+        #[arg(value_name = "STARS", value_parser = clap::value_parser!(u8).range(0..=5))]
+        stars: u8,
+        /// The asset: its id, or a prefix of at least 8 hex characters of its content hash
+        #[arg(long, value_name = "ASSET")]
+        asset: String,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AlbumCommands {
+    /// Create an album in a library. `capsule push` takes it to the server with its first photo
+    Create {
+        /// What to call it
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the new album's id and name as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 }
 
