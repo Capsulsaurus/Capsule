@@ -835,6 +835,68 @@ async fn a_head_whose_predecessor_the_store_lacks_names_it() {
     );
 }
 
+/// A record may chain onto any address its signer writes down. Whatever the store has there that is
+/// not a manifest of this asset, or is filed under somebody else, is answered as an absent one is,
+/// for an asset the index lacks and for one it holds behind the head (#1785).
+#[tokio::test]
+async fn what_the_store_holds_at_a_named_predecessor_is_not_told() {
+    let theirs = Asset::new("bobs");
+    let elsewhere = Server::new();
+    theirs.hold(&elsewhere).await;
+    let theirs_create = theirs.create();
+    elsewhere.store(&theirs_create).await;
+    elsewhere.reannounce(alice(), &theirs_create).await;
+    let mut row = elsewhere
+        .index
+        .read(&theirs.asset_id())
+        .await
+        .expect("read")
+        .expect("restored");
+    row.owner_id = OwnerId::new(bob().to_string());
+    row.album_id = AlbumId::new(OTHER_ALBUM);
+
+    let mine = Asset::new("alices");
+    // A manifest of the caller's own asset, which somebody else's row also names.
+    let filed = mine.after(b"nothing here", Action::DerivativeAdd);
+    // A manifest of another asset, which no row names.
+    let unfiled = Asset::new("another").create();
+    for indexed in [false, true] {
+        let server = Server::new();
+        server.store(&unfiled).await;
+        theirs.hold(&server).await;
+        server.store(&theirs_create).await;
+        server.store(&filed).await;
+        let mut theirs_row = row.clone();
+        theirs_row.superseded.push(address(&filed));
+        server.index.restore(theirs_row).await.expect("Bob's row");
+        server.store(b"not a manifest").await;
+        mine.hold(&server).await;
+        if indexed {
+            let create = mine.create();
+            server.store(&create).await;
+            server.reannounce(alice(), &create).await;
+        }
+
+        for prior in [
+            &b"absent"[..],
+            b"not a manifest",
+            &theirs_create,
+            &filed,
+            &unfiled,
+        ] {
+            let head = mine.after(prior, Action::DerivativeAdd);
+            assert_eq!(
+                server.reannounce(alice(), &head).await,
+                Answer::MissingBlobs {
+                    asset: mine.asset_id(),
+                    missing: vec![address(prior)],
+                },
+                "{indexed}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_manifest_another_account_signed_is_refused() {
     let server = Server::new();
