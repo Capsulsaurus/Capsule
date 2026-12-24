@@ -127,6 +127,7 @@ fn the_index_resolves_every_member_of_a_stacked_entry() {
         ..folded()
     };
     let extracted = ExtractedImport {
+        notes: Vec::new(),
         entries: vec![stacked_entry(
             "/x/edit.jpg",
             "/x/edit-edited.jpg",

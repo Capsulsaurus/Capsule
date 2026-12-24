@@ -30,7 +30,7 @@ pub(crate) mod takeout;
 
 use std::path::{Path, PathBuf};
 
-use capsule_core::import::scan::{ImportCandidate, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use thiserror::Error;
 
 use crate::exif::ResolvedCapture;
@@ -49,7 +49,7 @@ pub enum ImportProvider {
 }
 
 /// Errors surfaced while walking an export. Malformed *per-file* exporter metadata is tolerated
-/// (the entry degrades to no exporter record); these errors are reserved for failures that abort
+/// (the entry degrades to no exporter record, and [`ExtractedImport::notes`] names the file); these errors are reserved for failures that abort
 /// the whole extraction (no parts supplied, an unreadable root).
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -153,6 +153,9 @@ pub struct ExtractedImport {
     /// Entries, ordered deterministically (sorted by primary path) so a given export yields the
     /// same [`ScanResult`] on every run.
     pub entries: Vec<SourceEntry>,
+    /// The exporter's files that are neither media nor metadata an entry carries: a sidecar that
+    /// pairs with nothing, or that could not be parsed. Sorted by path.
+    pub notes: Vec<(PathBuf, ScanNote)>,
 }
 
 impl ExtractedImport {
@@ -161,6 +164,7 @@ impl ExtractedImport {
     pub fn to_scan_result(&self) -> ScanResult {
         ScanResult {
             candidates: self.entries.iter().map(|e| e.candidate.clone()).collect(),
+            notes: self.notes.clone(),
         }
     }
 

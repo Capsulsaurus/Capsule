@@ -680,3 +680,56 @@ fn the_guides_metadata_sampling_step_is_executable_with_show() {
         "an unstarred photo's rating is spelled out as unset:\n{plain}"
     );
 }
+
+/// **Nothing is skipped quietly** (pipeline S1). A sidecar that pairs with no file, and one that
+/// is not JSON, are both named by `--json`; the photo beside the torn one still imports. A re-run,
+/// which has nothing to import, names them again.
+#[test]
+fn a_sidecar_that_reaches_no_photo_is_named_in_the_json_report() {
+    let fx = fixture();
+    let library = fx.library();
+    let year = fx.parts[0].join("Takeout/Google Photos/Photos from 2021");
+    let orphan = year.join("renamed-away.jpg.json");
+    write(
+        &orphan,
+        br#"{"title":"renamed-away.jpg","description":"x"}"#,
+    );
+    let torn = year.join("torn.jpg.json");
+    write(&torn, b"{\"title\":");
+    write(&year.join("torn.jpg"), b"the photo beside a torn sidecar");
+
+    let run = || -> serde_json::Value {
+        let out = capsule(
+            &fx.home,
+            &[
+                "import",
+                path(&fx.parts[0]),
+                path(&fx.parts[1]),
+                "--provider",
+                "takeout",
+                "--library",
+                path(&library),
+                "--passphrase-stdin",
+                "--json",
+            ],
+        );
+        serde_json::from_str(&out).expect("one JSON document")
+    };
+    for (pass, imported) in [("first", 8), ("second", 0)] {
+        let report = run();
+        assert_eq!(report["imported"], imported, "{pass}: {report:#}");
+        assert_eq!(report["sidecars_without_pair"], 1, "{pass}");
+        assert_eq!(report["errors"], 1, "{pass}");
+        let status = |p: &Path| {
+            report["outcomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["path"] == path(p))
+                .unwrap_or_else(|| panic!("{pass}: {} is not reported", p.display()))["status"]
+                .clone()
+        };
+        assert_eq!(status(&orphan), "sidecar_without_pair");
+        assert_eq!(status(&torn), "failed");
+    }
+}

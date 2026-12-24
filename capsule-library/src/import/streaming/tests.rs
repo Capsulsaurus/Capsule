@@ -611,6 +611,7 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
         },
     };
     SourceMetadataIndex::from_extracted(&ExtractedImport {
+        notes: Vec::new(),
         entries: vec![entry],
     })
 }

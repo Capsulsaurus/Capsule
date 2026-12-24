@@ -143,6 +143,14 @@ pub(crate) fn execute_batched(
     });
 
     let mut summary = ImportExecutionSummary::default();
+    for (path, note) in &plan.notes {
+        let outcome = ImportOutcome::from(note);
+        on_event(ImportProgressEvent::SourceNoted {
+            path: path.clone(),
+            outcome: outcome.clone(),
+        });
+        summary.outcomes.push((path.clone(), outcome));
+    }
     let mut enriched_candidates = 0u64;
     let batch_size = batch_size.max(1);
 
@@ -213,6 +221,7 @@ pub(crate) fn execute_batched(
         imported = summary.imported_count(),
         duplicates = summary.duplicate_count(),
         errors = summary.error_count(),
+        sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,
         // the second a genuine decode failure of a format we do support.
         derivatives_deferred = summary.deferred_derivative_count(),

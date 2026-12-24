@@ -28,12 +28,12 @@
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
 use capsule_core::import::group;
-use capsule_core::import::scan::ImportCandidate;
+use capsule_core::import::scan::{ImportCandidate, ScanNote};
 use capsule_core::metadata::AssetType;
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -307,6 +307,25 @@ fn strip_edited_marker(stem_lower: &str) -> Option<String> {
 /// extension Capsule does not recognise is never a reason to leave a file out.
 const TAKEOUT_ARTEFACTS: &[&str] = &["archive_browser.html"];
 
+/// The JSON files Takeout ships that describe the account or the album rather than one media
+/// file, by lowercase stem. They pair with nothing by design, so they are left out rather than
+/// reported as a [`ScanNote::SidecarWithoutPair`]. `metadata` is the album manifest: the plain
+/// name is read as one, and the numbered copies (`metadata(1).json`) Takeout writes when two
+/// folders collapse into one repeat it.
+const TAKEOUT_NON_SIDECARS: &[&str] = &[
+    "metadata",
+    "print-subscriptions",
+    "shared_album_comments",
+    "user-generated-memory-titles",
+];
+
+/// Whether `name_lower` (a lowercase `.json` file name) is one of [`TAKEOUT_NON_SIDECARS`],
+/// numbered or not.
+fn is_takeout_non_sidecar(name_lower: &str) -> bool {
+    let stem = name_lower.strip_suffix(".json").unwrap_or(name_lower);
+    TAKEOUT_NON_SIDECARS.contains(&split_trailing_dup(stem).0.as_str())
+}
+
 /// Whether `name_lower` (a lowercase file name) is one of [`TAKEOUT_ARTEFACTS`].
 fn is_takeout_artefact(name_lower: &str) -> bool {
     TAKEOUT_ARTEFACTS.contains(&name_lower)
@@ -340,6 +359,8 @@ struct SidecarFile {
     target_raw: String,
     title: Option<String>,
     sidecar: TakeoutSidecar,
+    /// Why the record could not be read, when it could not.
+    unreadable: Option<String>,
 }
 
 /// Accumulated media, per-file sidecars, and album memberships across all export parts.
@@ -384,6 +405,14 @@ impl ExportWalk {
                 continue;
             }
             if ext == "json" {
+                if is_takeout_non_sidecar(&name) {
+                    tracing::debug!(
+                        path = %path.display(),
+                        reason = "takeout_non_sidecar",
+                        "takeout import: left out a Takeout JSON file that describes no media file"
+                    );
+                    continue;
+                }
                 self.absorb_sidecar(path, &name);
                 continue;
             }
@@ -437,11 +466,16 @@ impl ExportWalk {
         let Some((target_key, target_raw)) = parse_sidecar_target(name) else {
             return;
         };
-        // A malformed sidecar degrades to an empty record rather than aborting the import.
-        let sidecar = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).ok())
-            .unwrap_or_default();
+        // A malformed sidecar degrades to an empty record rather than aborting the import. It
+        // still takes part in pairing, so the file it names never borrows another file's record,
+        // and it is reported.
+        let (sidecar, unreadable) = match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
+        {
+            Ok(sidecar) => (sidecar, None),
+            Err(reason) => (TakeoutSidecar::default(), Some(reason)),
+        };
         let title = sidecar.title.as_ref().map(|t| t.to_lowercase());
         let parent = path.parent().map_or_default(Path::to_path_buf);
         self.sidecars.push(SidecarFile {
@@ -451,6 +485,7 @@ impl ExportWalk {
             target_raw,
             title,
             sidecar,
+            unreadable,
         });
     }
 
@@ -461,7 +496,34 @@ impl ExportWalk {
         let paired = self.pair_sidecars();
         let mut entries = self.build_entries(&paired);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
-        ExtractedImport { entries }
+        let notes = self.sidecar_notes(&paired);
+        ExtractedImport { entries, notes }
+    }
+
+    /// Every sidecar whose metadata reached no media file, with why: it could not be parsed, or
+    /// it paired with nothing. One reason each; an unreadable sidecar is only ever the former.
+    fn sidecar_notes(&self, paired: &[Option<usize>]) -> Vec<(PathBuf, ScanNote)> {
+        let used: BTreeSet<usize> = paired.iter().flatten().copied().collect();
+        let mut notes: Vec<(PathBuf, ScanNote)> = self
+            .sidecars
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let note = match &s.unreadable {
+                    Some(reason) => ScanNote::UnreadableSidecar(reason.clone()),
+                    None if used.contains(&i) => return None,
+                    None => ScanNote::SidecarWithoutPair,
+                };
+                tracing::warn!(
+                    path = %s.path.display(),
+                    ?note,
+                    "takeout import: a sidecar's metadata reaches no imported file"
+                );
+                Some((s.path.clone(), note))
+            })
+            .collect();
+        notes.sort_by(|a, b| a.0.cmp(&b.0));
+        notes
     }
 
     /// Pair each media file with at most one sidecar, in ordered passes: exact key, `title`, then a

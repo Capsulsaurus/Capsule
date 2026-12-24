@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use capsule_core::import::scan::ScanNote;
 use uuid::Uuid;
 
 use crate::lifecycle::DerivativeStatus;
@@ -33,6 +34,20 @@ pub enum ImportOutcome {
         skipped: Vec<String>,
     },
     LivePhotoWithoutPair,
+    /// An exporter's metadata sidecar that describes no file of the export. Nothing is lost from
+    /// the library, but the caption, favourite or location it holds was attached to nothing.
+    SidecarWithoutPair,
+}
+
+impl From<&ScanNote> for ImportOutcome {
+    fn from(note: &ScanNote) -> Self {
+        match note {
+            ScanNote::SidecarWithoutPair => Self::SidecarWithoutPair,
+            ScanNote::UnreadableSidecar(reason) => {
+                Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
+            }
+        }
+    }
 }
 
 /// Progress events emitted during import execution.
@@ -41,6 +56,12 @@ pub enum ImportProgressEvent {
     ImportStarted {
         total_candidates: u64,
         total_files: u64,
+    },
+    /// A file the source read reports without importing it: an exporter's sidecar that pairs with
+    /// nothing, or that could not be parsed.
+    SourceNoted {
+        path: PathBuf,
+        outcome: ImportOutcome,
     },
     CandidateStarted {
         index: u64,
@@ -158,6 +179,14 @@ impl ImportExecutionSummary {
         self.outcomes
             .iter()
             .filter(|(_, o)| matches!(o, ImportOutcome::DuplicateSkipped { .. }))
+            .count()
+    }
+
+    /// How many exporter sidecars described no file of the export.
+    pub fn sidecar_without_pair_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::SidecarWithoutPair))
             .count()
     }
 

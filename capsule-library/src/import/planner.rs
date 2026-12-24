@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use capsule_core::domain::ImportMode;
 use capsule_core::import::default_album::{
     DefaultAlbumContext, ResolvedAlbum, resolve_default_album,
 };
-use capsule_core::import::scan::{ImportCandidate, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::upload::{
     StagedStreamingConflict, UploadPolicy, ensure_streaming_compatible,
 };
@@ -73,6 +73,9 @@ pub struct PlanCounts {
 pub struct ImportActionPlan {
     pub actions: Vec<(ImportCandidate, ImportDecision)>,
     pub counts: PlanCounts,
+    /// The files the source read reports without importing, carried from
+    /// [`ScanResult::notes`] so every executor and every plan-only report names them.
+    pub notes: Vec<(PathBuf, ScanNote)>,
     /// The free-space probe's streaming recommendation, attached **at confirmation** by
     /// [`attach_streaming_recommendation`](Self::attach_streaming_recommendation) — never by the
     /// pure planner (the probe is I/O). `None` until attached; `Some(true)` means the library
@@ -191,6 +194,7 @@ pub fn plan(
     Ok(ImportActionPlan {
         actions,
         counts,
+        notes: scan.notes.clone(),
         streaming_recommended: None,
         album,
     })

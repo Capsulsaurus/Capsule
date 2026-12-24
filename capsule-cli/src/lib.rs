@@ -233,6 +233,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
+        ImportOutcome::SidecarWithoutPair => {
+            format!("? {msg} (metadata sidecar with no file to pair)").yellow()
+        }
         _ => format!("- {msg}").dimmed(),
     }
 }
@@ -564,12 +567,19 @@ async fn dispatch(command: Commands) -> Result<()> {
                 &config,
                 &source_metadata,
                 |event| {
-                    if let ImportProgressEvent::CandidateCompleted { outcomes, .. } = event
-                        && human
-                    {
-                        for (path, outcome) in &outcomes {
-                            println!("{}", progress_line(path, outcome));
+                    if !human {
+                        return;
+                    }
+                    match event {
+                        ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
+                            for (path, outcome) in &outcomes {
+                                println!("{}", progress_line(path, outcome));
+                            }
                         }
+                        ImportProgressEvent::SourceNoted { path, outcome } => {
+                            println!("{}", progress_line(&path, &outcome));
+                        }
+                        _ => {}
                     }
                 },
                 &token,

@@ -47,7 +47,7 @@ flowchart TB
 
 :::rules[Scanning]{complete}
 
-S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped.
+S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped. An exporter's sidecar that pairs with no file, or that cannot be parsed, is reported too, and the photo beside it still imports. The files the exporter ships that are neither media nor sidecars are a named list, and are left out.
 
 S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar travels with the file it describes ([](/design/organization/#stack-types)).
 
@@ -151,9 +151,9 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`.
-- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`.
+- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
 - Not tested: a full disk during execution, and streaming against a real server.
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against :rule[S1] [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).

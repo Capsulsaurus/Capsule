@@ -593,3 +593,45 @@ fn fixture_import_is_resumable_and_skips_completed_work() {
         "all candidates skip as duplicates"
     );
 }
+
+// ── Every sidecar is imported with its file, or reported ─────────────────
+
+#[test]
+fn a_sidecar_that_reaches_no_file_is_reported_and_takeouts_own_json_is_not() {
+    let tmp = TempDir::new().unwrap();
+    let gp = tmp.path().join("Takeout/Google Photos");
+    let year = gp.join("Photos from 2021");
+    build_takeout_fixture(tmp.path());
+
+    // A renamed file leaves its sidecar without a pair, and one sidecar is not JSON at all.
+    let orphan = year.join("gone.jpg.json");
+    write(&orphan, br#"{"title":"gone.jpg","description":"lost"}"#);
+    write(&year.join("torn.jpg"), b"torn-photo-bytes");
+    let torn = year.join("torn.jpg.json");
+    write(&torn, br#"{"title":"torn.jp"#);
+    // Takeout's own JSON, which describes no media file: never a finding.
+    for name in [
+        "print-subscriptions.json",
+        "shared_album_comments.json",
+        "user-generated-memory-titles.json",
+        "Vacation/metadata(1).json",
+    ] {
+        write(&gp.join(name), br#"{"title":"not a sidecar"}"#);
+    }
+
+    let ex = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+
+    assert_eq!(ex.notes.len(), 2, "{:?}", ex.notes);
+    assert_eq!(ex.notes[0], (orphan, ScanNote::SidecarWithoutPair));
+    assert_eq!(ex.notes[1].0, torn);
+    assert!(matches!(ex.notes[1].1, ScanNote::UnreadableSidecar(_)));
+    // The photo beside the torn sidecar is still an entry, with nothing folded into it.
+    assert_eq!(
+        *meta(&ex, tmp.path(), "torn.jpg"),
+        ExtractedMetadata::default()
+    );
+    // The notes reach the pipeline with the candidates.
+    assert_eq!(ex.to_scan_result().notes, ex.notes);
+}
