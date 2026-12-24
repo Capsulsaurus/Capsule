@@ -65,9 +65,9 @@ SR3. Decoded previews, caches and temporary files stay inside the app's private 
 
 NFR1. Gallery read paths attempt no network I/O. They live in a crate whose dependency graph has no network client, which a test asserts.
 
-NFR2 (planned #1613). An end-to-end case runs import, browse, search, organize and export in airplane mode on a library that never enrolled.
+NFR2. An end-to-end case runs import, browse, search, organize and export in airplane mode on a library that never enrolled.
 
-NFR3 (planned #1613). An offline cold start takes the online code path, with no blocking connectivity probe.
+NFR3. An offline cold start takes the online code path, with no blocking connectivity probe.
 
 NFR4 (planned #1487). Every input responds within one frame and a local edit applies within 100 ms ([](/design/clients/#responsiveness)).
 
@@ -78,7 +78,7 @@ NFR4 (planned #1487). Every input responds within one frame and a local edit app
 - Gate: `capsule-library/src/library/auth_gate/tests.rs::grants_are_per_view_independent`, `capsule-library/src/library/auth_gate/tests.rs::gated_hidden_query_refuses_without_grant_and_serves_with_one`, `capsule-library/src/library/auth_gate/tests.rs::lock_revokes_every_grant`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`.
 - Placement and network: `capsule-library/tests/local_gallery_security.rs::every_paths_module_output_stays_under_the_library_root`, `capsule-library/tests/local_gallery_security.rs::capsule_library_has_no_network_dependency_by_construction`.
-- Not tested: the offline requirements end to end.
+- Airplane mode, import to export, on a library that never enrolled: `capsule-cli/tests/places_offline.rs::a_library_that_never_enrolled_is_whole_in_airplane_mode`. A cold start with a session: `capsule-cli/tests/places_offline.rs::a_signed_in_cold_start_opens_no_connection`. Both run the command line under a kernel filter that kills it when it asks for an internet socket, on Linux only. No app has such a test.
 
 ## Gaps
 

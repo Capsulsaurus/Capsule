@@ -1,5 +1,5 @@
-//! Naming places and searching open no network connection (SSoT: design/places, rule N7, and
-//! design/search, rule A1).
+//! The library works with no network (SSoT: design/local-gallery, rules NFR2 and NFR3,
+//! design/places, rule N7, and design/search, rule A1).
 //!
 //! The real `capsule` binary runs under a kernel filter that kills the process the moment it asks
 //! for an IPv4 or IPv6 socket, so nothing it links can reach a network unseen. The first case
@@ -7,6 +7,8 @@
 //!
 //! - `the_filter_kills_a_command_that_opens_a_connection`
 //! - `naming_places_searching_and_showing_one_open_no_connection`
+//! - `a_library_that_never_enrolled_is_whole_in_airplane_mode`
+//! - `a_signed_in_cold_start_opens_no_connection`
 #![cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -147,4 +149,108 @@ fn naming_places_searching_and_showing_one_open_no_connection() {
     assert!(search.status.success(), "{search:?}");
     let found: serde_json::Value = serde_json::from_slice(&search.stdout).unwrap();
     assert_eq!(found["total"], 1);
+}
+
+/// `args` over `library`, offline, as the JSON document it prints.
+fn document(home: &Path, library: &str, args: &[&str]) -> serde_json::Value {
+    let on = ["--library", library, "--passphrase-stdin", "--json"];
+    let out = offline(home, &[args, &on[..]].concat());
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).expect("one JSON document")
+}
+
+/// A home with an empty library in it, and a folder of `n` files to import.
+fn library_and_photos(home: &Path, n: u8) -> (String, String) {
+    let library = home.join("library").to_str().unwrap().to_owned();
+    let init = offline(home, &["library", "init", &library]);
+    assert!(init.status.success(), "{init:?}");
+    let photos = home.join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    for i in 0..n {
+        std::fs::write(photos.join(format!("{i}.jpg")), [0xFF, 0xD8, 0xFF, i]).unwrap();
+    }
+    (library, photos.to_str().unwrap().to_owned())
+}
+
+fn found(home: &Path, library: &str, query: &str) -> Vec<String> {
+    let answer = document(home, library, &["search", "query", query]);
+    let hits = answer["assets"].as_array().expect("a list of assets");
+    hits.iter()
+        .map(|hit| hit["asset_id"].as_str().expect("an id").to_owned())
+        .collect()
+}
+
+/// NFR2: import, browse, search, organize and export, with no account, no server and no socket.
+#[test]
+fn a_library_that_never_enrolled_is_whole_in_airplane_mode() {
+    let home = Home::new();
+    let (library, photos) = library_and_photos(&home.0, 3);
+    let imported = document(&home.0, &library, &["import", &photos]);
+    assert_eq!(imported["imported"], 3, "{imported:#}");
+    let info = offline(&home.0, &["library", "info", &library]);
+    assert!(info.status.success(), "{info:?}");
+
+    let all = found(&home.0, &library, "is:photo");
+    assert_eq!(all.len(), 3);
+    let shown = document(&home.0, &library, &["show", &all[0]]);
+    assert_eq!(shown["asset_id"], all[0].as_str(), "{shown:#}");
+
+    let label = ["label", "add", "Beach", "--asset", all[0].as_str()];
+    document(&home.0, &library, &label);
+    let moved = [
+        "edit",
+        "location",
+        "--lat=43.6426",
+        "--lon=-79.3871",
+        "--asset",
+        &all[0],
+    ];
+    document(&home.0, &library, &moved);
+    document(&home.0, &library, &["places", "names"]);
+    assert_eq!(found(&home.0, &library, "#beach near:canada"), all[..1]);
+
+    let out = home.0.join("out");
+    let run = ["export", "run", "--search", "#beach", "--out"];
+    let exported = document(
+        &home.0,
+        &library,
+        &[&run[..], &[out.to_str().unwrap()]].concat(),
+    );
+    assert_eq!(exported["finished"], true, "{exported:#}");
+    assert_eq!(exported["files"], 1, "{exported:#}");
+}
+
+/// NFR3: with a session on disk, the commands that need no server neither ask whether one
+/// answers nor wait for it. They say what they say without a session.
+#[test]
+fn a_signed_in_cold_start_opens_no_connection() {
+    let home = Home::new();
+    let (library, photos) = library_and_photos(&home.0, 2);
+    document(&home.0, &library, &["import", &photos]);
+    let commands: [&[&str]; 3] = [
+        &["search", "suggest", "be"],
+        &["search", "query", "is:photo"],
+        &["places", "names"],
+    ];
+    let answers = || commands.map(|args| document(&home.0, &library, args));
+    let signed_out = answers();
+
+    // The session `capsule auth login` keeps, its access token long expired: a start that wanted
+    // the network would have to refresh it first.
+    let session = serde_json::json!({
+        "access_token": "a",
+        "refresh_token": "r",
+        "access_expires_at_unix": 0,
+    });
+    let status = offline(&home.0, &["auth", "status"]);
+    assert!(status.status.success(), "{status:?}");
+    let kept = home.0.join(".config/capsulecli/session.json");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, session.to_string()).unwrap();
+    let signed_in = offline(&home.0, &["auth", "status"]);
+    assert_ne!(
+        signed_in.stdout, status.stdout,
+        "the session is where the CLI looks for it"
+    );
+    assert_eq!(answers(), signed_out);
 }
