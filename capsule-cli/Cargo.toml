@@ -27,7 +27,7 @@ name = "capsule_cli"
 path = "src/lib.rs"
 
 [dependencies]
-# `media-linked-codecs`: the lossy libjxl master and the preview tier (issue #437). The CLI is the
+# `media-linked-codecs`: the lossy libjxl master and a preview at source resolution (issue #437). The CLI is the
 # stabilize-first client that imports real libraries, and it builds only for desktop hosts, so it
 # takes the native-code encoder the mobile FFI deliberately does not. Building it needs cmake and
 # a C++17 compiler.

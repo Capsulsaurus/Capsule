@@ -46,9 +46,9 @@
 //! (visualcommons/rawshift#78). An ARW or DNG variant upstream has no decoder for — Sony's
 //! lossy compressed ARW — defers the same way. **Encode** writes the AVIF variant through
 //! gamut's pure-Rust AV1 encoder in every build. The opt-in `media-linked-codecs` feature, which
-//! the CLI enables and the mobile FFI does not, adds the **lossy** JXL master (libjxl) and the
-//! preview tier; without it only the thumbnail is encoded, as AVIF alone, and the JXL master is
-//! a recorded deferral.
+//! the CLI enables and the mobile FFI does not, adds the **lossy** JXL master (libjxl) and
+//! previews at source resolution; without it both tiers are AVIF alone, the preview is held to
+//! 3072 px, and the JXL master is a recorded deferral.
 //!
 //! **Embedded previews** ([`extract_embedded_preview`](crate::media::extract_embedded_preview))
 //! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same

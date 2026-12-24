@@ -17,12 +17,11 @@ use super::*;
 /// Delivery formats this build encodes: AVIF, plus the JXL master under `capsule-core`'s
 /// `media-linked-codecs`.
 ///
-/// Read from what core generates rather than from a `cfg!` here: the codec feature is
+/// Read from what core encodes rather than from a `cfg!` here: the codec feature is
 /// `capsule-core`'s, and a workspace build can turn it on through another dependent (the CLI)
-/// without turning on this crate's pass-through of the same name. The preview tier is
-/// generated exactly when the linked codecs are.
+/// without turning on this crate's pass-through of the same name.
 fn delivery_formats_encoded() -> usize {
-    if DerivativeTier::GENERATED.contains(&DerivativeTier::Preview) {
+    if DerivativeFormat::Jxl.is_encodable() {
         2
     } else {
         1
@@ -347,17 +346,17 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     let original = png(128, 96);
     let receipt = import(&mut ws, album, src.path(), "small.png", &original);
     assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
-    // The sentinel satisfies the thumbnail tier, so nothing is deferred there. The preview
-    // tier (generated under `media-linked-codecs`) has no cap, so it is a re-encode and
-    // defers whatever this build cannot encode — WebP.
-    let preview_deferred: u32 = if DerivativeTier::GENERATED.contains(&DerivativeTier::Preview) {
+    // The sentinel satisfies a tier the original already fits, so nothing is deferred there.
+    // Under `media-linked-codecs` the preview has no cap, so it is a re-encode and defers
+    // whatever this build cannot encode — WebP.
+    let preview_deferred: u32 = if DerivativeTier::Preview.max_long_edge().is_none() {
         (DerivativeFormat::STILL_DELIVERY_ORDER.len() - delivery_formats_encoded()) as u32
     } else {
         0
     };
     assert_eq!(
         receipt.deferred_formats, preview_deferred,
-        "the sentinel satisfies the thumbnail tier, so nothing was deferred for it"
+        "a sentinel defers nothing"
     );
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
