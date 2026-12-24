@@ -993,6 +993,29 @@ fn concurrent_commits_converge_without_divergence() {
     assert_converged(&[&admin, &bob]);
 }
 
+/// A member that takes a peer's commit while its own is staged lets go of its own. It can commit
+/// again at once, and cannot merge what was staged against the epoch that ended.
+#[test]
+fn a_peers_commit_ends_this_members_own_staged_one() {
+    let mut admin = OpenMlsAuthority::create_album(
+        Device::new(0x1, 0x11, 1).identity(),
+        Uuid::from_u128(0x0C0D),
+        HistoryPolicy::Full,
+    )
+    .unwrap();
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
+    let commit = to_in(admin.rotate_epoch().unwrap().commit);
+    bob.stage_self_update().unwrap();
+    bob.process_commit(&commit, &known()).unwrap();
+    assert!(bob.merge_pending().is_err());
+    assert_eq!(bob.epoch_ceiling(), admin.epoch_ceiling());
+
+    let commit = to_in(bob.stage_self_update().unwrap());
+    bob.merge_pending().unwrap();
+    admin.process_commit(&commit, &known()).unwrap();
+    assert_converged(&[&admin, &bob]);
+}
+
 /// **Removed member forward secrecy.** After a remove + re-key, the removed device is evicted: it
 /// cannot process subsequent commits or AMK broadcasts, so it never obtains a post-removal AMK.
 #[test]

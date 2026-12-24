@@ -120,6 +120,7 @@ impl OpenMlsAuthority {
             .merge_staged_commit(&self.identity.provider, staged)
             .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("merge: {e:?}")))?;
         if evicted {
+            self.discard_staged()?;
             tracing::info!(album_id = %self.album_id, by = %device.device_id, "OpenMLS: evicted by processed commit");
             return Ok(Accepted::Evicted);
         }
@@ -127,6 +128,8 @@ impl OpenMlsAuthority {
         self.admissions.close(self.ceiling, aad.closing, seen);
         let version = self.enter_epoch(context, device, None, false)?;
         self.keep_leaf_signatures(handshake.leaves.clone())?;
+        // A commit of this device's own was staged against the epoch that just ended.
+        self.discard_staged()?;
         tracing::debug!(album_id = %self.album_id, epoch = version.0, by = %device.device_id, "OpenMLS peer commit merged (AMK + write-tier private pending)");
         Ok(Accepted::Epoch(version, aad.tombstone))
     }
