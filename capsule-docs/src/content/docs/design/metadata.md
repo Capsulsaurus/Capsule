@@ -26,10 +26,6 @@ encode the same values differently, and signatures break on one of them. Two peo
 And a share carries more than its sender meant, such as the coordinates of a home. The rules below answer the first two
 here; [](/design/metadata/merge/) answers the third and [](/design/metadata/privacy/) the fourth.
 
-Two limits are open today. Unknown keys nested inside a known value do not survive a re-sign
-([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). No reader compares a sidecar's chain link with the manifest that seals it
-(:rule[P3]).
-
 The code is the source of truth for every shape. The sidecar's fields are Rust types, and
 [](/reference/metadata/) is generated from those types and their doc comments, so a field is changed there and never on
 a page. This page owns what no type can say: the rules the fields obey. Other pages name fields and never declare them
@@ -54,9 +50,11 @@ Every field is in [](/reference/metadata/#sidecar).
 S1. `tags_user` holds the asset's user labels and `regions` its labelled image regions. [](/design/organization/#labels)
 specifies both, with the stack and album label records.
 
-S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
+S2. `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
-preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
+preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on. A write that replaces a value whole
+carries the unknown keys of the one it replaces, since its author never saw them. An add id and a signature are compared
+whole, so an unknown key in one refuses the sidecar and nothing is dropped.
 
 S3 (planned #1621). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
@@ -77,9 +75,9 @@ Their fields are in [](/reference/metadata/#crdt-types).
 ### Original File Name
 
 `original_filename` is the name the original had when it entered the library. Export's `original` naming scheme and the
-info page use it. Nothing writes it yet.
+info page use it.
 
-:::rules[Original file name]{complete planned="#1447"}
+:::rules[Original file name]{complete}
 
 N1. Where it comes from:
 
@@ -88,7 +86,8 @@ N1. Where it comes from:
 | Desktop             | The imported file's name                                      |
 | Apple platforms     | The original filename Photos records for the asset's resource |
 | Android             | The MediaStore display name                                   |
-| An exporter archive | The name the exporter's record gives                          |
+| An exporter archive | The name the exporter's record gives the primary file         |
+| A guest's drop      | The name the guest's browser gave                             |
 
 N2. It is a base name, never a path.
 
@@ -104,17 +103,16 @@ plaintext export for oneself keeps it, because its file names come from it.
 
 ### Capture Settings
 
-`capture_settings` records the lens and the exposure; `camera_id` records the body. Import does not fill either yet.
+`capture_settings` records the lens and the exposure; `camera_id` records the body. Import reads both from a still's EXIF.
 
 Its fields: [](/reference/metadata/#capturesettings).
 
-:::rules[Capture settings]{complete planned="#1447"}
+:::rules[Capture settings]{complete}
 
 K1. These values are in the sidecar, because it is the only record that reaches every device without the original, and
 derivatives carry no EXIF.
 
-K2. They are as imported, with no user register. Re-deriving them from the original is a `metadata-update` that rewrites
-only `capture_settings` and `camera_id`.
+K2. They are as imported, with no user register.
 
 K3. An EXIF rational is kept verbatim as the `[numerator, denominator]` pair the file holds. A zero denominator makes the
 field absent.
@@ -124,8 +122,11 @@ character boundary to 128 bytes. An empty result is absent.
 
 K5. The lens serial number is not stored.
 
-K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
+K6 (planned #1381). Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
 `capture_settings.focal_length_35mm` are smart-album terms.
+
+K7 (planned #1778). Re-deriving them from the original is a `metadata-update` that rewrites only `capture_settings` and
+`camera_id`. An asset imported before import read them has neither.
 
 :::
 
@@ -135,7 +136,7 @@ K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `cam
 
 Its fields: [](/reference/metadata/#videoinfo).
 
-:::rules[Video info]{complete planned="#1447"}
+:::rules[Video info]{complete planned="#1777"}
 
 I1. Import fills it for every `video/*` `content_type` and never for a still.
 
@@ -171,17 +172,31 @@ every client view use it.
 A5. The `media/{YYYY}/{YYYY-MM}` shard is fixed at import from `capture_timestamp`. A correction does not move the
 bundle.
 
-A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only, and never touches the
-user's register.
+A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` and `capture_tz` only, and
+never touches the user's register.
 
-A7 (planned #1503). `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
+A7. `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
 horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (:rule[J6]). It is written once at import,
 only beside a fix from the original's own tags, and a user's location edit never touches it. It is a top-level key
-because an older reader keeps an unknown top-level key. A key it does not know inside `gps_capture` is kept too, as
-:rule[S2] says. Today one is refused: nothing is lost, but the asset is skipped by a rebuild and quarantined by sync until
-the reader is upgraded.
+because an older reader keeps an unknown top-level key, and a key it does not know inside `gps_capture` as :rule[S2]
+says.
+
+A8. A capture time whose offset nobody recorded is written without one, as `2024-07-15T10:30:00`: what the camera's clock
+showed. No reader gives it an offset. Where assets are ordered by time it takes the place its reading would have in UTC,
+and a client that prints it says that the offset is unknown.
+
+A9. `capture_tz.source` says where the offset came from: the original records it (`offset_exif`), the time zone at the
+original's own fix had it at that time (`gps_lookup`), or nobody knows it (`floating`). A looked-up zone is named, with
+the version of the boundary data. The key is absent when `capture_timestamp` is not the original's own, but an exporter's
+or the import clock's.
+
+A10. On the night the clocks change, a zone shows one hour twice and skips another. A time in either stays floating, with
+the zone recorded, because choosing one of the two moments would be a guess inside a signed record.
 
 :::
+
+Most cameras write the time their clock shows and no offset. Taking that for UTC moves the photo by up to fourteen hours,
+and taking the import clock instead loses the time altogether.
 
 ### Batch Time Corrections
 
@@ -251,9 +266,10 @@ new, later-dated protocol version.
 E2. `content_type` has exactly one canonical MIME value per format, never an alias such as `image/jpg`. The RAW row is
 the set that search and smart albums call `raw`.
 
-E3 (planned #1447). Import sets `media_subtype` from the platform's own flag where there is one, else from a source scope
-of kind `screenshots`, else from the file's own screenshot marker. It is never inferred from the pixels. Absent means an
-ordinary capture.
+E3. Import sets `media_subtype` from the file's own screenshot marker, the EXIF comment a phone writes. It is never
+inferred from the pixels. Absent means an ordinary capture.
+
+E3.1 (planned #1779). The platform's own flag comes first where there is one, then a source scope of kind `screenshots`.
 
 E4 (planned #990). A `derived` fix is computed from other evidence, such as a GPS track or a neighbouring asset. It is
 written only by an explicit user action, and never over an `exif` or `manual` fix.
@@ -321,8 +337,10 @@ P1. `provenance_chain_hash` references the prior chain head, never the write tha
 P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_provenance_hash`, and both are absent on
 `create`.
 
-P3 (planned #1607). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
-sets the field is not enough. No reader does this yet (:rule[design/threat-model/risks#R13]).
+P3. Every reader compares the two before it applies a sidecar, and refuses a divergence, because a writer that sets the
+field is not enough. The sealing manifest is the newest one that binds a metadata blob: a trash or a restore of the asset
+seals nothing. A sidecar from a peer is quarantined. One on the device's own disk is not applied, the integrity check
+reports it, and repair rebuilds it from its sealed blob.
 
 P4. The sidecar names the account and the device that signed it, and they are the ones its manifest names as creator. A
 reader quarantines a sidecar that names another, or that the named device did not sign: one write makes both.
@@ -373,7 +391,7 @@ today, and plaintext export is not built.
 X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
 is not a crossing.
 
-X3. Keys the exporting reader does not know are dropped, whatever the user opts in to.
+X3. Keys the exporting reader does not know are dropped at every depth, whatever the user opts in to.
 
 X4. A copy with anything stripped is unsigned.
 
@@ -398,6 +416,9 @@ device that made it signs it again.
 L4. A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
 compares them for order. `by` only breaks a tie of depth.
 
+L7. A caption is at most 4,096 bytes. A longer edit is refused whole, because a cut would lose words somebody typed. An
+imported description is cut at a character boundary, because the export still holds it.
+
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
 
 :::
@@ -412,10 +433,10 @@ author and time (the 16 highest by the register order), so a client can offer it
 
 :::
 
-### How Operations Travel
+### How an Edit Travels
 
-A metadata write travels as a whole re-sealed sidecar under a signed `metadata-update`. Sending the operation instead is
-designed and not built: [](/design/metadata/merge/#operations).
+A metadata write travels as a whole re-sealed sidecar under a signed `metadata-update`. Why it is not the operation
+alone is in [](/design/metadata/merge/#how-an-edit-travels).
 
 ### The Library-Settings Document
 
@@ -485,20 +506,20 @@ as-imported fix only, never a pin the user set.
 - Encoding: `capsule-core/src/cbor/tests.rs::map_keys_sorted_by_encoded_bytes`, `capsule-core/src/cbor/tests.rs::canonicalize_refuses_a_negative_bignum_below_i128`, `capsule-core/tests/codec_properties.rs::canonical_encoding_is_a_fixed_point`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::a_fully_populated_sidecar_matches_its_golden_bytes`.
 - Versioning: `capsule-core/src/sidecar/sidecar_v1/tests.rs::schema_is_field_zero_canonically_first`, `refuses_a_schema_newer_than_known` and `unknown_fields_are_preserved_and_signed` in the same file.
 - Additive keys: `capsule-core/src/sidecar/sidecar_v1/tests.rs::wgs84_datum_is_wire_absent_and_byte_identical`, `absent_gps_capture_is_wire_absent_and_byte_stable`, `an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign` and `a_planned_key_is_unknown_and_survives_a_re_sign`.
+- Nested unknown keys: `unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign`, `a_whole_value_write_keeps_the_unknown_keys_of_the_value_it_replaces` and `an_unknown_key_in_an_add_id_or_a_signature_refuses_the_sidecar` in the same file, and `capsule-core/src/sidecar/export/tests.rs::unknown_keys_inside_known_values_leave_under_no_opt_in`.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
+- Capture times: `capsule-core/src/exif/timezone/tests.rs::the_offset_the_camera_wrote_makes_an_instant_and_is_kept`, `the_zone_at_the_fix_gives_the_offset_it_had_that_day`, `a_time_the_zone_showed_twice_or_never_stays_floating` and `a_time_with_neither_stays_what_the_clock_showed`; `capsule-library/src/import/enrichment/archive_tests.rs::a_capture_time_without_an_offset_is_kept_as_the_clock_showed_it`; `capsule-cli/src/repair/tests.rs::a_floating_time_an_earlier_import_lost_is_recovered`.
+- Capture facts: `capsule-core/src/exif/camera/tests.rs::the_body_the_lens_and_the_exposure_are_read_as_stored`, `a_value_the_original_does_not_know_is_absent` and `only_the_comment_a_phone_writes_marks_a_screenshot`; `capsule-core/src/sidecar/capture_facts/tests.rs::a_file_name_keeps_its_extension_and_no_separator`; `capsule-library/src/lifecycle/import/stream_tests.rs::an_import_records_the_camera_and_the_file_name`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
-- Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
-- The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_its_records_device_did_not_sign_is_quarantined`.
+- Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`.
+- The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_not_written_with_its_record_is_quarantined`.
+- The caption's bound: `capsule-library/src/lifecycle/metadata/tests.rs::a_caption_over_the_limit_is_refused_and_appends_nothing`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
-`an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
-changes with :rule[A7]. Nothing tests a round trip between readers of two schemas, because there is one.
+Nothing tests a round trip between readers of two schemas, because there is one.
 
 ## Gaps
 
-- A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
-- Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
-- Import fills neither `capture_settings` nor `camera_id`, nor the name, subtype and video facts ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
-- The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).
+- Video facts ([#1777](https://github.com/Capsulsaurus/Capsule/issues/1777)), the platform's screenshot flag ([#1779](https://github.com/Capsulsaurus/Capsule/issues/1779)), and the camera facts of assets imported before they were recorded ([#1778](https://github.com/Capsulsaurus/Capsule/issues/1778)).

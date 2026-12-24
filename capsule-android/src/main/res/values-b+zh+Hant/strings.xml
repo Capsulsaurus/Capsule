@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule 正在建立保護你圖庫的密鑰。各個步驟列於下方。</string>
     <string name="app_enrollment_title">正在設定此裝置</string>
     <string name="app_export_action">輸出</string>
-    <string name="app_export_disposition_reduced">簡化為城市</string>
+    <string name="app_export_disposition_reduced">僅大致區域</string>
     <string name="app_export_disposition_removed">已移除</string>
     <string name="app_export_disposition_retained">已保留</string>
     <string name="app_export_field_camera_serial">相機序號</string>

@@ -111,6 +111,7 @@ pub struct ProvisionLinkRequest {
     /// it is stored here at all — unlike a share link's passphrase, which protects decryption
     /// and which the server never sees in any form. The salt and the cost it was derived with
     /// are the link fragment's, for the guest; the server needs neither.
+    #[schema(max_length = 256)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passphrase_verifier: Option<String>,
     /// The Drop Key's private half, sealed for the owner's own devices, base64. Opaque to the
@@ -215,6 +216,7 @@ pub struct DropPassphraseProof {
 #[serde(deny_unknown_fields)]
 pub struct CreateDropRequest {
     /// The declared content type, from the link's pinned protocol enum (invariant 27).
+    #[schema(max_length = 255)]
     pub content_type: String,
     /// The ciphertext's total length.
     pub size: u64,
@@ -228,6 +230,7 @@ pub struct CreateDropRequest {
     pub nonce_prefix: String,
     /// The file's key and its name, encapsulated to the link's Drop Key, base64. Length fixed by
     /// the suite (invariant 30), whatever the name.
+    #[schema(max_length = 8192)]
     pub kem_ct: String,
     /// The proof for a passphrase-gated link. Required exactly when the link carries a verifier,
     /// and ignored otherwise.

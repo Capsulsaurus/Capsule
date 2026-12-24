@@ -1,9 +1,56 @@
+use capsule_core::sidecar::SidecarV1;
+
+/// The capture-time columns of a sidecar's row: one projection, so the write path and a rebuild
+/// date an asset alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CaptureColumns {
+    /// `capture_timestamp`.
+    pub(crate) local: i64,
+    /// `capture_utc`.
+    pub(crate) utc: Option<i64>,
+    /// `capture_tz_source`.
+    pub(crate) tz_source: Option<String>,
+}
+
+impl CaptureColumns {
+    /// Of the effective capture time: the user's correction when there is one, else the
+    /// as-imported time. One that does not parse is the epoch.
+    pub(crate) fn of(sidecar: &SidecarV1) -> Self {
+        let Some(time) = sidecar.effective_capture_time() else {
+            tracing::warn!(
+                asset_id = %sidecar.uuid,
+                capture_timestamp = %sidecar.effective_capture_timestamp(),
+                "index: unparseable capture timestamp; indexing it as the epoch"
+            );
+            return Self {
+                local: 0,
+                utc: Some(0),
+                tz_source: None,
+            };
+        };
+        let imported = sidecar.capture_timestamp_user.get().is_none();
+        Self {
+            local: time.local_seconds(),
+            utc: time.instant_seconds(),
+            tz_source: sidecar
+                .capture_tz
+                .as_ref()
+                .filter(|_| imported)
+                .map(|tz| tz.source.as_str().to_owned()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssetRow {
     pub uuid: String,
     pub asset_type: String,
+    /// What the clock that recorded the capture showed, as if it had been UTC.
     pub capture_timestamp: i64,
+    /// The moment of the capture; `None` when only the clock's reading is known.
     pub capture_utc: Option<i64>,
+    /// Where the offset of the as-imported capture time came from; `None` for a time the user
+    /// set or an exporter gave.
     pub capture_tz_source: Option<String>,
     pub import_timestamp: i64,
     pub hash_sha256: String,

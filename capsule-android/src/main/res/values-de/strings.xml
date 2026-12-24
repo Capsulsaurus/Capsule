@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule erstellt die Schlüssel, die deine Mediathek schützen. Die einzelnen Schritte sind unten aufgeführt.</string>
     <string name="app_enrollment_title">Dieses Gerät wird eingerichtet</string>
     <string name="app_export_action">Exportieren</string>
-    <string name="app_export_disposition_reduced">Auf Stadt reduziert</string>
+    <string name="app_export_disposition_reduced">Nur ungefähre Umgebung</string>
     <string name="app_export_disposition_removed">Entfernt</string>
     <string name="app_export_disposition_retained">Beibehalten</string>
     <string name="app_export_field_camera_serial">Seriennummer der Kamera</string>

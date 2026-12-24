@@ -31,8 +31,9 @@ pub(crate) mod takeout;
 use std::path::{Path, PathBuf};
 
 use capsule_core::import::scan::{ImportCandidate, ScanResult};
-use jiff::Timestamp;
 use thiserror::Error;
+
+use crate::exif::ResolvedCapture;
 
 /// The exporting service an adapter migrates from (for logs / telemetry / user-facing labels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +96,7 @@ pub struct GeoPoint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedMetadata {
     /// Capture time: embedded EXIF `DateTimeOriginal` if present, else the exporter's taken-time.
-    pub taken_time: Option<Timestamp>,
+    pub taken_time: Option<ResolvedCapture>,
     /// Which side [`taken_time`](Self::taken_time) came from.
     pub taken_time_source: FoldSource,
     /// GPS fix: embedded EXIF GPS if present, else the exporter's coordinates.
@@ -109,6 +110,9 @@ pub struct ExtractedMetadata {
     /// Album memberships this entry belongs to — **exporter-authoritative**. Deterministically
     /// ordered (sorted, de-duplicated).
     pub albums: Vec<String>,
+    /// The name the exporter's record gives the entry's primary media file, which the archive may
+    /// have shortened or numbered.
+    pub original_filename: Option<String>,
 }
 
 impl Default for ExtractedMetadata {
@@ -121,6 +125,7 @@ impl Default for ExtractedMetadata {
             description: None,
             favorite: false,
             albums: Vec::new(),
+            original_filename: None,
         }
     }
 }

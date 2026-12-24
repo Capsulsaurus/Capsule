@@ -625,7 +625,8 @@ pub struct FfiAssetMetadata {
     /// The original's MIME type.
     pub content_type: String,
     /// RFC3339 capture time the asset is dated by: the user's correction when one is recorded,
-    /// else the as-imported value.
+    /// else the as-imported value. Without an offset when nobody recorded one: such a time is
+    /// what the camera's clock showed, and is shown as that.
     pub capture_timestamp: String,
     /// Pixel width, when the sidecar records dimensions.
     pub width: Option<u32>,
@@ -1136,31 +1137,19 @@ impl FfiWorkspace {
         let head = entry.remote(committed)?;
         let ciphertext = std::fs::File::open(&source)
             .map_err(|e| local_io("opening the ciphertext file", &source, &e))?;
-        let staged = staging_path(&destination)?;
-        let sink = std::fs::File::create_new(&staged)
-            .map(std::io::BufWriter::new)
-            .map_err(|e| local_io("creating the staging file", &staged, &e))?;
+        let (spool, sink) = Spool::beside(&destination)?;
         self.with(|ws| {
             let (facts, sink) = match ws.open_remote_original_from(head, ciphertext, sink) {
                 Ok(RemoteOriginal::Opened { facts, plaintext }) => (facts, plaintext),
                 Ok(refused) => {
-                    discard_staged(&staged);
                     tracing::warn!(source = %source.display(), "ffi: synced original not opened; nothing placed");
                     return Ok(refused.into());
                 }
-                Err(error) => {
-                    discard_staged(&staged);
-                    return Err(error.into());
-                }
+                Err(error) => return Err(error.into()),
             };
-            if let Err(e) = commit_staged(sink, &staged, &destination) {
-                discard_staged(&staged);
-                return Err(local_io(
-                    "moving the original into place at",
-                    &destination,
-                    &e,
-                ));
-            }
+            finish(sink)
+                .and_then(|()| spool.place(&destination))
+                .map_err(|e| local_io("moving the original into place at", &destination, &e))?;
             tracing::info!(
                 asset_id = %facts.asset_id,
                 destination = %destination.display(),
@@ -1282,61 +1271,70 @@ fn local_io(action: &str, path: &Path, error: &std::io::Error) -> FfiError {
     }
 }
 
-/// A fresh hidden file beside `destination`, on the same filesystem so that renaming it into
-/// place is atomic, and named uniquely so that two opens never share one.
-fn staging_path(destination: &Path) -> Result<PathBuf, FfiError> {
-    let name = destination
-        .file_name()
-        .ok_or_else(|| FfiError::InvalidArgument {
-            detail: format!("destination_path: {} names no file", destination.display()),
-        })?;
-    let mut staged = std::ffi::OsString::from(".");
-    staged.push(name);
-    staged.push(format!(".{}.part", Uuid::now_v7()));
-    Ok(destination.with_file_name(staged))
+/// The hidden file an original is decrypted into, beside its destination so that renaming it into
+/// place is atomic. It removes itself unless it is placed, whatever ends the open: a refusal, an
+/// error, a workspace that cannot be locked, or a panic.
+struct Spool {
+    path: PathBuf,
+    placed: bool,
 }
 
-/// Move a fully written staging file into place as `target`, so that `target` is either
-/// untouched or the complete original: flushed and synced to disk, then renamed.
-fn commit_staged(
-    sink: std::io::BufWriter<std::fs::File>,
-    staged: &Path,
-    target: &Path,
-) -> std::io::Result<()> {
-    finish_staged(sink)?;
-    place_staged(staged, target)
+impl Spool {
+    /// Create an empty one, named uniquely so that two opens never share it.
+    fn beside(destination: &Path) -> Result<(Self, std::io::BufWriter<std::fs::File>), FfiError> {
+        let name = destination
+            .file_name()
+            .ok_or_else(|| FfiError::InvalidArgument {
+                detail: format!("destination_path: {} names no file", destination.display()),
+            })?;
+        let mut hidden = std::ffi::OsString::from(".");
+        hidden.push(name);
+        hidden.push(format!(".{}.part", Uuid::now_v7()));
+        let path = destination.with_file_name(hidden);
+        let file = std::fs::File::create_new(&path)
+            .map_err(|e| local_io("creating the staging file", &path, &e))?;
+        let spool = Self {
+            path,
+            placed: false,
+        };
+        Ok((spool, std::io::BufWriter::new(file)))
+    }
+
+    /// Rename the finished file into place as `target`, which is untouched until then.
+    fn place(mut self, target: &Path) -> std::io::Result<()> {
+        std::fs::rename(&self.path, target)?;
+        self.placed = true;
+        // Persist the rename itself. Best effort: not every platform opens a directory for sync.
+        if let Some(parent) = target.parent()
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    }
 }
 
-/// Flush and sync a fully written staging file, so it can be read back before it is placed.
-fn finish_staged(sink: std::io::BufWriter<std::fs::File>) -> std::io::Result<()> {
+impl Drop for Spool {
+    fn drop(&mut self) {
+        if self.placed {
+            return;
+        }
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => {
+                tracing::debug!(staged = %self.path.display(), "ffi: unverified staging file removed");
+            }
+            Err(error) => {
+                tracing::warn!(staged = %self.path.display(), %error, "ffi: staging file could not be removed");
+            }
+        }
+    }
+}
+
+/// Flush and sync a fully written staging file, so it can be read back and placed.
+fn finish(sink: std::io::BufWriter<std::fs::File>) -> std::io::Result<()> {
     sink.into_inner()
         .map_err(std::io::IntoInnerError::into_error)?
         .sync_all()
-}
-
-/// Rename a finished staging file into place as `target`.
-fn place_staged(staged: &Path, target: &Path) -> std::io::Result<()> {
-    std::fs::rename(staged, target)?;
-    // Persist the rename itself. Best effort: not every platform opens a directory for sync.
-    if let Some(parent) = target.parent()
-        && let Ok(dir) = std::fs::File::open(parent)
-    {
-        let _ = dir.sync_all();
-    }
-    Ok(())
-}
-
-/// Remove a staging file that will not be renamed into place.
-fn discard_staged(staged: &Path) {
-    match std::fs::remove_file(staged) {
-        Ok(()) => {
-            tracing::debug!(staged = %staged.display(), "ffi: unverified staging file removed");
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            tracing::warn!(staged = %staged.display(), %error, "ffi: staging file could not be removed");
-        }
-    }
 }
 
 /// The ladder tier's stable lowercase name (`index` / `preview` / `original`) — the same three
@@ -1980,38 +1978,21 @@ impl FfiWorkspace {
         };
         let ciphertext = std::fs::File::open(&source)
             .map_err(|e| local_io("opening the ciphertext file", &source, &e))?;
-        let staged = staging_path(&destination)?;
-        let sink = std::fs::File::create_new(&staged)
-            .map(std::io::BufWriter::new)
-            .map_err(|e| local_io("creating the staging file", &staged, &e))?;
+        let (spool, sink) = Spool::beside(&destination)?;
         self.with(|ws| {
             let (facts, sink) = match ws.open_remote_original_from(head, ciphertext, sink) {
                 Ok(RemoteOriginal::Opened { facts, plaintext }) => (facts, plaintext),
                 Ok(refused) => {
-                    discard_staged(&staged);
                     tracing::warn!(source = %source.display(), "ffi: synced original not opened; nothing placed");
                     return Ok(refused.into());
                 }
-                Err(error) => {
-                    discard_staged(&staged);
-                    return Err(error.into());
-                }
+                Err(error) => return Err(error.into()),
             };
-            if let Err(e) = finish_staged(sink) {
-                discard_staged(&staged);
-                return Err(local_io("writing the staging file", &staged, &e));
-            }
+            finish(sink).map_err(|e| local_io("writing the staging file", &spool.path, &e))?;
             // Adopted from the staged plaintext, which the library copies, so the destination
             // is written only once the asset verifies from its create.
-            let (outcome, adoption) = match ws.adopt_remote_history(head, &history, &staged) {
-                Ok(adopted) => adopted,
-                Err(error) => {
-                    discard_staged(&staged);
-                    return Err(error.into());
-                }
-            };
+            let (outcome, adoption) = ws.adopt_remote_history(head, &history, &spool.path)?;
             if !matches!(outcome, SyncApplyOutcome::Applied(_)) {
-                discard_staged(&staged);
                 tracing::warn!(
                     asset_id = %facts.asset_id,
                     records = history.len(),
@@ -2021,14 +2002,9 @@ impl FfiWorkspace {
                     outcome: outcome.into(),
                 });
             }
-            if let Err(e) = place_staged(&staged, &destination) {
-                discard_staged(&staged);
-                return Err(local_io(
-                    "moving the original into place at",
-                    &destination,
-                    &e,
-                ));
-            }
+            spool
+                .place(&destination)
+                .map_err(|e| local_io("moving the original into place at", &destination, &e))?;
             tracing::info!(
                 asset_id = %facts.asset_id,
                 records = history.len(),

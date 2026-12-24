@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::sidecar::planned::MediaSubtype;
+use crate::sidecar::capture_facts::MediaSubtype;
 use crate::sidecar::{CullFlag, GpsSource, StackRole};
 
 fn described() -> Description {
@@ -16,7 +16,7 @@ fn type_doc<'a>(d: &'a Description, name: &str) -> &'a TypeDoc {
 /// Every listed value is one the enum accepts, so a rename cannot leave a stale name published.
 #[test]
 fn every_listed_enum_value_is_one_the_type_reads() {
-    use crate::domain::{GpsDatum, StackType};
+    use crate::domain::{CaptureTzSource, GpsDatum, StackType};
     use crate::sidecar::gps_capture::{
         AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
     };
@@ -39,6 +39,7 @@ fn every_listed_enum_value_is_one_the_type_reads() {
         CullFlag,
         GpsSource,
         StackRole,
+        CaptureTzSource,
         GpsDatum,
         StackType,
         AccuracyKind,
@@ -56,7 +57,7 @@ fn every_listed_enum_value_is_one_the_type_reads() {
 #[test]
 fn planned_types_are_marked_and_live_ones_are_not() {
     let d = described();
-    for name in ["CaptureSettings", "EditRecipe", "LibrarySettingsV1"] {
+    for name in ["VideoInfo", "EditRecipe", "LibrarySettingsV1"] {
         assert_eq!(type_doc(&d, name).status, Status::Planned, "{name}");
     }
     for name in ["Gps", "Lww<T>", "OrSet<T>", "Stamped<T>", "HybridSignature"] {

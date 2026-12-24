@@ -5,17 +5,19 @@
 //! `Workspace` directly, which — with this file importing `ml` — made the two modules mutually
 //! recursive; the trait inverts that edge without moving any behaviour.
 
+use capsule_core::cbor::OpenValue;
 use capsule_core::crypto::provenance::Action;
 use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
 use capsule_core::ml::{AiTagSink, AssetSource, ModelId, Registry};
-use capsule_core::sidecar::{AiTag, Gps, GpsSource, normalize_label};
+use capsule_core::sidecar::{AiTag, Gps, GpsSource, MAX_CAPTION_BYTES, normalize_label};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::album::remove_label;
 use super::{LifecycleError, Result, Workspace};
 use crate::db::DatabaseDriver;
+use crate::exif::ResolvedCapture;
 
 impl Workspace {
     /// Add a user tag (OR-set) and emit a `metadata-update` provenance record.
@@ -77,8 +79,13 @@ impl Workspace {
     /// An empty `caption` clears it: the register is stamped with `""`, and the index projects
     /// that as no caption. The index row's `caption` column is refreshed by the same
     /// `append_lifecycle` write, so the caption reads back from the catalog without a rebuild.
+    /// One over [`MAX_CAPTION_BYTES`] is [`LifecycleError::CaptionTooLong`]: it is refused whole,
+    /// because a cut would lose words somebody typed.
     #[tracing::instrument(skip(self, caption), fields(asset_id = %asset_id, len = caption.len()))]
     pub fn set_caption(&mut self, asset_id: &Uuid, caption: &str) -> Result<()> {
+        if caption.len() > MAX_CAPTION_BYTES {
+            return Err(LifecycleError::CaptionTooLong(caption.len()));
+        }
         let caption = caption.to_string();
         let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
@@ -136,12 +143,13 @@ impl Workspace {
     /// metadata — the `capsule repair capture-time` pass, for libraries imported while the EXIF
     /// parser could not read `DateTimeOriginal`. It is not a user edit: a user's correction goes
     /// through [`set_capture_timestamp`](Self::set_capture_timestamp), which this never
-    /// displaces. One signed `metadata-update`; the bundle is not relocated.
-    #[tracing::instrument(skip(self), fields(asset_id = %asset_id, capture = %capture))]
+    /// displaces. The keys inside the replaced `capture_tz` that this build does not know are kept.
+    /// One signed `metadata-update`; the bundle is not relocated.
+    #[tracing::instrument(skip_all, fields(asset_id = %asset_id, capture = %capture.time))]
     pub fn correct_imported_capture_timestamp(
         &mut self,
         asset_id: &Uuid,
-        capture: Timestamp,
+        capture: ResolvedCapture,
     ) -> Result<()> {
         let recorded = self
             .assets
@@ -150,14 +158,16 @@ impl Workspace {
             .sidecar
             .capture_timestamp
             .clone();
-        let corrected = capture.to_string();
+        let ResolvedCapture { time, mut tz } = capture;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
-            s.capture_timestamp = corrected;
+            s.capture_timestamp = time.to_string();
+            tz.carry(&s.capture_tz);
+            s.capture_tz = tz;
         })?;
         tracing::info!(
             asset_id = %asset_id,
             recorded = %recorded,
-            corrected = %capture,
+            corrected = %time,
             chain_head = ?self.assets[asset_id].chain.head(),
             "as-imported capture timestamp re-derived as a signed metadata-update"
         );
@@ -210,6 +220,7 @@ impl Workspace {
                 lon: fix.lon,
                 source: GpsSource::Manual,
                 datum: fix.datum,
+                unknown: Default::default(),
             }),
         )
     }

@@ -21,4 +21,5 @@ pub use manifest::{
 };
 pub use record::{
     ChainError, PROVENANCE_RECORD_VERSION, ProvenanceChain, ProvenanceRecord, RecordDecodeError,
+    sealing_manifest,
 };

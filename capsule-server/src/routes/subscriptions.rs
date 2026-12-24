@@ -108,6 +108,7 @@ use crate::store::{AlbumId, UserId};
 
 /// The subscription request: the capability a member's client received in a share invite.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SubscribeRequest {
     /// The album's home server, which minted the capability, as its own `server-info` names
     /// itself (`home.tld`).

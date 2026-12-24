@@ -303,9 +303,9 @@ fn signed_record(
 
 /// The sealed sidecar is signed by the device its record names (`keys` I5). One signed by the
 /// identity key, by a device that did not write the record, or naming no author is quarantined,
-/// although the record that binds it verifies.
+/// although the record that binds it verifies. So is one that names another prior record (P3).
 #[test]
-fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
+fn a_sidecar_not_written_with_its_record_is_quarantined() {
     use capsule_core::crypto::encryption::seal_metadata_blob;
     use capsule_core::crypto::keys::HybridSigningKey;
 
@@ -366,6 +366,15 @@ fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
             SyncApplyOutcome::Quarantined(QuarantineReason::SidecarSignature)
         );
     }
+
+    // Signed by the right device, but written after another record than this create.
+    let mut stray = signed.clone();
+    stray.provenance_chain_hash = Some(Hash32([7; 32]));
+    stray.sign(ws.author(), ws.device_signer()).unwrap();
+    assert_eq!(
+        verdict(&stray),
+        SyncApplyOutcome::Quarantined(QuarantineReason::Binding(BindingReject::ChainLinkMismatch))
+    );
 }
 
 /// **A chain an old client already wrote** (issue #475): the creator's device imports, a
@@ -656,6 +665,35 @@ fn a_stream_that_is_not_the_named_ciphertext_is_refused() {
             "{what}"
         );
     }
+}
+
+/// Every album member holds the file key, so one can seal another whole file under it whose every
+/// tag verifies. Only the signed address tells it apart, and it is refused after its last chunk.
+#[test]
+fn a_whole_file_sealed_by_another_member_is_refused_though_every_tag_verifies() {
+    use capsule_core::crypto::encryption::{decrypt_asset_vec, encrypt_asset_vec_with_prefix};
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, asset, wire) = seeded_large(&lib, &src, 100_000);
+    let core = &ws.assets[&asset].chain.records()[0].manifest.core;
+    let epoch = core.amk_version.0;
+    let file_key = ws.file_key(&ws.albums[&album], epoch, &core.file_id, &core.nonce_prefix);
+    let other = vec![7; ws.read_plaintext(&asset).unwrap().len()];
+    let (_, swapped) = encrypt_asset_vec_with_prefix(&file_key, core.stream_id(), &other);
+    assert_eq!(swapped.len(), wire.ciphertext.len());
+    assert_eq!(
+        decrypt_asset_vec(&file_key, &core.stream_id(), &swapped).unwrap(),
+        other
+    );
+
+    assert_eq!(
+        ws.open_remote_original_from(entry(album, &wire, None).head(), &swapped[..], Vec::new())
+            .unwrap(),
+        RemoteOriginal::Refused(SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+            RejectReason::CiphertextHashMismatch
+        )))
+    );
 }
 
 /// A head whose digest is not the manifest's is refused at the chokepoint, before a byte of

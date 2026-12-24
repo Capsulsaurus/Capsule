@@ -77,7 +77,7 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, RegionError, SeenVersions};
+use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
@@ -95,7 +95,9 @@ pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
-pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
+pub use self::organize::{
+    FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
+};
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{
@@ -110,6 +112,7 @@ pub use self::upload::{
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
+use crate::exif::ResolvedCapture;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -241,6 +244,9 @@ pub enum LifecycleError {
     /// A label (or album name) was refused by the label rule: NFC, trimmed, 1–256 bytes.
     #[error(transparent)]
     InvalidLabel(#[from] LabelError),
+    /// A caption is longer than a sidecar stores. Nothing is appended.
+    #[error("the caption is {0} bytes; the limit is {max}", max = MAX_CAPTION_BYTES)]
+    CaptionTooLong(usize),
     /// A region shape broke the normalized-coordinate contract.
     #[error(transparent)]
     InvalidRegion(#[from] RegionError),
@@ -422,10 +428,9 @@ impl StackPlacement {
 ///
 /// - [`capture_time`](Self::capture_time) and [`gps`](Self::gps) are **fallbacks**. The file's
 ///   own embedded EXIF wins wherever it yields a value; these are consulted only where it does
-///   not. Because the adapter already folded EXIF-over-exporter at extraction, the value carried
-///   here is the *winner* of that fold — so an EXIF capture time the write site cannot resolve
-///   to a UTC instant by itself (a floating `DateTimeOriginal` carrying no offset) still beats
-///   the exporter's record instead of silently losing to it.
+///   not. The adapter already folded EXIF-over-exporter at extraction, so what an edited file
+///   without EXIF gets here is the capture time of the photo it is an edit of, floating where
+///   that is, before the exporter's record.
 /// - [`caption`](Self::caption), [`rating`](Self::rating) and [`tags`](Self::tags) are
 ///   **exporter-authoritative** — constructs the file bytes never carried — so they are written
 ///   unconditionally, stamped `(now, device_id)` like any other register write.
@@ -438,7 +443,7 @@ impl StackPlacement {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
-    pub capture_time: Option<Timestamp>,
+    pub capture_time: Option<ResolvedCapture>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
     /// The exporter's user-typed description, bounded to the schema's caption limit.
@@ -450,6 +455,10 @@ pub struct SidecarEnrichment {
     /// ([`normalize_label`](capsule_core::sidecar::normalize_label)); a tag the rule refuses is
     /// dropped and the import proceeds.
     pub tags: Vec<String>,
+    /// The name the original had, where the source path does not carry it: a buffer staged under
+    /// a name of the library's own, or a file an exporter renamed. `None` records the source
+    /// path's own name.
+    pub original_filename: Option<String>,
 }
 
 /// Options for a signed import driven by the import executor. Defaults (`Copy` mode, no stack,

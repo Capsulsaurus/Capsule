@@ -35,18 +35,19 @@ There are three layers, and a fourth would need its own row here:
 
 :::rules[Layers]{complete}
 
-E1 (planned #1606). A request body with a field its schema does not declare is refused. Most operations do; eight JSON
-bodies, sign-in and token refresh among them, accept an unknown field and ignore it.
+E1. A request body with a field its schema does not declare is refused, at any depth.
 
 E2. A request or record that names a `crypto_suite_id` or `sidecar_schema` the receiver does not implement is refused.
 
 E3. A response body with an unknown field is read as if the field were absent.
 
-E4 (planned #1503). A signed record's unknown keys are kept verbatim at every depth, inside a known value as at the top
-level. Nested keys of a sidecar are dropped today, and those of `gps_capture` are refused.
+E4. A signed record's unknown keys are kept verbatim at every depth, inside a known value as at the top
+level. Where a reader cannot keep one, as in an add id or a signature, it refuses the record.
 
-E5 (planned #1606). Every variable-length field has a maximum its owner page declares, and a longer one is refused. Some
-bounds are enforced today; the caption's is documented and not enforced.
+E5. A text field a person or another program fills has a maximum, and what would store a longer value refuses it or cuts
+it as its owner page says: the app for a record, the server for a request. A reader keeps a signed record that holds a
+longer value, within the bound of the whole payload (:rule[design/core/crypto/payloads#P6]). Refusing it there would
+lose the record when a later version raises a maximum.
 
 :::
 
@@ -99,7 +100,7 @@ F3. Overwrites or truncates a provenance chain ([](/design/cryptography/provenan
 
 F4. Removes an OR-set `add_id` it never observed ([](/design/metadata/#add-id-binding)).
 
-F5 (planned #1503). Strips an unknown key, or a caption's `superseded` log, when it writes back
+F5. Strips an unknown key, or a caption's `superseded` log, when it writes back
 ([](/design/metadata/#collaborative-metadata)).
 
 F6. Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`
@@ -152,14 +153,14 @@ Replicating an album across servers is left to a later protocol.
 
 ## Validation
 
-- Request bodies: `capsule-server/src/upload/envelope/tests.rs::the_envelope_is_strict_about_fields_it_does_not_know`.
+- Request bodies: `capsule-server/tests/conformance.rs::every_request_body_refuses_an_undeclared_field`, `capsule-server/src/upload/envelope/tests.rs::the_envelope_is_strict_about_fields_it_does_not_know`.
 - Response bodies: `capsule-e2e/tests/golden_wire.rs::golden_responses_decode_into_the_generated_client_types`.
-- Signed records: `capsule-core/tests/codec_properties.rs::sidecar_unknown_fields_survive_a_re_sign`, top level only.
+- Signed records: `capsule-core/tests/codec_properties.rs::sidecar_unknown_fields_survive_a_re_sign` and, for nested keys, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign`.
 - Closed enums: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`.
-- OR-set removes: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`, at the operation and not at a merge.
+- OR-set removes: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`, `a_set_with_a_remove_of_an_add_it_never_held_does_not_decode`.
 - Drift: `capsule-server/src/upload/envelope/tests.rs::invariant_8_refuses_a_grossly_drifted_timestamp`.
 
 ## Gaps
 
-- Nested unknown keys ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), enrolment time compared with a self-asserted time
+- Enrolment time compared with a self-asserted time
   ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).

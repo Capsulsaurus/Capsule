@@ -100,6 +100,7 @@ fn a_stack_edit_is_all_or_none() {
                 stack_type: StackType::Burst,
                 role,
                 member_index: None,
+                unknown: Default::default(),
             };
             ws.set_stack_membership(id, Some(membership)).unwrap();
         }

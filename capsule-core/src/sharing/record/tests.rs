@@ -325,13 +325,14 @@ fn the_metadata_key_is_not_the_scope_wrap_key() {
 /// A sidecar for the asset `shared_asset(tag)` names.
 #[cfg(feature = "native")]
 fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
-    use crate::metadata::crdt::{Lww, OrSet};
+    use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
     crate::sidecar::SidecarV1 {
         sidecar_schema: crate::sidecar::SIDECAR_SCHEMA_V1,
         crypto_suite_id: crate::crypto::primitives::CRYPTO_SUITE_ID,
         uuid: Uuid::from_u128(u128::from(tag)),
         hash: crate::crypto::hash::Hash32([tag; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/png".into(),
@@ -340,12 +341,15 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: crate::sidecar::Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: Uuid::nil(),
         session_id: Uuid::nil(),
         gps: None,
@@ -394,4 +398,38 @@ fn a_foreign_or_corrupt_export_sidecar_is_malformed() {
         corrupt.exported_sidecar(),
         Err(SharingError::Malformed(_))
     ));
+}
+
+/// A link's record has its own, smaller bound: the issuer publishes none over it, and a recipient
+/// opens none, though its tag verifies. The scope behind a passphrase has the same one.
+#[test]
+fn a_share_record_over_its_bound_is_neither_published_nor_opened() {
+    use crate::sharing::MAX_SHARE_RECORD_LEN;
+
+    let link = Link::over(&[], None);
+    let long = "x".repeat(MAX_SHARE_RECORD_LEN);
+    let publish = |scope: &WrappedScope, expires_at| {
+        publish_share(scope, &link.keys, &link.opaque_id, expires_at, Vec::new())
+    };
+    assert!(matches!(
+        publish(&link.wrapped, Some(long)),
+        Err(SharingError::TooLarge(len)) if len > MAX_SHARE_RECORD_LEN
+    ));
+
+    let mut scope = Link::over(&[], Some("pw")).wrapped;
+    let WrappedScope::Passphrase { wrapped } = &mut scope else {
+        panic!("a link with a passphrase has two layers");
+    };
+    wrapped.ciphertext = vec![0; MAX_SHARE_RECORD_LEN];
+    assert!(matches!(
+        publish(&scope, None),
+        Err(SharingError::TooLarge(len)) if len > MAX_SHARE_RECORD_LEN
+    ));
+
+    let key = metadata_key(&link.keys.secret, &link.opaque_id);
+    let sealed = seal_blob(&key, NO_EPOCH, &vec![0; MAX_SHARE_RECORD_LEN]).unwrap();
+    assert_eq!(
+        link.open(&sealed).unwrap_err(),
+        SharingError::TooLarge(sealed.len())
+    );
 }

@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule이 라이브러리를 보호하는 키를 생성하고 있습니다. 각 단계는 아래에 표시됩니다.",
   "app.enrollment.title": "이 기기 설정 중",
   "app.export.action": "내보내기",
-  "app.export.disposition.reduced": "도시 단위로 축소",
+  "app.export.disposition.reduced": "대략적인 지역만",
   "app.export.disposition.removed": "제거됨",
   "app.export.disposition.retained": "유지됨",
   "app.export.field.camera_serial": "카메라 일련번호",

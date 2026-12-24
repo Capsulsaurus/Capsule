@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule 正在生成保护您资料库的密钥。各个步骤列在下方。</string>
     <string name="app_enrollment_title">正在设置此设备</string>
     <string name="app_export_action">导出</string>
-    <string name="app_export_disposition_reduced">精确到城市</string>
+    <string name="app_export_disposition_reduced">仅大致区域</string>
     <string name="app_export_disposition_removed">已移除</string>
     <string name="app_export_disposition_retained">保留</string>
     <string name="app_export_field_camera_serial">相机序列号</string>

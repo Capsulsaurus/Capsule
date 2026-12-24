@@ -19,6 +19,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::cbor;
+pub(crate) use crate::cbor::merge_unknown;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{open_document, seal_document};
 use crate::crypto::hash::Hash32;
@@ -75,8 +76,8 @@ pub(crate) fn split_fields(
     bytes: &[u8],
     max_known: u16,
 ) -> Result<(u16, BTreeMap<String, Value>), DocError> {
-    let value: Value = ciborium::de::from_reader(bytes)
-        .map_err(|e| DocError::Decode(format!("cbor decode: {e}")))?;
+    let value =
+        cbor::read_value(bytes).map_err(|e| DocError::Decode(format!("cbor decode: {e}")))?;
     let Value::Map(entries) = value else {
         return Err(DocError::Decode("document must be a CBOR map".into()));
     };
@@ -305,25 +306,8 @@ pub(crate) fn encode(entries: Vec<(Value, Value)>) -> Vec<u8> {
     cbor::value_to_canonical_vec(&Value::Map(entries))
 }
 
-/// Fold `other`'s preserved unknown keys into `local`. Keys only one side holds are kept; where
-/// both hold a key with different values, the value with the greater canonical encoding wins,
-/// so the fold is commutative, associative and idempotent like the CRDT fields beside it.
-pub(crate) fn merge_unknown(local: &mut BTreeMap<String, Value>, other: &BTreeMap<String, Value>) {
-    for (key, theirs) in other {
-        match local.get(key) {
-            None => {
-                local.insert(key.clone(), theirs.clone());
-            }
-            Some(ours) => {
-                if cbor::value_to_canonical_vec(theirs) > cbor::value_to_canonical_vec(ours) {
-                    local.insert(key.clone(), theirs.clone());
-                }
-            }
-        }
-    }
-}
-
-/// Seal `plaintext` under `amk`, the key of `epoch`, with a fresh nonce, as a document of `kind` with this `id`.
+/// Seal `plaintext` under `amk`, the key of `epoch`, with a fresh nonce, as a document of `kind`
+/// with this `id`.
 pub(crate) fn seal(
     amk: &Amk,
     epoch: AmkVersion,

@@ -63,8 +63,8 @@ use capsule_e2e::fixtures::synthetic_jpeg_sized;
 use capsule_e2e::killpoints::{self, KillPlan, KillPoint, Phase, Victim};
 use capsule_e2e::processes::{Binaries, Cli, CliOutput, ServerProcess};
 use capsule_e2e::{
-    ACCOUNT_SECRET_KEY, ATTESTATION_KEY_SEED, Device, FAST_KDF, JWT_ED25519_DER, PASSPHRASE,
-    PASSWORD, auth_base_of, feed_at,
+    ACCOUNT_SECRET_KEY, ATTESTATION_KEY_SEED, Device, JWT_ED25519_DER, PASSPHRASE, PASSWORD,
+    SHIPPED_KDF, auth_base_of, feed_at,
 };
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::AuthClient;
@@ -301,12 +301,12 @@ impl Run {
     /// published and its default album provisioned (the harness's [`Device::register_at`]), put
     /// the corpus on disk, and sign the CLI in with `capsule auth login`.
     ///
-    /// The library is created in-process at the fast fixture cost because `capsule auth escrow`,
-    /// the CLI's way to bind a library, confirms its secret on an interactive prompt; the library
-    /// records the cost it was wrapped under, so every `capsule` below runs the full unlock.
+    /// The library is created in-process because `capsule auth escrow`, the CLI's way to bind a
+    /// library, confirms its secret on an interactive prompt. It is wrapped at the cheapest cost
+    /// the shipped binary accepts, and every `capsule` below pays that cost to unlock it.
     async fn provision(world: &World, label: &str) -> Self {
         world.backends.reopen_registrations().await;
-        let device = Device::register_at(world.server.base_url(), label).await;
+        let device = Device::register_at(world.server.base_url(), label, SHIPPED_KDF).await;
         let Device {
             email,
             root: library,
@@ -407,7 +407,7 @@ impl Run {
 
     /// The library as a fresh open sees it.
     fn library_assets(&self) -> BTreeSet<Uuid> {
-        let workspace = Workspace::open(self.library.path(), PASSPHRASE, FAST_KDF)
+        let workspace = Workspace::open(self.library.path(), PASSPHRASE, SHIPPED_KDF)
             .expect("the library opens after every kill");
         workspace.asset_ids().into_iter().collect()
     }

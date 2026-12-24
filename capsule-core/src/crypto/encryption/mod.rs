@@ -27,8 +27,8 @@ mod stream;
 
 // Every public item of the modules, because this barrel is their only public path (#480).
 pub use blob::{
-    MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash, blob_commitment, blob_nonce, open_blob,
-    seal_blob,
+    MAX_BLOB_LEN, MAX_BLOB_PLAINTEXT_LEN, MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash,
+    blob_commitment, blob_nonce, check_plaintext_len, open_blob, seal_blob,
 };
 pub use chunks::{ChunkHasher, ChunkHashes, ChunkRoot, chunk_hash};
 pub(crate) use envelope::seal_key_envelope_with_nonce;

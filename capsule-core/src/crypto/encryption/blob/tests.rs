@@ -112,6 +112,47 @@ fn too_short_is_no_blob() {
     ));
 }
 
+/// A payload held whole is bounded on both sides: nothing over the bound is sealed, and nothing
+/// over it is opened, whatever its header says.
+#[test]
+fn a_payload_over_the_bound_is_neither_sealed_nor_opened() {
+    use crate::crypto::encryption::{Spent, seal_document, seal_metadata_blob};
+    use crate::crypto::keys::{Amk, AmkVersion, DocKind};
+
+    let amk = Amk::generate();
+    let id = uuid::Uuid::now_v7();
+    let mut spent = Spent::new(AmkVersion(1));
+    let largest = vec![7; MAX_BLOB_PLAINTEXT_LEN];
+    let (wire, key) = seal_metadata_blob(&amk, &id, &largest, &mut spent).unwrap();
+    assert_eq!(wire.len(), MAX_BLOB_LEN);
+    assert_eq!(open_blob(&key, &wire).unwrap(), largest);
+
+    let over = vec![7; MAX_BLOB_PLAINTEXT_LEN + 1];
+    let refused = CryptoError::TooLarge {
+        len: over.len(),
+        limit: MAX_BLOB_PLAINTEXT_LEN,
+    };
+    assert_eq!(
+        seal_metadata_blob(&amk, &id, &over, &mut spent).unwrap_err(),
+        refused
+    );
+    assert_eq!(
+        seal_document(&amk, AmkVersion(1), DocKind::Album, &id, &over).unwrap_err(),
+        refused
+    );
+    assert_eq!(seal_blob(&KEY, NO_EPOCH, &over).unwrap_err(), refused);
+
+    let mut long = seal_blob(&KEY, NO_EPOCH, b"").unwrap();
+    long.resize(MAX_BLOB_LEN + 1, 0);
+    assert_eq!(
+        open_blob(&KEY, &long),
+        Err(CryptoError::TooLarge {
+            len: MAX_BLOB_LEN + 1,
+            limit: MAX_BLOB_LEN
+        })
+    );
+}
+
 /// The independent vectors of `tests/vectors`.
 #[test]
 fn known_answer_vectors() {

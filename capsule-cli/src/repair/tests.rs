@@ -1,5 +1,8 @@
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::domain::CaptureTzSource;
+use capsule_core::sidecar::CaptureTz;
+use jiff::Timestamp;
 
 use super::*;
 
@@ -101,6 +104,26 @@ fn ts(secs: i64) -> Timestamp {
     Timestamp::from_second(secs).expect("in range")
 }
 
+/// What an importer that never read the EXIF recorded: its own clock.
+fn clock() -> ResolvedCapture {
+    ResolvedCapture::outside(Timestamp::now())
+}
+
+/// What the EXIF of [`exif_jpeg`] says, with its offset and without.
+const EXIF_INSTANT: &str = "2019-03-04T05:06:07+00:00";
+const EXIF_CLOCK: &str = "2019-03-04T05:06:07";
+
+fn exif_says(text: &str, source: CaptureTzSource) -> ResolvedCapture {
+    ResolvedCapture {
+        time: text.parse().expect("a capture time"),
+        tz: Some(CaptureTz::new(source)),
+    }
+}
+
+fn exif_instant() -> ResolvedCapture {
+    exif_says(EXIF_INSTANT, CaptureTzSource::OffsetExif)
+}
+
 // ── detect_one ───────────────────────────────────────────────────────────
 
 #[test]
@@ -121,8 +144,8 @@ fn a_recorded_import_time_is_affected_with_the_exif_instant_recovered() {
     assert_eq!(
         detect_one(&now.to_string(), &original),
         Verdict::Affected {
-            recorded: Some(now),
-            recovered: ts(EXIF_SECS),
+            recorded: Some(CaptureTime::utc(now)),
+            recovered: exif_instant(),
         }
     );
     // An unparseable record is affected too, with nothing to compute a delta from.
@@ -130,30 +153,41 @@ fn a_recorded_import_time_is_affected_with_the_exif_instant_recovered() {
         detect_one("not a timestamp", &original),
         Verdict::Affected {
             recorded: None,
-            recovered: ts(EXIF_SECS),
+            recovered: exif_instant(),
         }
     );
 }
 
-/// The importer's own rule: a floating `DateTimeOriginal` resolves to no instant, so the
-/// pass has nothing to compare and must not guess UTC.
+/// A time without an offset is a time all the same: whatever instant was recorded for it, the
+/// import's clock or the reading taken for UTC, was made up.
 #[test]
-fn a_floating_exif_time_or_no_exif_is_no_instant_not_affected() {
+fn a_floating_exif_time_agrees_only_with_itself() {
     let scratch = Scratch::new();
     let floating = scratch.file("floating.jpg", &exif_jpeg(false, b"f"));
-    assert_eq!(
-        detect_one(&Timestamp::now().to_string(), &floating),
-        Verdict::NoInstant
-    );
+    assert_eq!(detect_one(EXIF_CLOCK, &floating), Verdict::Agrees);
+    for made_up in [Timestamp::now(), ts(EXIF_SECS)] {
+        assert_eq!(
+            detect_one(&made_up.to_string(), &floating),
+            Verdict::Affected {
+                recorded: Some(CaptureTime::utc(made_up)),
+                recovered: exif_says(EXIF_CLOCK, CaptureTzSource::Floating),
+            }
+        );
+    }
+}
+
+#[test]
+fn an_original_without_a_capture_time_is_not_affected() {
+    let scratch = Scratch::new();
     let plain = scratch.file("plain.jpg", b"\xFF\xD8\xFF no exif at all");
     assert_eq!(
         detect_one(&Timestamp::now().to_string(), &plain),
-        Verdict::NoInstant
+        Verdict::NoTime
     );
 }
 
 #[test]
-fn a_missing_original_is_unreadable_not_no_instant() {
+fn a_missing_original_is_unreadable_not_no_time() {
     let scratch = Scratch::new();
     let missing = scratch.0.join("gone.jpg");
     assert!(matches!(
@@ -192,23 +226,23 @@ fn detect_and_apply_correct_only_the_assets_that_disagree_with_their_exif() {
     // A post-fix import already carries the EXIF instant: a no-op by construction.
     assert_eq!(
         ws.asset(&good).expect("asset").sidecar.capture_timestamp,
-        ts(EXIF_SECS).to_string()
+        EXIF_INSTANT
     );
     let clean = detect(&ws);
     assert_eq!(clean.scanned, 3);
     assert!(clean.affected.is_empty(), "{clean:?}");
-    assert_eq!((clean.agrees, clean.no_instant), (2, 1));
+    assert_eq!((clean.agrees, clean.no_time), (3, 0));
 
     // Reproduce the pre-fix state on one asset: its as-imported value says "now".
     let wrong = Timestamp::now();
-    ws.correct_imported_capture_timestamp(&broken, wrong)
+    ws.correct_imported_capture_timestamp(&broken, ResolvedCapture::outside(wrong))
         .expect("stamp");
 
     let detection = detect(&ws);
     assert_eq!(detection.affected.len(), 1);
     let item = &detection.affected[0];
     assert_eq!(item.asset_id, broken);
-    assert_eq!(item.recovered, ts(EXIF_SECS));
+    assert_eq!(item.recovered, exif_instant());
     assert_eq!(item.recorded_text, wrong.to_string());
     assert_eq!(
         item.delta_seconds(),
@@ -234,7 +268,8 @@ fn detect_and_apply_correct_only_the_assets_that_disagree_with_their_exif() {
     assert_eq!(applied.corrected, vec![broken]);
     assert!(!applied.limit_reached);
     let fixed = ws.asset(&broken).expect("asset");
-    assert_eq!(fixed.sidecar.capture_timestamp, ts(EXIF_SECS).to_string());
+    assert_eq!(fixed.sidecar.capture_timestamp, EXIF_INSTANT);
+    assert_eq!(fixed.sidecar.capture_tz, exif_instant().tz);
     assert_eq!(fixed.chain.records().len(), 3);
     assert_eq!(ws.verify(&broken).expect("verify"), VerifyOutcome::Accept);
     assert_eq!(ws.asset(&good).expect("asset").chain.records().len(), 1);
@@ -243,7 +278,34 @@ fn detect_and_apply_correct_only_the_assets_that_disagree_with_their_exif() {
     // Idempotent: a second pass has nothing left to do.
     let again = detect(&ws);
     assert!(again.affected.is_empty(), "{again:?}");
-    assert_eq!((again.agrees, again.no_instant), (2, 1));
+    assert_eq!((again.agrees, again.no_time), (3, 0));
+}
+
+/// A library from before a floating time could be stored: the import's clock is recorded in its
+/// place. The repair writes what the camera's clock showed, and never touches a user's correction.
+#[test]
+fn a_floating_time_an_earlier_import_lost_is_recovered() {
+    let scratch = Scratch::new();
+    let mut ws = scratch.workspace();
+    let album = ws.default_album_id();
+    let file = scratch.file("floating.jpg", &exif_jpeg(false, b"floating"));
+    let id = ws.import_asset(album, &file).expect("import");
+    ws.correct_imported_capture_timestamp(&id, clock())
+        .expect("stamp");
+    let chosen = ts(1_234_567_890);
+    ws.set_capture_timestamp(&id, chosen).expect("user edit");
+
+    let request = RepairRequest {
+        apply: true,
+        limit: None,
+    };
+    assert_eq!(run(&mut ws, request).expect("apply").corrected, [id]);
+    let sidecar = &ws.asset(&id).expect("asset").sidecar;
+    assert_eq!(sidecar.capture_timestamp, EXIF_CLOCK);
+    let tz = sidecar.capture_tz.as_ref().expect("recorded");
+    assert_eq!(tz.source, CaptureTzSource::Floating);
+    assert_eq!(sidecar.effective_capture_timestamp(), chosen.to_string());
+    assert!(run(&mut ws, request).expect("apply").corrected.is_empty());
 }
 
 /// A capture time the user set is not a parser fault: the pass compares the as-imported
@@ -265,7 +327,7 @@ fn a_user_correction_is_neither_reported_nor_displaced() {
     assert_eq!(detection.agrees, 1);
 
     // The as-imported value goes wrong underneath the correction; the repair fixes only it.
-    ws.correct_imported_capture_timestamp(&id, Timestamp::now())
+    ws.correct_imported_capture_timestamp(&id, clock())
         .expect("stamp");
     let summary = run(
         &mut ws,
@@ -277,7 +339,7 @@ fn a_user_correction_is_neither_reported_nor_displaced() {
     .expect("apply");
     assert_eq!(summary.corrected, vec![id]);
     let sidecar = &ws.asset(&id).expect("asset").sidecar;
-    assert_eq!(sidecar.capture_timestamp, ts(EXIF_SECS).to_string());
+    assert_eq!(sidecar.capture_timestamp, EXIF_INSTANT);
     assert_eq!(sidecar.effective_capture_timestamp(), chosen.to_string());
 }
 
@@ -296,7 +358,7 @@ fn a_limit_stops_after_that_many_corrections_and_says_so() {
         })
         .collect();
     for id in &ids {
-        ws.correct_imported_capture_timestamp(id, Timestamp::now())
+        ws.correct_imported_capture_timestamp(id, clock())
             .expect("stamp");
     }
 
@@ -339,7 +401,7 @@ fn a_trashed_asset_is_skipped_and_counted_not_corrected() {
     let trashed = ws
         .import_asset(album, &scratch.file("t.jpg", &exif_jpeg(true, b"trashed")))
         .expect("import");
-    ws.correct_imported_capture_timestamp(&trashed, Timestamp::now())
+    ws.correct_imported_capture_timestamp(&trashed, clock())
         .expect("stamp");
     ws.soft_delete(&trashed, 30).expect("trash");
     let records = ws.asset(&trashed).expect("asset").chain.records().len();
@@ -384,14 +446,14 @@ fn apply_writes_exactly_the_recovered_instant() {
     let id = ws
         .import_asset(album, &scratch.file("a.jpg", &exif_jpeg(true, b"a")))
         .expect("import");
-    let arbitrary = ts(1_234_567_890);
+    let arbitrary = ResolvedCapture::outside(ts(1_234_567_890));
     let corrected = apply(
         &mut ws,
         &[Affected {
             asset_id: id,
             recorded_text: "irrelevant".into(),
             recorded: None,
-            recovered: arbitrary,
+            recovered: arbitrary.clone(),
         }],
         None,
     )
@@ -399,14 +461,14 @@ fn apply_writes_exactly_the_recovered_instant() {
     assert_eq!(corrected, vec![id]);
     assert_eq!(
         ws.asset(&id).expect("asset").sidecar.capture_timestamp,
-        arbitrary.to_string()
+        arbitrary.time.to_string()
     );
     // And the detect → apply path lands the EXIF instant itself, not merely "a change".
     let affected = detect(&ws).affected;
     apply(&mut ws, &affected, None).expect("apply");
     assert_eq!(
         ws.asset(&id).expect("asset").sidecar.capture_timestamp,
-        ts(EXIF_SECS).to_string()
+        EXIF_INSTANT
     );
 }
 
@@ -420,11 +482,11 @@ fn sample_summary(apply: bool, corrected: bool) -> RepairSummary {
             affected: vec![Affected {
                 asset_id,
                 recorded_text: "2026-09-02T10:00:00Z".into(),
-                recorded: Some(ts(1_788_688_800)),
-                recovered: ts(EXIF_SECS),
+                recorded: Some(CaptureTime::utc(ts(1_788_688_800))),
+                recovered: exif_instant(),
             }],
             agrees: 2,
-            no_instant: 1,
+            no_time: 1,
             unreadable: vec![],
             trashed: vec![],
         },
@@ -440,7 +502,7 @@ fn a_dry_run_page_reports_the_affected_asset_and_says_nothing_was_written() {
     assert!(page.contains("Dry run"), "{page}");
     assert!(page.contains("--apply"), "{page}");
     assert!(page.contains("2026-09-02T10:00:00Z"), "{page}");
-    assert!(page.contains("2019-03-04T05:06:07Z"), "{page}");
+    assert!(page.contains(EXIF_INSTANT), "{page}");
     assert!(
         page.contains("1 affected, 0 corrected, 2 already correct, 1 without"),
         "{page}"

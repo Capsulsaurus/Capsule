@@ -19,9 +19,12 @@ use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyi
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::provenance::{
+    AssetManifest, ProvenanceChain, ProvenanceRecord, sealing_manifest,
+};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
+use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
@@ -34,6 +37,7 @@ use super::import::{OriginalOwner, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
+use crate::bounded::read_whole;
 
 /// Display name given to an album that arrives only as escrowed keys in a backup artifact. An
 /// artifact that carries the album's label record replaces it with the album's own name once
@@ -820,9 +824,10 @@ impl Workspace {
             None => (
                 sidecar
                     .capture_timestamp
-                    .parse::<Timestamp>()
-                    .or_else(|_| head.core.timestamp.parse::<Timestamp>())
-                    .map_or_else(|_| Timestamp::now().as_second(), Timestamp::as_second),
+                    .parse::<CaptureTime>()
+                    .or_else(|_| head.core.timestamp.parse::<CaptureTime>())
+                    .map_or_else(|_| Timestamp::now(), |time| time.order())
+                    .as_second(),
                 "bin".to_string(),
                 None,
             ),
@@ -960,7 +965,7 @@ impl Workspace {
         } else {
             carried
         };
-        let held = fs::read(self.create_metadata_blob_path_of(asset)).ok();
+        let held = read_whole(&self.create_metadata_blob_path_of(asset)).ok();
         if held.is_some_and(|held| blob_ciphertext_hash(&held) == blob_ciphertext_hash(blob)) {
             tracing::debug!(
                 asset_id = %asset.asset_id,
@@ -1055,7 +1060,7 @@ impl Workspace {
                 "restore: the asset carries no sealed metadata blob; keeping what is held"
             );
             return Ok(match held {
-                Some(held) => held.clone(),
+                Some(held) => self.relinked(held, &restored.provenance)?,
                 None => self.stand_in_sidecar(restored, head)?,
             });
         }
@@ -1125,6 +1130,11 @@ impl Workspace {
         if !signed_with_its_record(&sidecar, binding, directory) {
             return Err(refuse("the sealed sidecar's signature does not verify"));
         }
+        if !sidecar.is_sealed_by(binding) {
+            return Err(refuse(
+                "the sealed sidecar names another prior record than its manifest",
+            ));
+        }
         if sidecar.deepest_write() > position as u64 + 1 {
             return Err(refuse(
                 "the sealed sidecar holds a write deeper than its record",
@@ -1134,6 +1144,19 @@ impl Workspace {
             return Err(refuse("the sealed sidecar describes another asset"));
         }
         tracing::debug!(epoch, "sealed sidecar opened and verified");
+        Ok(sidecar)
+    }
+
+    /// `held`, for the chain `records` that replaces the one it was written under. When that chain
+    /// seals another write, this library signs it again: its reader would refuse it otherwise.
+    fn relinked(&self, held: &SidecarV1, records: &[ProvenanceRecord]) -> Result<SidecarV1> {
+        let mut sidecar = held.clone();
+        if let Some(sealing) = sealing_manifest(records)
+            && !sidecar.is_sealed_by(sealing)
+        {
+            sidecar.provenance_chain_hash = sealing.prior_provenance_hash;
+            sidecar.sign(self.author(), self.device_signer.as_ref())?;
+        }
         Ok(sidecar)
     }
 
@@ -1150,6 +1173,7 @@ impl Workspace {
             uuid: restored.asset_id,
             hash: restored.plaintext_hash,
             capture_timestamp: head.core.timestamp.clone(),
+            capture_tz: None,
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
             content_type: "application/octet-stream".into(),
@@ -1164,13 +1188,16 @@ impl Workspace {
             cull: Lww::new(),
             hidden: Lww::new(),
             camera_id: None,
+            capture_settings: None,
+            media_subtype: None,
+            original_filename: None,
             device_id: head.core.created_by_device,
             session_id: Uuid::now_v7(),
             gps: None,
             gps_capture: None,
             gps_user: Lww::new(),
-            // Mirror the head manifest's prior (the sealing invariant for its action).
-            provenance_chain_hash: head.core.prior_provenance_hash,
+            provenance_chain_hash: sealing_manifest(&restored.provenance)
+                .and_then(|sealing| sealing.prior_provenance_hash),
             signed_by_user: None,
             signed_by_device: None,
             unknown: BTreeMap::new(),

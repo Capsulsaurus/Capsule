@@ -7,6 +7,7 @@ use std::io::Read;
 use tempfile::TempDir;
 
 use super::*;
+use crate::lifecycle::fast_workspace;
 
 /// The head read identifies a file without consuming it: the stream that follows starts at
 /// byte 0, and a file shorter than the sniff window is read whole.
@@ -114,7 +115,10 @@ fn the_exif_scan_is_bounded_by_size_whatever_the_container() {
     fs::write(&path, jpeg_with_make()).unwrap();
     // `size` is the caller's stat of the file; the decision reads nothing else.
     assert_eq!(
-        scan_exif(&path, MAX_HELD_STILL_BYTES).make.as_deref(),
+        scan_exif(&path, MAX_HELD_STILL_BYTES)
+            .capture_settings
+            .and_then(|settings| settings.camera_make)
+            .as_deref(),
         Some("Cap"),
         "a file at the cap is scanned"
     );
@@ -143,4 +147,20 @@ fn the_exif_scan_is_bounded_by_size_whatever_the_container() {
             "{name}: a file over the cap is not scanned"
         );
     }
+}
+
+/// What the file says about its camera, and the name it had, reach the signed sidecar.
+#[test]
+fn an_import_records_the_camera_and_the_file_name() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("Beach day.JPG");
+    fs::write(&path, jpeg_with_make()).unwrap();
+    let mut ws = fast_workspace(&dir.path().join("library"));
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &path).unwrap();
+    let sidecar = &ws.asset(&id).unwrap().sidecar;
+    assert_eq!(sidecar.original_filename.as_deref(), Some("Beach day.JPG"));
+    let settings = sidecar.capture_settings.as_ref().unwrap();
+    assert_eq!(settings.camera_make.as_deref(), Some("Cap"));
+    assert_eq!(sidecar.camera_id, None, "a maker alone names no body");
 }

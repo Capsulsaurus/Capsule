@@ -288,7 +288,7 @@ design/clients	D5	4fa246d0660789ae
 design/clients	D6	193aeb8182e7c440
 design/clients	E1	708fbcfc53573e56
 design/clients	E2	dd1fdcf1d11c08ee
-design/clients	E3	ea1d195deadc8083
+design/clients	E3	bcdb870c7c397c10
 design/clients	E4	83fbf25d05ca8fe8
 design/clients	I1	4ef162aebf1f7e07
 design/clients	I2	7ffe380d7471b3bd
@@ -356,7 +356,7 @@ design/core/crypto/payloads	A2	59194bc59ee99167
 design/core/crypto/payloads	A3	ead9e1c331210a6b
 design/core/crypto/payloads	L1	e5da9851c8679d38
 design/core/crypto/payloads	L2	7f9ec79f29c6c24f
-design/core/crypto/payloads	L3	3307f530ef7b8160
+design/core/crypto/payloads	L3	dba63cfde2d87388
 design/core/crypto/payloads	L4	b04448da77dde2fc
 design/core/crypto/payloads	L5	3e5adfc45d556bf1
 design/core/crypto/payloads	L6	f889923bbb7580d5
@@ -365,7 +365,7 @@ design/core/crypto/payloads	P2	de363b2f305f7195
 design/core/crypto/payloads	P3	e82d9141273c793f
 design/core/crypto/payloads	P4	3d7d92a7f74b2634
 design/core/crypto/payloads	P5	6f75b70f48ff50dc
-design/core/crypto/payloads	P6	cc0a7651aba027a2
+design/core/crypto/payloads	P6	cae6a68f4d6fcbd9
 design/core/crypto/payloads	T1	41b5b0d1ce22df81
 design/core/crypto/payloads	T2	22f408bf4d70c091
 design/core/crypto/payloads	T3	e9ebdf92132b55f8
@@ -913,13 +913,13 @@ design/filesystem/maintenance	D1	9be714daf2e4f365
 design/filesystem/maintenance	D2	cd733a7c5228ee08
 design/filesystem/maintenance	D3	680a6b329f7dbb00
 design/filesystem/maintenance	L1	1bb6982b5cb0db00
-design/filesystem/maintenance	L2	c80e4125f749a5ed
+design/filesystem/maintenance	L2	a33284ba79ba5b0c
 design/filesystem/maintenance	L3	995198ed99bb8bb2
 design/filesystem/maintenance	R1	f1abda2cf99803c5
 design/filesystem/maintenance	R2	e6a18c1a503b7f4f
 design/filesystem/maintenance	R3	7b5a1d74a8468ddd
 design/filesystem/maintenance	R4	b774ad8781ffcd73
-design/filesystem/maintenance	R5	c43b71e704e42701
+design/filesystem/maintenance	R5	f0fe38ed30d95f39
 design/filesystem/maintenance	R6	b6b7e2f55a681404
 design/filesystem/maintenance	R7	07fcf01eb4319963
 design/filesystem/maintenance	S1	d44aaaec7406dc3a
@@ -1050,7 +1050,7 @@ design/import/camera-import	P3	6cfec1a4882173ca
 design/import/camera-import	P4	54ddb5f3b0f78517
 design/import/camera-import	P5	150cdaa4027719bb
 design/import/pipeline	A1	6d1d8430f093d781
-design/import/pipeline	A2	1d3865e9e6484ae8
+design/import/pipeline	A2	287a22d0b62068a3
 design/import/pipeline	A3	ba82af4bcc76ed40
 design/import/pipeline	E1	e38bf3bcbd098d7b
 design/import/pipeline	E2	0a98905b3b33770c
@@ -1130,8 +1130,11 @@ design/metadata	A2	9ac77c6cd551fdca
 design/metadata	A3	797132eb4d7b2a7f
 design/metadata	A4	96bc91b847c95614
 design/metadata	A5	9860d4c536e8fd75
-design/metadata	A6	81460703d2b29ca7
-design/metadata	A7	e44b6f99d41f5257
+design/metadata	A6	dbaa6227bbb17695
+design/metadata	A7	df7a0006ff24ee06
+design/metadata	A8	675f81998e073eca
+design/metadata	A9	856c6d2057bd831d
+design/metadata	A10	56be42ef74719573
 design/metadata	B1	5ddf10a9ad0df550
 design/metadata	B2	2527051ec6708fc9
 design/metadata	B3	91ccc61708dc65e9
@@ -1142,7 +1145,8 @@ design/metadata	D4	f70bcf35554c9716
 design/metadata	D5	1e1e5e994ce84833
 design/metadata	E1	2a38456f188e028e
 design/metadata	E2	24f63a441db80362
-design/metadata	E3	c2346f1975ca1122
+design/metadata	E3	8512dee3173c2383
+design/metadata	E3.1	cd5216e9a936be40
 design/metadata	E4	260523415108a81f
 design/metadata	E5	901ace155b83ff5b
 design/metadata	E6	cbb26236b3f37b4f
@@ -1158,25 +1162,27 @@ design/metadata	J4	46bd6e122f748a7a
 design/metadata	J5	71b32abc2d502c52
 design/metadata	J6	ef0c12662f541557
 design/metadata	K1	869dec2adc4a3f39
-design/metadata	K2	c51f0cc43720b32e
+design/metadata	K2	10881645c3ef5e96
 design/metadata	K3	b0bc05d88d48d011
 design/metadata	K4	d652c4706c9ed1b4
 design/metadata	K5	ff8dc9298d88e43e
 design/metadata	K6	806fa3ed28ef50f9
+design/metadata	K7	5a105f403b5ba1e0
 design/metadata	L1	dd35f6a0cd83f023
 design/metadata	L2	b7d17005a0ce5671
 design/metadata	L3	d1aad9a4daa2cb3a
 design/metadata	L4	991aafbb398d3641
 design/metadata	L5	175191ad18ff0c08
 design/metadata	L6	8d2a3a4c384e2c72
-design/metadata	N1	4de318463579b55c
+design/metadata	L7	e28ccaf791ff6011
+design/metadata	N1	cecc42cc2822ab6c
 design/metadata	N2	07a0765cde75d008
 design/metadata	N3	0d01f7c88cbcf5f7
 design/metadata	N4	252cd8de74786eff
 design/metadata	N5	1cfae5f92c8be76f
 design/metadata	P1	f03a560c55ce159a
 design/metadata	P2	afd77faf979eb6e9
-design/metadata	P3	4b18c0da55e4d929
+design/metadata	P3	12db6a907bdd2434
 design/metadata	P4	92eb68d142017ce8
 design/metadata	Q1	a3cbb5fa700e7920
 design/metadata	Q2	13f2fc540757926e
@@ -1187,7 +1193,7 @@ design/metadata	R3	e7774a288866f0fa
 design/metadata	R4	5bab67cb7721d7f1
 design/metadata	R5	59c2994a6425a005
 design/metadata	S1	413304d683aac622
-design/metadata	S2	8cc0fbf3b66610ff
+design/metadata	S2	205f398309c6a26a
 design/metadata	S3	950d77e0d5a2d5fc
 design/metadata	U1	6e64f488badc8a4e
 design/metadata	V1	66adf62aaad612db
@@ -1197,10 +1203,10 @@ design/metadata	V4	49b0b6b2dc537122
 design/metadata	W1	dec99781bc10eee7
 design/metadata	X1	350aba4bfb2742d3
 design/metadata	X2	01f90657a6c2e968
-design/metadata	X3	7200c726384dd30f
+design/metadata	X3	391998604203812b
 design/metadata	X4	ea8de05e7c04de02
 design/metadata/merge	D1	retired	design/metadata/merge#R1
-design/metadata/merge	D2	11abe8796c42621a
+design/metadata/merge	D2	d348a99b8eaf4be9
 design/metadata/merge	G1	e753f9b7c5de6b04
 design/metadata/merge	O1	f9bb29aed37d94cc
 design/metadata/merge	O2	c18bae1e4087f9e5
@@ -1214,15 +1220,15 @@ design/metadata/merge	R6	a7cc99ed6ecc9d2b
 design/metadata/merge	R7	182c839129103e10
 design/metadata/merge	R8	cd104e84aab12ea6
 design/metadata/merge	R9	3bec24be827ee14e
-design/metadata/merge	T1	42b7042b2a8d2ae7
-design/metadata/merge	T2	3dd1286c9e18c0d4
-design/metadata/merge	T3	c4e9b1b1ce760071
-design/metadata/merge	T4	77ab8a6fd1c36f4c
+design/metadata/merge	T1	retired	sidecars travel whole (design/metadata/merge#T3); an operation format would be a new design
+design/metadata/merge	T2	retired	sidecars travel whole (design/metadata/merge#T3); an operation format would be a new design
+design/metadata/merge	T3	a21d3dec5bbd4faf
+design/metadata/merge	T4	retired	the group assertion is design/federation/albums#A2, the settings document design/metadata/settings#M2
 design/metadata/merge	W1	32e00dc625f21c7c
 design/metadata/merge	W2	98b3d98668da72f7
 design/metadata/merge	W3	a075d8c0d74c94dc
 design/metadata/merge	W4	04187a424d97f247
-design/metadata/privacy	E1	933125a7726eb240
+design/metadata/privacy	E1	6ec07161582e503e
 design/metadata/privacy	E2	cb9b824c778d861e
 design/metadata/privacy	E3	59637b1bb590485c
 design/metadata/privacy	E4	87d1cc8db6a3874b
@@ -1468,7 +1474,7 @@ design/organization/deletion	H6	631eaca865c00ba1
 design/organization/deletion	H7	c8ed6de82c7a5b71
 design/organization/deletion	H8	e906f793d8fb1abe
 design/organization/deletion	P1	346cb723c498ce1f
-design/organization/deletion	P2	f40f8fb6ce393ade
+design/organization/deletion	P2	235ab949172610ca
 design/organization/deletion	P3	b63480b3c88a4027
 design/organization/deletion	P4	b690082d491e71f8
 design/organization/deletion	P5	0856cfe265e055cb
@@ -1640,7 +1646,7 @@ design/platform-integrations	W2	fdd17dd2df243dd4
 design/platform-integrations	X1	3f3b5848aa2897a2
 design/platform-integrations	X2	4ce1acdb133f6d55
 design/platform-integrations	X3	2d3031ab7986b06d
-design/principles	L1	58eaccc9888c529a
+design/principles	L1	2671ebd98e6d46fb
 design/principles	L2	86d4413cbacc2f64
 design/principles	P1	c885d7e820c675c6
 design/principles	P2	598fa091a709385b
@@ -1783,7 +1789,7 @@ design/search	S2	1473343fe5f2a9ef
 design/search	S3	d5c70be514506eb2
 design/search	S4	a4380b60748f187b
 design/search	S5	c064c269730fe106
-design/search	X1	8e23be17f5bb9348
+design/search	X1	2db68def82982ef2
 design/search	X2	60128bd797d5aa84
 design/search	X3	6a2798e9ab7ad4c7
 design/search	Y1	2f7cbf2e42672865
@@ -1926,7 +1932,7 @@ design/threat-model/risks	R9	bea9b95953793826
 design/threat-model/risks	R10	a7cc9da62349a4d7
 design/threat-model/risks	R11	0e3af6754d907ea2
 design/threat-model/risks	R12	df9618018ad1d68e
-design/threat-model/risks	R13	ef0def555fffa596
+design/threat-model/risks	R13	09cb2b5c74db4820
 design/threat-model/risks	R14	07f03f0dc27eabe9
 design/threat-model/risks	R15	bdb0a6030ace16f0
 design/threat-model/risks	R16	64445cc0710c9795
@@ -1952,11 +1958,11 @@ design/threat-model/schema-rules	C1	6279fc77db2d003e
 design/threat-model/schema-rules	C2	60642aa3cc19c864
 design/threat-model/schema-rules	D1	8172deaa6105c615
 design/threat-model/schema-rules	D2	a3126a0b8f06257c
-design/threat-model/schema-rules	E1	e95e06dda255884f
+design/threat-model/schema-rules	E1	8a7a28143aa10bd7
 design/threat-model/schema-rules	E2	ce13e84a5c4452d2
 design/threat-model/schema-rules	E3	23c7c053169d3119
-design/threat-model/schema-rules	E4	eacd1d14a72f4ab4
-design/threat-model/schema-rules	E5	681ad578125a129a
+design/threat-model/schema-rules	E4	1da1f9c3327a235a
+design/threat-model/schema-rules	E5	018cd7a12cee4daf
 design/threat-model/schema-rules	F1	58419b484e3e82da
 design/threat-model/schema-rules	F2	b5c7b48d67fd49c1
 design/threat-model/schema-rules	F3	5ee28428fd37625a
@@ -1993,7 +1999,7 @@ design/threat-model/validation	C6	0dfe3d6a33f54988
 design/threat-model/validation	C7	bbe4411e6ff15a09
 design/threat-model/validation	C8	4275c424cb410924
 design/threat-model/validation	C9	1401e5655946229c
-design/threat-model/validation	C10	941c47abe3a44c57
+design/threat-model/validation	C10	c9e0d2b3e2673e66
 design/threat-model/validation	C11	7399b039b2369dd9
 design/threat-model/validation	C12	dc54e817ada88d79
 design/threat-model/validation	C13	41430bf31152545a
@@ -2154,7 +2160,7 @@ design/transfer/download	V4	a06a8e379de91b51
 design/transfer/download	V5	008b5265930dba09
 design/transfer/download	V6	4ed10e01090785f5
 design/transfer/download	V7	d8ea3dbfd0977e3c
-design/transfer/download	V8	cdc7c0453f55d6a7
+design/transfer/download	V8	e3cc922d674ea761
 design/transfer/download	V9	d3738e2512994363
 design/transfer/download	V10	ba52877b7d1504d8
 design/transfer/download	V11	489cadb17874956c

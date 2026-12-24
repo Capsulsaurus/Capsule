@@ -2121,6 +2121,87 @@ async fn a_damaged_derivative_is_an_integrity_failure_not_a_corrupt_blob() {
     ));
 }
 
+/// Serves the blob whole, with one byte damaged in its first `damaged` answers.
+struct DamagedAtFirst {
+    data: Vec<u8>,
+    damaged: usize,
+    requests: Mutex<usize>,
+}
+
+impl DamagedAtFirst {
+    fn new(data: &[u8], damaged: usize) -> Self {
+        Self {
+            data: data.to_vec(),
+            damaged,
+            requests: Mutex::new(0),
+        }
+    }
+
+    fn requests(&self) -> usize {
+        *self.requests.lock().unwrap()
+    }
+}
+
+impl BlobSource for DamagedAtFirst {
+    async fn get_range(&self, _hash: &str, start: u64, _max_len: Option<u64>) -> RangeOutcome {
+        let mut requests = self.requests.lock().unwrap();
+        *requests += 1;
+        let mut bytes = self.data[start as usize..].to_vec();
+        if *requests <= self.damaged {
+            bytes[0] ^= 1;
+        }
+        RangeOutcome::Complete { bytes }
+    }
+}
+
+/// V8: bytes that are not the blob's are dropped and fetched once more from the same server, by
+/// every fetch that holds its own buffer or file. A second mismatch stands.
+#[tokio::test]
+async fn a_mismatch_is_fetched_once_more_and_a_second_one_stands() {
+    let plaintext = bytes(30_000);
+    let data = seal(&album_key(), &plaintext);
+    let (hash, len) = (sha(&data), data.len() as u64);
+    let asset = thumbnail_asset(
+        &data,
+        vec![manifest(DerivativeRole::Thumbnail, "image/jxl", &data)],
+    );
+    let Ok(Some(opening)) = plan_opening(&asset, Representation::Thumbnail, &reader_keys()) else {
+        panic!("the thumbnail opens");
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
+
+    for (damaged, lands) in [(1, true), (2, false)] {
+        let check = |what: &str, source: &DamagedAtFirst, got: Result<Vec<u8>, FetchError>| {
+            match got {
+                Ok(got) => assert!(lands && (got == data || got == plaintext), "{what}"),
+                Err(FetchError::IntegrityFailed { .. }) => assert!(!lands, "{what}"),
+                Err(error) => panic!("{what}: {error:?}"),
+            }
+            assert_eq!(source.requests(), 2, "{what}");
+        };
+
+        let source = DamagedAtFirst::new(&data, damaged);
+        check("sized", &source, fetcher.fetch(&source, &hash, len).await);
+
+        let source = DamagedAtFirst::new(&data, damaged);
+        let got = fetcher.fetch_unsized(&source, &hash, NO_LIMIT).await;
+        check("unsized", &source, got);
+
+        let source = DamagedAtFirst::new(&data, damaged);
+        let got =
+            fetch_representation(&source, &asset, Representation::Thumbnail, Some(&opening)).await;
+        check("derivative", &source, got);
+
+        let source = DamagedAtFirst::new(&data, damaged);
+        let dest = dir.path().join(format!("blob-{damaged}"));
+        let got = fetcher.fetch_to_file(&source, &hash, len, &dest).await;
+        assert!(!partial_path(&dest).exists());
+        assert_eq!(dest.exists(), lands);
+        check("file", &source, got.map(|_| std::fs::read(&dest).unwrap()));
+    }
+}
+
 /// The hashes of a file's chunks come from beside the file, resume like any other bytes, and are
 /// believed only when they make the root the manifest signs. With them, a chunk another holder of
 /// the key sealed is refused before it is opened.
@@ -2163,4 +2244,10 @@ async fn chunk_hashes_are_believed_only_under_the_signed_root() {
         fetch(forged).await,
         Err(FetchError::ChunkHashesRefused { .. })
     ));
+
+    // A list is held whole, so one over the bound is refused before anything is asked for.
+    let refused = RangedFetcher::new(ConnectionClass::Adverse)
+        .fetch_chunk_hashes(&serving(&[]), &sha(&file), 1 << 40, &meta.chunk_root)
+        .await;
+    assert!(matches!(refused, Err(FetchError::TooLarge { .. })));
 }

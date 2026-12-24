@@ -55,6 +55,7 @@ pub struct StorageTag;
 
 /// One asset to verify, with the exact copies the client is relying on.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct AssetVerifyRequest {
     /// The asset.
     pub asset_id: String,
@@ -65,6 +66,7 @@ pub struct AssetVerifyRequest {
 
 /// The `POST /v1/storage/verify` body.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct StorageVerifyRequest {
     /// The assets to verify.
     pub assets: Vec<AssetVerifyRequest>,

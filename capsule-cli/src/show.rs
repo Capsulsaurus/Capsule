@@ -39,11 +39,14 @@
 use std::fmt::Write as _;
 
 use capsule_core::crypto::provenance::Action as ProvenanceAction;
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::{CaptureTime, CaptureTzSource, GpsDatum};
 use capsule_core::sidecar::gps_capture::{
     AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
 };
-use capsule_core::sidecar::{CullFlag, Gps, GpsCapture, GpsSource, StackRole};
+use capsule_core::sidecar::{
+    CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
+    StackRole,
+};
 use capsule_library::lifecycle::{AssetState, Workspace};
 use colored::Colorize as _;
 use serde::Serialize;
@@ -121,11 +124,21 @@ pub struct AssetView {
     pub hash: String,
     /// Pixel dimensions, when EXIF carried them.
     pub dimensions: Option<(u32, u32)>,
-    /// The capture instant the asset is dated by, RFC 3339: the user's correction when one is
+    /// The name the original had when it entered the library.
+    pub original_filename: Option<String>,
+    /// The kind of capture, when it is not an ordinary one.
+    pub media_subtype: Option<MediaSubtype>,
+    /// The camera body.
+    pub camera: Option<CameraId>,
+    /// The lens and the exposure.
+    pub capture_settings: Option<CaptureSettings>,
+    /// The capture time the asset is dated by, RFC 3339: the user's correction when one is
     /// recorded, else the as-imported value.
     pub capture_timestamp: String,
-    /// The as-imported capture instant, present only when a user correction overrides it.
+    /// The as-imported capture time, present only when a user correction overrides it.
     pub capture_timestamp_imported: Option<String>,
+    /// How the as-imported capture time got its offset.
+    pub capture_tz: Option<CaptureTz>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption register's current value.
@@ -251,11 +264,16 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
         content_type: sidecar.content_type.clone(),
         hash: sidecar.hash.to_hex(),
         dimensions: sidecar.dimensions.as_ref().map(|d| (d.width, d.height)),
+        original_filename: sidecar.original_filename.clone(),
+        media_subtype: sidecar.media_subtype,
+        camera: sidecar.camera_id.clone(),
+        capture_settings: sidecar.capture_settings.clone(),
         capture_timestamp: sidecar.effective_capture_timestamp().to_owned(),
         capture_timestamp_imported: sidecar
             .capture_timestamp_user
             .get()
             .map(|_| sidecar.capture_timestamp.clone()),
+        capture_tz: sidecar.capture_tz.clone(),
         import_timestamp: sidecar.import_timestamp.clone(),
         caption: sidecar.caption.get().cloned(),
         rating: sidecar.rating.get().copied(),
@@ -339,6 +357,85 @@ pub struct DimensionsReport {
     pub height: u32,
 }
 
+/// Where the offset of the as-imported capture time came from, as `--json` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaptureTzReport {
+    /// `offset_exif`, `gps_lookup` or `floating`.
+    pub source: CaptureTzSource,
+    /// The IANA time zone at the original's fix, when it was looked up.
+    pub zone: Option<String>,
+}
+
+impl From<&CaptureTz> for CaptureTzReport {
+    fn from(tz: &CaptureTz) -> Self {
+        Self {
+            source: tz.source,
+            zone: tz.zone.clone(),
+        }
+    }
+}
+
+/// The camera body as `--json` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CameraReport {
+    /// The model.
+    pub model: String,
+    /// The serial number; `null` when the original records none.
+    pub serial: Option<String>,
+}
+
+impl From<&CameraId> for CameraReport {
+    fn from(camera: &CameraId) -> Self {
+        Self {
+            model: camera.model.clone(),
+            serial: Some(camera.serial.clone()).filter(|serial| !serial.is_empty()),
+        }
+    }
+}
+
+/// The lens and the exposure as `--json` prints them. A pair is a numerator and a denominator,
+/// as the original stores it; a value it does not record is `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaptureSettingsReport {
+    /// The camera's maker.
+    pub camera_make: Option<String>,
+    /// The lens's maker.
+    pub lens_make: Option<String>,
+    /// The lens model.
+    pub lens_model: Option<String>,
+    /// The focal length in millimetres.
+    pub focal_length: Option<[u32; 2]>,
+    /// The focal length on a 35 mm frame, in millimetres.
+    pub focal_length_35mm: Option<u32>,
+    /// The f-number.
+    pub f_number: Option<[u32; 2]>,
+    /// The exposure time in seconds.
+    pub exposure_time: Option<[u32; 2]>,
+    /// The sensitivity.
+    pub iso: Option<u32>,
+    /// The exposure bias in EV.
+    pub exposure_bias: Option<[i32; 2]>,
+    /// Whether the flash fired.
+    pub flash_fired: Option<bool>,
+}
+
+impl From<&CaptureSettings> for CaptureSettingsReport {
+    fn from(settings: &CaptureSettings) -> Self {
+        Self {
+            camera_make: settings.camera_make.clone(),
+            lens_make: settings.lens_make.clone(),
+            lens_model: settings.lens_model.clone(),
+            focal_length: settings.focal_length,
+            focal_length_35mm: settings.focal_length_35mm,
+            f_number: settings.f_number,
+            exposure_time: settings.exposure_time,
+            iso: settings.iso,
+            exposure_bias: settings.exposure_bias,
+            flash_fired: settings.flash_fired,
+        }
+    }
+}
+
 /// The as-imported fix's capture metadata as `--json` prints it; a value the camera did not
 /// record is `null`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -365,22 +462,23 @@ pub struct GpsCaptureReport {
 impl From<&GpsCapture> for GpsCaptureReport {
     fn from(capture: &GpsCapture) -> Self {
         Self {
-            altitude_m: capture.alt.map(|a| a.m),
-            altitude_ref: capture.alt.map(|a| match a.reference {
+            altitude_m: capture.alt.as_ref().map(|a| a.m),
+            altitude_ref: capture.alt.as_ref().map(|a| match a.reference {
                 HeightReference::Msl => "MSL",
                 HeightReference::Ellipsoid => "ellipsoid",
             }),
-            accuracy_m: capture.accuracy.map(|a| a.m),
-            accuracy_kind: capture.accuracy.map(|a| match a.kind {
+            accuracy_m: capture.accuracy.as_ref().map(|a| a.m),
+            accuracy_kind: capture.accuracy.as_ref().map(|a| match a.kind {
                 AccuracyKind::Bound => "bound",
                 AccuracyKind::OneSigma => "one-sigma",
                 AccuracyKind::Cep50 => "cep50",
                 AccuracyKind::Unspecified => "unspecified",
             }),
             gps_time: capture.gps_time.clone(),
-            direction_deg: capture.direction.map(|d| d.deg),
+            direction_deg: capture.direction.as_ref().map(|d| d.deg),
             direction_ref: capture
                 .direction
+                .as_ref()
                 .and_then(|d| d.reference)
                 .map(|north| match north {
                     NorthReference::True => "true",
@@ -427,10 +525,20 @@ pub struct ShowReport {
     pub hash: String,
     /// Pixel dimensions, when EXIF carried them.
     pub dimensions: Option<DimensionsReport>,
-    /// The effective capture instant, RFC 3339.
+    /// The name the original had when it entered the library.
+    pub original_filename: Option<String>,
+    /// `screenshot` or `screen_recording`; `null` for an ordinary capture.
+    pub media_subtype: Option<MediaSubtype>,
+    /// The camera body, as the original's EXIF names it.
+    pub camera: Option<CameraReport>,
+    /// The lens and the exposure, as the original's EXIF records them.
+    pub capture_settings: Option<CaptureSettingsReport>,
+    /// The effective capture time, RFC 3339, without an offset when nobody recorded one.
     pub capture_timestamp: String,
-    /// The as-imported capture instant, beside a user correction only.
+    /// The as-imported capture time, beside a user correction only.
     pub capture_timestamp_imported: Option<String>,
+    /// How the as-imported capture time got its offset; `null` when it is not the original's own.
+    pub capture_tz: Option<CaptureTzReport>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption.
@@ -482,8 +590,16 @@ impl ShowReport {
             dimensions: view
                 .dimensions
                 .map(|(width, height)| DimensionsReport { width, height }),
+            original_filename: view.original_filename.clone(),
+            media_subtype: view.media_subtype,
+            camera: view.camera.as_ref().map(CameraReport::from),
+            capture_settings: view
+                .capture_settings
+                .as_ref()
+                .map(CaptureSettingsReport::from),
             capture_timestamp: view.capture_timestamp.clone(),
             capture_timestamp_imported: view.capture_timestamp_imported.clone(),
+            capture_tz: view.capture_tz.as_ref().map(CaptureTzReport::from),
             import_timestamp: view.import_timestamp.clone(),
             caption: view.caption.clone(),
             rating: view.rating,
@@ -568,6 +684,75 @@ const fn cull_name(flag: CullFlag) -> &'static str {
 /// How an absent value is spelled in a row.
 const UNSET: &str = "(unset)";
 
+/// A capture time for a reader, who is told when it names no moment.
+fn capture_text(recorded: &str) -> String {
+    match recorded.parse() {
+        Ok(CaptureTime::Floating(_)) => format!("{recorded} (local time, offset unknown)"),
+        _ => recorded.to_owned(),
+    }
+}
+
+/// A maker and a model as one name: makers often repeat themselves in the model.
+fn made_by(make: Option<&str>, model: &str) -> String {
+    match make {
+        Some(make) if !model.to_lowercase().starts_with(&make.to_lowercase()) => {
+            format!("{make} {model}")
+        }
+        _ => model.to_owned(),
+    }
+}
+
+/// The rows of what the original records about its camera: one per value, so an asset without any
+/// prints none.
+fn camera_rows(view: &AssetView) -> Vec<(&'static str, String)> {
+    let settings = view.capture_settings.as_ref();
+    let make = settings.and_then(|s| s.camera_make.as_deref());
+    let camera = match &view.camera {
+        Some(camera) => Some(made_by(make, &camera.model)),
+        None => make.map(str::to_owned),
+    };
+    let lens = settings.and_then(|s| {
+        s.lens_model
+            .as_deref()
+            .map(|model| made_by(s.lens_make.as_deref(), model))
+            .or_else(|| s.lens_make.clone())
+    });
+    let decimal = |[num, denom]: [u32; 2]| f64::from(num) / f64::from(denom);
+    let exposure: Vec<String> = settings.map_or_else(Vec::new, |s| {
+        let shutter = s.exposure_time.map(|time| match time {
+            [num, denom] if num > 0 && num < denom => {
+                format!("1/{:.0} s", f64::from(denom) / f64::from(num))
+            }
+            time => format!("{:.1} s", decimal(time)),
+        });
+        [
+            s.focal_length.map(|mm| format!("{:.1} mm", decimal(mm))),
+            s.f_number.map(|f| format!("f/{:.1}", decimal(f))),
+            shutter,
+            s.iso.map(|iso| format!("ISO {iso}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    });
+    let subtype = view.media_subtype.map(|kind| match kind {
+        MediaSubtype::Screenshot => "screenshot".to_owned(),
+        MediaSubtype::ScreenRecording => "screen recording".to_owned(),
+    });
+    [
+        ("Kind:", subtype),
+        ("Camera:", camera),
+        ("Lens:", lens),
+        (
+            "Exposure:",
+            (!exposure.is_empty()).then(|| exposure.join(", ")),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some((label, value?)))
+    .collect()
+}
+
 /// Render the view as the lines `capsule show` prints, one labelled row per field, every
 /// absent value spelled out as unset.
 #[must_use]
@@ -625,7 +810,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     let original_capture = view
         .capture_timestamp_imported
         .clone()
-        .map(|imported| ("Orig. capture:", imported));
+        .map(|imported| ("Orig. capture:", capture_text(&imported)));
     let original_gps = view
         .location_edited
         .then(|| ("Orig. GPS:", fix(view.gps_imported)));
@@ -671,12 +856,17 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
             "possibly GCJ-02 (pin approximate)".to_owned(),
         )
     });
+    let file_name = view
+        .original_filename
+        .clone()
+        .map(|name| ("File name:", name));
     [
         Some(("Album:", view.album_id.to_string())),
+        file_name,
         Some(("Content type:", view.content_type.clone())),
         Some(("SHA-256:", view.hash.clone())),
         Some(("Dimensions:", dimensions)),
-        Some(("Captured:", view.capture_timestamp.clone())),
+        Some(("Captured:", capture_text(&view.capture_timestamp))),
         original_capture,
         Some(("Imported:", view.import_timestamp.clone())),
         Some(("Caption:", or_unset(view.caption.clone()))),
@@ -694,6 +884,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     ]
     .into_iter()
     .flatten()
+    .chain(camera_rows(view))
     .chain([
         ("Cull flag:", cull_name(view.cull).to_owned()),
         ("Hidden:", yes_no(view.hidden)),

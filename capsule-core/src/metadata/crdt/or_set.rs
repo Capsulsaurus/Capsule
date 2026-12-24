@@ -13,13 +13,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
-/// A per-device, per-(asset, OR-set) monotonic add identifier.
+use crate::cbor::{OpenMap, OpenValue, Unknown};
+
+/// A per-device, per-(asset, OR-set) monotonic add identifier. An identifier is compared whole, so
+/// one with a key this build does not know does not decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AddId {
     /// The issuing device.
     #[cfg_attr(feature = "schema", schemars(extend("x-type" = "UUIDv4")))]
@@ -42,17 +46,17 @@ pub struct OrSet<T: Ord + Clone> {
     adds: BTreeMap<AddId, T>,
     /// Tombstoned add ids.
     removes: BTreeSet<AddId>,
+    /// Keys beside them that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    unknown: Unknown,
 }
 
-impl<'de, T: Ord + Clone + Deserialize<'de>> Deserialize<'de> for OrSet<T> {
+impl<'de, T: Ord + Clone + DeserializeOwned> Deserialize<'de> for OrSet<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename = "OrSet")]
-        struct Encoded<T: Ord> {
-            adds: BTreeMap<AddId, T>,
-            removes: BTreeSet<AddId>,
-        }
-        let Encoded { adds, removes } = Encoded::deserialize(deserializer)?;
+        let mut map = OpenMap::deserialize_record("OrSet", &["adds", "removes"], deserializer)?;
+        let adds: BTreeMap<AddId, T> = map.take::<_, D::Error>("adds")?;
+        let removes: BTreeSet<AddId> = map.take::<_, D::Error>("removes")?;
         // A set never drops an add, so whoever removed one holds it still. A remove without its
         // add would silence an add this device has yet to see.
         if let Some(unobserved) = removes.iter().find(|id| !adds.contains_key(id)) {
@@ -61,7 +65,22 @@ impl<'de, T: Ord + Clone + Deserialize<'de>> Deserialize<'de> for OrSet<T> {
                 unobserved.device, unobserved.counter
             )));
         }
-        Ok(Self { adds, removes })
+        Ok(Self {
+            adds,
+            removes,
+            unknown: map.into_nested_unknown()?,
+        })
+    }
+}
+
+impl<T: Ord + Clone + OpenValue> OpenValue for OrSet<T> {
+    fn carry(&mut self, replaced: &Self) {
+        self.unknown.carry(&replaced.unknown);
+    }
+
+    fn forget_unknown(&mut self) -> usize {
+        let elements: usize = self.adds.values_mut().map(T::forget_unknown).sum();
+        elements + self.unknown.forget()
     }
 }
 
@@ -78,6 +97,7 @@ impl<T: Ord + Clone> OrSet<T> {
         Self {
             adds: BTreeMap::new(),
             removes: BTreeSet::new(),
+            unknown: Unknown::default(),
         }
     }
 
@@ -103,6 +123,7 @@ impl<T: Ord + Clone> OrSet<T> {
             self.adds.insert(*id, el.clone());
         }
         self.removes.extend(other.removes.iter().copied());
+        self.unknown.merge(&other.unknown);
     }
 
     /// The current logical value: every element whose `add_id` is not tombstoned.

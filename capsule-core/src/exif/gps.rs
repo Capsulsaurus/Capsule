@@ -121,6 +121,7 @@ pub(crate) fn location_from_tags(tags: &ExifGps) -> Option<ExifLocation> {
             accuracy.horizontal().map(|radius| GpsAccuracy {
                 m: radius.meters(),
                 kind: accuracy_kind(accuracy.kind()),
+                unknown: Default::default(),
             })
         }),
         gps_time: capture
@@ -131,10 +132,12 @@ pub(crate) fn location_from_tags(tags: &ExifGps) -> Option<ExifLocation> {
         direction: capture.direction.map(|bearing| Bearing {
             deg: bearing.degrees(),
             reference: bearing.reference().map(north_reference),
+            unknown: Default::default(),
         }),
         datum_ambiguity: source
             .and_then(|source| source.datum_ambiguity)
             .map(datum_ambiguity),
+        unknown: Default::default(),
     };
     let location = ExifLocation {
         lat: fix.lat,
@@ -157,10 +160,12 @@ fn altitude(height: Height) -> Altitude {
         Height::Orthometric(m) => Altitude {
             m,
             reference: HeightReference::Msl,
+            unknown: Default::default(),
         },
         Height::Ellipsoidal(m) => Altitude {
             m,
             reference: HeightReference::Ellipsoid,
+            unknown: Default::default(),
         },
     }
 }

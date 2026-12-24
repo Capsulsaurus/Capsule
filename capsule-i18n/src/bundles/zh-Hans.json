@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule 正在生成保护您资料库的密钥。各个步骤列在下方。",
   "app.enrollment.title": "正在设置此设备",
   "app.export.action": "导出",
-  "app.export.disposition.reduced": "精确到城市",
+  "app.export.disposition.reduced": "仅大致区域",
   "app.export.disposition.removed": "已移除",
   "app.export.disposition.retained": "保留",
   "app.export.field.camera_serial": "相机序列号",

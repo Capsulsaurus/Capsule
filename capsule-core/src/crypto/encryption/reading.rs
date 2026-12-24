@@ -105,6 +105,11 @@ impl Unreadable {
         match error {
             CryptoError::Header(error) => Some(Self::of_header(*error, address)),
             CryptoError::Auth(_) => Some(Self::of_tag(address)),
+            // No writer seals one over the bound, so it is not what its author meant to send.
+            CryptoError::TooLarge { .. } => Some(match address {
+                AddressCheck::Matches => Self::BadStructure,
+                AddressCheck::Differs | AddressCheck::NotChecked => Self::Corrupt,
+            }),
             _ => None,
         }
     }

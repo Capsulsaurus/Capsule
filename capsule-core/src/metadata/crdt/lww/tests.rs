@@ -90,6 +90,7 @@ fn a_stamp_that_does_not_parse_changes_nothing() {
     let forged = Lww {
         current: Some(Stamp::new(5, "not-a-date", dev(2)).on("bad".to_string())),
         superseded: vec![Stamp::new(0, NOON, dev(2)).on("bad".to_string())],
+        unknown: Default::default(),
     };
     r.merge(&forged);
     assert_eq!(r, before);
@@ -119,4 +120,25 @@ fn a_device_writes_its_own_displaced_value_again() {
     merged.merge(&seen);
     assert!(!merged.write_again(&mine, &seen, dev(1), 4));
     assert_eq!(merged.get(), Some(&"theirs".to_string()));
+}
+
+/// Every rating written before the register lost its log carries one, under a signature.
+#[test]
+fn a_log_an_earlier_build_wrote_beside_a_rating_is_given_back() {
+    let mut logged = Lww::new();
+    assert!(logged.set(2u8, Stamp::new(1, NOON, dev(1))));
+    assert!(logged.set(4u8, Stamp::new(2, NOON, dev(1))));
+    let bytes = crate::cbor::to_canonical_vec(&logged).unwrap();
+    let mut rating: LwwLatest<u8> = crate::cbor::from_slice(&bytes).unwrap();
+    assert_eq!(rating.get(), Some(&4));
+    assert_eq!(crate::cbor::to_canonical_vec(&rating).unwrap(), bytes);
+
+    assert!(rating.set(5, Stamp::new(3, NOON, dev(1))));
+    assert_eq!(rating.unknown.iter().count(), 1);
+    let fresh = crate::cbor::to_canonical_vec(&{
+        let mut fresh = LwwLatest::new();
+        fresh.set(5u8, Stamp::new(3, NOON, dev(1)));
+        fresh
+    });
+    assert!(!fresh.unwrap().windows(10).any(|w| w == b"superseded"));
 }

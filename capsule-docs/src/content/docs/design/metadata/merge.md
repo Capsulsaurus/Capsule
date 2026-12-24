@@ -172,33 +172,28 @@ version, and the newer ones after it.
 
 :::rules[Registers today]{complete}
 
-D2 (planned #1503). A rating keeps no displaced log, in the schema or on the wire.
+D2. A rating keeps no displaced log, in the schema or on the wire: an old rating is not worth offering
+back. A log an earlier build wrote is an unknown key like any other (:rule[design/metadata#S2]).
 
 :::
 
 ::source{file="capsule-core/src/metadata/crdt/lww.rs" symbol="Lww"}
 
-## Operations
+## How an edit travels
 
-A sealed operation is smaller than a sealed document, and shows the server less of what changed. The design sends
-operations and reconciles them into the sidecar, which stays the source of truth. Today a `metadata-update` carries the
-whole re-sealed sidecar, and the library merges two of them only to make an unaccepted edit again (:rule[R5]).
+An edit could travel as its operation alone: one tag added, one register written. That would be smaller, and would show
+the server a little less. It would also be a second encoding of the same facts, with an order, a loss and a replay of its
+own to get right, while the sidecar has to be sealed and stored whole in any case. So the sidecar is what travels.
 
-:::rules[How operations travel]{open="the operation's own encoding" planned="#1606"}
+:::rules[How an edit travels]{complete}
 
-T1. Operations are encrypted and sent, not state. Applying them is commutative and associative, so arrival order and
-stale replays do not matter.
-
-T2. An operation names known fields only, and reconciling it re-emits unknown keys verbatim.
-
-T3. Each operation carries the `prior_provenance_hash` link, like any lifecycle action
-([](/design/authorization/#the-closed-action-set)).
-
-T4. The same path carries each album's group assertion ([](/design/federation/#the-album-group-assertion)) and the
-settings document ([](/design/metadata/settings/)). The default-album designation does not travel on it: it is a
-non-secret pointer on the server ([](/design/organization/#the-default-album)).
+T3. An edit is one `metadata-update` that carries the whole re-sealed sidecar and the `prior_provenance_hash` link, like
+any lifecycle action ([](/design/authorization/#the-closed-action-set)). There is no other wire form of an edit. Two
+sidecars are merged only to make an unaccepted edit again (:rule[R5]).
 
 :::
+
+A separate operation format would be a new design with its own protocol version.
 
 ## Grouping
 
@@ -266,7 +261,6 @@ one sidecar: the two-device tests hand the records over themselves.
 
 ## Gaps
 
-- Nested unknown keys and the rating log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 - A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).

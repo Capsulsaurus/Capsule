@@ -131,7 +131,7 @@ V6. The client recomputes the content hash against the requested address. A mism
 
 V7 (planned #1388). Before extending a partial, a client holding the key verifies the held prefix chunk by chunk against the STREAM tags and truncates at the first failure. A keyless holder relies on :rule[V6].
 
-V8 (planned #1508). A mismatch is retried once from the same server, then classified. Bytes in an address disagreement are kept ([](/design/cryptography/encryption/#reading-a-blob)).
+V8. Bytes that do not hash to their address are discarded and fetched once more from the same server, because damage on the way passes. A second mismatch is reported and its bytes are discarded too, unless a receipt names the address (:rule[design/cryptography/encryption#R4]). A fetch into a caller's own writer cannot take back what it wrote, so there the caller repeats it.
 
 V9. A blob that will not open is classified into one of the six states of [](/design/cryptography/encryption/#reading-a-blob), each with its own action. A fetch never reports one undifferentiated failure.
 
@@ -170,10 +170,10 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 - Access: `capsule-server/tests/blob.rs::a_never_member_is_indistinguishable_from_an_unknown_address_body_and_headers`, `capsule-server/tests/blob.rs::a_former_member_is_told_access_was_revoked`, `capsule-server/tests/blob.rs::only_the_owner_fetches_a_backup`.
 - Trash: `capsule-server/tests/blob.rs::a_trashed_asset_is_read_by_its_readers_until_its_window_closes`, `capsule-server/tests/blob.rs::a_held_asset_in_trash_is_gone_inside_its_window`.
 - Awaiting original: `capsule-server/tests/blob.rs::an_original_still_uploading_is_transient_rather_than_unknown`, `capsule-server/tests/blob.rs::another_accounts_upload_is_not_this_accounts_pending_answer`.
-- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::a_full_disk_keeps_the_flushed_part_of_the_partial`, `capsule-sdk/src/fetch/tests.rs::a_second_failed_flush_is_a_local_storage_fault`, `capsule-sdk/src/ffi/tests.rs::ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered`, `capsule-cli/src/restore/tests.rs::an_interrupted_restore_resumes_without_refetching_held_bytes`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`, `capsule-sdk/src/fetch/tests.rs::a_whole_fetch_asks_for_bounded_windows_only`.
+- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_mismatch_is_fetched_once_more_and_a_second_one_stands`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::a_full_disk_keeps_the_flushed_part_of_the_partial`, `capsule-sdk/src/fetch/tests.rs::a_second_failed_flush_is_a_local_storage_fault`, `capsule-sdk/src/ffi/tests.rs::ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered`, `capsule-cli/src/restore/tests.rs::an_interrupted_restore_resumes_without_refetching_held_bytes`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`, `capsule-sdk/src/fetch/tests.rs::a_whole_fetch_asks_for_bounded_windows_only`.
 - Degrading: `capsule-sdk/src/fetch/tests.rs::permanent_unavailability_degrades_then_refetches`.
 - Not tested: a disk that really fills or refuses a flush, and the memory a real HTTP response takes.
 
 ## Gaps
 
-Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), plaintext release [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

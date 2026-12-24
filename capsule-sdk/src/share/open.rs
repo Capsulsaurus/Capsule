@@ -13,15 +13,13 @@ use std::io::Write;
 use capsule_core::crypto::encryption::{AddressCheck, StreamError, ciphertext_len};
 use capsule_core::crypto::hash::Sha256Hasher;
 use capsule_core::sharing::{
-    LinkFragment, OPAQUE_ID_LEN, OpenShare, ShareMetadata, ShareReader, SharedAsset, SharingError,
+    LinkFragment, MAX_SHARE_RECORD_LEN, OPAQUE_ID_LEN, OpenShare, ShareMetadata, ShareReader,
+    SharedAsset, SharingError,
 };
 use tracing::instrument;
 
 use crate::client::describe_error;
 use crate::rest;
-
-/// The most a share record may be, sealed. Past what `POST /v1/shares` accepts.
-const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 
 /// Why a share link did not open.
 #[derive(Debug, thiserror::Error)]
@@ -139,7 +137,7 @@ impl SharedLink {
             .into_inner();
         let blob = stream(&client, &opaque_id, &served.metadata_hash)
             .await?
-            .collect_bounded(MAX_RECORD_BYTES)
+            .collect_bounded(MAX_SHARE_RECORD_LEN)
             .await
             .map_err(|error| OpenShareError::Transport(describe_error(&error)))?;
         let reader = ShareReader::open(&blob, url.opaque_id, url.fragment.clone())?;

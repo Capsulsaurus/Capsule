@@ -1895,9 +1895,9 @@
     "source": "3664895579f0a7e6"
   },
   "app.export.disposition.reduced": {
-    "message": "शहर तक सीमित",
+    "message": "केवल अनुमानित इलाका",
     "origin": "machine",
-    "source": "a9cc890d7daf4610"
+    "source": "ba0cccb102cb961c"
   },
   "app.export.disposition.removed": {
     "message": "हटाया गया",

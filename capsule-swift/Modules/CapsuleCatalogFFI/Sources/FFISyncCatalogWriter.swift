@@ -184,10 +184,12 @@ public actor FFISyncCatalogWriter: FFISyncCatalogWriting {
         contentType.hasPrefix("video/") ? "video" : "photo"
     }
 
-    /// Epoch seconds of an RFC 3339 timestamp, or the epoch, logged, for one
+    /// Epoch seconds of an RFC 3339 timestamp, with or without its offset, or the epoch, logged, for one
     /// that does not parse: the workspace indexes an unreadable one the same.
     static func seconds(_ rfc3339: String, field: StaticString, assetID: String) -> Int64 {
         if let parsed = CapsuleTimestamp(rfc3339: rfc3339) { return parsed.epochSeconds }
+        // A capture whose offset nobody recorded has none, and sorts by what its clock showed.
+        if let floating = CapsuleTimestamp(rfc3339: rfc3339 + "Z") { return floating.epochSeconds }
         writerLog.warning(
             "unreadable \(String(describing: field), privacy: .public) on \(assetID, privacy: .public); indexed as the epoch"
         )
