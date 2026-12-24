@@ -82,6 +82,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
   time zone, which earlier versions dated by the import. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
+- `capsule metadata time shift -2h --from 2021-07-04 --to 2021-07-18` corrects a whole trip whose camera clock
+  was wrong, and `capsule metadata time zone Asia/Tokyo` one whose time zone was. Choose the photos by
+  `--asset`, `--album` or the dates on the photos, and look first with `--dry-run`. `capsule metadata time undo`
+  gives them their earlier times back.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance
 history. An edit made on one device against an older version than the server holds is refused, and stays on

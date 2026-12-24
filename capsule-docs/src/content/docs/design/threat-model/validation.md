@@ -322,8 +322,8 @@ blobs have finalized, and a `replace` applies as one act when its manifest lands
 
 A2 (planned #1482). A stack edit stages every file and renames them together. Any failure discards the bundle.
 
-A3 (planned #1293, #1482). A batch metadata change (a time correction, a duplicate merge, a rule action, a stack-wide
-hide or trash) is staged and committed together under the same rule.
+A3. A batch metadata change is staged and committed together under the same rule: a time correction today, and a
+duplicate merge, a rule action and a stack-wide hide or trash (planned #1482).
 
 A4 (planned #1359). An epoch bump and its write-tier rotation are one MLS commit. The MLS authority does this; no
 production album runs on it.

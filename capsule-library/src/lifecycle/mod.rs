@@ -54,6 +54,7 @@ mod reseal;
 mod sharing;
 mod superseded;
 mod sync_apply;
+pub mod time_batch;
 mod unanchored;
 mod upload;
 
@@ -262,6 +263,17 @@ pub enum LifecycleError {
         /// The refused longitude.
         lon: f64,
     },
+    /// A batch of time corrections met a capture time that is not one, or would move one past the
+    /// calendar's ends. Nothing is appended.
+    #[error("the capture time of asset {asset_id} cannot be corrected that way")]
+    CaptureTimeOutOfRange {
+        /// The asset.
+        asset_id: Uuid,
+    },
+    /// An asset of a planned batch of time corrections is no longer dated as planned, or is in it
+    /// twice. Nothing is appended.
+    #[error("the capture time of asset {0} changed since the batch was planned")]
+    StaleTimeBatch(Uuid),
     /// A stack or album label document could not be decoded, sealed or opened.
     #[error(transparent)]
     Document(#[from] DocError),

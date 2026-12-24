@@ -21,15 +21,19 @@ use capsule_library::import::{
     plan, scan_paths as scan_files,
 };
 use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
+use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
-use capsule_sdk::cache_budget::DesktopConnectionClass;
+use capsule_sdk::net::admission::{
+    Admission, Answer, Batch, HeldReason, NotAdmitted, Permit, RequestClass,
+};
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
     EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
-    LibraryCommands, PathArgs, PeerCommands, PlacesCommands, RegionCommands, RepairCommands,
-    ShareCommands, SyncCommands, TrashCommands,
+    LibraryCommands, MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs,
+    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, ShareCommands, SyncCommands,
+    TimeBatchArgs, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Confirm, Input, Password};
@@ -58,6 +62,8 @@ pub mod import_run;
 pub mod import_stream;
 pub mod info;
 pub mod integrity;
+pub mod metadata_time;
+pub mod network;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
@@ -1080,6 +1086,10 @@ async fn dispatch(command: Commands) -> Result<()> {
                 })?;
             }
         },
+
+        Commands::Metadata {
+            command: MetadataCommands::Time { command },
+        } => metadata_time_command(command)?,
 
         // ── Share ─────────────────────────────────────────────────────────
         Commands::Share { command } => match command {
@@ -2519,6 +2529,43 @@ fn edit_library(
     Ok(())
 }
 
+/// `capsule metadata time shift`, `zone` and `undo`.
+fn metadata_time_command(command: MetadataTimeCommands) -> Result<()> {
+    let batch = |run: TimeBatchArgs, correction: &TimeCorrection| {
+        let mut ws = open_workspace(&run.library.library, run.library.passphrase_stdin)?;
+        let selection = if run.asset.is_empty() {
+            metadata_time::Selection::Matching {
+                album: run.album,
+                from: run.from,
+                to: run.to,
+            }
+        } else {
+            metadata_time::Selection::Assets(run.asset)
+        };
+        let report = metadata_time::correct(&mut ws, &selection, correction, run.dry_run);
+        Ok::<_, eyre::Report>((report, run.library.json))
+    };
+    let (report, json) = match command {
+        MetadataTimeCommands::Shift { by, run } => batch(run, &TimeCorrection::Shift(by))?,
+        MetadataTimeCommands::Zone { zone, run } => batch(run, &TimeCorrection::Zone(zone))?,
+        MetadataTimeCommands::Undo {
+            batch,
+            dry_run,
+            library,
+        } => {
+            let mut ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            (metadata_time::undo(&mut ws, batch, dry_run), library.json)
+        }
+    };
+    let report = report.map_err(|e| eyre!("Nothing was changed: {e}"))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", metadata_time::render(&report));
+    }
+    Ok(())
+}
+
 /// The client-local camera pairing state, under the CLI's config directory.
 fn camera_pairing_store() -> Result<camera_pairing::PairingStore> {
     let dir = get_config_dir().ok_or_else(|| eyre!("Failed to resolve config directory"))?;
@@ -2691,19 +2738,92 @@ fn restore_options(scope: restore::RestoreScope, out: PathBuf) -> restore::Resto
     }
 }
 
-/// The push configuration behind the CLI's push flags, planned from the path snapshot: the
-/// connection class the desktop source reports now, with the `path` flags laid over it
-/// ([`cache::path_plan`]). A `--staged` run opens the tier sessions in ladder order gated by
-/// the plan; the default `Full` policy opens them all eagerly unless the plan holds bulk
-/// transfers back, which stages the push ([`cache::push_options`]). The desktop source has no
-/// OS probe, so without flags the path is unmetered.
-fn push_options(dry_run: bool, force: bool, staged: bool, path: PathArgs) -> remote::PushOptions {
-    cache::push_options(
-        &cache::path_plan(&DesktopConnectionClass::new(), path.flags()),
-        dry_run,
-        force,
-        staged,
-    )
+/// Report the path `flags` describe, over the desktop default, as the one path this process
+/// transfers on. A desktop has no portable signal for what a connection costs, so without flags
+/// the path is unmetered.
+fn report_path(flags: PathArgs) -> Result<&'static Arc<Admission>> {
+    let sample = cache::path_sample(capsule_sdk::net::ConnectionClass::Unmetered, flags.flags());
+    network::report_path(&cache_settings()?, sample)
+        .map_err(|e| eyre!("Failed to read the network rules: {e}"))
+}
+
+/// The push configuration behind the CLI's push flags, planned from the path they report. A
+/// `--staged` run opens the tier sessions in ladder order gated by the plan; the default `Full`
+/// policy opens them all eagerly unless the plan holds bulk transfers back, which stages the
+/// push ([`cache::push_options`]).
+fn push_options(
+    dry_run: bool,
+    force: bool,
+    staged: bool,
+    path: PathArgs,
+) -> Result<remote::PushOptions> {
+    let plan = report_path(path)?.path().plan();
+    Ok(cache::push_options(&plan, dry_run, force, staged))
+}
+
+/// `capsule network`: show the rules, or change one and show them.
+fn network_command(command: NetworkCommands) -> Result<()> {
+    let store = cache_settings()?;
+    let read = |e| eyre!("Failed to read the network rules: {e}");
+    let mut policy = network::load_policy(&store).map_err(read)?;
+    let json = match command {
+        NetworkCommands::Policy { json } => json,
+        NetworkCommands::Set {
+            class,
+            cost,
+            rule,
+            json,
+        } => {
+            policy.set(cost.into(), class.into(), rule.into());
+            network::save_policy(&store, &policy)
+                .map_err(|e| eyre!("Failed to write the network rules: {e}"))?;
+            json
+        }
+    };
+    let report = network::PolicyReport::of(&policy);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", report.render());
+    }
+    Ok(())
+}
+
+/// Ask for `batch` on this process's path, from the terminal unless `spend_data` already said
+/// yes. `Always` is kept for the next run.
+async fn approve_spending(batch: Batch, spend_data: bool, json: bool) -> Result<Permit> {
+    use std::io::IsTerminal as _;
+
+    let admission = Admission::process();
+    let ask = !json && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let permit = network::approve(admission, batch, |asked| {
+        if spend_data {
+            return Answer::Once;
+        }
+        if !ask {
+            return Answer::NotNow;
+        }
+        let chosen = dialoguer::Select::new()
+            .with_prompt(network::question(asked))
+            .items(["Not now", "This time", "Always on this kind of connection"])
+            .default(0)
+            .interact_opt();
+        match chosen {
+            Ok(Some(1)) => Answer::Once,
+            Ok(Some(2)) => Answer::Always,
+            _ => Answer::NotNow,
+        }
+    })
+    .await
+    .map_err(|refusal| match refusal {
+        NotAdmitted::Held(HeldReason::NeedsApproval) => {
+            eyre!("{refusal}: pass --spend-data, or allow it with 'capsule network set'")
+        }
+        refusal => eyre!("{refusal}"),
+    })?;
+    network::save_policy(&cache_settings()?, &admission.policy())
+        .map_err(|e| eyre!("Failed to write the network rules: {e}"))?;
+    Ok(permit)
 }
 
 /// The CLI settings store, erroring if the config directory cannot be determined.
@@ -3114,7 +3234,17 @@ async fn cache_fetch(
     let mut report = cache::FetchReport::plan(workspace, assets);
     let wanted = report.wanted();
     if !wanted.is_empty() {
-        let fetched = fetch_originals(workspace, &wanted)
+        let batch = Batch {
+            key: "cache fetch".to_owned(),
+            class: RequestClass::Original,
+            count: wanted.len() as u64,
+            estimated_bytes: report.wanted_bytes(workspace),
+        };
+        let permit = approve_spending(batch, spend_data, json)
+            .await
+            .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
+        let fetched = permit
+            .run(fetch_originals(workspace, &wanted))
             .await?
             .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
         report.settle(&fetched);

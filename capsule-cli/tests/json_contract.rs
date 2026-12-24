@@ -76,6 +76,13 @@
 //!   reason on stderr.
 //! - `auth_login_oidc_device_json_without_a_server_prints_nothing_on_stdout` — the same for
 //!   `--oidc --device --json`.
+//! - `metadata_time_json_previews_writes_and_undoes_a_batch` — `--dry-run` lists before and after
+//!   with a `null` batch, the run names its batch, and `undo` names the batch it undoes: each exit
+//!   0, one JSON document.
+//! - `metadata_time_shift_json_without_a_selection_is_a_usage_error` — the parser's exit status 2.
+//! - `network_set_json_reports_every_rule_and_policy_reads_it_back` — exit 0, one JSON document:
+//!   every class's rule on each kind of connection, the changed one marked as such, and the same
+//!   document from `network policy` afterwards.
 //! - `docs_json_names_this_version` — exit 0, one JSON document: this build's version and the
 //!   address of its documentation.
 //! - `server_info_json_without_a_server_prints_nothing_on_stdout` — the record cannot be read:
@@ -845,6 +852,62 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
         }
     });
     origin
+}
+
+#[test]
+fn metadata_time_json_previews_writes_and_undoes_a_batch() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let time = |args: &[&str]| {
+        let mut all = vec!["metadata", "time"];
+        all.extend(args);
+        run_json(&scratch, &all)
+    };
+    let preview = time(&["shift", "-2h", "--from", "1970-01-01", "--dry-run"]);
+    assert_eq!(preview["batch_id"], serde_json::Value::Null);
+    assert_eq!(preview["changes"].as_array().map(Vec::len), Some(2));
+
+    let run = time(&["zone", "+09:00", "--from", "1970-01-01"]);
+    assert_eq!(run["operation"], "zone");
+    assert_eq!(
+        run["changes"][0]["before"], preview["changes"][0]["before"],
+        "the preview wrote nothing"
+    );
+    let after = run["changes"][0]["after"].as_str().expect("a time");
+    assert!(after.ends_with("+09:00"), "{after}");
+
+    let undo = time(&["undo"]);
+    assert_eq!(undo["undoes"], run["batch_id"]);
+    assert_eq!(undo["changes"][0]["after"], run["changes"][0]["before"]);
+}
+
+#[test]
+fn metadata_time_shift_json_without_a_selection_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "metadata",
+            "time",
+            "shift",
+            "-2h",
+            "--library",
+            "x",
+            "--json"
+        ]
+    ));
+}
+
+#[test]
+fn network_set_json_reports_every_rule_and_policy_reads_it_back() {
+    let scratch = Scratch::new();
+    let set = run(
+        &scratch,
+        &["network", "set", "original", "metered", "deny", "--json"],
+    );
+    insta::assert_snapshot!(set);
+    let read = run(&scratch, &["network", "policy", "--json"]);
+    assert_eq!(set, read);
 }
 
 #[test]

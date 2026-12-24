@@ -286,6 +286,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: EditCommands,
     },
+    /// Change recorded metadata of many assets at once
+    Metadata {
+        #[command(subcommand)]
+        command: MetadataCommands,
+    },
     /// Issue and revoke view-only share links on the server
     Share {
         #[command(subcommand)]
@@ -821,7 +826,74 @@ pub(crate) enum ThermalArg {
     Critical,
 }
 
-/// The path snapshot a push plans from. Each flag overrides what the desktop connection source
+/// What `capsule network` shows and changes.
+#[derive(Subcommand, Debug)]
+pub(crate) enum NetworkCommands {
+    /// Show what each kind of request may do on a metered connection and with the data saver on
+    Policy {
+        /// Print the rules as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change what one kind of request may do. Setting the default again undoes a change
+    Set {
+        /// The kind of request
+        #[arg(value_enum, value_name = "CLASS")]
+        class: RequestClassArg,
+        /// The kind of connection
+        #[arg(value_enum, value_name = "COST")]
+        cost: CostArg,
+        /// What it may do: `deny` keeps background work waiting and refuses the rest
+        #[arg(value_enum, value_name = "RULE")]
+        rule: RuleArg,
+        /// Print the rules afterwards as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// A kind of request, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RequestClassArg {
+    /// Sign-in, the feed, and every control operation
+    Interactive,
+    /// The records and thumbnails that publish an asset
+    Index,
+    /// Thumbnails in view
+    Thumbnail,
+    /// Previews in view
+    Preview,
+    /// Originals you ask for
+    Original,
+    /// What you may look at later
+    Prefetch,
+    /// Checking many blobs against the server
+    Reconciliation,
+    /// Sending previews and originals
+    Backup,
+}
+
+/// A kind of connection that costs something, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum CostArg {
+    /// Counted or billed
+    Metered,
+    /// The system's data saver is on
+    DataSaver,
+}
+
+/// A rule, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RuleArg {
+    /// Send it
+    Allow,
+    /// Ask first
+    Ask,
+    /// Do not send it
+    Deny,
+}
+
+/// The path a transfer plans from. Each flag overrides what the desktop connection source
 /// reports; an omitted flag keeps it.
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub(crate) struct PathArgs {
@@ -972,6 +1044,72 @@ pub(crate) enum RegionCommands {
         #[command(flatten)]
         library: EditLibraryArgs,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum MetadataCommands {
+    /// Correct the capture time of many assets as one batch; each original's time is kept beside it
+    Time {
+        #[command(subcommand)]
+        command: MetadataTimeCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum MetadataTimeCommands {
+    /// Move every selected asset's time by the same amount, for a camera whose clock was wrong
+    Shift {
+        /// How much later, or earlier with a minus: '1h 30m', '-2h', '-1d'
+        #[arg(value_name = "DURATION", value_parser = crate::metadata_time::parse_shift, allow_hyphen_values = true)]
+        by: jiff::SignedDuration,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Keep every selected asset's wall-clock time and place it in this time zone, for a camera set
+    /// to another one. A time recorded in UTC alone keeps its moment and is shown in the zone
+    Zone {
+        /// An offset (+09:00) or a time zone (Asia/Tokyo)
+        #[arg(value_name = "ZONE", value_parser = crate::metadata_time::parse_zone, allow_hyphen_values = true)]
+        zone: jiff::tz::TimeZone,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Give the assets of a batch their earlier times back, as one more batch. An asset dated anew
+    /// since is left alone and reported
+    Undo {
+        /// The batch, as its run printed it; the latest one that is not undone if left out
+        #[arg(value_name = "BATCH_ID")]
+        batch: Option<Uuid>,
+        /// Print what would change and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+}
+
+/// Which assets a batch corrects, and whether it only previews.
+#[derive(Args, Debug)]
+#[command(group = clap::ArgGroup::new("time_selection").required(true).multiple(true).args(["asset", "album", "from", "to"]))]
+pub(crate) struct TimeBatchArgs {
+    /// Correct this asset: its id, or a prefix of at least 8 hex characters of its content hash.
+    /// Repeat for more
+    #[arg(long, value_name = "ASSET", conflicts_with_all = ["album", "from", "to"])]
+    pub(crate) asset: Vec<String>,
+    /// Correct the assets of this album
+    #[arg(long, value_name = "ALBUM_ID")]
+    pub(crate) album: Option<Uuid>,
+    /// Correct the assets whose clock showed this time or later (2021-07-04 or 2021-07-04T18:30)
+    #[arg(long, value_name = "TIME")]
+    pub(crate) from: Option<jiff::civil::DateTime>,
+    /// Correct the assets whose clock showed a time before this one
+    #[arg(long, value_name = "TIME")]
+    pub(crate) to: Option<jiff::civil::DateTime>,
+    /// Print each asset's time before and after, and write nothing
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    #[command(flatten)]
+    pub(crate) library: EditLibraryArgs,
 }
 
 #[derive(Subcommand, Debug)]
