@@ -4589,10 +4589,31 @@
       "name": "show"
     },
     {
-      "about": "Show current status",
+      "about": "Show current status, and what needs your attention: a stale sync, a due check of the recovery secret, storage that is filling up, a quarantine, and files that guests sent. Exits 9 when something does",
       "args": [
         {
-          "help": "Print the status as one JSON document on stdout: the session, the directories, the server's answer and the local store",
+          "help": "Path to a Capsule library, to check what only it can tell: the sync, the recovery secret and the quarantine",
+          "id": "library",
+          "long": "library",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Read the library passphrase from stdin instead of prompting",
+          "id": "passphrase_stdin",
+          "long": "passphrase-stdin",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the status as one JSON document on stdout: the session, the directories, the server's answer, the local store, and under `alerts` each condition by its class and the classes that could not be checked",
           "id": "json",
           "long": "json",
           "positional": false,

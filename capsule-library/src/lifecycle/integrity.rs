@@ -306,7 +306,7 @@ impl Workspace {
                 && !self.has_receipt(asset))
     }
 
-    fn has_receipt(&self, asset: &AssetState) -> bool {
+    pub(super) fn has_receipt(&self, asset: &AssetState) -> bool {
         load_receipts(&self.root, &asset.asset_id, Some(asset.capture_utc))
             .is_ok_and(|receipts| !receipts.is_empty())
     }

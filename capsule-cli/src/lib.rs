@@ -41,6 +41,7 @@ use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
+mod alerts;
 mod ask;
 mod backup;
 pub mod cache;
@@ -1372,13 +1373,28 @@ async fn dispatch(command: Commands) -> Result<()> {
         }
 
         // ── Status ────────────────────────────────────────────────────────
-        Commands::Status { json } => {
+        Commands::Status {
+            library,
+            passphrase_stdin,
+            json,
+        } => {
+            let library = library
+                .map(|library| open_workspace(&library, passphrase_stdin))
+                .transpose()?;
             progress(json, "Checking Capsule status...".blue());
-            let status = status::StatusInfo::collect().await?;
+            let status = status::StatusInfo::collect(library.as_ref()).await?;
             if json {
                 print_json(&status)?;
             } else {
                 status.display();
+            }
+            let raised = &status.alerts.raised;
+            if !raised.is_empty() {
+                let names: Vec<_> = raised.iter().map(|alert| alert.class.as_str()).collect();
+                return Err(failure::of_kind(
+                    failure::Kind::Attention,
+                    format!("Something needs your attention: {}.", names.join(", ")),
+                ));
             }
         }
 

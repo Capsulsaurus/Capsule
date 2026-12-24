@@ -1,10 +1,13 @@
 use std::path::PathBuf;
 
+use capsule_library::lifecycle::Workspace;
 use colored::*;
 use eyre::{Result, eyre};
 use humansize::{BINARY, format_size};
 use jiff::Timestamp;
 
+use crate::alerts::AlertReport;
+use crate::db::LocalDb;
 use crate::remote::RemoteConfig;
 use crate::session::SessionStore;
 use crate::utils::directories::{get_cache_dir, get_config_dir, get_data_dir};
@@ -17,6 +20,7 @@ pub(crate) struct StatusInfo {
     pub local: LocalEnvStatus,
     pub server: ServerStatus,
     pub sync: SyncStatus,
+    pub alerts: AlertReport,
 }
 
 /// The local session's state: what `capsule auth status` prints, and its `--json` document.
@@ -58,6 +62,8 @@ pub(crate) struct ServerStatus {
 pub(crate) struct SyncStatus {
     /// How many verified assets the local store holds, deleted ones included.
     pub local_assets: u32,
+    /// When a sync last ran to its end.
+    pub last_completed: Option<Timestamp>,
 }
 
 /// Whether the server answered.
@@ -72,15 +78,23 @@ pub(crate) enum ConnectionStatus {
 }
 
 impl StatusInfo {
-    pub(crate) async fn collect() -> Result<Self> {
+    pub(crate) async fn collect(library: Option<&Workspace>) -> Result<Self> {
         let remote = RemoteConfig::from_env();
         let store = crate::session_store()?;
+        let db = crate::db::init_sqlite()
+            .await
+            .map_err(|e| eyre!("Failed to open the local sync store: {e}"))?;
+        let server = ServerStatus::check(&remote).await?;
+        let answers = matches!(server.connection, ConnectionStatus::Connected);
+        let now = Timestamp::now();
+        let alerts = AlertReport::collect(&db, library, &remote, &store, answers, now).await;
 
         Ok(StatusInfo {
             auth: AuthStatus::check(&store)?,
             local: LocalEnvStatus::check().await?,
-            server: ServerStatus::check(&remote).await?,
-            sync: SyncStatus::check().await?,
+            server,
+            sync: SyncStatus::check(&db).await?,
+            alerts,
         })
     }
 
@@ -98,6 +112,9 @@ impl StatusInfo {
         println!();
 
         self.sync.display();
+        println!();
+
+        self.alerts.display();
     }
 }
 
@@ -318,16 +335,13 @@ impl ServerStatus {
 
 impl SyncStatus {
     /// Report what the local sync store actually holds.
-    pub(crate) async fn check() -> Result<Self> {
-        let db = crate::db::init_sqlite()
-            .await
-            .map_err(|e| eyre!("Failed to open the local sync store: {e}"))?;
-
+    pub(crate) async fn check(db: &LocalDb) -> Result<Self> {
         // Tombstones included: a synced-then-deleted asset is still something the store
         // knows about, and hiding it would understate what a re-sync would reconcile.
-        let rows = crate::remote::list(&db, true).await?;
+        let rows = crate::remote::list(db, true).await?;
         Ok(SyncStatus {
             local_assets: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            last_completed: crate::syncstore::last_completed_sync(db).await?,
         })
     }
 
@@ -338,6 +352,10 @@ impl SyncStatus {
             "Local Files:".dimmed(),
             self.local_assets.to_string().cyan()
         );
+        let last = self
+            .last_completed
+            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+        println!("  {} {}", "Last Sync:".dimmed(), last.cyan());
     }
 }
 

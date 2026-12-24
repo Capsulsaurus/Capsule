@@ -265,7 +265,7 @@ fn the_tree_omits_claps_synthesized_help_argument() {
     let args = subcommand(&tree, "status")
         .get("args")
         .and_then(Value::as_array);
-    assert_eq!(args.map(Vec::len), Some(1), "only `--json`");
+    assert_eq!(args.map(Vec::len), Some(3), "no `--help` among them");
     assert!(
         !serde_json::to_string(&tree)
             .expect("the tree serializes")

@@ -355,10 +355,20 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Show current status
+    /// Show current status, and what needs your attention: a stale sync, a due check of the
+    /// recovery secret, storage that is filling up, a quarantine, and files that guests sent.
+    /// Exits 9 when something does
     Status {
+        /// Path to a Capsule library, to check what only it can tell: the sync, the recovery
+        /// secret and the quarantine
+        #[arg(long, value_name = "PATH")]
+        library: Option<PathBuf>,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long, requires = "library")]
+        passphrase_stdin: bool,
         /// Print the status as one JSON document on stdout: the session, the directories, the
-        /// server's answer and the local store
+        /// server's answer, the local store, and under `alerts` each condition by its class and
+        /// the classes that could not be checked
         #[arg(long)]
         json: bool,
     },

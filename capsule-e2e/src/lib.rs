@@ -91,6 +91,8 @@ use capsule_sdk::upload::{UploadClient, UploadTransport};
 use capsule_server::blob::address::{ContentAddress, blob_path};
 use capsule_server::boot::{self, Assembled};
 use capsule_server::config::{Config, Demands, Overrides};
+use capsule_server::quota::QuotaLimits;
+use capsule_server::store::UserId;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -272,6 +274,18 @@ impl Server {
             blob_root,
             serve,
         }
+    }
+
+    /// Hold `account` to `soft` and `hard` bytes, as `capsule-server quota set-limit` does.
+    pub async fn limit_storage(&self, account: Uuid, soft: u64, hard: u64) {
+        let quota = &self.assembled.maintenance.quota;
+        let own = QuotaLimits::new(soft, hard, quota.limits().grace_window);
+        let account = UserId::new(account.to_string());
+        quota
+            .quotas()
+            .set_limits(&account, Some(own), quota.limits(), quota.clock().now())
+            .await
+            .expect("the ledger takes the limits");
     }
 
     /// The API root (`http://127.0.0.1:PORT`): what the generated client, the sync consumer,

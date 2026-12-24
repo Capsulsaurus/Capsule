@@ -820,6 +820,16 @@ impl Workspace {
         Ok(released)
     }
 
+    /// Whether the server proved that it holds this asset as it was created: a custody receipt of
+    /// it is on file and nothing was signed since. An edit reaches the server without a receipt, so
+    /// for an edited asset the answer is no.
+    #[must_use]
+    pub fn create_is_receipted(&self, asset_id: &Uuid) -> bool {
+        self.assets
+            .get(asset_id)
+            .is_some_and(|asset| asset.chain.records().len() == 1 && self.has_receipt(asset))
+    }
+
     /// Whether `asset_id` has an upload source guard recorded: a bundle of it was built and
     /// has not been custody-confirmed or abandoned since.
     ///

@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -271,6 +271,23 @@ const STEP_4_TO_5: Step = Step {
     ddl: &[Ddl::Always(HELD_ENTRIES)],
 };
 
+/// When a sync last read the feed to its end, in unix seconds by this device's clock (one row,
+/// id = 0). Two weeks without one is an alert ([`crate::alerts`]).
+const SYNC_COMPLETED: &str = "
+CREATE TABLE sync_completed (
+    id INTEGER NOT NULL PRIMARY KEY,
+    at BIGINT NOT NULL
+);
+";
+
+/// v5 → v6: the store remembers its last completed sync.
+const STEP_5_TO_6: Step = Step {
+    from: 5,
+    to: 6,
+    name: "v5_to_v6_sync_completed",
+    ddl: &[Ddl::Always(SYNC_COMPLETED)],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_0_TO_1,
@@ -278,6 +295,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_2_TO_3,
     STEP_3_TO_4,
     STEP_4_TO_5,
+    STEP_5_TO_6,
 ];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that

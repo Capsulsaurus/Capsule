@@ -24,6 +24,7 @@ use capsule_sdk::albums::{AlbumClient, AlbumTransport};
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod alerts;
 mod backup;
 mod drops;
 

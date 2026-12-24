@@ -81,6 +81,11 @@ list is closed for this `schema`:
 | 8 | `partial` | The command ran to its end and part of it failed; the document names the parts |
 | 9 | `attention` | The command did its work, and something needs your attention |
 
+`capsule status --library PATH` is the command to run from a timer. It exits 9 when changes have waited
+two weeks for a sync, a check of the recovery secret is due, storage fills up, something is in
+quarantine, or a guest's file waits. Under `alerts.unchecked` it names what it could not check, for
+example because no library was named or the server did not answer.
+
 `capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`

@@ -1791,6 +1791,9 @@ pub async fn sync(
     if let (Some(library), Some(directory)) = (library, replaced) {
         library.use_account_directory(directory)?;
     }
+    if outcome.is_ok() && !dry_run {
+        syncstore::record_completed_sync(db, jiff::Timestamp::now()).await?;
+    }
     outcome.map(|summary| SyncSummary {
         recovery: backup,
         ..summary

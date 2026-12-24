@@ -12,6 +12,7 @@ use capsule_core::backup::kit::{KitAlbum, KitContents, RecoveryKit};
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::notify::RecoveryFacts;
 use capsule_library::lifecycle::{LifecycleError, SeenEscrow, Workspace};
 use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::recovery::{
@@ -168,6 +169,15 @@ fn scheduled(
         checks.cadence.rearm(now, RearmTrigger::SecretRotated);
     }
     Ok(checks)
+}
+
+/// The schedule of the checks as an alert is decided from it. `None` when no sync has seen a
+/// recovery backup of this account.
+pub(crate) fn facts(
+    library: &Workspace,
+    now: Timestamp,
+) -> Result<Option<RecoveryFacts>, RemoteError> {
+    Ok(load(library)?.map(|checks| checks.cadence.notify_facts(now)))
 }
 
 fn report(checks: &Checks, copy: Option<&RecoveryKit>, now: Timestamp) -> CheckReport {
