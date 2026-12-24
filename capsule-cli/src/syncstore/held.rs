@@ -21,6 +21,7 @@
 //! | A sync judges it: its history cannot be had | stays, or is dropped if `passed` | cannot | the same |
 //! | A sync judges it: refused | refused, or dropped if `passed` | cannot | the same |
 //! | The app is updated | judged by the next sync | judged by the next sync, `newer` still set | the same |
+//! | The user names it to [`forget`] | dropped | dropped | dropped |
 //!
 //! An entry is judged from the head, so one the server served before a later one and that follows
 //! that one all the same verifies, or waits for its key: `passed` alone drops nothing. During a
@@ -33,6 +34,7 @@ use capsule_library::lifecycle::VerifiedHead;
 use capsule_sdk::sync::{ChangeKind, FeedEntry};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension as _, params};
+use thiserror::Error;
 
 use super::{
     LocalDb, Retention, SyncStoreError, SyncedAssetRow, deadline_of, decode_id, encode_id,
@@ -409,4 +411,121 @@ fn delete(conn: &Connection, asset_id: &str, record: &[u8]) -> rusqlite::Result<
         params![asset_id, record],
     )?;
     Ok(())
+}
+
+/// A held entry the user dropped.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Forgotten {
+    /// The asset it was of.
+    pub asset: String,
+    /// The hash of its record, in hex.
+    pub entry: String,
+    /// Why it was held.
+    pub reason: String,
+    /// What was found, in English.
+    pub detail: String,
+    /// How many entries of the asset are still held.
+    pub left: usize,
+}
+
+/// Why no held entry was dropped.
+#[derive(Debug, Error)]
+pub enum ForgetError {
+    /// The store could not be read or written.
+    #[error(transparent)]
+    Store(#[from] SyncStoreError),
+    /// Nothing is held for the asset. What verified is not dropped.
+    #[error("nothing is held for asset {0}; what verified is never dropped")]
+    NothingHeld(String),
+    /// The asset has no such entry.
+    #[error("asset {asset} has no held entry {entry}; it has {held}")]
+    NoSuchEntry {
+        /// The asset.
+        asset: String,
+        /// The hash given.
+        entry: String,
+        /// Those it has.
+        held: String,
+    },
+    /// The asset has several, and none was named.
+    #[error("asset {asset} has several held entries, name one with --entry: {held}")]
+    SeveralHeld {
+        /// The asset.
+        asset: String,
+        /// Those it has.
+        held: String,
+    },
+}
+
+/// Drop the held entry of `asset` whose record has the hash `entry`, or the only one it has. This is
+/// the user's way out of an entry that can never be settled.
+///
+/// The verified head, the cursor and the high-water marks stay as they are, so the server cannot
+/// use it to take the asset back. It serves the entry again only when the asset changes or in a
+/// resync, and the entry is then held again.
+///
+/// # Errors
+///
+/// [`ForgetError`], and nothing was dropped.
+pub async fn forget(
+    db: &LocalDb,
+    asset: &str,
+    entry: Option<&str>,
+) -> Result<Forgotten, ForgetError> {
+    let rows: Vec<(String, Vec<u8>, String, String)> = db
+        .call(|conn| {
+            conn.prepare(
+                "SELECT asset_id, record, reason, detail FROM synced_held ORDER BY sync_seq, rowid",
+            )?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect()
+        })
+        .await
+        .map_err(SyncStoreError::from)?;
+    let mut held = Vec::new();
+    for (id, record, reason, detail) in rows {
+        if String::from_utf8_lossy(&decode_id(&id)?) == asset {
+            held.push((hash_bytes(&record).to_hex(), id, record, reason, detail));
+        }
+    }
+    let named = || {
+        let named: Vec<String> = held
+            .iter()
+            .map(|(hash, _, _, reason, _)| format!("{hash} ({reason})"))
+            .collect();
+        named.join(", ")
+    };
+    let at = match (entry, held.len()) {
+        (_, 0) => return Err(ForgetError::NothingHeld(asset.to_owned())),
+        (Some(entry), _) => held
+            .iter()
+            .position(|(hash, ..)| hash.eq_ignore_ascii_case(entry))
+            .ok_or_else(|| ForgetError::NoSuchEntry {
+                asset: asset.to_owned(),
+                entry: entry.to_owned(),
+                held: named(),
+            })?,
+        (None, 1) => 0,
+        (None, _) => {
+            return Err(ForgetError::SeveralHeld {
+                asset: asset.to_owned(),
+                held: named(),
+            });
+        }
+    };
+    let left = held.len() - 1;
+    let (entry, id, record, reason, detail) = held.swap_remove(at);
+    db.call(move |conn| delete(conn, &id, &record))
+        .await
+        .map_err(SyncStoreError::from)?;
+    tracing::info!(%asset, %entry, %reason, %detail, "sync: a held entry was dropped by the user");
+    Ok(Forgotten {
+        asset: asset.to_owned(),
+        entry,
+        reason,
+        detail,
+        left,
+    })
 }

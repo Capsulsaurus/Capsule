@@ -3196,6 +3196,44 @@
       "name": "sync",
       "subcommands": [
         {
+          "about": "Drop an entry of the feed that is held because nothing can verify it, such as one that claims to be from a newer version of Capsule and that no version reads. Local only: what verified is never dropped, and an entry the server serves again is held again",
+          "args": [
+            {
+              "help": "The asset the entry is of, as `capsule sync` and `capsule list` print it",
+              "id": "asset",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET"
+              ]
+            },
+            {
+              "help": "The entry to drop, by the hash `capsule sync --json` gives; needed only when the asset has several",
+              "id": "entry",
+              "long": "entry",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HASH"
+              ]
+            },
+            {
+              "help": "Print the dropped entry as one JSON document on stdout: its asset, hash, reason and detail, and how many entries of the asset are still held",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "forget"
+        },
+        {
           "about": "Give the server back the signed manifests this library holds and its feed no longer lists, after it rebuilt this library's index. Manifests only: no bytes are uploaded",
           "args": [
             {

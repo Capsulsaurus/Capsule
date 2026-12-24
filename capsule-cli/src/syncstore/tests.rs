@@ -1056,4 +1056,55 @@ async fn a_verified_head_is_remembered_with_its_wrapped_key() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The user drops one held entry by its hash. What verified, the marks and the other entries stay,
+/// and an asset with several is asked which.
+#[tokio::test]
+async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x58).to_string();
+    let with = |seq, manifest_cbor: Vec<u8>| FeedEntry {
+        manifest_cbor,
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    assert!(matches!(
+        forget(&db, &asset, None).await,
+        Err(ForgetError::NothingHeld(_))
+    ));
+    let verified = with(1, record(Uuid::from_u128(0x58), Action::Create, None));
+    let (first, second) = (with(2, b"one".to_vec()), with(3, b"two".to_vec()));
+    hold_newer(&db, verified.clone(), first.clone()).await;
+    let hold = HashMap::from([(second.asset_id.clone(), Hold::no_library())]);
+    persist_page(
+        &db,
+        &page(vec![second.clone()], 0x42),
+        &HashSet::new(),
+        &hold,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        forget(&db, &asset, None).await,
+        Err(ForgetError::SeveralHeld { .. })
+    ));
+    let head = hash_bytes(&verified.manifest_cbor).to_hex();
+    assert!(matches!(
+        forget(&db, &asset, Some(&head)).await,
+        Err(ForgetError::NoSuchEntry { .. })
+    ));
+    let last = hash_bytes(&second.manifest_cbor).to_hex();
+    let forgotten = forget(&db, &asset, Some(&last)).await.unwrap();
+    assert_eq!((forgotten.entry, forgotten.left), (last, 1));
+    assert_eq!(held_records(&db).await, [first.manifest_cbor]);
+    assert_eq!(forget(&db, &asset, None).await.unwrap().reason, Hold::NEWER);
+
+    assert!(held_records(&db).await.is_empty());
+    let rows = synced_rows(&db).await;
+    assert!(rows.len() == 1 && rows[0].verified && rows[0].sync_seq == 1);
+    // The position of a dropped entry is still a floor.
+    let state = load_sync_state(&db).await.unwrap();
+    assert_eq!(state.high_water(b"album"), Some(3));
+    let _ = std::fs::remove_file(path);
+}
+
 mod model;

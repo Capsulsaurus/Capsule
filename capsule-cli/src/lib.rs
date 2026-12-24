@@ -1209,6 +1209,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             reannounce_workspace(&ws, dry_run, json).await?;
         }
         Commands::Sync {
+            command: Some(SyncCommands::Forget { asset, entry, json }),
+            ..
+        } => sync_forget(&asset, entry.as_deref(), json).await?,
+        Commands::Sync {
             command: None,
             force,
             dry_run,
@@ -2333,6 +2337,29 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
         }
         Err(error) => Err(sync_run_error(&error)),
     }
+}
+
+/// `capsule sync forget`: drop one held entry the feed served and nothing can settle.
+async fn sync_forget(asset: &str, entry: Option<&str>, json: bool) -> Result<()> {
+    let db = db::init_sqlite()
+        .await
+        .map_err(|error| eyre!("Failed to open local database: {error}"))?;
+    let forgotten = syncstore::forget(&db, asset, entry)
+        .await
+        .map_err(|error| eyre!("Forget failed: {error}"))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&forgotten)?);
+    } else {
+        println!(
+            "{}",
+            format!(
+                "{}: dropped the held entry {} ({}). {} more held. What verified stays as it was.",
+                forgotten.asset, forgotten.entry, forgotten.reason, forgotten.left
+            )
+            .yellow()
+        );
+    }
+    Ok(())
 }
 
 /// Say which assets are not listed and why, and what verifies them when no library was given.

@@ -39,6 +39,7 @@ use crate::syncverify::{Hold, HoldState};
 
 mod held;
 use held::HeldRow;
+pub use held::{ForgetError, Forgotten, forget};
 pub(crate) use held::{Which, judge_held, newer_held};
 
 /// The singleton row id for the one opaque feed cursor.
@@ -642,7 +643,8 @@ pub(crate) fn is_bare_purge(entry: &FeedEntry) -> bool {
 pub struct Unverified {
     /// The asset's id, as the feed gives it.
     pub asset: String,
-    /// The hash of the entry's record in hex. `None` for an asset with no entry held.
+    /// The hash of the entry's record in hex, which names it to `capsule sync forget`. `None` for an
+    /// asset with no entry held.
     pub entry: Option<String>,
     /// Whether it may still verify as it is.
     pub state: HoldState,
@@ -727,7 +729,8 @@ pub fn newer_version_advice(unverified: &[Unverified]) -> Option<String> {
     (newer > 0).then(|| {
         format!(
             "{newer} synced asset(s) were {}. They are kept as they are, and this version cannot \
-             edit them. Update Capsule, then sync again.",
+             edit them. Update Capsule, then sync again. If no version can read one, `capsule sync \
+             forget ASSET` drops it.",
             crate::show::MADE_BY_NEWER
         )
     })
