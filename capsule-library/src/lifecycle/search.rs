@@ -260,6 +260,41 @@ impl Workspace {
         Ok((query, compiled))
     }
 
+    /// What `text` finds, for a caller that acts on all of it, and what has to be said about the
+    /// answer: the remarks on the query, the names read for others, and a scan that stopped early.
+    pub(crate) fn select_by_search(
+        &self,
+        text: &str,
+        scope: SearchScope,
+        places: Places<'_>,
+    ) -> Result<(Vec<Uuid>, Vec<String>)> {
+        let query = Query::parse(text);
+        let index = IndexNames::new(self, scope.view(), places);
+        let compiled = compile(&query, &index, scope != SearchScope::Library);
+        let hits = self.run(&compiled.predicate, scope, &index, |_| None)?;
+        index.check()?;
+        let mut remarks: Vec<String> = query
+            .diagnostics
+            .iter()
+            .chain(&compiled.diagnostics)
+            .map(|remark| match remark.text.as_str() {
+                "" => remark.kind.to_string(),
+                about => format!("{about}: {}", remark.kind),
+            })
+            .collect();
+        remarks.extend(compiled.words.iter().filter_map(|word| {
+            let read = word.read_as.as_ref()?;
+            Some(format!(
+                "nothing has {:?}, so {read:?} was taken",
+                word.text
+            ))
+        }));
+        if index.gave_up.get() {
+            remarks.push("it stopped early on a very short word, so more may match".to_owned());
+        }
+        Ok((hits.into_iter().map(|hit| hit.id).collect(), remarks))
+    }
+
     /// The members of `predicate` now, newest capture first: what a saved search returns.
     ///
     /// # Errors

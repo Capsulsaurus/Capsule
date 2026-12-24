@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use capsule_library::export::{
-    Event, ExportReport, JobSummary, Original, Originals, OriginalsHere, Plan, Refusal,
+    Event, ExportReport, JobSummary, NoOriginal, Original, Originals, OriginalsHere, Plan, Refusal,
 };
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::fetch::BlobSource;
@@ -54,23 +54,27 @@ impl<'a, B: BlobSource + Sync> FromServer<'a, B> {
 }
 
 impl<B: BlobSource + Sync> Originals for FromServer<'_, B> {
-    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, String> {
+    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, NoOriginal> {
         if let Ok(here) = OriginalsHere.original(workspace, asset) {
             return Ok(here);
         }
-        let entry = self
-            .entries
-            .remove(asset)
-            .ok_or("its original is not on this device, and the server does not list it")?;
+        let unlisted = || {
+            let reason = "its original is not on this device, and the server does not list it";
+            NoOriginal::Asset(reason.to_owned())
+        };
+        // Kept, because an archive that is written again asks for it again.
+        let entry = self.entries.get(asset).cloned().ok_or_else(unlisted)?;
         let fetch = restore::restore_entries(workspace, self.source, vec![entry], &self.options);
         let summary =
             tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(fetch))
-                .map_err(|error| error.to_string())?;
-        let outcome = summary.outcomes.into_iter().next();
-        let outcome = outcome.ok_or("the server does not list it")?;
+                .map_err(|error| NoOriginal::ForNow(error.to_string()))?;
+        let outcome = summary.outcomes.into_iter().next().ok_or_else(unlisted)?;
         match (outcome.path, outcome.error) {
             (Some(path), None) => Ok(Original::Fetched(path.into())),
-            (_, error) => Err(error.map_or("it was not fetched".to_owned(), |e| e.message)),
+            (_, Some(error)) if error.for_now => Err(NoOriginal::ForNow(error.message)),
+            (_, error) => Err(NoOriginal::Asset(
+                error.map_or("it was not fetched".to_owned(), |error| error.message),
+            )),
         }
     }
 }
@@ -153,6 +157,16 @@ pub fn warnings(plan: &Plan, free: Option<u64>) -> Vec<String> {
              remove. --as jpeg writes copies without it.",
             plan.with_embedded_location
         ));
+    }
+    if plan.videos_unexamined > 0 {
+        said.push(format!(
+            "{} videos leave as they are, and were not examined for a place the camera wrote into \
+             the file.",
+            plan.videos_unexamined
+        ));
+    }
+    for remark in &plan.search_remarks {
+        said.push(format!("About the search: {remark}."));
     }
     let (assets, bytes) = plan.remote();
     if !assets.is_empty() {

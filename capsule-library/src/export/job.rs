@@ -64,6 +64,50 @@ pub struct JobSummary {
     pub finished: usize,
 }
 
+/// What a journal says is finished.
+#[derive(Debug, Default)]
+struct Finished {
+    files: BTreeMap<String, Written>,
+    parts: BTreeMap<usize, FinishedPart>,
+    /// How many bytes of the journal are whole lines. The last line may be cut off, and what it
+    /// was about is written again.
+    whole: u64,
+    /// How many whole lines this version cannot read.
+    unknown: usize,
+}
+
+impl Finished {
+    fn read(journal: &Path) -> io::Result<Self> {
+        let mut found = Self::default();
+        let mut lines = match File::open(journal) {
+            Ok(file) => BufReader::new(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
+            Err(error) => return Err(error),
+        };
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = lines.read_until(b'\n', &mut line)?;
+            let Some(whole) = line.strip_suffix(b"\n") else {
+                return Ok(found);
+            };
+            found.whole += read as u64;
+            match serde_json::from_slice(whole) {
+                Ok(Line::File(written)) => {
+                    found.files.insert(written.path.clone(), written);
+                }
+                Ok(Line::Part { at, part }) => {
+                    found.parts.insert(at, part);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "export: a journal entry is not known to this version");
+                    found.unknown += 1;
+                }
+            }
+        }
+    }
+}
+
 /// A job's directory, and what its journal says is finished.
 #[derive(Debug)]
 pub(super) struct Job {
@@ -98,29 +142,18 @@ impl Job {
             fs::rename(new, kept)?;
         }
         let path = directory.join(JOURNAL);
-        let mut files = BTreeMap::new();
-        let mut parts = BTreeMap::new();
-        let mut whole = 0;
-        if path.is_file() {
-            let mut lines = BufReader::new(File::open(&path)?);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                let read = lines.read_line(&mut line)?;
-                // The last line may be cut off; what it was about is written again.
-                let Some(Ok(entry)) = line.strip_suffix('\n').map(serde_json::from_str) else {
-                    break;
-                };
-                whole += read as u64;
-                match entry {
-                    Line::File(written) => {
-                        files.insert(written.path.clone(), written);
-                    }
-                    Line::Part { at, part } => {
-                        parts.insert(at, part);
-                    }
-                }
-            }
+        let Finished {
+            files,
+            parts,
+            whole,
+            unknown,
+        } = Finished::read(&path)?;
+        if unknown > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "its journal has entries this version does not know; go on with the version that \
+                 wrote them",
+            ));
         }
         let journal = OpenOptions::new()
             .create(true)
@@ -221,7 +254,8 @@ impl Workspace {
                 continue;
             };
             let plan = self.export_plan(&id)?;
-            let job = Job::open(self.root(), &plan).map_err(|error| failed(&error))?;
+            let journal = jobs(self.root()).join(id.to_string()).join(JOURNAL);
+            let job = Finished::read(&journal).map_err(|error| failed(&error))?;
             let in_parts: usize = job
                 .parts
                 .keys()

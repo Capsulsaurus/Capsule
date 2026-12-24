@@ -120,6 +120,14 @@ pub struct Plan {
     /// How many originals leave with the place their camera wrote into the file, which no option
     /// takes out of an original.
     pub with_embedded_location: usize,
+    /// How many videos leave as they came in. Capsule does not read a place out of a video, so
+    /// nothing says whether they hold one.
+    #[serde(default)]
+    pub videos_unexamined: usize,
+    /// What the reader of a search has to know: a part of it that matched nothing or was read as
+    /// something else, and a scan that stopped early.
+    #[serde(default)]
+    pub search_remarks: Vec<String>,
     /// The archives larger than the split size, each one group of files that belong together.
     pub oversized: Vec<String>,
 }
@@ -169,6 +177,13 @@ struct Item<'a> {
     copy: SidecarV1,
     /// The files made of it: its extension, and what it is.
     media: (String, Role),
+}
+
+/// What the options ask for.
+struct Selected<'a> {
+    assets: Vec<&'a AssetState>,
+    refused: Vec<Refusal>,
+    search_remarks: Vec<String>,
 }
 
 /// Whether the two files of such a stack are one photo.
@@ -228,7 +243,11 @@ impl Workspace {
             return Err(PlanError::SizeOfOriginal);
         }
 
-        let (wanted, mut refused) = self.select(&options, places)?;
+        let Selected {
+            assets: wanted,
+            mut refused,
+            search_remarks,
+        } = self.select(&options, places)?;
         let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
         for asset in wanted {
             let stack = stack_of(&asset.sidecar);
@@ -269,6 +288,7 @@ impl Workspace {
                     && recorded.is_some_and(|gps| gps.source == GpsSource::Exif)
             })
             .count();
+        let videos_unexamined = items.iter().filter(|item| is_video(item.asset)).count();
 
         let groups = self.lay_out(items, &options);
         let (parts, oversized) = split(groups, &options);
@@ -281,6 +301,8 @@ impl Workspace {
             parts,
             refused,
             with_embedded_location,
+            videos_unexamined,
+            search_remarks,
             oversized,
         };
         tracing::info!(
@@ -288,6 +310,7 @@ impl Workspace {
             files = plan.entries().count(),
             parts = plan.parts.len(),
             refused = plan.refused.len(),
+            search_remarks = plan.search_remarks.len(),
             "export: planned"
         );
         Ok(plan)
@@ -299,8 +322,9 @@ impl Workspace {
         &self,
         options: &ExportOptions,
         places: Places<'_>,
-    ) -> Result<(Vec<&AssetState>, Vec<Refusal>), PlanError> {
+    ) -> Result<Selected<'_>, PlanError> {
         let mut refused = Vec::new();
+        let mut search_remarks = Vec::new();
         let every = || self.asset_ids();
         let ids = match &options.selection {
             Selection::Library => every(),
@@ -314,8 +338,9 @@ impl Workspace {
                 ids
             }
             Selection::Search(text) => {
-                let (_, compiled) = self.explain_search(text, SearchScope::Library, places)?;
-                self.members(&compiled.predicate, SearchScope::Library)?
+                let (ids, remarks) = self.select_by_search(text, SearchScope::Library, places)?;
+                search_remarks = remarks;
+                ids
             }
             Selection::Dates(from, to) => {
                 let mut ids = every();
@@ -349,7 +374,11 @@ impl Workspace {
                 refused.push(Refusal { asset: id, reason });
             }
         }
-        Ok((found.into_values().collect(), refused))
+        Ok(Selected {
+            assets: found.into_values().collect(),
+            refused,
+            search_remarks,
+        })
     }
 
     /// Name every file. The files of one photo are one group, which is never split.
@@ -386,13 +415,18 @@ impl Workspace {
             let album = self.album_name(&first.asset.album_id);
             let folder = taken.folder(&names::folder(&first.copy, album, options.folders));
             let wanted = names::stem(&first.copy, &options.names, at + 1, width);
-            let stem = format!("{folder}{}", taken.stem(&folder, &wanted));
-            out.push(
-                group
+            // The next name too when a file of the photo would have the name of another's.
+            let entries = loop {
+                let stem = format!("{folder}{}", taken.stem(&folder, &wanted));
+                let entries: Vec<Entry> = group
                     .iter()
                     .flat_map(|item| self.entries_of(item, &stem, group.len() == 1, options))
-                    .collect(),
-            );
+                    .collect();
+                if taken.files(entries.iter().map(|entry| entry.path.as_str())) {
+                    break entries;
+                }
+            };
+            out.push(entries);
         }
         out
     }
@@ -428,7 +462,12 @@ impl Workspace {
         let mut entries = vec![entry(media.clone(), *role, size, !self.has_original(&id))];
         let album = self.album_name(&item.asset.album_id);
         if options.sidecars.xmp {
-            let path = if alone { stem } else { &media };
+            // A photo whose own extension is `xmp` keeps it in the sidecar's name.
+            let path = if alone && extension != "xmp" {
+                stem
+            } else {
+                &media
+            };
             let bytes = document::xmp(&item.copy, options.location).len() as u64;
             entries.push(entry(format!("{path}.xmp"), Role::Xmp, bytes, false));
         }

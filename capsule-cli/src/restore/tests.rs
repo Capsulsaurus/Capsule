@@ -1468,3 +1468,52 @@ async fn an_export_fetches_what_this_device_does_not_hold() {
             .is_empty()
     );
 }
+
+/// An archive is written again when one of its photos turns out damaged, and the originals that
+/// were fetched for it are needed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_written_again_still_has_its_fetched_originals() {
+    use capsule_library::export::{ExportOptions, Selection};
+
+    let fx = fixture("export-again", 3);
+    let languages = capsule_library::places::Languages::new(["en"]).unwrap();
+    let out = Scratch::new("export-again-out");
+    let staging = Scratch::new("export-again-staging");
+    let plan = || {
+        let places = capsule_library::lifecycle::Places {
+            finder: &(),
+            languages: &languages,
+        };
+        let options = ExportOptions::share(Selection::Library);
+        let destination = out.path().to_owned();
+        fx.workspace
+            .plan_export(options, destination, places)
+            .unwrap()
+    };
+    let order: Vec<Uuid> = plan().entries().map(|entry| entry.asset).collect();
+    std::fs::remove_file(fx.workspace.original_path(&order[0]).unwrap()).unwrap();
+    let damaged = fx.workspace.original_path(&order[2]).unwrap();
+    let mut bytes = std::fs::read(&damaged).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&damaged, bytes).unwrap();
+
+    let plan = plan();
+    let (missing, _) = plan.remote();
+    assert_eq!(missing, order[..1]);
+    let source = MockSource::new(fx.blobs.clone());
+    let mut originals = crate::export::FromServer::new(
+        &source,
+        fx.entries.clone(),
+        &missing,
+        options(staging.path(), RestoreScope::Library),
+    );
+    let report = tokio::task::block_in_place(|| {
+        fx.workspace.export(&plan, &mut originals, &mut |_| {
+            std::ops::ControlFlow::Continue(())
+        })
+    })
+    .unwrap();
+    let failed: Vec<Uuid> = report.failed.iter().map(|failure| failure.asset).collect();
+    assert_eq!(failed, order[2..], "{report:#?}");
+    assert_eq!(report.files, 2);
+}

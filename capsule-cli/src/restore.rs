@@ -122,6 +122,10 @@ pub struct AssetRestoreFailure {
     pub code: Option<String>,
     /// The English detail.
     pub message: String,
+    /// Whether the connection, the sign-in or this device's disk is at fault, and so the next
+    /// asset would fail too.
+    #[serde(skip)]
+    pub for_now: bool,
 }
 
 impl AssetRestoreFailure {
@@ -131,7 +135,13 @@ impl AssetRestoreFailure {
             state: None,
             code: None,
             message: message.into(),
+            for_now: false,
         }
+    }
+
+    fn for_now(mut self) -> Self {
+        self.for_now = true;
+        self
     }
 
     fn fetch(what: &str, error: &FetchError) -> Self {
@@ -141,6 +151,12 @@ impl AssetRestoreFailure {
                 .then_some(Unreadable::Corrupt),
             code: error.error_code().map(str::to_owned),
             message: format!("fetching the {what} failed: {error}"),
+            for_now: matches!(
+                error,
+                FetchError::Transient(_)
+                    | FetchError::Exhausted(_)
+                    | FetchError::Unauthenticated { .. }
+            ),
         }
     }
 
@@ -841,12 +857,12 @@ impl<W: Write> Write for Counted<'_, W> {
 }
 
 fn write_failure(error: &io::Error) -> AssetRestoreFailure {
-    AssetRestoreFailure::new("write", error.to_string())
+    AssetRestoreFailure::new("write", error.to_string()).for_now()
 }
 
 /// The failure for a disk that refused to flush the original twice, from its [`FailedFlush`].
 fn storage_fault(error: &io::Error) -> AssetRestoreFailure {
-    AssetRestoreFailure::new("local_storage", error.to_string())
+    AssetRestoreFailure::new("local_storage", error.to_string()).for_now()
 }
 
 fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {

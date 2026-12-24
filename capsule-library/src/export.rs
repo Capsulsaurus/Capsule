@@ -22,7 +22,9 @@ pub use self::options::{
     Selection, Sidecars, Size, Stacks, Version,
 };
 pub use self::plan::{Entry, Part, Plan, PlanError, Refusal, RefusalReason, Role};
-pub use self::run::{Event, ExportReport, Failure, Original, Originals, OriginalsHere, RunError};
+pub use self::run::{
+    Event, ExportReport, Failure, NoOriginal, Original, Originals, OriginalsHere, RunError,
+};
 
 #[cfg(test)]
 mod tests;

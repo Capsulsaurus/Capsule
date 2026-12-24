@@ -35,7 +35,7 @@ T4. Names are generated and never taken verbatim from metadata, so nothing is wr
 
 T5 (planned #1614). Renditions of bytes that came from elsewhere decode only where [](/design/clients/#sandboxed-decoder) allows.
 
-T6. Hidden assets are left out unless included for this one export. Trashed assets are never exported. One the user named is refused aloud, and one a wider choice would take in is not part of it.
+T6. Hidden assets are left out unless included for this one export. Trashed assets are never exported. One the user named is refused aloud, and one a wider choice would take in is not part of it. One hidden or trashed since the plan is left out at the run and reported.
 
 :::
 
@@ -66,7 +66,7 @@ A3. A kind or size the build cannot produce is refused at planning and never rep
 
 The table is closed. `original` writes the imported time and place, `current` the user's corrections of them. The bytes of an original are the imported ones either way. The table's defaults are the share preset's. The archive preset keeps file names, regions and the full location, writes both sidecars, and makes a folder per album.
 
-A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB are not offered yet ([#1811](https://github.com/Capsulsaurus/Capsule/issues/1811)), and JPEG XL refuses a photo with another profile than sRGB.
+A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB are not offered yet ([#1811](https://github.com/Capsulsaurus/Capsule/issues/1811)), and JPEG XL refuses a photo whose profile does not describe sRGB. A grey photo's profile is never put into a rendition, which is RGB: one with sRGB's tones becomes plain sRGB, and any other is refused.
 
 | Option                | Values                                                                             | Default                      |
 | --------------------- | ---------------------------------------------------------------------------------- | ---------------------------- |
@@ -89,7 +89,7 @@ A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB ar
 
 :::rules[Options]{complete}
 
-O1. The plan counts the originals whose place came from the file itself, and the run warns before it starts. Removing what a file embeds needs a rendition kind, whose output carries its colour profile and no other metadata.
+O1. The plan counts the originals whose place came from the file itself, and the run warns before it starts. It also says how many videos leave as they came in, because nothing reads a place out of a video. A search that was read otherwise than typed, or that stopped early, is a warning too, since a misspelt exclusion excludes nothing. Removing what a file embeds needs a rendition kind, whose output carries its colour profile and no other metadata.
 
 O2. A Live Photo's still and clip, and a RAW and its JPEG, form one file group: one name stem, one folder, one archive part, never split. "Still only" drops the clip, and "primary only" keeps each stack's primary.
 
@@ -115,9 +115,9 @@ N2. `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHM
 
 N3. `title` is the first line of the caption, or else `original`. `sequential` is the prefix with a zero-padded counter, oldest first. `id` is the asset id.
 
-N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped, and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
+N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped (`nul.txt` is `nul_.txt`), and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
 
-N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains a space and `(2)`, then `(3)`, shared by a file group.
+N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains a space and `(2)`, then `(3)`, shared by a file group. No two files of a plan have one path, sidecars, the checksums and the manifest included.
 
 N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset has one album, so it is written once.
 
@@ -175,13 +175,13 @@ R1. A run is a job with a UUIDv7, kept in the library with its plan, options and
 
 R2. A folder export writes through a temporary name. Resume skips each journaled file whose size still matches, and removes stray temporaries.
 
-R3. An archive resumes by part. A finished part whose size still matches is never rewritten. An unfinished one is written again from its start, so at most one part is lost.
+R3. An archive resumes by part. A finished part whose size still matches is never rewritten. An unfinished one is written again from its start, so at most one part is lost. A journal entry that this version does not know refuses the resume, and listing jobs changes none.
 
 R4. An entry that fails midway cannot be taken back from a streamed archive, so the part is rewritten without that asset and the asset is reported. A folder deletes the temporary.
 
 R5. An asset that changed since planning is written as it is, with that head in the manifest. One deleted since is skipped and reported.
 
-R6. A remote original is verified in a staging file before its entry starts. The cost is one asset of disk, and a failed fetch touches no archive.
+R6. A remote original is verified in a staging file before its entry starts. The cost is one asset of disk, and a failed fetch touches no archive. A lost connection or sign-in, which would fail every later fetch too, stops the run in a resumable state.
 
 R7. No original is held in memory unless it is decoded for a rendition. Beside that, memory holds the plan, which grows with the number of files, and one part's directory.
 
@@ -192,6 +192,8 @@ R9. Fetches run as user-requested originals, so a metered path asks first ([](/d
 R10. Stopping, by an interrupt or by the caller, leaves the job resumable. Cancelling a job forgets it and leaves its finished files where they are.
 
 R11. A full destination stops the run in a resumable state.
+
+R12. An export writes over no file, on its first run or a resumed one. One in the way stops it in a resumable state. The only file it replaces is one whose every byte begins the file it writes, which is what a killed run leaves.
 
 :::
 
@@ -223,10 +225,10 @@ D1. A reader treats every archive as hostile. Names are cleaned, are only compar
 
 - Names: `capsule-library/src/export/names/tests.rs::a_component_is_a_name_every_file_system_takes`, `no_text_leaves_its_folder` and `names_that_differ_in_case_alone_are_the_same_name` in the same file, and `capsule-library/src/export/tests.rs::every_selection_and_scheme_has_its_names`.
 - What leaves: `capsule-library/src/export/tests.rs::the_share_preset_takes_away_what_the_archive_preset_keeps`, `capsule-library/src/export/tests.rs::hidden_and_trashed_photos_stay_unless_the_hidden_ones_are_asked_for`, `capsule-library/src/export/tests.rs::a_rendition_is_smaller_and_what_cannot_be_rendered_is_refused`.
-- Groups and parts: `capsule-library/src/export/tests.rs::a_pair_shares_one_name_and_one_archive`.
+- Groups and parts: `capsule-library/src/export/tests.rs::a_pair_shares_one_name_and_one_archive`, `capsule-library/src/export/tests.rs::no_two_files_of_a_plan_share_a_path`.
 - Formats: `capsule-library/src/export/archive/tests.rs::a_zip_streams_its_entries_and_keeps_both_times`, `a_zip_of_more_entries_than_the_old_field_holds_is_read_back` and `a_tar_keeps_long_names_and_old_dates` in the same file. `archives_past_four_gigabytes_open_in_other_tools` there writes 8 GiB and is run by hand: Info-ZIP, 7-Zip and Python read the result.
-- Damage and interruption: `capsule-library/src/export/tests.rs::a_damaged_original_is_in_no_archive_and_the_rest_is`, `capsule-library/src/export/tests.rs::a_run_stopped_anywhere_resumes_to_the_same_bytes`, `capsule-library/src/export/tests.rs::a_journal_cut_off_in_a_line_and_a_file_cut_short_are_written_again`, `capsule-library/src/export/tests.rs::nothing_in_the_destination_is_written_over`.
-- Remote originals: `capsule-library/src/export/tests.rs::an_original_that_is_elsewhere_is_fetched_checked_and_not_kept`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`.
+- Damage and interruption: `capsule-library/src/export/tests.rs::a_damaged_original_is_in_no_archive_and_the_rest_is`, `capsule-library/src/export/tests.rs::a_run_stopped_anywhere_resumes_to_the_same_bytes`, `capsule-library/src/export/tests.rs::a_journal_cut_off_in_a_line_and_a_file_cut_short_are_written_again`, `capsule-library/src/export/tests.rs::nothing_in_the_destination_is_written_over`, `capsule-library/src/export/tests.rs::a_resumed_export_writes_over_nothing_that_was_put_in_its_way`, `capsule-library/src/export/tests.rs::a_file_the_journal_missed_is_the_exports_own`, `capsule-library/src/export/tests.rs::a_lost_connection_stops_the_export_where_it_can_go_on`.
+- Remote originals: `capsule-library/src/export/tests.rs::an_original_that_is_elsewhere_is_fetched_checked_and_not_kept`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`, `capsule-cli/src/restore/tests.rs::an_archive_written_again_still_has_its_fetched_originals`.
 - The command: `capsule-cli/tests/json_contract.rs::export_json_plans_writes_and_exits_by_what_is_left_out`, `capsule-cli/tests/json_contract.rs::export_json_lists_resumes_and_cancels_a_cut_off_run`.
 
 **Windows Explorer and macOS Archive Utility are untested**, and so are bsdtar and Java. Also untested: a full disk, and a process killed rather than stopped.

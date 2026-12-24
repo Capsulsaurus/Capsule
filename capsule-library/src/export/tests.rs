@@ -507,7 +507,7 @@ fn a_journal_cut_off_in_a_line_and_a_file_cut_short_are_written_again() {
     let mut lines = fs::read(&journal).unwrap();
     lines.truncate(lines.len() - 10);
     fs::write(&journal, lines).unwrap();
-    fs::write(out.path().join("Trip/a.png"), b"short").unwrap();
+    fs::write(out.path().join("Trip/a.png"), &png(1000)[..5]).unwrap();
     let report = run(&lib.ws, &plan);
     assert_eq!((report.files, report.is_complete()), (6, true));
     let files = tree(out.path());
@@ -542,11 +542,12 @@ fn nothing_in_the_destination_is_written_over() {
 struct Remote(TempDir, BTreeMap<Uuid, Vec<u8>>);
 
 impl Originals for Remote {
-    fn original(&mut self, ws: &Workspace, asset: &Uuid) -> Result<Original, String> {
+    fn original(&mut self, ws: &Workspace, asset: &Uuid) -> Result<Original, NoOriginal> {
         if let Ok(here) = OriginalsHere.original(ws, asset) {
             return Ok(here);
         }
-        let bytes = self.1.get(asset).ok_or("the server does not list it")?;
+        let unlisted = || NoOriginal::Asset("the server does not list it".to_owned());
+        let bytes = self.1.get(asset).ok_or_else(unlisted)?;
         let path = self.0.path().join(asset.to_string());
         fs::write(&path, bytes).unwrap();
         Ok(Original::Fetched(path))
@@ -601,6 +602,264 @@ fn a_photo_deleted_since_the_plan_is_left_out_and_said_so() {
     let entries = manifest["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["provenance_head"], head.to_string());
+}
+
+/// Export `plan` and stop it once `files` of its files are finished.
+fn cut_off(ws: &Workspace, plan: &Plan, files: usize) {
+    let mut finished = 0;
+    let report = ws.export(plan, &mut OriginalsHere, &mut |event| {
+        finished += usize::from(matches!(event, Event::EntryFinished { .. }));
+        if finished < files {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    });
+    assert!(!report.unwrap().finished);
+}
+
+#[test]
+fn a_resumed_export_writes_over_nothing_that_was_put_in_its_way() {
+    for (container, contested) in [
+        (Container::Folder, "Trip/b.png"),
+        (Container::Folder, "SHA256SUMS"),
+        (Container::Zip, "capsule-export.zip"),
+    ] {
+        let lib = library(&["a.png", "b.png"]);
+        let out = TempDir::new().unwrap();
+        let mut options = ExportOptions::archive(Selection::Library);
+        options.container = container;
+        let plan = plan(&lib.ws, options, out.path());
+        cut_off(&lib.ws, &plan, 1);
+        let contested = out.path().join(contested);
+        fs::create_dir_all(contested.parent().unwrap()).unwrap();
+        fs::write(&contested, b"mine").unwrap();
+        let refused = lib.ws.export(
+            &plan,
+            &mut OriginalsHere,
+            &mut |_| ControlFlow::Continue(()),
+        );
+        assert!(
+            matches!(&refused, Err(RunError::Occupied(path)) if *path == contested),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read(&contested).unwrap(), b"mine");
+        let left = tree(out.path());
+        assert!(left.keys().all(|name| !name.contains("partial")));
+
+        // Out of the way, the export goes on from where it was.
+        fs::remove_file(&contested).unwrap();
+        assert!(run(&lib.ws, &plan).is_complete());
+    }
+}
+
+/// A file the user edited after the export wrote it is the user's.
+#[test]
+fn a_finished_file_that_was_edited_since_is_not_replaced() {
+    let lib = library(&["a.png", "b.png"]);
+    let out = TempDir::new().unwrap();
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.container = Container::Folder;
+    let plan = plan(&lib.ws, options, out.path());
+    cut_off(&lib.ws, &plan, 1);
+    let edited = out.path().join("Trip/a.png");
+    fs::write(&edited, b"edited").unwrap();
+    let refused = lib.ws.export(
+        &plan,
+        &mut OriginalsHere,
+        &mut |_| ControlFlow::Continue(()),
+    );
+    assert!(matches!(&refused, Err(RunError::Occupied(path)) if *path == edited));
+    assert_eq!(fs::read(&edited).unwrap(), b"edited");
+}
+
+/// A run that is killed after a file has its name and before the journal says so.
+#[test]
+fn a_file_the_journal_missed_is_the_exports_own() {
+    for (container, written) in [
+        (Container::Folder, "Trip/b.png"),
+        (Container::Zip, "capsule-export.zip"),
+    ] {
+        let lib = library(&["a.png", "b.png"]);
+        let whole = TempDir::new().unwrap();
+        let mut options = ExportOptions::archive(Selection::Library);
+        options.container = container;
+        let at_once = plan(&lib.ws, options, whole.path());
+        assert!(run(&lib.ws, &at_once).is_complete());
+        let out = TempDir::new().unwrap();
+        let part_way = Plan {
+            id: Uuid::now_v7(),
+            destination: out.path().to_owned(),
+            ..at_once
+        };
+        cut_off(&lib.ws, &part_way, 1);
+        fs::create_dir_all(out.path().join("Trip")).unwrap();
+        fs::copy(whole.path().join(written), out.path().join(written)).unwrap();
+        assert!(run(&lib.ws, &part_way).is_complete());
+        let files = tree(out.path());
+        assert_eq!(files[written], tree(whole.path())[written]);
+    }
+}
+
+#[test]
+fn a_photo_hidden_since_the_plan_is_left_out() {
+    let mut lib = library(&["a.png", "b.png"]);
+    let out = TempDir::new().unwrap();
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.container = Container::Folder;
+    let kept_out = plan(&lib.ws, options.clone(), &out.path().join("without"));
+    options.include_hidden = true;
+    let included = plan(&lib.ws, options, &out.path().join("with"));
+    lib.ws.set_hidden(&lib.photos[0], true).unwrap();
+    let report = run(&lib.ws, &kept_out);
+    assert_eq!(report.failed.len(), 1);
+    assert!(
+        report.failed[0].reason.contains("hidden"),
+        "{:?}",
+        report.failed
+    );
+    let files = tree(&kept_out.destination);
+    assert!(files.keys().all(|path| !path.contains("a.")), "{files:?}");
+    assert!(run(&lib.ws, &included).is_complete());
+}
+
+/// Reaches its server for as many originals as are left to it.
+struct Dropping(Remote, usize);
+
+impl Originals for Dropping {
+    fn original(&mut self, ws: &Workspace, asset: &Uuid) -> Result<Original, NoOriginal> {
+        let Some(left) = self.1.checked_sub(1) else {
+            return Err(NoOriginal::ForNow("no route to host".to_owned()));
+        };
+        self.1 = left;
+        self.0.original(ws, asset)
+    }
+}
+
+#[test]
+fn a_lost_connection_stops_the_export_where_it_can_go_on() {
+    for container in [Container::Folder, Container::Zip] {
+        let lib = library(&["a.png", "b.png", "c.png"]);
+        let mut there = BTreeMap::new();
+        for id in &lib.photos {
+            let path = lib.ws.original_path(id).unwrap();
+            there.insert(*id, fs::read(&path).unwrap());
+            fs::remove_file(path).unwrap();
+        }
+        let out = TempDir::new().unwrap();
+        let mut options = ExportOptions::archive(Selection::Library);
+        options.container = container;
+        let plan = plan(&lib.ws, options, out.path());
+        let mut originals = Dropping(Remote(TempDir::new().unwrap(), there), 1);
+        let run = |originals: &mut Dropping| {
+            lib.ws
+                .export(&plan, originals, &mut |_| ControlFlow::Continue(()))
+        };
+        let stopped = run(&mut originals);
+        assert!(
+            matches!(stopped, Err(RunError::Unreachable(_))),
+            "{stopped:?}"
+        );
+        assert_eq!(lib.ws.export_jobs().unwrap().len(), 1);
+        originals.1 = usize::MAX;
+        assert!(run(&mut originals).unwrap().is_complete());
+    }
+}
+
+#[test]
+fn a_search_that_was_read_otherwise_is_said_so_in_the_plan() {
+    let mut lib = library(&["a.png", "b.png"]);
+    lib.ws.tag_add(&lib.photos[0], "private").unwrap();
+    let remarks = |text: &str| {
+        let options = ExportOptions::archive(Selection::Search(text.into()));
+        let plan = plan(&lib.ws, options, Path::new("/nowhere"));
+        (plan.entries().count(), plan.search_remarks)
+    };
+    assert_eq!(remarks("-#private").1, [""; 0]);
+    let (all, said) = remarks("-#privat");
+    assert!(all > 3, "the misspelt label excludes nothing");
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].contains("privat") && said[0].contains("did you mean"),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_video_is_said_to_be_unexamined() {
+    let mut lib = library(&["a.png"]);
+    let source = TempDir::new().unwrap();
+    let clip = source.path().join("clip.mp4");
+    fs::write(&clip, b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom").unwrap();
+    lib.ws.import_asset(lib.album, &clip).unwrap();
+    let options = ExportOptions::share(Selection::Library);
+    let plan = plan(&lib.ws, options, Path::new("/nowhere"));
+    assert_eq!(
+        (plan.with_embedded_location, plan.videos_unexamined),
+        (0, 1)
+    );
+}
+
+/// A RAW and a JPEG of one stem have sidecars named for their files, which a lone photo's may
+/// not have too.
+#[test]
+fn no_two_files_of_a_plan_share_a_path() {
+    let mut lib = library(&["a.png", "a.png.png", "SHA256SUMS.png"]);
+    let source = TempDir::new().unwrap();
+    let import = |lib: &mut Library, name: &str, bytes: &[u8]| {
+        let path = source.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        lib.ws.import_asset(lib.album, &path).unwrap()
+    };
+    let raw = import(&mut lib, "a.dng", &[7; 900]);
+    import(&mut lib, "a.png.json", &[8; 90]);
+    import(&mut lib, "b.xmp", &[9; 90]);
+    import(&mut lib, "capsule-export.json", &[10; 90]);
+    let pair = [
+        (lib.photos[0], StackRole::Member),
+        (raw, StackRole::Primary),
+    ];
+    stack(&mut lib.ws, &pair, StackType::RawJpeg);
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.folders = Folders::None;
+    let plan = plan(&lib.ws, options, Path::new("/nowhere"));
+    let mut seen: std::collections::BTreeSet<String> = ["sha256sums", "capsule-export.json"]
+        .map(str::to_owned)
+        .into();
+    for path in paths(&plan) {
+        assert!(seen.insert(path.to_lowercase()), "{path} is given twice");
+    }
+    assert_eq!(plan.entries().count(), 7 * 3);
+}
+
+/// Listing changes no job, and one a newer version wrote is not gone on with.
+#[test]
+fn a_journal_entry_of_a_newer_version_is_kept_and_not_guessed_at() {
+    let lib = library(&["a.png", "b.png"]);
+    let out = TempDir::new().unwrap();
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.container = Container::Folder;
+    let plan = plan(&lib.ws, options, out.path());
+    cut_off(&lib.ws, &plan, 1);
+    let journal = lib
+        .ws
+        .root()
+        .join(".library/exports")
+        .join(plan.id.to_string())
+        .join("journal.jsonl");
+    let mut written = fs::read_to_string(&journal).unwrap();
+    written.push_str("{\"checkpoint\":{\"at\":3}}\n{\"file\":{\"pa");
+    fs::write(&journal, &written).unwrap();
+    let jobs = lib.ws.export_jobs().unwrap();
+    assert_eq!((jobs.len(), jobs[0].finished), (1, 1));
+    assert_eq!(fs::read_to_string(&journal).unwrap(), written);
+    let refused = lib.ws.export(
+        &plan,
+        &mut OriginalsHere,
+        &mut |_| ControlFlow::Continue(()),
+    );
+    assert!(matches!(refused, Err(RunError::Job(_))), "{refused:?}");
+    assert_eq!(fs::read_to_string(&journal).unwrap(), written);
 }
 
 #[test]

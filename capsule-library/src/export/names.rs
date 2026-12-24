@@ -42,7 +42,8 @@ pub(super) fn component(text: &str) -> Option<String> {
         name.replace_range(..1, "_");
     }
     if is_device(&name) {
-        name.push('_');
+        // Before the first dot, since a device keeps its meaning whatever follows one.
+        name.insert(name.find('.').unwrap_or(name.len()), '_');
     }
     (!name.is_empty()).then_some(name)
 }
@@ -141,6 +142,8 @@ pub(super) fn folder(sidecar: &SidecarV1, album: Option<&str>, folders: Folders)
 /// The names already given, compared without case, since many file systems do.
 #[derive(Debug, Default)]
 pub(super) struct Taken {
+    /// Every file, since a photo's sidecar may have the name another photo's file would get.
+    files: HashSet<String>,
     stems: HashSet<String>,
     /// Folders by their caseless name, with the spelling the first one had.
     folders: HashMap<String, String>,
@@ -162,6 +165,19 @@ impl Taken {
             path = format!("{spelled}/");
         }
         path
+    }
+
+    /// Take the path of every file of one photo, unless one is taken. Then nothing is.
+    pub(super) fn files<'a>(&mut self, paths: impl Iterator<Item = &'a str> + Clone) -> bool {
+        let reserved = [SUMS, MANIFEST].map(key);
+        let mut paths = paths.map(key);
+        let free = paths
+            .clone()
+            .all(|path| !reserved.contains(&path) && !self.files.contains(&path));
+        if free {
+            self.files.extend(&mut paths);
+        }
+        free
     }
 
     /// A stem no other photo in `folder` has, whatever its files are, so that two files of one

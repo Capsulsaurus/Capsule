@@ -39,14 +39,25 @@ pub enum Original {
     Fetched(PathBuf),
 }
 
+/// Why there is no original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoOriginal {
+    /// This one cannot be had, for the reason the report says. The export goes on without it.
+    Asset(String),
+    /// None can be had for now: the connection or the disk is at fault, and not the asset. The
+    /// export stops and can be resumed.
+    ForNow(String),
+}
+
 /// Where originals come from.
 pub trait Originals {
-    /// The original of `asset`, or why there is none.
+    /// The original of `asset`, or why there is none. It is asked for again when an archive is
+    /// written again.
     ///
     /// # Errors
     ///
-    /// The reason, as the report says it.
-    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, String>;
+    /// [`NoOriginal`].
+    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, NoOriginal>;
 }
 
 /// The originals this device holds.
@@ -54,12 +65,12 @@ pub trait Originals {
 pub struct OriginalsHere;
 
 impl Originals for OriginalsHere {
-    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, String> {
+    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, NoOriginal> {
         workspace
             .original_path(asset)
             .filter(|_| workspace.has_original(asset))
             .map(Original::Here)
-            .ok_or_else(|| "its original is not on this device".to_owned())
+            .ok_or_else(|| NoOriginal::Asset("its original is not on this device".to_owned()))
     }
 }
 
@@ -148,6 +159,8 @@ pub struct ExportReport {
     pub stripped: BTreeMap<Stripped, usize>,
     /// How many originals hold the place their camera wrote into them.
     pub with_embedded_location: usize,
+    /// How many videos may hold one too, which nothing looked for.
+    pub videos_unexamined: usize,
     /// What was left out from the start.
     pub refused: Vec<Refusal>,
     /// What went wrong on the way.
@@ -168,12 +181,16 @@ pub enum RunError {
     /// No file is in the plan. No job is kept.
     #[error("there is nothing to export")]
     Nothing,
-    /// The destination has files in it that an export must not touch. No job is kept.
+    /// The destination has a file in it that the export would write over. A job that was running
+    /// already is kept, and goes on once the file is out of the way.
     #[error("{0} is in the way; an export never writes over a file")]
     Occupied(PathBuf),
     /// The destination cannot be written.
     #[error("the destination cannot be written: {0}")]
     Destination(#[source] io::Error),
+    /// Originals cannot be had for now.
+    #[error("an original could not be fetched: {0}")]
+    Unreachable(String),
     /// The library cannot keep the job.
     #[error("the export job cannot be kept: {0}")]
     Job(#[source] io::Error),
@@ -187,6 +204,8 @@ enum Fault {
     /// Its asset's own fault. The bytes of it that are out already cannot be taken back.
     Asset(Failure),
     Destination(io::Error),
+    Occupied(PathBuf),
+    Unreachable(String),
     Job(io::Error),
     Stopped,
 }
@@ -397,6 +416,7 @@ impl Workspace {
             parts: Vec::new(),
             stripped: BTreeMap::new(),
             with_embedded_location: plan.with_embedded_location,
+            videos_unexamined: plan.videos_unexamined,
             refused: plan.refused.clone(),
             failed: Vec::new(),
         };
@@ -418,6 +438,8 @@ impl Workspace {
                 match fault {
                     Fault::Stopped => {}
                     Fault::Destination(error) => return Err(RunError::Destination(error)),
+                    Fault::Occupied(path) => return Err(RunError::Occupied(path)),
+                    Fault::Unreachable(reason) => return Err(RunError::Unreachable(reason)),
                     Fault::Job(error) => return Err(RunError::Job(error)),
                     Fault::Asset(failure) => report.failed.push(failure),
                 }
@@ -458,10 +480,16 @@ fn check_destination(plan: &Plan) -> Result<(), RunError> {
 impl Run<'_, '_> {
     /// The asset as it is now, which may be newer than the plan.
     fn asset(&self, entry: &Entry) -> Result<&AssetState, Fault> {
-        self.workspace
+        let asset = self
+            .workspace
             .asset(&entry.asset)
             .filter(|_| !self.workspace.is_trashed(&entry.asset))
-            .ok_or_else(|| fault(entry, "it was deleted after the export was planned"))
+            .ok_or_else(|| fault(entry, "it was deleted after the export was planned"))?;
+        let hidden = asset.sidecar.hidden.get().copied().unwrap_or(false);
+        if hidden && !self.plan.options.include_hidden {
+            return Err(fault(entry, "it was hidden after the export was planned"));
+        }
+        Ok(asset)
     }
 
     /// Everything about `entry` that can fail before a byte of it is written.
@@ -487,7 +515,10 @@ impl Run<'_, '_> {
                 let found = self
                     .originals
                     .original(self.workspace, &entry.asset)
-                    .map_err(|reason| fault(entry, reason))?;
+                    .map_err(|none| match none {
+                        NoOriginal::Asset(reason) => fault(entry, reason),
+                        NoOriginal::ForNow(reason) => Fault::Unreachable(reason),
+                    })?;
                 let path = match found {
                     Original::Here(path) => path,
                     Original::Fetched(path) => {
@@ -611,7 +642,7 @@ impl Run<'_, '_> {
             });
             // Only now is it known to be the photo that was signed.
             let written = written.and_then(|written| {
-                name(&temporary, &path).map_err(Fault::Destination)?;
+                name(&temporary, &path)?;
                 Ok(written)
             });
             match written {
@@ -638,8 +669,8 @@ impl Run<'_, '_> {
             fill(&temporary, Some(plan.created), |file| {
                 file.write_all(&bytes)
             })
-            .and_then(|()| name(&temporary, &root.join(last)))
             .map_err(Fault::Destination)?;
+            name(&temporary, &root.join(last))?;
         }
         Ok(())
     }
@@ -755,7 +786,7 @@ impl Run<'_, '_> {
             .map_err(|error| Fault::Destination(error.into_error()))?;
         file.sync_all().map_err(Fault::Destination)?;
         drop(file);
-        fs::rename(&temporary, path).map_err(Fault::Destination)?;
+        name(&temporary, path)?;
         let mut stripped = BTreeMap::new();
         count(&entries, &mut stripped);
         Ok(FinishedPart {
@@ -809,10 +840,52 @@ fn fill(
     file.sync_all()
 }
 
-/// Give a whole file its own name.
-fn name(temporary: &Path, path: &Path) -> io::Result<()> {
+/// Give a whole file its own name, which nothing else may have: not a file the user put there
+/// while the export was stopped, nor another export's.
+///
+/// One case is not that. A run that was killed can leave this very file, whole or cut short and
+/// not in the journal, and that one is replaced because every byte of it is in the new one.
+fn name(temporary: &Path, path: &Path) -> Result<(), Fault> {
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
+        fs::create_dir_all(folder).map_err(Fault::Destination)?;
     }
-    fs::rename(temporary, path)
+    // A link never replaces what is there, and a rename does.
+    match fs::hard_link(temporary, path) {
+        Ok(()) => return fs::remove_file(temporary).map_err(Fault::Destination),
+        // Not every file system has links.
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            tracing::trace!(%error, "export: no link to the finished file; it is renamed");
+        }
+        Err(_) => {}
+    }
+    let free = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(error) => return Err(Fault::Destination(error)),
+        Ok(there) => there.is_file() && starts_with(temporary, path).map_err(Fault::Destination)?,
+    };
+    if !free {
+        tracing::warn!("export: a file that is not the export's is in the way");
+        return Err(Fault::Occupied(path.to_owned()));
+    }
+    fs::rename(temporary, path).map_err(Fault::Destination)
+}
+
+/// Whether the file `whole` starts with every byte of the file `start`.
+fn starts_with(whole: &Path, start: &Path) -> io::Result<bool> {
+    let (mut whole, mut start) = (File::open(whole)?, File::open(start)?);
+    let mut left = start.metadata()?.len();
+    if left > whole.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut ours, mut theirs) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    while left > 0 {
+        let next = usize::try_from(left).map_or(ours.len(), |left| left.min(ours.len()));
+        whole.read_exact(&mut ours[..next])?;
+        start.read_exact(&mut theirs[..next])?;
+        if ours[..next] != theirs[..next] {
+            return Ok(false);
+        }
+        left -= next as u64;
+    }
+    Ok(true)
 }
