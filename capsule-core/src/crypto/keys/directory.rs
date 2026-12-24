@@ -8,10 +8,10 @@
 //! signed by the IK": it is what lets a peer trust a device key it has never seen, for
 //! *encryption* ([`DeviceEntry::encapsulate`]) as much as for verification.
 //!
-//! `verify_asset` reads the directory to resolve the `created_by_device` of a manifest and to
-//! enforce that a device's `added_at` precedes the manifest timestamp. The monotonic
-//! `directory_version` lets readers refuse a rolled-back directory (a server hiding a
-//! revocation).
+//! `verify_asset` reads the directory to resolve the `created_by_device` of a manifest. It does not
+//! read `added_at`, which says when an entry was made and nothing about a manifest whose signer
+//! wrote its own time. The monotonic `directory_version` lets readers refuse a rolled-back
+//! directory (a server hiding a revocation).
 //!
 //! ## Wire presence is signature-visible here
 //!

@@ -30,7 +30,7 @@ use crate::crypto::primitives::SuiteId;
 use crate::crypto::provenance::{DERIVATIVE_MANIFEST_VERSION, DerivativeManifest};
 use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::verify_asset::{
-    PendingReason, RejectReason, VerifyOutcome, authorize_write, rfc3339_le,
+    PendingReason, RejectReason, VerifyOutcome, authorize_write, is_rfc3339,
 };
 
 /// Verify a received derivative manifest for the asset `asset_id`.
@@ -55,9 +55,9 @@ use crate::crypto::verify_asset::{
 ///    under;
 /// 3. `crypto_suite_id` is implemented by this build ([`RejectReason::SuiteDowngrade`]);
 /// 4. `source_asset_id` is `asset_id` ([`RejectReason::WrongAsset`]);
-/// 5. `generated_by_device` is in `directory` ([`RejectReason::UnknownDevice`]) and was added no
-///    later than `generated_at` ([`RejectReason::DeviceAddedAfter`] /
-///    [`RejectReason::BadTimestamp`]);
+/// 5. `generated_by_device` is in `directory` ([`RejectReason::UnknownDevice`]) and `generated_at`
+///    is RFC 3339 ([`RejectReason::BadTimestamp`]). That time is the signer's claim and is
+///    compared with nothing;
 /// 6. `device_sig` verifies under that entry's key and declared algorithm
 ///    ([`RejectReason::BadDeviceSig`]);
 /// 7. the epoch is within the attested ceiling and `write_sig` verifies under its write-tier key
@@ -97,8 +97,8 @@ fn verify_steps(
     role_head: Option<Hash32>,
 ) -> VerifyOutcome {
     use RejectReason::{
-        BadDeviceSig, BadTimestamp, DeviceAddedAfter, ForgedChain, Replayed, Structural,
-        SuiteDowngrade, UnknownDevice, UntrustedAuthority, WrongAsset,
+        BadDeviceSig, BadTimestamp, ForgedChain, Replayed, Structural, SuiteDowngrade,
+        UnknownDevice, UntrustedAuthority, WrongAsset,
     };
     use VerifyOutcome::TerminalReject as Reject;
     let core = &manifest.core;
@@ -122,14 +122,12 @@ fn verify_steps(
     if core.source_asset_id != asset_id {
         return Reject(WrongAsset);
     }
-    // 5. The generating device is published, and was published before it generated this.
+    // 5. The generating device is published, and the time it states is an instant.
     let Some(entry) = directory.device(&core.generated_by_device) else {
         return Reject(UnknownDevice);
     };
-    match rfc3339_le(&entry.added_at, &core.generated_at) {
-        None => return Reject(BadTimestamp),
-        Some(false) => return Reject(DeviceAddedAfter),
-        Some(true) => {}
+    if !is_rfc3339(&core.generated_at) {
+        return Reject(BadTimestamp);
     }
     // 6. Provenance: the device signature, under the entry's declared classical algorithm.
     let signing_bytes = manifest.signing_bytes();

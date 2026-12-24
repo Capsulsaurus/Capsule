@@ -158,7 +158,7 @@ The negative cases are the point of this page, and each rejection has a test.
 - A synced entry before it is listed: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies` and `an_entry_that_does_not_verify_replaces_nothing`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
 
-`verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it. Closed epochs are not tested, because they are unbuilt.
+Closed epochs are not tested, because they are unbuilt.
 
 ## Gaps
 

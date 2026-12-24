@@ -119,7 +119,7 @@ A manifest states when it was made, and its author wrote that time. Comparing it
 
 J1 (planned #1483). The server admits a manifest only if its device is listed and not revoked in the directory version in force when the manifest arrives. Today it reads the current directory, and also compares `added_at` with the manifest's own time.
 
-J2 (planned #1533). No client compares a directory's `added_at` with a time the signer wrote. `verify_asset`, `verify_derivative` and the legacy diagnosis all do so today.
+J2. No client compares a directory's `added_at` with a time the signer wrote. The signer chooses that time, so the comparison would stop no thief, and it would refuse an honest record from a device whose clock runs behind.
 
 J3. A client accepts an older manifest of a device that was revoked later. A revoked device's entry stays in the directory so that what it signed before stays verifiable.
 

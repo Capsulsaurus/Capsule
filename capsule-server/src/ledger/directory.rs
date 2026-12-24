@@ -202,11 +202,8 @@ impl fmt::Display for Refusal {
             Self::Device(RejectReason::UnknownDevice) => {
                 f.write_str("the signing device is not in the directory in force")
             }
-            Self::Device(RejectReason::DeviceAddedAfter) => {
-                f.write_str("the signing device was added after the manifest's timestamp")
-            }
             Self::Device(RejectReason::BadTimestamp) => {
-                f.write_str("a timestamp the device check compares does not parse")
+                f.write_str("the manifest's timestamp does not parse")
             }
             Self::Device(RejectReason::BadDeviceSig) => {
                 f.write_str("the device signature does not verify")

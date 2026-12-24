@@ -177,9 +177,8 @@ A client runs these before it applies any received data. Skipping one makes a cl
 C1. `verify_asset` ([](/design/cryptography/write-authorization/)) runs on every asset manifest, and a failure
 quarantines the asset. This includes that the epoch is one the album's authority attests.
 
-C2 (planned #1533). No client check compares a self-asserted time with a device's enrolment or revocation. Today
-`verify_asset` and `verify_derivative` both compare one with `added_at`. That proves nothing, since the signer picks the
-time, and it refuses an honest record from a device whose clock runs behind.
+C2. No client check compares a self-asserted time with a device's enrolment or revocation. That would prove nothing,
+since the signer picks the time, and it would refuse an honest record from a device whose clock runs behind.
 
 C3 (planned #1634). A structure whose `sidecar_schema` is above the client's maximum, or whose `protocol_version` is above the one it
 implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema, which is
@@ -337,6 +336,7 @@ A6. A lifecycle manifest and its provenance are the same act, because the entry 
 ## Validation
 
 The index names one test for each server check. For the rest:
+- :rule[C2]: `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`.
 
 - :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
 - :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.

@@ -26,7 +26,6 @@ A signature protects only what someone checks, over exactly the bytes they act o
 An attacker who cannot forge looks for a valid signature to reuse: on another object, in another album, under another account, or later. A verifier that decodes and encodes again may check bytes other than the ones it received. The checks that are missing today, in order of consequence:
 
 - **MLS leaf bindings are checked by the device that adds a leaf and by no other** (:rule[design/cryptography/mls#B3]).
-- **Clients compare a signed directory time with a time the signer chose** (:rule[design/cryptography/devices#J2]).
 - **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **Escrow writes and registration are not signed** ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 - **A signature shows no freshness.** An older album document verifies as well as the newest. A device refuses one it verified before (:rule[design/metadata/merge#R9]), but one that has seen nothing newer cannot tell.

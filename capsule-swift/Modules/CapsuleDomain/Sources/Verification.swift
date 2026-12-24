@@ -27,9 +27,6 @@ public enum RejectReason: Sendable, Equatable, Hashable, CaseIterable {
     case ciphertextHashMismatch
     /// The signing device is not in the user's published directory.
     case unknownDevice
-    /// The device's `added_at` postdates the manifest timestamp — a key older
-    /// than itself.
-    case deviceAddedAfter
     /// A timestamp field was not valid RFC 3339.
     case badTimestamp
     /// The device signature did not verify.

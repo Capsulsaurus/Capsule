@@ -464,8 +464,8 @@ design/cryptography/devices	E1	b3952b9ab94ccf65
 design/cryptography/devices	E2	b1d3679f5d60e4ba
 design/cryptography/devices	E3	68a39b3577c4c7ab
 design/cryptography/devices	E4	b358d908db65841e
-design/cryptography/devices	J1	eb27870398c22315
-design/cryptography/devices	J2	e1cd544674d2eac7
+design/cryptography/devices	J1	779e947abdf5f25b
+design/cryptography/devices	J2	e231089871ccf655
 design/cryptography/devices	J3	03f955d20c4f0ba8
 design/cryptography/devices	K1	2e926394f06b6ebc
 design/cryptography/devices	K2	46c32f6e54e340a6
@@ -1985,7 +1985,7 @@ design/threat-model/validation	B4	1ac08adca2e88be9
 design/threat-model/validation	B5	2082257493c63085
 design/threat-model/validation	B6	cdd5e9ce922c10b5
 design/threat-model/validation	C1	d79058bd8e39fa43
-design/threat-model/validation	C2	4b6b478162c25c86
+design/threat-model/validation	C2	0ec4f28aff29c710
 design/threat-model/validation	C3	863ba60344e34a15
 design/threat-model/validation	C4	b4c49b9578ff029e
 design/threat-model/validation	C5	6ed308e4850f9ebd
