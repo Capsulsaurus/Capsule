@@ -180,7 +180,7 @@ E3 (planned #1604). After an epoch change a client re-announces the signed manif
 
 E4. The server verifies a re-announced manifest with the write authority an upload's envelope passes, except the clock-drift check: the caller signed it, may write to its album, and its device is listed and unrevoked in the directory version in force now. It can restore only what its owner's devices signed.
 
-E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally.
+E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally. A blob filed only under other owners or albums is answered the same way, because a manifest can name an address its signer never held.
 
 E6. A held deletion is re-announced like any other head and restores a tombstone under the retention floor it signed. It is never refused for bytes nobody needs any more.
 

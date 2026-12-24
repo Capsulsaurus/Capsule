@@ -490,12 +490,16 @@ async fn assemble(
         if sizes.contains_key(address) || missing.contains(address) {
             continue;
         }
-        match upload
-            .blobs()
-            .claim(address)
-            .await
-            .map_err(|error| Unavailable(format!("stat a named blob: {error}")))?
-        {
+        let stat = if filed_elsewhere(upload, owner, album, address).await? {
+            None
+        } else {
+            upload
+                .blobs()
+                .claim(address)
+                .await
+                .map_err(|error| Unavailable(format!("stat a named blob: {error}")))?
+        };
+        match stat {
             Some(stat) => {
                 sizes.insert(address.clone(), stat.size);
             }
@@ -573,6 +577,34 @@ async fn assemble(
     }))
 }
 
+/// Whether `address` is a blob of assets in other albums or of other owners, and of none in this
+/// album.
+///
+/// A manifest names blobs by address, which anyone who has seen one can write down. The receipts
+/// that would show who sent the bytes may be what the rebuild lost, so a re-announcement is held to
+/// what the index still knows: bytes filed under somebody else are answered as bytes the store
+/// lacks, and the client that really has them uploads them (#1785).
+async fn filed_elsewhere(
+    upload: &UploadContext,
+    owner: &OwnerId,
+    album: &AlbumId,
+    address: &ContentAddress,
+) -> Result<bool, Unavailable> {
+    let references = upload
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| Unavailable(format!("look up a named blob: {error}")))?;
+    let elsewhere = !references.is_empty()
+        && !references
+            .iter()
+            .any(|reference| &reference.owner_id == owner && &reference.album_id == album);
+    if elsewhere {
+        tracing::info!(%owner, %album, %address, "a re-announced manifest names a blob filed under another album");
+    }
+    Ok(elsewhere)
+}
+
 /// The retention floor a `delete` signed, when it signs a readable one. Absent is never purged.
 fn retention_floor(delete: &AssetManifest) -> Option<Timestamp> {
     delete
@@ -648,8 +680,16 @@ async fn advance(
         let metadata = match core.metadata_blob_hash {
             Some(hash) if action == OpAction::MetadataUpdate => {
                 let address = address_of(hash)?;
-                let stat = context.upload.blobs().claim(&address).await;
-                match stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))? {
+                let elsewhere =
+                    filed_elsewhere(context.upload, &authority.owner, &authority.album, &address)
+                        .await?;
+                let stat = if elsewhere {
+                    None
+                } else {
+                    let stat = context.upload.blobs().claim(&address).await;
+                    stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))?
+                };
+                match stat {
                     Some(stat) => Some(OpBlob {
                         address,
                         size: stat.size,

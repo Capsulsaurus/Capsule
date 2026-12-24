@@ -68,6 +68,7 @@ pub mod driving;
 pub mod envelope;
 pub mod finalize;
 mod header;
+pub mod members;
 mod nonce;
 pub mod policy;
 pub mod reservation;

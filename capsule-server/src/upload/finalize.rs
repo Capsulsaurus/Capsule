@@ -696,21 +696,37 @@ async fn run_claimed(
 
     // 6. Record and receipt: the durable half and the signed half, in one transaction. Nothing
     //    before this point is observable to another device.
-    let (position, receipt) = match record_against_asset(
-        context,
-        Custody {
-            draft: &draft,
-            signer: attestation.signer(),
-            authority: &authority,
-        },
-        record,
-        &envelope,
-        &address,
-        manifest_sha256,
-        named,
-    )
-    .await
-    {
+    let custody = Custody {
+        draft: &draft,
+        signer: attestation.signer(),
+        authority: &authority,
+    };
+    // A replace is applied by the member that can carry the whole change, and the rest of its
+    // bundle deliberately touches the index not at all.
+    let written = if envelope.action == "replace" {
+        apply_replace(
+            context,
+            attestation,
+            custody,
+            record,
+            &address,
+            manifest_sha256,
+            &envelope,
+        )
+        .await
+    } else {
+        record_against_asset(
+            context,
+            custody,
+            record,
+            &envelope,
+            &address,
+            manifest_sha256,
+            named,
+        )
+        .await
+    };
+    let (position, receipt) = match written {
         Ok(written) => written,
         Err(failure) => {
             // 7, refused: resolve the custody entry, so a rebuild does not replay a write the
@@ -951,12 +967,6 @@ async fn record_against_asset(
     manifest_sha256: Option<Hash32>,
     named: Option<NamedBlobs>,
 ) -> Result<(Option<FeedPosition>, Option<CustodyReceipt>), FinalizeFailure> {
-    // A replace is applied by the member that can carry the whole change, and the rest
-    // of its bundle deliberately touches the index not at all.
-    if envelope.action == "replace" {
-        return apply_replace(context, custody, record, address, manifest_sha256, envelope).await;
-    }
-
     let Receipted { outcome, receipt } = context
         .index()
         .record_blob_with_receipt(
@@ -1084,6 +1094,7 @@ fn unauthorized(record: &UploadSessionRecord, fault: AuthorityFault) -> Finalize
 /// the dangling reference the integrity scrub exists to report, created on purpose.
 async fn apply_replace(
     context: &UploadContext,
+    attestation: &crate::attestation::AttestationContext,
     custody: Custody<'_>,
     record: &UploadSessionRecord,
     address: &ContentAddress,
@@ -1118,8 +1129,22 @@ async fn apply_replace(
         FinalizeFailure::Unavailable("a provenance blob has no manifest digest".to_owned())
     })?;
 
-    let original = named_blob(context, envelope.original_blob_hash.as_deref(), "original").await?;
-    let metadata = named_blob(context, envelope.metadata_blob_hash.as_deref(), "metadata").await?;
+    let original = named_blob(
+        context,
+        attestation,
+        record,
+        envelope.original_blob_hash.as_deref(),
+        "original",
+    )
+    .await?;
+    let metadata = named_blob(
+        context,
+        attestation,
+        record,
+        envelope.metadata_blob_hash.as_deref(),
+        "metadata",
+    )
+    .await?;
     let prior = match &envelope.prior_provenance_hash {
         Some(hex) => Some(Hash32::from_hex(hex).map_err(|_| {
             FinalizeFailure::EnvelopeRejected(GateReject::EnvelopeMismatch("prior_provenance_hash"))
@@ -1215,12 +1240,16 @@ async fn apply_replace(
     }
 }
 
-/// The address `hex` names, once the store confirms the bytes are there.
+/// The address `hex` names, once its uploader is known to have sent the bytes for this asset
+/// ([`super::members`]) and the store confirms they are there. Both refusals are one answer, so a
+/// guessed address does not say whether the store holds it.
 ///
 /// The presence check is the point: a replace applies every role at once, so a member whose
 /// bytes have not landed would be applied as a dangling reference.
 async fn named_blob(
     context: &UploadContext,
+    attestation: &crate::attestation::AttestationContext,
+    record: &UploadSessionRecord,
     hex: Option<&str>,
     field: &'static str,
 ) -> Result<crate::index::OpBlob, FinalizeFailure> {
@@ -1232,6 +1261,18 @@ async fn named_blob(
     };
     let address = ContentAddress::parse(hex)
         .map_err(|_| FinalizeFailure::EnvelopeRejected(GateReject::EnvelopeMismatch(field)))?;
+    let sent = super::members::sent_for_asset(
+        context.index(),
+        attestation,
+        &record.upload_user_id,
+        &record.asset_id,
+        &address,
+    )
+    .await
+    .map_err(unavailable("read what a replace's uploader sent"))?;
+    if !sent {
+        return Err(FinalizeFailure::ReplaceIncomplete { field });
+    }
     let present = context
         .blobs()
         .claim(&address)

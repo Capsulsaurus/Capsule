@@ -1301,7 +1301,7 @@ async fn open_session(
         )));
     }
 
-    require_replaced_members(&upload, &request).await?;
+    require_replaced_members(&upload, attestation, uploader, &request).await?;
 
     // The finalized half of the same rule, and the same key: `(owner_id, hash, album_id)`.
     // Both scopes sit in `find_by_address`'s signature rather than in a caller's discipline —
@@ -2112,12 +2112,16 @@ fn resolve_owner(
     }
 }
 
-/// Refuse a `replace`'s manifest while the store lacks a member it names (transfer/upload.md, R2).
+/// Refuse a `replace`'s manifest while a member it names has not arrived from this uploader for this
+/// asset (transfer/upload.md, R2, R5). A blob the store holds and the uploader never sent is
+/// answered as an absent one ([`crate::upload::members`]).
 ///
 /// Finalization asks again under its claim, because a member can be collected in between; here it
 /// spares the client the upload of a manifest that could not be applied. Any other create passes.
 async fn require_replaced_members(
     upload: &UploadContext,
+    attestation: &crate::attestation::AttestationContext,
+    uploader: &crate::store::UserId,
     request: &CreateUploadRequest,
 ) -> Result<(), CreateRejection> {
     let envelope = &request.manifest_envelope;
@@ -2137,11 +2141,29 @@ async fn require_replaced_members(
                 field,
             )));
         };
-        let held = upload.blobs().stat(&address).await.map_err(|error| {
-            tracing::error!(%error, %address, "the blob store could not answer for a replace's member");
+        let sent = crate::upload::members::sent_for_asset(
+            upload.index(),
+            attestation,
+            uploader,
+            &AssetId::new(&envelope.file_id),
+            &address,
+        )
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "read what a replace's uploader sent");
             CreateRejection::unavailable()
         })?;
-        if held.is_none() {
+        let held = sent
+            && upload
+                .blobs()
+                .stat(&address)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, %address, "the blob store could not answer for a replace's member");
+                    CreateRejection::unavailable()
+                })?
+                .is_some();
+        if !held {
             return Err(CreateRejection::ReplaceIncomplete {
                 field,
                 retry_after: RetryAfterHeader::wait(REPLACE_INCOMPLETE_RETRY).retry_after,

@@ -770,6 +770,44 @@ async fn missing_blobs_are_named_and_nothing_is_restored() {
     );
 }
 
+/// A manifest may name an address its signer only read somewhere. Bytes that another owner's asset
+/// holds are answered as bytes the store lacks, and nothing is restored (#1785).
+#[tokio::test]
+async fn a_blob_filed_under_another_owner_is_answered_as_missing() {
+    // The row a restore builds, refiled under Bob in another server's index.
+    let theirs = Asset::new("bobs");
+    let elsewhere = Server::new();
+    theirs.hold(&elsewhere).await;
+    let theirs_create = theirs.create();
+    elsewhere.store(&theirs_create).await;
+    elsewhere.reannounce(alice(), &theirs_create).await;
+    let mut row = elsewhere
+        .index
+        .read(&theirs.asset_id())
+        .await
+        .expect("read")
+        .expect("restored");
+    row.owner_id = OwnerId::new(bob().to_string());
+    row.album_id = AlbumId::new(OTHER_ALBUM);
+
+    let server = Server::new();
+    theirs.hold(&server).await;
+    server.index.restore(row).await.expect("Bob's row is filed");
+
+    let mut mine = Asset::new("alices");
+    server.store(&mine.metadata).await;
+    mine.original = theirs.original.clone();
+    let create = mine.create();
+    server.store(&create).await;
+    assert_eq!(
+        server.reannounce(alice(), &create).await,
+        Answer::MissingBlobs {
+            asset: mine.asset_id(),
+            missing: vec![address(&theirs.original)],
+        }
+    );
+}
+
 #[tokio::test]
 async fn a_head_whose_predecessor_the_store_lacks_names_it() {
     let server = Server::new();
