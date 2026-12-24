@@ -86,7 +86,7 @@ pub use self::derivative::{
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
 pub use self::resize::{capped_dimensions, downscale_rgba8};
-// `DerivativeFormat` and `verify_still_format` are deliberately *not* re-exported here: they are
+// `DerivativeFormat` and `verify_derivative_format` are deliberately *not* re-exported here: they are
 // owned by the unconditional `crate::derivative_format`, because the crates that receive a
 // manifest build without this feature, and that module is their one public path.
 

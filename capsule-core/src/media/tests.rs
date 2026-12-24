@@ -58,7 +58,7 @@ use crate::crypto::provenance::{
     DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole,
 };
 use crate::crypto::signed_kind::SignedKind;
-use crate::derivative_format::{DerivativeFormat, verify_still_format};
+use crate::derivative_format::{DerivativeFormat, verify_derivative_format};
 use crate::lqip::{Gamut, Lqip, RgbaImage};
 
 // ── Procedural fixtures ──────────────────────────────────────────────────────
@@ -4217,20 +4217,20 @@ fn verification_rejects_an_unrecognised_still_format() {
     };
 
     assert_eq!(
-        verify_still_format(&sign(DerivativeRole::Thumbnail, "image/webp")),
+        verify_derivative_format(&sign(DerivativeRole::Thumbnail, "image/webp")),
         Ok(Some(DerivativeFormat::WebP))
     );
     assert_eq!(
-        verify_still_format(&sign(DerivativeRole::Preview, "original")),
+        verify_derivative_format(&sign(DerivativeRole::Preview, "original")),
         Ok(Some(DerivativeFormat::Original))
     );
     assert_eq!(
-        verify_still_format(&sign(DerivativeRole::Thumbnail, "image/future-codec")),
+        verify_derivative_format(&sign(DerivativeRole::Thumbnail, "image/future-codec")),
         Err("image/future-codec".to_string()),
         "an unrecognised still format is a structural rejection"
     );
     assert_eq!(
-        verify_still_format(&sign(
+        verify_derivative_format(&sign(
             DerivativeRole::Embedding,
             "embedding/ocelia-dev/semantic-search"
         )),

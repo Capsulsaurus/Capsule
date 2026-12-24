@@ -63,7 +63,7 @@ use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
 use capsule_core::crypto::verify_derivative::verify_derivative;
-use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
 use capsule_i18n::error_codes;
 use tracing::instrument;
 
@@ -1382,9 +1382,9 @@ pub enum DegradeReason {
     /// to open it with. Nothing was fetched. Recovery-first: the derivative is rebuildable
     /// from the original.
     NoManifest,
-    /// The derivative's manifest names a still format outside the closed set, or records no
-    /// AMK epoch — a structural rejection of a manifest this reader did not author. Nothing
-    /// was fetched.
+    /// The derivative's manifest names a format outside the closed set or one that is no still, or
+    /// records no AMK epoch — a structural rejection of a manifest this reader did not author.
+    /// Nothing was fetched.
     ManifestRejected,
     /// This reader does not hold the AMK epoch the manifest names. Nothing was fetched.
     KeyUnavailable,
@@ -1570,13 +1570,13 @@ fn plan_opening<K: AmkSource>(
         };
     };
     let core = &manifest.core;
-    match verify_still_format(manifest) {
+    match verify_derivative_format(manifest) {
         Ok(Some(DerivativeFormat::Original)) => return Err(PreFetch::ReferencesOriginal),
-        Ok(Some(_)) => {}
-        // `None` is an embedding-role manifest, which `manifest_for` never returns for a
+        Ok(Some(format)) if format.is_still() => {}
+        // A video preview is in the set, and this path opens stills only. `None` is an embedding-role manifest, which `manifest_for` never returns for a
         // still rung; reject it rather than guess.
-        Ok(None) | Err(_) => {
-            tracing::warn!(?role, format = %core.format, "derivative format outside the closed set");
+        Ok(_) | Err(_) => {
+            tracing::warn!(?role, format = %core.format, "not a still format this path opens");
             return Err(PreFetch::Degrade(DegradeReason::ManifestRejected));
         }
     }

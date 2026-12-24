@@ -35,7 +35,7 @@ use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, DerivativeRole, KeyMode, ManifestCore,
 };
-use capsule_core::derivative_format::verify_still_role_format;
+use capsule_core::derivative_format::verify_blob_format;
 use capsule_core::validation::{
     EnvelopeContext, EnvelopeReject, HandshakeReject, check_manifest_envelope, check_suite,
     content_type_allowed, hash_length_ok, protocol_gate, size_in_bounds,
@@ -325,9 +325,9 @@ fn check_derivative_manifest(declared: &DeclaredBlob<'_>) -> Result<(), GateReje
 const OPAQUE_CONTENT_TYPE: &str = "application/octet-stream";
 
 /// The tier table's closed-format rule, run by the receiver: a `thumbnail` or `preview`
-/// derivative whose declared format is outside the closed still set is a structural rejection.
+/// derivative whose declared format is not one of its role's is a structural rejection.
 ///
-/// The check is [`capsule_core::derivative_format::verify_still_role_format`] — the same one
+/// The check is [`capsule_core::derivative_format::verify_blob_format`] — the same one
 /// the producer runs before shipping, through its key-free entry point, because a session opens on
 /// the envelope's declared `(role, format)` pair, before the signed manifest need have arrived.
 ///
@@ -363,7 +363,7 @@ fn check_derivative(
         return Err(GateReject::EnvelopeMismatch("derivative_format"));
     }
 
-    match verify_still_role_format(role, format) {
+    match verify_blob_format(role, format) {
         Ok(_) => Ok(()),
         // `Err(format)` is an unrecognised still format: a structural rejection, not a future
         // codec.

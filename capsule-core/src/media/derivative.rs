@@ -17,7 +17,7 @@
 //!
 //! - **production** — [`generate_still_derivatives`] only ever writes
 //!   [`DerivativeFormat::mime`], so no other value can be authored here;
-//! - **verification** — [`verify_still_format`](crate::derivative_format::verify_still_format)
+//! - **verification** — [`verify_derivative_format`](crate::derivative_format::verify_derivative_format)
 //!   rejects a still-role manifest whose `format` does not parse, which is the structural
 //!   rejection the tier table specifies.
 //!
@@ -495,7 +495,11 @@ fn encode(
                 detail: "this build links no encoder for this derivative format".to_string(),
             });
         }
-        DerivativeFormat::WebP | DerivativeFormat::Original => {
+        DerivativeFormat::WebP
+        | DerivativeFormat::Mp4
+        | DerivativeFormat::SegmentIndex
+        | DerivativeFormat::Segment
+        | DerivativeFormat::Original => {
             return Err(MediaError::Encode {
                 format,
                 detail: "this build links no encoder for this derivative format".to_string(),

@@ -912,7 +912,7 @@ fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
         "embeddings are not this reader's business until something produces them"
     );
     assert_eq!(
-        verify_still_format(&signed_derivative(
+        verify_derivative_format(&signed_derivative(
             asset_id,
             DerivativeRole::Embedding,
             "embedding/ocelia-dev/semantic-search",

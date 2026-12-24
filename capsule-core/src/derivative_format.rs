@@ -1,9 +1,9 @@
-//! The closed set of committed still-derivative formats, and the structural check over it.
+//! The closed set of committed derivative formats, and the structural check over it.
 //!
 //! SSoT: [Thumbnails and Previews](https://docs/design/thumbnails/) — the tier table's format
 //! column *is* this enum, and "every receiver (and every federated peer) compares
 //! `DerivativeManifest.format` against this list" is
-//! [`verify_still_format`](crate::derivative_format::verify_still_format).
+//! [`verify_derivative_format`](crate::derivative_format::verify_derivative_format).
 //!
 //! # Why this is at the crate root and not in `capsule_core::media`
 //!
@@ -24,7 +24,8 @@ use std::fmt;
 
 use crate::crypto::provenance::{DerivativeManifest, DerivativeRole};
 
-/// The closed set of committed still-derivative formats — the tier table's format column.
+/// The closed set of committed derivative formats: the tier table's format column, and what a video
+/// preview is made of.
 ///
 /// The wire value is [`mime`](Self::mime), carried in `DerivativeManifest.format`. A value
 /// outside this set is a structural rejection, never a "future format to ignore".
@@ -41,6 +42,14 @@ pub enum DerivativeFormat {
     /// WebP encoder is not enabled — see `media::StillFormat::WebP`, which cannot be linked from
     /// here because `media` is feature-gated and this module is not.
     WebP,
+    /// **MP4** — a whole video preview in one blob. No build writes one yet.
+    Mp4,
+    /// A **segment index** — a video preview cut into segments, listing each one's address. No build
+    /// writes one yet.
+    SegmentIndex,
+    /// One **segment** of such a preview. Its index names it, so it is what a blob declares and
+    /// never what a manifest does. No build writes one yet.
+    Segment,
     /// The recognised `format = "original"` sentinel: the tier **references** the original asset
     /// rather than generating a redundant derivative, because the source is not larger than the
     /// tier's cap. **Distinct from an absent derivative** — this is an explicit, signed marker,
@@ -66,6 +75,9 @@ impl DerivativeFormat {
             Self::Jxl => "image/jxl",
             Self::Avif => "image/avif",
             Self::WebP => "image/webp",
+            Self::Mp4 => "video/mp4",
+            Self::SegmentIndex => "application/vnd.capsule.segments",
+            Self::Segment => "video/iso.segment",
             Self::Original => "original",
         }
     }
@@ -77,6 +89,9 @@ impl DerivativeFormat {
             Self::Jxl => Some("jxl"),
             Self::Avif => Some("avif"),
             Self::WebP => Some("webp"),
+            Self::Mp4 => Some("mp4"),
+            Self::SegmentIndex => Some("segments"),
+            Self::Segment => Some("m4s"),
             Self::Original => None,
         }
     }
@@ -88,13 +103,21 @@ impl DerivativeFormat {
             "image/jxl" => Some(Self::Jxl),
             "image/avif" => Some(Self::Avif),
             "image/webp" => Some(Self::WebP),
+            "video/mp4" => Some(Self::Mp4),
+            "application/vnd.capsule.segments" => Some(Self::SegmentIndex),
+            "video/iso.segment" => Some(Self::Segment),
             "original" => Some(Self::Original),
             _ => None,
         }
     }
 
-    /// Whether a `format` string names a currently-recognised still-derivative format — the
-    /// exact check a receiver runs.
+    /// Whether this is a picture a still decoder takes, rather than a part of a video.
+    #[must_use]
+    pub const fn is_still(self) -> bool {
+        matches!(self, Self::Jxl | Self::Avif | Self::WebP)
+    }
+
+    /// Whether a `format` string is in the closed set.
     pub fn is_recognized(s: &str) -> bool {
         Self::parse(s).is_some()
     }
@@ -108,7 +131,7 @@ impl DerivativeFormat {
         match self {
             Self::Avif | Self::Original => true,
             Self::Jxl => cfg!(feature = "media-linked-codecs"),
-            Self::WebP => false,
+            Self::WebP | Self::Mp4 | Self::SegmentIndex | Self::Segment => false,
         }
     }
 }
@@ -119,45 +142,51 @@ impl fmt::Display for DerivativeFormat {
     }
 }
 
-/// The closed-set check a receiver runs on a still-role derivative manifest.
+/// The closed-set check a receiver runs on a thumbnail's or a preview's manifest.
 ///
-/// Returns the parsed format for a `thumbnail` or `preview` manifest whose `format` is in the
-/// closed set. An embedding-role manifest is **not** rejected: its `format` is
-/// `embedding/{model_id}/{task}`, which this set deliberately does not model, so it is reported as
-/// [`None`] rather than as a violation.
+/// It is [`verify_blob_format`] over the signed values, and refuses one value more:
+/// [`DerivativeFormat::Segment`], which only a segment index names. An embedding-role manifest is
+/// **not** rejected: its `format` is `embedding/{model_id}/{task}`, which this set deliberately does
+/// not model, so it is reported as [`None`].
 ///
 /// # Errors
-/// `media::MediaError::UnsupportedFormat` — which carries the still format Capsule *would* have
-/// needed — is not what an unrecognised value produces, because there is no still format to name
-/// (and this module cannot reference `media` in any case: it is unconditional and `media` is
-/// not). An unrecognised still-role format is `Err(format.to_string())`.
-pub fn verify_still_format(
+/// The format, when the role may not carry it.
+pub fn verify_derivative_format(
     manifest: &DerivativeManifest,
 ) -> Result<Option<DerivativeFormat>, String> {
-    verify_still_role_format(manifest.core.role, &manifest.core.format)
+    match verify_blob_format(manifest.core.role, &manifest.core.format)? {
+        Some(DerivativeFormat::Segment) => Err(manifest.core.format.clone()),
+        format => Ok(format),
+    }
 }
 
-/// The same closed-set check over a bare `(role, format)` pair — the **key-free** entry point.
+/// The closed-set check over the `(role, format)` pair a derivative **blob** declares — the
+/// **key-free** entry point.
 ///
-/// [`verify_still_format`] takes a signed [`DerivativeManifest`], which a key-free receiver
-/// (the server's upload gate) never holds: it sees the unencrypted envelope projection, which
-/// declares the derivative's role and format as two plain fields. Both entry points answer
-/// identically for the same pair, because [`verify_still_format`] is this function applied to
-/// the manifest's own fields — there is one closed set and one check over it.
+/// A receiver that has not got the signed [`DerivativeManifest`] yet (the server's upload gate)
+/// sees the unencrypted envelope projection, which declares the derivative's role and format as two
+/// plain fields. A thumbnail is a still, a video's first frame included; a preview is a still, a
+/// whole video, or a segment index or one of its segments.
 ///
 /// # Errors
-/// An unrecognised still-role format is `Err(format.to_string())`, exactly as
-/// [`verify_still_format`] reports it.
-pub fn verify_still_role_format(
+/// The format, when it is outside the set or not one of the role's.
+pub fn verify_blob_format(
     role: DerivativeRole,
     format: &str,
 ) -> Result<Option<DerivativeFormat>, String> {
-    match role {
-        DerivativeRole::Thumbnail | DerivativeRole::Preview => DerivativeFormat::parse(format)
-            .map(Some)
-            .ok_or_else(|| format.to_owned()),
-        // Not a still. The embedding-role format grammar belongs to `crate::ml`.
-        DerivativeRole::Embedding => Ok(None),
+    use DerivativeFormat::{Avif, Jxl, Mp4, Original, Segment, SegmentIndex, WebP};
+
+    match (role, DerivativeFormat::parse(format)) {
+        (
+            DerivativeRole::Thumbnail | DerivativeRole::Preview,
+            Some(format @ (Jxl | Avif | WebP | Original)),
+        )
+        | (DerivativeRole::Preview, Some(format @ (Mp4 | SegmentIndex | Segment))) => {
+            Ok(Some(format))
+        }
+        (DerivativeRole::Thumbnail | DerivativeRole::Preview, _) => Err(format.to_owned()),
+        // The embedding-role format grammar belongs to `crate::ml`.
+        (DerivativeRole::Embedding, _) => Ok(None),
     }
 }
 

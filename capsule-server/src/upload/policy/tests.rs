@@ -39,7 +39,16 @@ fn every_committed_derivative_format_is_accepted() {
     // until the server accepts it.
     let policy = UploadPolicy::default();
     let accepted = policy.content_types();
-    for format in DerivativeFormat::STILL_DELIVERY_ORDER.map(DerivativeFormat::mime) {
+    let video = [
+        DerivativeFormat::Mp4,
+        DerivativeFormat::SegmentIndex,
+        DerivativeFormat::Segment,
+    ];
+    for format in DerivativeFormat::STILL_DELIVERY_ORDER
+        .into_iter()
+        .chain(video)
+        .map(DerivativeFormat::mime)
+    {
         assert!(
             accepted.contains(&format),
             "{format} is a committed derivative format the ladder uploads, and the closed \

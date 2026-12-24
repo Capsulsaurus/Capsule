@@ -28,7 +28,7 @@ use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
     Action, DerivativeManifest, DerivativeRole, KeyMode, ManifestCore,
 };
-use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
 use uuid::Uuid;
 
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
@@ -915,7 +915,7 @@ impl Workspace {
             // The closed-format check the tier table calls a structural rejection. It answers
             // `Ok(None)` for an embedding-role manifest, whose `embedding/{model_id}/{task}`
             // grammar this set deliberately does not model, so those pass through untouched.
-            match verify_still_format(&manifest) {
+            match verify_derivative_format(&manifest) {
                 Ok(Some(DerivativeFormat::Original)) => {
                     // A reference to the original blob, not a missing file: the receiver
                     // resolves it against the original it already has. `debug!`, because an

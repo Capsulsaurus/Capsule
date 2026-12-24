@@ -44,7 +44,7 @@ use capsule_core::crypto::provenance::{
     AssetManifest, DerivativeManifest, ManifestSchema, NewerVersion, ProvenanceRecord,
     RecordDecodeError,
 };
-use capsule_core::derivative_format::verify_still_format;
+use capsule_core::derivative_format::verify_derivative_format;
 
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 
@@ -206,7 +206,7 @@ pub fn parse_valid_derivative(bytes: &[u8]) -> Result<DerivativeManifest, Manife
     if !manifest.structural_ok() {
         return Err(ManifestFault::Structural);
     }
-    verify_still_format(&manifest).map_err(|format| {
+    verify_derivative_format(&manifest).map_err(|format| {
         tracing::debug!(%format, "a derivative manifest names a format outside the closed set");
         ManifestFault::UnknownFormat
     })?;

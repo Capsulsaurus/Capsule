@@ -506,7 +506,7 @@ pub struct DerivativeCore {
     /// `media::generate_still_derivatives` only ever writes
     /// [`DerivativeFormat::mime`](crate::derivative_format::DerivativeFormat::mime); and
     /// verification, via
-    /// [`verify_still_format`](crate::derivative_format::verify_still_format), which rejects a
+    /// [`verify_derivative_format`](crate::derivative_format::verify_derivative_format), which rejects a
     /// still-role manifest whose value is outside the set and leaves the embedding-role grammar
     /// alone.
     ///

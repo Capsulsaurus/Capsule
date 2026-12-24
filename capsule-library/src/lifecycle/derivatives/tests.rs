@@ -1,6 +1,6 @@
 use capsule_core::crypto::hash;
 use capsule_core::crypto::provenance::DerivativeManifest;
-use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
 use capsule_core::media::Decoder as _;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use rawshift_image::core::metadata::{ImageInfo, ImageMetadata};
@@ -317,7 +317,7 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     );
     assert_eq!(core.source_asset_id, receipt.asset_id);
     assert_eq!(
-        verify_still_format(&manifests[0]),
+        verify_derivative_format(&manifests[0]),
         Ok(Some(DerivativeFormat::Jxl)),
         "the persisted format is inside the closed set"
     );
@@ -408,7 +408,7 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
         "which is not the plaintext's address"
     );
     assert_eq!(
-        verify_still_format(&manifests[0]),
+        verify_derivative_format(&manifests[0]),
         Ok(Some(DerivativeFormat::Original)),
         "the sentinel is inside the closed set"
     );
@@ -611,7 +611,7 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
     assert_eq!(manifests.len(), encoded_pairs_per_large_still());
     assert_eq!(manifests[0].core.source_asset_id, asset_id);
     assert_eq!(
-        verify_still_format(&manifests[0]),
+        verify_derivative_format(&manifests[0]),
         Ok(Some(DerivativeFormat::Jxl))
     );
     assert_ne!(
