@@ -396,4 +396,4 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 ## Gaps
 
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
-- [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.
+- [#1386](https://github.com/Capsulsaurus/Capsule/issues/1386): sponsored accounts.

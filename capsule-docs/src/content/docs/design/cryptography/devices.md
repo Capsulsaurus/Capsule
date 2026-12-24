@@ -42,10 +42,10 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 
 ## Device Keys
 
-| Key                         | Classical half                | Post-quantum half | Purpose                                                                                         |
-| --------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
-| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                                                  |
-| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5])                    |
+| Key                         | Classical half                | Post-quantum half | Purpose                                                                      |
+| --------------------------- | ----------------------------- | ----------------- | ---------------------------------------------------------------------------- |
+| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                               |
+| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5]) |
 
 Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half is meant to live in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
 

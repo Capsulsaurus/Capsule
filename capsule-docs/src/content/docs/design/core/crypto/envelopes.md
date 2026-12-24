@@ -41,7 +41,7 @@ Every nonce is 12 random bytes drawn for that seal, and the list is closed: a ne
 | 13  | Master key, in the escrow and the account file | Argon2id of the recovery secret, or of the library passphrase                                 | Its purpose, salt and parameters                            |
 | 14  | Backup's AMK ledger                            | The backup's ledger key ([](/design/backup-recovery/#container-format))                       | Its hash in the backup's manifest, and the backup's salt    |
 | 15  | Write-tier private half (planned)              | The writer's leaf key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)) | Album, epoch and MLS label                                  |
-| 16  | Account keys to a new device | HKDF of the KEM shared secret, `enrollment-key-transfer/v1` | Purpose, both devices, their keys and nonces, in the salt |
+| 16  | Account keys to a new device                   | HKDF of the KEM shared secret, `enrollment-key-transfer/v1`                                   | Purpose, both devices, their keys and nonces, in the salt   |
 
 ```mermaid title="Who can open what"
 flowchart LR

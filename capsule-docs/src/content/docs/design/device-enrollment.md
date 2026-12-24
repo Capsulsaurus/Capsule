@@ -191,19 +191,19 @@ Recovery from another device reuses the channel and the key transfer, but replac
 
 ## Failure handling
 
-| Failure                                          | Outcome                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------------------ |
-| Abandoned midway                                 | The code expires and nothing is persisted                                |
-| Safety codes differ                              | Abort, nothing signed                                                    |
-| A stops between publishing and handing over      | B is listed and has no keys. `capsule device remove` takes it off again  |
-| Stolen session token                             | Cannot issue a code                                                      |
-| Counter store unreachable at redemption          | Refused; B retries later                                                 |
-| Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                   |
-| Directory cannot be persisted after a cross-sign | The directory is unchanged                                               |
-| Crash between registering and publishing         | The persisted keys resume setup under the same anchor                    |
-| Crash before the recovery secret is typed back   | Nothing was stored; setup shows a new secret (:rule[U1])                 |
-| Server unreachable at publish                    | The device keys stay valid locally and the publish is retried            |
-| Never published                                  | The account is swept (:rule[design/authentication#I6])                   |
+| Failure                                          | Outcome                                                                 |
+| ------------------------------------------------ | ----------------------------------------------------------------------- |
+| Abandoned midway                                 | The code expires and nothing is persisted                               |
+| Safety codes differ                              | Abort, nothing signed                                                   |
+| A stops between publishing and handing over      | B is listed and has no keys. `capsule device remove` takes it off again |
+| Stolen session token                             | Cannot issue a code                                                     |
+| Counter store unreachable at redemption          | Refused; B retries later                                                |
+| Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                  |
+| Directory cannot be persisted after a cross-sign | The directory is unchanged                                              |
+| Crash between registering and publishing         | The persisted keys resume setup under the same anchor                   |
+| Crash before the recovery secret is typed back   | Nothing was stored; setup shows a new secret (:rule[U1])                |
+| Server unreachable at publish                    | The device keys stay valid locally and the publish is retried           |
+| Never published                                  | The account is swept (:rule[design/authentication#I6])                  |
 
 ## Validation
 

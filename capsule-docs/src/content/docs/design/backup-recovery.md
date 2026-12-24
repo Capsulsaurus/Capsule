@@ -138,17 +138,17 @@ V6. A server that has no escrow for an account takes one of any generation, if t
 
 ## Recovery Paths
 
-| #   | Path                                                                  | Survives                          | Status                                                                                  |
-| --- | --------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------- |
-| 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device              | Built                                                                                   |
-| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices              | Built in the command line                                                               |
-| 3   | Another owner of the album                                            | Lost membership                   | Not in v1                                                                               |
-| 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
-| 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index           | Built                                                                                   |
-| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Built: `capsule push` sends again what the server lost                                  |
-| 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                 | Built                                                                                   |
-| 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act       | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
-| 9   | Recovery kit ([](#recovery-kit))                                      | Loss of the server and every device | Built in the command line                                                             |
+| #   | Path                                                                  | Survives                            | Status                                                                                  |
+| --- | --------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------- |
+| 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device                | Built                                                                                   |
+| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices                | Built in the command line                                                               |
+| 3   | Another owner of the album                                            | Lost membership                     | Not in v1                                                                               |
+| 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account   | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
+| 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index             | Built                                                                                   |
+| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                  | Built: `capsule push` sends again what the server lost                                  |
+| 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                   | Built                                                                                   |
+| 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act         | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
+| 9   | Recovery kit ([](#recovery-kit))                                      | Loss of the server and every device | Built in the command line                                                               |
 
 Every failure must recover through at least one. A share-link guest has no library to recover.
 
@@ -334,8 +334,8 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 | Recovery secret lost                        | The verification check                                                               | [](#on-repeated-failure-guided-re-wrap), while a device remains |
 | Artifact missing an album key               | Refused at export (:rule[B2]); a restore names the assets it cannot open (:rule[B5]) | Export again                                                    |
 | Escrow overwritten through a stolen session | :rule[E4] refuses it                                                                 | None needed                                                     |
-| Escrow replaced by a compromised device     | :rule[E5] delays and announces it                                                    | Cancel with the recovery secret                                   |
-| Album slot replaced by a compromised device | Nothing at the store; the next push finds it short (:rule[K2])                        | Escrow again from a device holding the album                    |
+| Escrow replaced by a compromised device     | :rule[E5] delays and announces it                                                    | Cancel with the recovery secret                                 |
+| Album slot replaced by a compromised device | Nothing at the store; the next push finds it short (:rule[K2])                       | Escrow again from a device holding the album                    |
 | Only backup made by a since-revoked device  | :rule[B5], per asset                                                                 | Restores                                                        |
 | A contact claims while the owner is fine    | Unbuilt; :rule[T2]                                                                   | Block the claim                                                 |
 

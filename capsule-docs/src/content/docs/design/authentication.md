@@ -208,7 +208,7 @@ D3 (planned #1612). Anonymous WebFinger returns only what the user opted into, b
 | `server-info`                     | API base, authentication and federation endpoints, server signing key, accepted protocol window | this page                                                  |
 | `moved/{user}`                    | Signed moved certificate; not built                                                             | [](#account-portability)                                   |
 | `revoked-jti`                     | Federation capability revocations                                                               | [](/design/federation/#token-lifecycle-and-chain-of-trust) |
-| `account-revocations/{user_id}` | The certificate that ended an account; `404` for any other id | [](/design/cryptography/keys/#master-key-compromise) |
+| `account-revocations/{user_id}`   | The certificate that ended an account; `404` for any other id                                   | [](/design/cryptography/keys/#master-key-compromise)       |
 | `deprecation`                     | Minimum-supported-client announcements                                                          | [](/design/threat-model/schema-rules/)                     |
 | `attestation-keys`                | Storage-attestation keys and their append-only history                                          | [](/design/transfer/durability/)                           |
 

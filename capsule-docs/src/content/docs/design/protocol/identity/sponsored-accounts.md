@@ -27,16 +27,16 @@ The trust is explicit and one-way: the sponsor can read everything the sponsoree
 
 A compromised sponsor holds the key encryption key (KEK) of every sponsoree. It can impersonate their devices, rewrite their provenance history ([](/design/cryptography/provenance/#provenance-of-library-modifications)) and write to their albums. This is bounded and not eliminated.
 
-| Threat                                               | Bound                                                                             |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Sponsor who will not let go                          | None. The sponsoree exports its photos and starts an account of its own           |
-| Coercive sponsor                                     | Cannot hide the sponsorship or disable export or delete                           |
-| Intercepted claim                                    | Yields no key; the enrollment it starts is refused on the sponsor's device        |
-| Server forges a grant, a close or a release          | Each is signed by the sponsor's identity key and numbered                         |
-| Server withholds the newest record                   | Shows to a reader who saw it, and to nobody else                                  |
-| Server or thief puts its own keys in a release       | The release signs the hash of one request, which the sponsor compared             |
-| Sponsor compromise                                   | Limited to its own sponsorees                                                     |
-| Unseen reader in a shared album                      | The directory says so before an invite, and an album may refuse sponsored members |
+| Threat                                         | Bound                                                                             |
+| ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| Sponsor who will not let go                    | None. The sponsoree exports its photos and starts an account of its own           |
+| Coercive sponsor                               | Cannot hide the sponsorship or disable export or delete                           |
+| Intercepted claim                              | Yields no key; the enrollment it starts is refused on the sponsor's device        |
+| Server forges a grant, a close or a release    | Each is signed by the sponsor's identity key and numbered                         |
+| Server withholds the newest record             | Shows to a reader who saw it, and to nobody else                                  |
+| Server or thief puts its own keys in a release | The release signs the hash of one request, which the sponsor compared             |
+| Sponsor compromise                             | Limited to its own sponsorees                                                     |
+| Unseen reader in a shared album                | The directory says so before an invite, and an album may refuse sponsored members |
 
 ## Design
 
@@ -195,12 +195,12 @@ A grant may set a cap below the sponsor's limit. Session creation is refused whe
 
 ## Failure handling
 
-| Loss                           | Path                                                         |
-| ------------------------------ | ------------------------------------------------------------ |
-| All of the sponsoree's devices | The sponsor reissues a claim and the old devices are revoked |
-| The sponsoree's password       | The sponsor resets it, and no key changes                    |
+| Loss                           | Path                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| All of the sponsoree's devices | The sponsor reissues a claim and the old devices are revoked                   |
+| The sponsoree's password       | The sponsor resets it, and no key changes                                      |
 | The sponsor's master key       | The account cannot be recovered or released. Its devices export what they hold |
-| Both                           | The data is lost                                             |
+| Both                           | The data is lost                                                               |
 
 Suspending refuses growth and leaves keys alone. Closing leaves read, export and delete for 30 days and is announced to every device. Every act of either side is an event in both accounts' activity logs ([](/design/activity-log/)).
 
