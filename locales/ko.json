@@ -11334,6 +11334,16 @@
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
   },
+  "share.unusable.body": {
+    "message": "링크의 일부가 빠졌거나 이전 버전의 Capsule에서 만든 링크입니다. 보낸 사람에게 새 링크를 요청하세요.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "이 링크는 열 수 없습니다",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
+  },
   "share.viewer.opening": {
     "message": "공유 링크 여는 중…",
     "origin": "machine",

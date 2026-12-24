@@ -20,6 +20,8 @@
 //!   revoked — and the held link, its totals included, reads back unchanged (#553).
 //! - **Other writes under a held key replace.** Re-declaring an upload session and
 //!   re-depositing a drop id each replace the earlier row whole, as the in-memory map inserts do.
+//! - **A link is listed to its owner whatever its state**, sealed key included, because a drop
+//!   that arrived before the link ended still needs it; never to another account.
 //! - **Filing is a move.** [`DropStore::file`] takes a held declaration into the inbox in one
 //!   step, exactly once, and never replaces a row already filed under its drop id.
 //! - **Instants are not moved.** They may lose sub-microsecond precision and nothing more.
@@ -32,8 +34,8 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    Admission, DropStore, InboxEntry, LinkCaps, LinkProvisionOutcome, PendingDeposit,
-    UploadLinkRecord,
+    Admission, DropDeclaration, DropStore, InboxEntry, LinkCaps, LinkProvisionOutcome,
+    PendingDeposit, UploadLinkRecord,
 };
 use crate::blob::ContentAddress;
 use crate::store::{StoreError, UploadId, UserId};
@@ -50,6 +52,17 @@ fn ok<T>(result: Result<T, StoreError>, doing: &str) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("a conforming drop store must succeed at {doing}: {error}"),
+    }
+}
+
+/// What a guest declares of a file of `content_type`, with a distinct value in every field.
+pub fn declaration(content_type: &str) -> DropDeclaration {
+    DropDeclaration {
+        content_type: content_type.to_owned(),
+        plaintext_size: 4080,
+        chunk_size: 65_536,
+        nonce_prefix: [1, 2, 3, 0, 0xff, 6, 7],
+        kem_ct: vec![0, 1, 2, 0xff],
     }
 }
 
@@ -80,11 +93,12 @@ fn link(case: &str, n: u8, owner: &UserId, caps: LinkCaps) -> UploadLinkRecord {
     UploadLinkRecord {
         opaque_id: opaque(case, n),
         owner_id: owner.clone(),
-        drop_pubkey: vec![7; 32],
         crypto_suite_id: 1,
         protocol_version: "2026-06-01".to_owned(),
         caps,
         passphrase_verifier: None,
+        sealed_drop_key: Some(vec![n, 0, 0xff]),
+        created_at: at(i64::from(n)),
         used_bytes: 0,
         used_files: 0,
         revoked_at: None,
@@ -99,9 +113,7 @@ fn entry(case: &str, drop: &str, owner: &UserId, received: Timestamp) -> InboxEn
         opaque_id: opaque(case, 1),
         address: address(&format!("{case}/{drop}")),
         size: 4096,
-        content_type: "image/jpeg".to_owned(),
-        kem_ct: vec![0, 1, 2, 0xff],
-        suggested_filename: Some("IMG_0001.JPG".to_owned()),
+        declared: declaration("image/jpeg"),
         received_at: received,
         adopting: false,
     }
@@ -193,14 +205,42 @@ pub async fn a_provisioned_link_resolves_to_its_whole_record(h: &dyn Harness) {
             single_use: true,
         },
     );
-    record.passphrase_verifier = Some(b"$argon2id$v=19$opaque".to_vec());
+    record.passphrase_verifier = Some([0xA7; 32]);
     record.crypto_suite_id = u16::MAX;
     provision(h, record.clone()).await;
     assert_eq!(resolve(h, &record.opaque_id).await, Some(record));
 
-    let bare = link(case, 2, &user(case, "alice"), LinkCaps::default());
+    let mut bare = link(case, 2, &user(case, "alice"), LinkCaps::default());
+    bare.sealed_drop_key = None;
     provision(h, bare.clone()).await;
     assert_eq!(resolve(h, &bare.opaque_id).await, Some(bare));
+}
+
+/// The owner reads its links back, oldest first and whatever their state, and nobody else's.
+pub async fn an_owner_lists_its_links_whatever_their_state(h: &dyn Harness) {
+    let case = "links";
+    let alice = user(case, "alice");
+    let mut late = link(case, 1, &alice, LinkCaps::default());
+    late.created_at = at(20);
+    let mut revoked = link(case, 2, &alice, LinkCaps::default());
+    revoked.created_at = at(10);
+    let bobs = link(case, 3, &user(case, "bob"), LinkCaps::default());
+    for record in [late.clone(), revoked.clone(), bobs] {
+        provision(h, record).await;
+    }
+    assert!(ok(
+        h.drops().revoke(&alice, &revoked.opaque_id, at(30)).await,
+        "revoke"
+    ));
+    revoked.revoked_at = Some(at(30));
+    assert_eq!(
+        ok(h.drops().links(&alice).await, "list links"),
+        vec![revoked, late]
+    );
+    assert_eq!(
+        ok(h.drops().links(&user(case, "carol")).await, "list links"),
+        Vec::new()
+    );
 }
 
 /// Provisioning under an opaque id another account holds is refused, and the held link — owner,
@@ -228,10 +268,11 @@ pub async fn provisioning_a_held_id_is_refused_and_the_link_is_unchanged(h: &dyn
     let charged = resolve(h, &first.opaque_id).await.expect("provisioned");
 
     let mut second = link(case, 1, &user(case, "mallory"), LinkCaps::default());
-    second.drop_pubkey = vec![9; 32];
     second.crypto_suite_id = 2;
     "2026-09-01".clone_into(&mut second.protocol_version);
-    second.passphrase_verifier = Some(b"$argon2id$v=19$other".to_vec());
+    second.passphrase_verifier = Some([0xB8; 32]);
+    second.sealed_drop_key = Some(b"mallory's own".to_vec());
+    second.created_at = at(9);
     second.used_bytes = 7;
     second.used_files = 3;
     second.revoked_at = Some(at(5));
@@ -498,9 +539,7 @@ pub async fn a_declaration_is_taken_back_exactly_once(h: &dyn Harness) {
         drop_id: format!("{case}-drop"),
         opaque_id: opaque(case, 1),
         owner_id: user(case, "alice"),
-        kem_ct: vec![0xff, 0, 1],
-        content_type: "video/mp4".to_owned(),
-        suggested_filename: None,
+        declared: declaration("video/mp4"),
         size: 5_000,
     };
     ok(h.drops().reserve(pending.clone(), &upload).await, "reserve");
@@ -528,14 +567,19 @@ pub async fn a_second_declaration_for_a_session_replaces_the_first(h: &dyn Harne
         drop_id: format!("{case}-first"),
         opaque_id: opaque(case, 1),
         owner_id: user(case, "alice"),
-        kem_ct: vec![1],
-        content_type: "image/png".to_owned(),
-        suggested_filename: Some("a.png".to_owned()),
+        declared: declaration("image/png"),
         size: 1,
     };
     let second = PendingDeposit {
         drop_id: format!("{case}-second"),
         size: 2,
+        declared: DropDeclaration {
+            content_type: "image/heic".to_owned(),
+            plaintext_size: 1,
+            chunk_size: 2,
+            nonce_prefix: [9; 7],
+            kem_ct: vec![3],
+        },
         ..first.clone()
     };
     ok(h.drops().reserve(first, &upload).await, "reserve");
@@ -556,9 +600,7 @@ pub async fn a_declaration_is_filed_into_the_inbox_exactly_once(h: &dyn Harness)
         drop_id: format!("{case}-drop"),
         opaque_id: opaque(case, 1),
         owner_id: alice.clone(),
-        kem_ct: vec![0xff, 0, 1],
-        content_type: "video/mp4".to_owned(),
-        suggested_filename: Some("from-a-guest.mp4".to_owned()),
+        declared: declaration("video/mp4"),
         size: 5_000,
     };
     ok(h.drops().reserve(pending.clone(), &upload).await, "reserve");
@@ -572,9 +614,7 @@ pub async fn a_declaration_is_filed_into_the_inbox_exactly_once(h: &dyn Harness)
         opaque_id: pending.opaque_id,
         address: landed.clone(),
         size: pending.size,
-        content_type: pending.content_type,
-        kem_ct: pending.kem_ct,
-        suggested_filename: pending.suggested_filename,
+        declared: pending.declared,
         received_at: at(3),
         adopting: false,
     };
@@ -619,9 +659,7 @@ pub async fn filing_a_drop_already_in_the_inbox_keeps_the_row(h: &dyn Harness) {
                     drop_id: held.drop_id.clone(),
                     opaque_id: opaque(case, 2),
                     owner_id: alice.clone(),
-                    kem_ct: vec![9],
-                    content_type: "image/png".to_owned(),
-                    suggested_filename: None,
+                    declared: declaration("image/png"),
                     size: 1,
                 },
                 &upload,
@@ -793,9 +831,7 @@ pub async fn redepositing_a_held_drop_id_replaces_the_entry(h: &dyn Harness) {
         opaque_id: opaque(case, 2),
         address: address(&format!("{case}/again")),
         size: 1,
-        content_type: "image/png".to_owned(),
-        kem_ct: vec![9, 9],
-        suggested_filename: None,
+        declared: declaration("image/png"),
         ..entry(case, "drop", &bob, at(7))
     };
     ok(h.drops().deposit(second.clone()).await, "deposit again");
@@ -854,6 +890,7 @@ pub async fn instants_read_back_at_microsecond_precision(h: &dyn Harness) {
 pub async fn run_all(h: &dyn Harness) {
     an_unknown_link_resolves_to_none_and_is_not_live(h).await;
     a_provisioned_link_resolves_to_its_whole_record(h).await;
+    an_owner_lists_its_links_whatever_their_state(h).await;
     provisioning_a_held_id_is_refused_and_the_link_is_unchanged(h).await;
     the_owner_cannot_reprovision_a_spent_or_revoked_link(h).await;
     an_admission_reserves_one_file_and_its_bytes(h).await;

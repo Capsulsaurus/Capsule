@@ -19,7 +19,7 @@ import type {
     ChunkReceipt,
     DropStatusResponse,
 } from '@/generated/wasm/capsule_wasm';
-import type { SealedDropWire } from './drop-seal';
+import type { PassphraseProver, SealedDropWire } from './drop-seal';
 import { apiFailure } from './wasm';
 
 /**
@@ -247,6 +247,43 @@ async function awaitDeposit(
     throw new DropUploadError('generic');
 }
 
+/**
+ * Open a drop session and return its id. A proof refused because this browser's clock is far from
+ * the server's is made again, once, by the server's clock: the guest typed the right passphrase,
+ * and telling them otherwise would hold for as long as their clock is wrong.
+ */
+async function openSession(
+    api: CapsuleApi,
+    opaqueId: string,
+    sealed: SealedDropWire,
+    prover: PassphraseProver | null,
+): Promise<string> {
+    const open = () =>
+        api.createDrop(opaqueId, {
+            ...sealed.descriptor,
+            size: sealed.size,
+            // Absent rather than null when there is no passphrase: the body is strict, and a
+            // present-null is a value the server would have to decide what to do with.
+            ...(prover ? { passphrase_proof: prover.prove() } : {}),
+        });
+    try {
+        return (await open()).upload_id;
+    } catch (error) {
+        const refusal = refusalOf(error);
+        const serverTime = refusal?.body?.server_time;
+        const resynced =
+            refusal?.code === 'error.drop.passphrase_required' &&
+            typeof serverTime === 'number' &&
+            prover?.resync(serverTime);
+        if (!resynced) throw toUploadError(error);
+    }
+    try {
+        return (await open()).upload_id;
+    } catch (error) {
+        throw toUploadError(error);
+    }
+}
+
 /** Options for {@link uploadDrop}. */
 export interface UploadDropOptions {
     /** The client for the server that issued the link. */
@@ -255,8 +292,8 @@ export interface UploadDropOptions {
     opaqueId: string;
     /** The sealed drop (from `drop-seal`'s `sealAsset`). */
     sealed: SealedDropWire;
-    /** The Argon2id proof for a passphrase-gated link (lowercase hex), else null/undefined. */
-    passphraseProof?: string | null;
+    /** Makes the proof a passphrase-gated link asks for, else null/undefined. */
+    prover?: PassphraseProver | null;
     /** Progress callback, `fraction` in `[0, 1]`, invoked after each acknowledged chunk. */
     onProgress?: (fraction: number) => void;
     /** Waits out a `503`/`507` before a chunk is resent (defaults to a timer); injectable. */
@@ -283,31 +320,14 @@ export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
         api,
         opaqueId,
         sealed,
-        passphraseProof,
+        prover,
         onProgress,
         sleep = realSleep,
         now = Date.now,
     } = opts;
 
     // 1. Open the drop session. The descriptor + declared size are validated server-side here.
-    let uploadId: string;
-    try {
-        const created = await api.createDrop(opaqueId, {
-            content_type: sealed.descriptor.content_type,
-            size: sealed.size,
-            ciphertext_hash: sealed.descriptor.ciphertext_hash,
-            kem_ct: sealed.descriptor.kem_ct,
-            // Absent rather than null when there is no passphrase: the body is strict, and a
-            // present-null is a value the server would have to decide what to do with.
-            ...(passphraseProof ? { passphrase_proof: passphraseProof } : {}),
-            ...(sealed.descriptor.suggested_filename
-                ? { suggested_filename: sealed.descriptor.suggested_filename }
-                : {}),
-        });
-        uploadId = created.upload_id;
-    } catch (error) {
-        throw toUploadError(error);
-    }
+    const uploadId = await openSession(api, opaqueId, sealed, prover ?? null);
 
     // 2. Stream the ciphertext in sequential, aligned chunks until the server has all of it.
     const ciphertext = sealed.ciphertext;

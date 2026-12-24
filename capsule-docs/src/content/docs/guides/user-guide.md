@@ -103,8 +103,31 @@ walk are in the library; once they are gone, so is that context.
 
 - `capsule share create --album <id>` or `--asset <id>` issues a view-only link; `--protect`
   adds a link passphrase and `--expires-at` an expiry. The link carries its key in the URL
-  fragment, which never reaches the server.
+  fragment, which never reaches the server. It opens the assets the album holds now: share the
+  album again for ones you add later.
 - `capsule share revoke <id>` stops a link from opening.
+- `capsule share open '<url>' --out ./from-alex` saves the files of a link somebody sent you. It
+  needs no account, and it runs no code from their server, which opening the link in a browser
+  does. It asks for the link passphrase if there is one. Files already in the folder are left
+  alone, so running it again goes on after an interruption.
+
+**Links made by an earlier build no longer open.** Revoke each one and issue a new link. An album
+link of that time carried the album's own keys, which open everything added under them later, so
+revoke those even if nobody uses them. The id to revoke is the 32 characters after `/s/` in the
+link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` shows the id in the
+`share_link.created` entry of each link you issued in the last 90 days.
+
+## Take files from others
+
+- `capsule drop link create --library ./photos` issues a link through which anyone can send you
+  files from a browser, without an account. The files are encrypted before they leave the browser
+  and wait on your server. `--max-file-count`, `--max-total-bytes`, `--max-file-size`,
+  `--expires-at` and `--single-use` limit the link, and `--protect` asks senders for a passphrase.
+  Copy the URL when it is printed: it cannot be shown again.
+- `capsule drop link list` lists your links and what each has taken, and
+  `capsule drop link revoke <id>` closes one.
+- No client can open what arrives yet
+  ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 
 ## Sync another machine
 

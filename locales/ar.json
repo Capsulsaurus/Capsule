@@ -11334,6 +11334,16 @@
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
   },
+  "share.unusable.body": {
+    "message": "جزء منه مفقود، أو أُنشئ بإصدار أقدم من Capsule. اطلب رابطًا جديدًا ممن أرسله إليك.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "لا يمكن فتح هذا الرابط",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
+  },
   "share.viewer.opening": {
     "message": "جارٍ فتح الرابط المشترك…",
     "origin": "machine",

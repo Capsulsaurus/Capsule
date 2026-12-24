@@ -38,6 +38,7 @@ mod postgres_conformance {
             min_protocol_version: "2026-06-01".to_owned(),
             subscribed_at: issued,
             updated_at: issued,
+            failing_since: None,
         }
     }
 

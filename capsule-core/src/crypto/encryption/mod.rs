@@ -7,9 +7,10 @@
 //! - `stream` — AES-256-GCM STREAM for asset bytes (originals + derivatives), supporting
 //!   streaming, ranged reads, and per-chunk authentication.
 //! - `blob` — single-shot AES-256-GCM for small records that are fetched whole.
-//! - `envelope` — a key sealed for a record that is not a blob: the drop and share-scope wraps.
 //! - `keywrap` — `asset-keywrap/v1` seal/unseal for an externally-chosen file key carried
 //!   under `key_mode = wrapped` (an adopted web-upload drop).
+//! - `envelope` — a small secret under a wrapping key established elsewhere (a drop's KEM
+//!   secret, a share link's secret).
 //! - `rekey` — the re-keying writers that fold a fresh nonce into the key salt and refuse
 //!   to reuse the nonce they supersede (a same-epoch `replace` / `metadata-update`).
 //!
@@ -31,14 +32,13 @@ pub use blob::{
 };
 pub use chunks::{ChunkHasher, ChunkHashes, ChunkRoot, chunk_hash};
 pub(crate) use envelope::seal_key_envelope_with_nonce;
-pub use envelope::{open_key_envelope, seal_key_envelope};
+pub use envelope::{KEY_ENVELOPE_OVERHEAD, open_key_envelope, seal_key_envelope};
 pub use header::{
     BLOB_FORMAT_VERSION, BLOB_MAGIC, BlobHeader, BlobKind, DescribedBlob, HEADER_LEN, HeaderError,
     NO_EPOCH,
 };
 pub use keywrap::{
-    WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, recover_file_key_parts, seal_file_key,
-    unseal_file_key,
+    WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, seal_file_key, unseal_file_key,
 };
 pub use reading::{AddressCheck, Unreadable};
 pub use rekey::{

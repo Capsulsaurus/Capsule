@@ -31,7 +31,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { parseDropFragment } from '@/lib/drop-fragment';
-import { dropPassphraseProof, sealAsset } from '@/lib/drop-seal';
+import { PassphraseProver, sealAsset } from '@/lib/drop-seal';
 import {
     type DropFailureCode,
     DropUploadError,
@@ -108,6 +108,11 @@ function DropForm({
     const [passphraseWrong, setPassphraseWrong] = useState(false);
     const [busy, setBusy] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    // Kept between files and retries: deriving is slow, and it learns the server's clock.
+    const proverRef = useRef<{
+        passphrase: string;
+        prover: PassphraseProver;
+    } | null>(null);
 
     const protectedLink = link.passphrase !== null;
     const allDone =
@@ -133,20 +138,38 @@ function DropForm({
         if (inputRef.current) inputRef.current.value = '';
     };
 
+    /** What proves the typed passphrase, derived once per passphrase; it never leaves. */
+    const proverFor = useCallback(
+        async (typed: string): Promise<PassphraseProver | null> => {
+            await initWasm();
+            if (!link.passphrase) return null;
+            if (proverRef.current?.passphrase !== typed) {
+                proverRef.current = {
+                    passphrase: typed,
+                    prover: new PassphraseProver(
+                        opaqueId,
+                        typed,
+                        link.passphrase,
+                    ),
+                };
+            }
+            return proverRef.current.prover;
+        },
+        [link.passphrase, opaqueId],
+    );
+
     /** Seal + upload one file, threading its lifecycle into per-file state. */
     const uploadOne = useCallback(
-        async (
-            index: number,
-            file: File,
-            passphraseProof: string | null,
-        ): Promise<'ok' | DropFailureCode> => {
+        async (index: number, file: File): Promise<'ok' | DropFailureCode> => {
             try {
                 setStatus(index, { kind: 'sealing' });
+                const prover = await proverFor(passphrase);
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const contentType = file.type || 'application/octet-stream';
                 const sealed = sealAsset(
                     bytes,
                     link.dropPubkey,
+                    opaqueId,
                     contentType,
                     file.name || null,
                 );
@@ -155,7 +178,7 @@ function DropForm({
                     api: await openApi(DROP_BASE),
                     opaqueId,
                     sealed,
-                    passphraseProof,
+                    prover,
                     onProgress: (fraction) =>
                         setStatus(index, {
                             kind: 'uploading',
@@ -171,7 +194,7 @@ function DropForm({
                 return code;
             }
         },
-        [link.dropPubkey, opaqueId, setStatus],
+        [link.dropPubkey, opaqueId, passphrase, proverFor, setStatus],
     );
 
     /** Upload every not-yet-done file sequentially. */
@@ -180,33 +203,13 @@ function DropForm({
         setBusy(true);
         setPassphraseWrong(false);
 
-        // Derive the passphrase possession proof once, client-side; the passphrase never leaves.
-        let proof: string | null = null;
-        if (link.passphrase) {
-            try {
-                await initWasm();
-                proof = dropPassphraseProof(
-                    passphrase,
-                    link.passphrase.saltHex,
-                    link.passphrase.memKib,
-                    link.passphrase.tCost,
-                    link.passphrase.pCost,
-                );
-            } catch {
-                setBusy(false);
-                return;
-            }
-        } else {
-            await initWasm();
-        }
-
         const targets = files
             .map((f, i) => ({ f, i }))
             .filter(({ f }) => f.status.kind !== 'done');
         for (const { f, i } of targets) {
             // Sequential by design: one drop at a time keeps memory bounded and the owner's
             // per-link caps + quota checks strictly ordered.
-            const outcome = await uploadOne(i, f.file, proof);
+            const outcome = await uploadOne(i, f.file);
             if (outcome === 'passphrase') {
                 // A rejected proof: prompt again and stop (the rest would fail identically).
                 setPassphraseWrong(true);
@@ -214,7 +217,7 @@ function DropForm({
             }
         }
         setBusy(false);
-    }, [files, link.passphrase, passphrase, protectedLink, uploadOne]);
+    }, [files, passphrase, protectedLink, uploadOne]);
 
     if (allDone) {
         return (
@@ -309,14 +312,7 @@ function DropForm({
                                 <FileRow
                                     key={f.id}
                                     file={f}
-                                    onRetry={() =>
-                                        void uploadOne(
-                                            i,
-                                            f.file,
-                                            /* proof handled in uploadAll; single retry re-derives via uploadAll */ null,
-                                        )
-                                    }
-                                    protectedLink={protectedLink}
+                                    onRetry={() => void uploadOne(i, f.file)}
                                 />
                             ))}
                         </ul>
@@ -364,16 +360,13 @@ function DropForm({
     );
 }
 
-/** One file's row: name + a localized status (and a retry button when it failed). Retrying a
- *  passphrase-gated link requires the passphrase, so the retry falls back to a whole-batch run. */
+/** One file's row: name + a localized status (and a retry button when it failed). */
 function FileRow({
     file,
     onRetry,
-    protectedLink,
 }: {
     file: SelectedFile;
     onRetry: () => void;
-    protectedLink: boolean;
 }) {
     const intl = useIntl();
     const { status } = file;
@@ -415,7 +408,7 @@ function FileRow({
             >
                 {statusText}
             </span>
-            {status.kind === 'failed' && !protectedLink && (
+            {status.kind === 'failed' && (
                 <Button
                     type="button"
                     size="sm"

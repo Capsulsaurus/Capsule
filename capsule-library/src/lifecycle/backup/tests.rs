@@ -551,7 +551,14 @@ fn an_adopted_drop_round_trips_through_backup() {
     let album = a.create_album("Guests").unwrap();
     let link = UploadLinkIssuer::create_link(&mut a, LinkCaps::default(), None).unwrap();
     let plaintext = b"\xFF\xD8\xFF a guest photo worth backing up";
-    let sealed = seal_drop(plaintext, &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let drop_id = a.receive_drop(link.link_id, sealed).unwrap();
     let asset = DropAdopter::adopt(&mut a, drop_id, album)
         .unwrap()

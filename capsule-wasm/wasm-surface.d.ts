@@ -86,12 +86,20 @@ export interface CohortView {
 /**
  * A guest's declared drop.
  *
+ * Every field but `size` and `passphrase_proof` is an input to the key that wraps the file's own
+ * key inside `kem_ct`, so the owner gets back exactly what is declared here, or a drop that does
+ * not open.
+ *
  * **No `album_id`, no `amk_version`, no manifest, no provenance.** `deny_unknown_fields` is
  * what enforces invariant 30's *absence* clause: a drop that names an album is a `400` rather
  * than a field the server quietly ignores, because ignoring it would let a guest believe they
  * had written into an album.
  */
 export interface CreateDropRequest {
+    /**
+     * The plaintext chunk size it was encrypted in, which the suite fixes.
+     */
+    readonly chunk_size: number;
     /**
      * The lowercase-hex SHA-256 finalization verifies against.
      */
@@ -101,30 +109,31 @@ export interface CreateDropRequest {
      */
     readonly content_type: string;
     /**
-     * `K` encapsulated to the link's Drop Key, base64. Length fixed by the suite
-     * (invariant 30).
+     * The file's key and its name, encapsulated to the link's Drop Key, base64. Length fixed by
+     * the suite (invariant 30), whatever the name.
      */
     readonly kem_ct: string;
     /**
-     * The Argon2id **proof** for a passphrase-gated link, base64.
-     *
-     * Required exactly when the link carries a verifier, and absent otherwise. The passphrase
-     * itself is never transmitted: what travels is the derived proof, and the KDF's cost is
-     * what rate-limits guessing on top of the per-link limiter.
+     * The STREAM nonce prefix, seven bytes, base64.
+     */
+    readonly nonce_prefix: string;
+    /**
+     * The proof for a passphrase-gated link. Required exactly when the link carries a verifier,
+     * and ignored otherwise.
      *
      * It gates a **write** and adds no confidentiality — the guest already encrypts every
      * asset. What it limits is *who may spend the owner's quota*
      * (Web Upload).
      */
-    readonly passphrase_proof?: string | null;
+    readonly passphrase_proof?: DropPassphraseProof | null;
+    /**
+     * How many bytes the file has once decrypted. `size` must be the length that encrypts to.
+     */
+    readonly plaintext_size: number;
     /**
      * The ciphertext's total length.
      */
     readonly size: number;
-    /**
-     * Guest-supplied and unverified. Advisory only.
-     */
-    readonly suggested_filename?: string | null;
 }
 
 /**
@@ -180,6 +189,30 @@ export interface DevicesResponse {
      * Every live session, oldest first.
      */
     readonly sessions: Array<SessionView>;
+}
+
+/**
+ * A guest's proof that it knows a link's passphrase (design/web-upload W2).
+ *
+ * An HMAC-SHA-256 keyed by the Argon2id output the link's verifier is, over the link, the
+ * guest's clock and a nonce. Neither the passphrase nor the derived value is ever sent, and a
+ * captured proof is worth one use of one link inside a few minutes, which its guest has already
+ * spent.
+ */
+export interface DropPassphraseProof {
+    /**
+     * The MAC, 32 bytes, base64.
+     */
+    readonly mac: string;
+    /**
+     * Sixteen bytes the guest never uses twice, base64.
+     */
+    readonly nonce: string;
+    /**
+     * When the guest made it, in seconds since the Unix epoch. Refused more than five minutes
+     * from the server's clock, which a refusal reports as `server_time`.
+     */
+    readonly sent_at: number;
 }
 
 /**
@@ -977,46 +1010,41 @@ export class ShareMetadataView {
      */
     expiresAt(): string | undefined;
     /**
-     * The link-only scope, base64 canonical CBOR — exactly what [`open_share`] takes. Present iff
-     * the link has no passphrase; a passphrase link's scope is fetched from
-     * `/s/{opaque-id}/wrapped-secret` instead.
+     * Whether [`unlock`](Self::unlock) needs the octets of `/s/{opaque-id}/wrapped-secret` and a
+     * passphrase. The issuer signed this, so the server cannot change it.
      */
-    linkScopeB64(): string | undefined;
+    needsPassphrase(): boolean;
+    /**
+     * Recover the keys of the covered assets. Both arguments are for a link that
+     * [needs a passphrase](Self::needs_passphrase): the octets of
+     * `/s/{opaque-id}/wrapped-secret`, and the passphrase, which is used here via Argon2id and
+     * never transmitted. After a wrong passphrase, call it again with another.
+     *
+     * Throws: `passphrase_required`, `wrong_secret`, `tampered` (the server served another
+     * wrapped secret than the issuer's; no passphrase was tried), or `malformed`.
+     */
+    unlock(wrapped_secret?: Uint8Array | number[] | null, passphrase?: string | null): ShareScope;
 }
 
 /**
- * The opened scope of a share link — the decryption material recovered **client-side** from the
- * URL fragment secret (and passphrase, if any). Hold it to [`decrypt_blob`](ShareScope::decrypt_blob)
- * the covered ciphertext blobs the serve path returns.
+ * An unlocked share link: the file key of every asset it covers, recovered **client-side**. Hold
+ * it to [`decrypt_blob`](ShareScope::decrypt_blob) the ciphertext blobs the serve path returns.
  */
 export class ShareScope {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Derive the covered asset's per-file key and STREAM-decrypt `ciphertext` to plaintext.
+     * STREAM-decrypt `ciphertext`, the octets of `/s/{opaque-id}/blob/{contentHash}`, as the
+     * covered asset `asset_id`.
      *
-     * - `file_id` — the asset/file UUID (the served `asset_id`).
-     * - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
-     *   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
-     *   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
-     * - `content_hash_hex` — the asset's content address from the opened share record, lowercase
-     *   hex. An AEAD tag proves only that a holder of the key sealed a chunk, and every album
-     *   member holds it, so nothing is decrypted before the whole blob hashes to this.
-     * - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
-     * - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
-     *   passed **only** when its `key_mode` is `wrapped` (an adopted web-upload drop, whose key
-     *   a guest chose and no AMK derives). Omitted (or `null`) means `key_mode = derived`. A
-     *   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
-     *
-     * Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-     * blob is not the one at `content_hash_hex`, its header or an AEAD tag does not fit, or the
-     * wrapped key did not open), `unsupported` (a file of a newer format than this viewer reads),
-     * or `malformed` (bad `file_id`/prefix/address/wrapped-key hex or length).
+     * Throws: `scope_unavailable` (the link does not cover this asset), `tampered` (the bytes
+     * are not the file the issuer listed), `unsupported` (a file of a newer format than this
+     * viewer reads), or `malformed` (`asset_id` is not a UUID).
      */
-    decryptBlob(file_id: string, amk_version: number, nonce_prefix_hex: string, content_hash_hex: string, ciphertext: Uint8Array | number[], wrapped_file_key_hex?: string | null): Uint8Array;
+    decryptBlob(asset_id: string, ciphertext: Uint8Array | number[]): Uint8Array;
     /**
-     * `"asset"` or `"album"` — what the opened scope grants, for the viewer's read-only header.
+     * `"asset"` or `"album"` — what the link was issued over, for the viewer's read-only header.
      */
     scopeKind(): string;
 }
@@ -1030,11 +1058,7 @@ export class SharedAssetView {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * The AMK epoch — `decryptBlob`'s `amk_version`.
-     */
-    readonly amkVersion: number;
-    /**
-     * The asset's file UUID — `decryptBlob`'s `file_id`.
+     * The asset's file UUID — `decryptBlob`'s `asset_id`.
      */
     readonly assetId: string;
     /**
@@ -1046,21 +1070,9 @@ export class SharedAssetView {
      */
     readonly contentType: string;
     /**
-     * `"derived"` or `"wrapped"`.
-     */
-    readonly keyMode: string;
-    /**
-     * The STREAM nonce prefix, lowercase hex — `decryptBlob`'s `nonce_prefix_hex`.
-     */
-    readonly noncePrefixHex: string;
-    /**
      * The plaintext byte length, as a JS number.
      */
     readonly size: number;
-    /**
-     * The AMK-sealed file key, lowercase hex; present iff the key mode is `wrapped`.
-     */
-    readonly wrappedFileKeyHex: string | undefined;
 }
 
 /**
@@ -1090,12 +1102,33 @@ export class WasmLqipImage {
 }
 
 /**
+ * One proof that the guest knows a link's passphrase, in the shapes the drop endpoint takes.
+ */
+export class WasmPassphraseProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The MAC, base64.
+     */
+    readonly macB64: string;
+    /**
+     * The nonce, base64.
+     */
+    readonly nonceB64: string;
+    /**
+     * The time it was made for, in seconds since the Unix epoch.
+     */
+    readonly sentAt: number;
+}
+
+/**
  * A sealed guest drop, ready for the uploader to open a drop session and stream its chunks.
  *
  * Holds the STREAM ciphertext plus the unsigned descriptor's fields, projected across the JS
- * boundary in exactly the wire shapes the drop endpoints expect (hex nonce prefix / ciphertext
- * hash, base64 `kem_ct`) so the TypeScript uploader builds the request body without re-encoding
- * crypto. Contribute-only: it exposes no way to recover `K` or decrypt — only a native adopter,
+ * boundary in exactly the wire shapes the drop endpoints expect (hex ciphertext hash, base64
+ * nonce prefix and `kem_ct`) so the TypeScript uploader builds the request body without
+ * re-encoding crypto. Contribute-only: it exposes no way to recover `K` or decrypt — only a native adopter,
  * holding the Drop Key private half, can do that.
  */
 export class WasmSealedDrop {
@@ -1125,14 +1158,15 @@ export class WasmSealedDrop {
      */
     contentType(): string;
     /**
-     * `K` encapsulated to the Drop Key (KEM-DEM), base64 — the descriptor wire field. Opaque to
-     * the server; only the Drop Key private half opens it.
+     * `K` and the file's name encapsulated to the Drop Key (KEM-DEM), base64 — the descriptor
+     * wire field, of one length whatever the name. Opaque to the server; only the Drop Key
+     * private half opens it.
      */
     kemCtB64(): string;
     /**
-     * The 7-byte STREAM nonce prefix, lowercase hex (14 chars) — the descriptor wire field.
+     * The 7-byte STREAM nonce prefix, base64 — the descriptor wire field.
      */
-    noncePrefixHex(): string;
+    noncePrefixB64(): string;
     /**
      * Total plaintext byte length (`plaintext_size`), as a JS number — the drop descriptor wire
      * field. A guest asset never approaches the 2^53 exact-integer ceiling.
@@ -1164,43 +1198,26 @@ export class WasmSealedDrop {
 export function decodeLqip(format_version: number, chromahash: Uint8Array | number[], dominant_color: Uint8Array | number[], max_width: number, max_height: number): WasmLqipImage;
 
 /**
- * Derive the Argon2id **proof** a passphrase-gated upload link requires at drop-session creation.
+ * Derive the value a passphrase-gated upload link's proofs are keyed by, as lowercase hex.
  *
- * The link's salt + Argon2id parameters travel in the URL fragment beside the Drop Key; the
- * passphrase is entered by the guest and never leaves the browser. The returned lowercase-hex
- * proof equals the server's stored verifier byte-for-byte (both are
- * `Argon2id(passphrase, salt, params)`), so submitting it proves possession without transmitting
- * the passphrase (SSoT: [Web Upload] — the optional-passphrase abuse gate). Throws `malformed`
- * on a bad salt hex, `seal_failed` if the KDF parameters are invalid.
- *
- * [Web Upload]: https://docs/design/web-upload/
+ * The link's salt + Argon2id parameters travel in the URL fragment beside the Drop Key, and the
+ * guest types the passphrase. The result equals the verifier the link's server holds, so whoever
+ * has it passes the gate: it stays in the browser, and [`drop_passphrase_proof`] is what is sent.
+ * Slow on purpose, so a batch of files derives it once. Throws `malformed` on a bad salt,
+ * `seal_failed` if the KDF parameters are invalid.
  */
-export function dropPassphraseProof(passphrase: string, salt_hex: string, mem_kib: number, t_cost: number, p_cost: number): string;
-
-/**
- * Open a share link's encapsulated scope material entirely in the browser.
- *
- * - `wrapped_scope_b64` — the opaque `WrappedScope` (base64 canonical CBOR) fetched from
- *   `/s/{opaque-id}/wrapped-secret`.
- * - `opaque_id_hex` — the `{opaque-id}` URL path component (lowercase hex; the HKDF salt).
- * - `fragment_hex` — the `#{secret}` URL fragment (lowercase hex; never sent to the server).
- * - `passphrase` — supplied **only** when the link is passphrase-protected; unwrapped here via
- *   Argon2id and never transmitted.
- *
- * Throws (as `Error.message`): `passphrase_required`, `wrong_secret` (wrong passphrase *or*
- * wrong fragment/opaque — indistinguishable), or `malformed`.
- */
-export function openShare(wrapped_scope_b64: string, opaque_id_hex: string, fragment_hex: string, passphrase?: string | null): ShareScope;
+export function dropPassphraseVerifier(passphrase: string, salt_hex: string, mem_kib: number, t_cost: number, p_cost: number): string;
 
 /**
  * Open the sealed share metadata record entirely in the browser.
  *
  * - `blob` — the octets of `/s/{opaque-id}/blob/{metadata_hash}`.
- * - `opaque_id_hex` / `fragment_hex` — the URL's path id and `#{secret}`, as for [`open_share`].
+ * - `opaque_id_hex` / `fragment_hex` — the URL's path id and what follows its `#`.
  *
  * Throws (as `Error.message`): `wrong_secret` (the blob does not open under this URL — a wrong
- * fragment, a wrong opaque id, or a tampered blob, indistinguishable) or `malformed` (bad hex,
- * or a record this reader does not understand).
+ * fragment, a wrong opaque id, or a tampered blob, indistinguishable), `tampered` (it opens, but
+ * the key the fragment names did not sign it) or `malformed` (a URL that is not a link, or a
+ * record this reader does not understand, as of a link made before records were signed).
  */
 export function openShareMetadata(blob: Uint8Array | number[], opaque_id_hex: string, fragment_hex: string): ShareMetadataView;
 
@@ -1210,25 +1227,28 @@ export function openShareMetadata(blob: Uint8Array | number[], opaque_id_hex: st
 export function protocolVersion(): string;
 
 /**
+ * Prove, for one file, that the guest knows the passphrase of the link `opaque_id`.
+ *
+ * `verifier_hex` is [`drop_passphrase_verifier`]'s result and `sent_at` the time in seconds since
+ * the Unix epoch. Each call draws a fresh nonce, because the server admits a proof once. Throws
+ * `malformed` on a bad verifier or opaque id.
+ */
+export function proveDropPassphrase(verifier_hex: string, opaque_id: string, sent_at: number): WasmPassphraseProof;
+
+/**
  * Seal one selected asset for a guest drop, entirely in the browser.
  *
  * - `plaintext` — the asset bytes read from the file picker.
  * - `drop_pubkey` — the link's Drop Key public half, decoded from the URL `#{drop_pubkey}`
  *   fragment (which never reaches the server).
+ * - `opaque_id` — the link's id, the last segment of its URL path. The drop opens as this link's
+ *   only.
  * - `content_type` — the asset's media type (validated server-side against the link's closed
  *   enum; here it is carried verbatim into the descriptor).
+ * - `filename` — the file's name, which only the link's owner can read.
  *
- * Draws a fresh `K`, STREAM-encrypts under it, and KEM-encapsulates `K` to the Drop Key. Throws
- * `seal_failed` (as `Error.message`) if the Drop Key is malformed.
+ * Draws a fresh `K`, STREAM-encrypts under it, and KEM-encapsulates `K` and the name to the Drop
+ * Key. Throws (as `Error.message`) `malformed` for an opaque id that is none, and `seal_failed`
+ * if the Drop Key is malformed.
  */
-export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], content_type: string): WasmSealedDrop;
-
-/**
- * Whether the fetched wrapped material is protected by an Argon2id passphrase layer.
- *
- * The viewer calls this on the material from `/s/{opaque-id}/wrapped-secret` (or the
- * `passphrase_protected` flag on the metadata response) to decide whether to prompt for a
- * passphrase before calling [`open_share`]. The server holds only the opaque bytes and so cannot
- * answer this — it is a pure client-side inspection.
- */
-export function shareIsPassphraseProtected(wrapped_scope_b64: string): boolean;
+export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename?: string | null): WasmSealedDrop;

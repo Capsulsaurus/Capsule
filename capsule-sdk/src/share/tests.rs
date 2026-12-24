@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::sharing::{
-    LINK_SECRET_LEN, ScopeMaterial, ShareLinkId, ShareScope, encapsulate_scope, generate_opaque_id,
-    publish_share,
+    LinkKeys, ScopeKind, ScopeMaterial, ShareLinkId, ShareScope, encapsulate_scope,
+    generate_opaque_id, publish_share,
 };
 use capsule_i18n::error_codes;
 use uuid::Uuid;
@@ -41,29 +41,27 @@ fn fast() -> Argon2Params {
 /// A link over one asset, behind `passphrase` when given, and what publishing it yields.
 fn published(passphrase: Option<&str>) -> (ShareLink, SharePublication) {
     let file_id = Uuid::now_v7();
-    let material = ScopeMaterial::Asset {
-        file_id,
-        file_key: [0x42; 32],
+    let material = ScopeMaterial {
+        kind: ScopeKind::Asset,
+        file_keys: std::collections::BTreeMap::from([(file_id, [0x42; 32].into())]),
     };
     let opaque_id = generate_opaque_id();
-    let fragment_secret = capsule_core::crypto::rng::random_array::<LINK_SECRET_LEN>();
+    let keys = LinkKeys::generate();
     let wrapped_scope =
-        encapsulate_scope(&material, &fragment_secret, &opaque_id, passphrase, fast()).unwrap();
+        encapsulate_scope(&material, &keys.secret, &opaque_id, passphrase, fast()).unwrap();
     let expires_at = Some("2030-01-01T00:00:00Z".to_owned());
     let asset = capsule_core::sharing::SharedAsset {
         asset_id: file_id,
         content_hash: capsule_core::crypto::hash::hash_bytes(b"ciphertext"),
         content_type: "image/jpeg".to_owned(),
         size: 10,
-        amk_version: 0,
+        key_epoch: 0,
         nonce_prefix: [0x07; capsule_core::crypto::encryption::NONCE_PREFIX_LEN],
-        key_mode: capsule_core::crypto::provenance::KeyMode::Derived,
-        wrapped_file_key: None,
         sidecar: None,
     };
     let publication = publish_share(
         &wrapped_scope,
-        &fragment_secret,
+        &keys,
         &opaque_id,
         expires_at.clone(),
         vec![asset],
@@ -73,7 +71,7 @@ fn published(passphrase: Option<&str>) -> (ShareLink, SharePublication) {
         link_id: ShareLinkId(Uuid::now_v7()),
         opaque_id,
         scope: ShareScope::Asset(file_id),
-        fragment_secret,
+        keys,
         wrapped_scope,
         expires_at,
     };
@@ -171,14 +169,7 @@ fn the_request_carries_the_publication_and_never_the_fragment() {
     assert_eq!(request.serves[0], request.metadata_hash);
     assert_eq!(request.wrapped_secret, rest::Nullable::Absent);
     assert_eq!(request.expires_at.clone().into_option(), link.expires_at);
-    let record = BASE64
-        .decode(
-            request
-                .metadata_blob
-                .as_option()
-                .expect("the sealed record"),
-        )
-        .unwrap();
+    let record = BASE64.decode(&request.metadata_blob).unwrap();
     assert_eq!(record, publication.metadata_blob);
 
     let wire = serde_json::to_string(&request).unwrap();

@@ -114,6 +114,7 @@ The number, the window and the argument for each are in the code, which is the o
 | `FEDERATED_REQUEST_NONCE`         | uses of one signed request's nonce, which is one               |
 | `FEDERATED_HINTS`                 | pull hints from one peer                                       |
 | `FEDERATED_HINT_NONCE`            | uses of one hint's nonce, which is one                         |
+| `DROP_PROOF_NONCE`                | uses of one passphrase proof's nonce, which is one             |
 
 ::source{file="capsule-server/src/counter/mod.rs" symbol="CounterKey"}
 

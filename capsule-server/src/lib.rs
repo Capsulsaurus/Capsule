@@ -350,6 +350,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::receipts::get_upload_receipt,
                     routes::blob::get_blob,
                     routes::drop::list_inbox,
+                    routes::drop::list_upload_links,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
                 // third, the account's album key escrows (#741), the account activity log, and the chunk

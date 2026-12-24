@@ -457,20 +457,26 @@ impl CapabilityStore for PostgresCapabilities {
         now: Timestamp,
     ) -> StoreFuture<'a, Vec<CapabilityRecord>> {
         Box::pin(async move {
-            let (column, key) = match filter {
-                CapabilityFilter::Album(album) => ("album_id", album.as_str().to_owned()),
-                CapabilityFilter::Peer(peer) => ("peer_id", peer.as_str().to_owned()),
+            let mut values = vec![Value::from(to_micros(now))];
+            let narrowed = match filter {
+                CapabilityFilter::Album(album) => Some(("album_id", album.as_str())),
+                CapabilityFilter::Peer(peer) => Some(("peer_id", peer.as_str())),
+                CapabilityFilter::All => None,
             };
+            let narrowed = narrowed.map_or_else(String::new, |(column, key)| {
+                values.push(Value::from(key.to_owned()));
+                format!("AND {column} = $2 ")
+            });
             let rows = self
                 .connection
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     format!(
                         "SELECT {CAPABILITY_COLUMNS} FROM federation_capabilities \
-                         WHERE {column} = $1 AND revoked_at IS NULL AND expires_at > $2 \
+                         WHERE revoked_at IS NULL AND expires_at > $1 {narrowed}\
                          ORDER BY jti ASC"
                     ),
-                    [Value::from(key), Value::from(to_micros(now))],
+                    values,
                 ))
                 .await
                 .map_err(CAPABILITIES.failing("listing live capabilities"))?;

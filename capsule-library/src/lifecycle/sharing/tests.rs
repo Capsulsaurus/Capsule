@@ -1,6 +1,6 @@
 use std::fs;
 
-use capsule_core::crypto::encryption::{decrypt_asset_vec, encrypt_asset_vec_with_prefix};
+use capsule_core::crypto::encryption::decrypt_asset_vec;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -18,119 +18,83 @@ fn imported_asset(ws: &mut Workspace, bytes: &[u8]) -> (Uuid, Uuid) {
 }
 
 /// The encapsulated scope key genuinely grants the recipient decryption: a client with
-/// only the fragment secret + opaque id opens the scope and recovers the exact file key
-/// the asset was encrypted under, and decrypts the ciphertext back to the plaintext.
+/// only the URL recovers the exact file key the asset was encrypted under.
 #[test]
 fn share_link_asset_scope_grants_decryption() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
-    let plaintext = b"\xFF\xD8\xFF shared-asset plaintext bytes";
-    let (album_id, asset_id) = imported_asset(&mut ws, plaintext);
+    let (album_id, asset_id) =
+        imported_asset(&mut ws, b"\xFF\xD8\xFF shared-asset plaintext bytes");
 
     let link = ws
         .create_link(ShareScope::Asset(asset_id), None, None)
         .unwrap();
     // Opaque id is a full 128 bits; the fragment secret is ≥128 bits; neither is empty.
     assert_eq!(link.opaque_id.len(), 16);
-    assert_eq!(link.fragment_secret.len(), 32);
+    assert_eq!(link.fragment_hex().len(), 128);
     assert!(!link.is_passphrase_protected());
 
     // Recipient side: open with only the URL material.
     let material = capsule_core::sharing::open_scope(
         &link.wrapped_scope,
         &link.opaque_id,
-        &link.fragment_secret,
+        &link.keys.secret,
         None,
     )
     .unwrap();
 
-    let head = ws
-        .asset(&asset_id)
-        .unwrap()
-        .chain
-        .records()
-        .last()
-        .unwrap()
-        .manifest
-        .core
-        .clone();
-    let epoch = head.amk_version.0;
-    let recovered = material
-        .file_key_for(&asset_id, epoch, &head.nonce_prefix)
-        .unwrap();
-
-    // The recovered key equals the real per-file key ...
+    let head = head_core(&ws, &asset_id);
     let expected = ws.file_key(
         ws.album(&album_id).unwrap(),
-        epoch,
+        head.amk_version.0,
         &asset_id,
         &head.nonce_prefix,
     );
-    assert_eq!(recovered, expected, "recipient recovers the true file key");
-    // ... and it actually decrypts the asset ciphertext back to plaintext.
-    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&expected, head.stream_id(), plaintext);
-    let back = decrypt_asset_vec(&recovered, &head.stream_id(), &ciphertext).unwrap();
-    assert_eq!(back, plaintext);
+    assert_eq!(
+        *material.file_key(&asset_id).unwrap(),
+        expected,
+        "recipient recovers the true file key"
+    );
 }
 
-/// An album-scoped link with a passphrase: the material is passphrase-wrapped, unwraps
-/// client-side, and covers the album's epoch AMKs; the wrong passphrase is rejected.
+/// #1365: an album link holds one file key for each asset the album held when it was issued. An
+/// asset added later under the same album key is not among them, and no album key is.
 #[test]
-fn share_link_album_scope_with_passphrase() {
+fn an_album_link_does_not_open_an_asset_added_later() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
-    let (album_id, asset_id) = imported_asset(&mut ws, b"\xFF\xD8\xFF album share");
-    // Rotate so the album spans two epochs; the album grant must cover both.
-    ws.rotate_epoch(album_id).unwrap();
-
+    let (album_id, first) = imported_asset(&mut ws, b"\xFF\xD8\xFF there from the start");
     let link = ws
-        .create_link(ShareScope::Album(album_id), None, Some("hunter2"))
+        .create_link(ShareScope::Album(album_id), None, None)
         .unwrap();
-    assert!(link.is_passphrase_protected());
 
-    // Wrong passphrase → refused; no passphrase → refused; correct → material.
+    let src = TempDir::new().unwrap();
+    let path = src.path().join("later.jpg");
+    fs::write(&path, b"\xFF\xD8\xFF added later").unwrap();
+    let later = ws.import_asset(album_id, &path).unwrap();
     assert_eq!(
-        capsule_core::sharing::open_scope(
-            &link.wrapped_scope,
-            &link.opaque_id,
-            &link.fragment_secret,
-            Some("nope")
-        ),
-        Err(SharingError::WrongPassphrase),
+        head_core(&ws, &later).amk_version,
+        head_core(&ws, &first).amk_version,
+        "one album key covers both"
     );
-    assert_eq!(
-        capsule_core::sharing::open_scope(
-            &link.wrapped_scope,
-            &link.opaque_id,
-            &link.fragment_secret,
-            None
-        ),
-        Err(SharingError::PassphraseRequired),
-    );
+
     let material = capsule_core::sharing::open_scope(
         &link.wrapped_scope,
         &link.opaque_id,
-        &link.fragment_secret,
-        Some("hunter2"),
+        &link.keys.secret,
+        None,
     )
     .unwrap();
-
-    // The album grant derives the asset's file key under its written epoch.
-    let core = ws.asset(&asset_id).unwrap().chain.records()[0]
-        .manifest
-        .core
-        .clone();
-    let epoch = core.amk_version.0;
+    assert!(material.file_key(&first).is_ok());
     assert_eq!(
-        material
-            .file_key_for(&asset_id, epoch, &core.nonce_prefix)
-            .unwrap(),
-        ws.file_key(
-            ws.album(&album_id).unwrap(),
-            epoch,
-            &asset_id,
-            &core.nonce_prefix
-        ),
+        material.file_key(&later),
+        Err(SharingError::ScopeUnavailable)
+    );
+    let held: Vec<_> = material.file_keys.values().map(|key| **key).collect();
+    let amks = &ws.album(&album_id).unwrap().amks;
+    assert!(
+        amks.values().all(|amk| !held.contains(amk)),
+        "no album key is in the link"
     );
 }
 
@@ -139,7 +103,14 @@ fn adopted_drop(ws: &mut Workspace, plaintext: &[u8]) -> (Uuid, Uuid, Vec<u8>) {
     use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
     let album = ws.create_album("Guests").unwrap();
     let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).unwrap();
-    let sealed = seal_drop(plaintext, &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let ciphertext = sealed.ciphertext.clone();
     let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
     let adopted = DropAdopter::adopt(ws, drop_id, album).unwrap();
@@ -178,88 +149,15 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
     let material = capsule_core::sharing::open_scope(
         &link.wrapped_scope,
         &link.opaque_id,
-        &link.fragment_secret,
+        &link.keys.secret,
         None,
     )
     .unwrap();
     let head = head_core(&ws, &asset_id);
-    let key = material.file_key_for_manifest(&head).unwrap();
+    let key = material.file_key(&asset_id).unwrap();
     assert_eq!(
         decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
         plaintext
-    );
-}
-
-/// #551: an album-scoped link covers an adopted drop: from the grant's AMKs and the
-/// asset's manifest, the recipient unwraps the guest's key and decrypts the ciphertext.
-/// The derived-only triple path cannot, which is why the manifest path exists.
-#[test]
-fn share_link_album_scope_grants_an_adopted_drop() {
-    let lib = TempDir::new().unwrap();
-    let mut ws = fast_workspace(lib.path());
-    let plaintext = b"\xFF\xD8\xFF an adopted guest photo, album-shared";
-    let (album_id, asset_id, ciphertext) = adopted_drop(&mut ws, plaintext);
-
-    let link = ws
-        .create_link(ShareScope::Album(album_id), None, None)
-        .unwrap();
-    let material = capsule_core::sharing::open_scope(
-        &link.wrapped_scope,
-        &link.opaque_id,
-        &link.fragment_secret,
-        None,
-    )
-    .unwrap();
-    let head = head_core(&ws, &asset_id);
-    let key = material.file_key_for_manifest(&head).unwrap();
-    assert_eq!(
-        decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
-        plaintext
-    );
-    let derived = material
-        .file_key_for(&asset_id, head.amk_version.0, &head.nonce_prefix)
-        .unwrap();
-    assert!(decrypt_asset_vec(&derived, &head.stream_id(), &ciphertext).is_err());
-
-    // #598: the field-wise recovery the browser viewer uses agrees with the manifest path.
-    let by_fields = material
-        .file_key_for_key_mode(
-            &asset_id,
-            head.amk_version.0,
-            &head.nonce_prefix,
-            head.key_mode,
-            head.wrapped_file_key.as_ref(),
-        )
-        .unwrap();
-    assert_eq!(by_fields, key);
-    assert_eq!(
-        material.file_key_for_key_mode(
-            &asset_id,
-            99,
-            &head.nonce_prefix,
-            head.key_mode,
-            head.wrapped_file_key.as_ref(),
-        ),
-        Err(SharingError::ScopeUnavailable)
-    );
-
-    // An epoch the grant holds no AMK for is not covered.
-    let mut unheld = head.clone();
-    unheld.amk_version = capsule_core::crypto::keys::AmkVersion(99);
-    assert_eq!(
-        material.file_key_for_manifest(&unheld),
-        Err(SharingError::ScopeUnavailable)
-    );
-
-    // Another album's manifest at an epoch number the grant does hold is not covered
-    // either: epochs are per album, so the grant's AMK for that number is not its key.
-    let (_, other) = imported_asset(&mut ws, b"\xFF\xD8\xFF not in the shared album");
-    let foreign = head_core(&ws, &other);
-    assert_ne!(foreign.album_id, album_id);
-    assert_eq!(foreign.amk_version, head.amk_version);
-    assert_eq!(
-        material.file_key_for_manifest(&foreign),
-        Err(SharingError::ScopeUnavailable)
     );
 }
 
@@ -281,51 +179,14 @@ fn tampered_wrapped_keys(
     ]
 }
 
-/// The album-scope recipient path fails closed on a wrapped key that does not open.
+/// Issue fails closed for an asset and for its album, minting no link, when the head's wrapped key
+/// does not open under the album's AMK.
 #[test]
-fn album_scope_wrapped_key_that_does_not_open_fails_closed() {
-    let lib = TempDir::new().unwrap();
-    let mut ws = fast_workspace(lib.path());
-    let (album_id, asset_id, _) = adopted_drop(&mut ws, b"\xFF\xD8\xFF tampered drop");
-    let link = ws
-        .create_link(ShareScope::Album(album_id), None, None)
-        .unwrap();
-    let material = capsule_core::sharing::open_scope(
-        &link.wrapped_scope,
-        &link.opaque_id,
-        &link.fragment_secret,
-        None,
-    )
-    .unwrap();
-    let head = head_core(&ws, &asset_id);
-    for wrapped in tampered_wrapped_keys(&head) {
-        let mut core = head.clone();
-        core.wrapped_file_key = wrapped;
-        assert_eq!(
-            material.file_key_for_manifest(&core),
-            Err(SharingError::Crypto("asset file key recovery failed"))
-        );
-        assert_eq!(
-            material.file_key_for_key_mode(
-                &core.file_id,
-                core.amk_version.0,
-                &core.nonce_prefix,
-                core.key_mode,
-                core.wrapped_file_key.as_ref(),
-            ),
-            Err(SharingError::Crypto("asset file key recovery failed"))
-        );
-    }
-}
-
-/// Asset-scope issue fails closed, minting no link, when the head's wrapped key does not
-/// open under the album's AMK.
-#[test]
-fn asset_scope_issue_with_a_wrapped_key_that_does_not_open_fails_closed() {
+fn issue_with_a_wrapped_key_that_does_not_open_fails_closed() {
     use capsule_core::crypto::provenance::ProvenanceChain;
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
-    let (_, asset_id, _) = adopted_drop(&mut ws, b"\xFF\xD8\xFF tampered drop");
+    let (album_id, asset_id, _) = adopted_drop(&mut ws, b"\xFF\xD8\xFF tampered drop");
     let record = ws
         .asset(&asset_id)
         .unwrap()
@@ -341,11 +202,12 @@ fn asset_scope_issue_with_a_wrapped_key_that_does_not_open_fails_closed() {
         chain.append(tampered).unwrap();
         ws.assets.get_mut(&asset_id).unwrap().chain = chain;
         let issued = ws.share_links.len();
-        assert_eq!(
-            ws.create_link(ShareScope::Asset(asset_id), None, None)
-                .map(|_| ()),
-            Err(SharingError::Crypto("asset file key recovery failed"))
-        );
+        for scope in [ShareScope::Asset(asset_id), ShareScope::Album(album_id)] {
+            assert_eq!(
+                ws.create_link(scope, None, None).map(|_| ()),
+                Err(SharingError::Crypto("asset file key recovery failed"))
+            );
+        }
         assert_eq!(ws.share_links.len(), issued, "no link is recorded");
     }
 }
@@ -396,6 +258,16 @@ fn share_link_revocation_and_expiry() {
     );
 }
 
+/// The record of `publication`, opened with nothing but the URL's fragment.
+fn open_record(
+    link: &ShareLink,
+    publication: &SharePublication,
+) -> capsule_core::sharing::ShareReader {
+    let fragment = capsule_core::sharing::LinkFragment::from_hex(&link.fragment_hex()).unwrap();
+    capsule_core::sharing::ShareReader::open(&publication.metadata_blob, link.opaque_id, fragment)
+        .unwrap()
+}
+
 /// Open what `publish_link` produced the way a viewer does, with nothing but the URL (and the
 /// passphrase): the sealed record, then the scope from the record or from the wrapped secret,
 /// then every covered asset's ciphertext as the server would serve it. Returns each asset's
@@ -406,21 +278,16 @@ fn open_as_viewer(
     publication: &SharePublication,
     passphrase: Option<&str>,
 ) -> Vec<(Uuid, Vec<u8>)> {
-    use capsule_core::sharing::{WrappedScope, open_scope, open_share_metadata};
-
-    let record = open_share_metadata(
-        &publication.metadata_blob,
-        &link.opaque_id,
-        &link.fragment_secret,
-    )
-    .unwrap();
+    let reader = open_record(link, publication);
+    let record = reader.record();
     assert_eq!(record.expires_at, link.expires_at);
-    let scope = match (&record.link_scope, &publication.wrapped_secret) {
-        (Some(scope), None) => scope.clone(),
-        (None, Some(secret)) => capsule_core::cbor::from_slice::<WrappedScope>(secret).unwrap(),
-        other => panic!("the scope travels in exactly one place, got {other:?}"),
-    };
-    let material = open_scope(&scope, &link.opaque_id, &link.fragment_secret, passphrase)
+    assert_eq!(
+        reader.needs_passphrase(),
+        publication.wrapped_secret.is_some(),
+        "the scope travels in exactly one place"
+    );
+    let share = reader
+        .unlock(publication.wrapped_secret.as_deref(), passphrase)
         .expect("the scope opens");
 
     record
@@ -439,17 +306,7 @@ fn open_as_viewer(
                 "the record names the original the push uploads"
             );
             assert!(publication.serves.contains(&asset.content_hash));
-            let key = material
-                .file_key_for_key_mode(
-                    &asset.asset_id,
-                    asset.amk_version,
-                    &asset.nonce_prefix,
-                    asset.key_mode,
-                    asset.wrapped_file_key.as_ref(),
-                )
-                .unwrap();
-            let plaintext = decrypt_asset_vec(&key, &asset.stream_id(), &served).unwrap();
-            assert_eq!(plaintext.len() as u64, asset.size);
+            let plaintext = share.decrypt(&asset.asset_id, &served).unwrap();
             (asset.asset_id, plaintext)
         })
         .collect()
@@ -507,11 +364,7 @@ fn a_published_album_link_opens_every_covered_asset() {
         .shared_assets(ShareScope::Album(album_id), ExportPrivacy::default())
         .unwrap();
     let guest = records.iter().find(|a| a.asset_id == adopted).unwrap();
-    assert_eq!(
-        guest.key_mode,
-        capsule_core::crypto::provenance::KeyMode::Wrapped
-    );
-    assert!(guest.wrapped_file_key.is_some());
+    assert_eq!(guest.key_epoch, 0, "a guest's key came from no album key");
     let epochs: Vec<u32> = [before, after]
         .iter()
         .map(|id| {
@@ -519,15 +372,14 @@ fn a_published_album_link_opens_every_covered_asset() {
                 .iter()
                 .find(|a| a.asset_id == *id)
                 .unwrap()
-                .amk_version
+                .key_epoch
         })
         .collect();
     assert_ne!(epochs[0], epochs[1], "each asset keeps its own epoch");
 }
 
 /// #622: an asset link behind a passphrase carries its scope only in the wrapped secret, and
-/// its record is the asset-scoped shape: `derived`, no wrapped key, and the epoch the file's
-/// header names, which for an adopted drop is `0`.
+/// opens an adopted drop like any other asset.
 #[test]
 fn a_published_asset_link_opens_behind_its_passphrase() {
     let lib = TempDir::new().unwrap();
@@ -541,17 +393,6 @@ fn a_published_asset_link_opens_behind_its_passphrase() {
     let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
     assert!(publication.wrapped_secret.is_some());
     assert_eq!(publication.serves.len(), 2);
-
-    let records = ws
-        .shared_assets(ShareScope::Asset(asset_id), ExportPrivacy::default())
-        .unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].amk_version, 0);
-    assert_eq!(
-        records[0].key_mode,
-        capsule_core::crypto::provenance::KeyMode::Derived
-    );
-    assert_eq!(records[0].wrapped_file_key, None);
 
     assert_eq!(
         open_as_viewer(&ws, &link, &publication, Some("hunter2")),
@@ -623,12 +464,8 @@ fn recipient_sidecar(
     link: &ShareLink,
     publication: &SharePublication,
 ) -> capsule_core::sidecar::SidecarV1 {
-    let record = capsule_core::sharing::open_share_metadata(
-        &publication.metadata_blob,
-        &link.opaque_id,
-        &link.fragment_secret,
-    )
-    .unwrap();
+    let reader = open_record(link, publication);
+    let record = reader.record();
     assert_eq!(record.assets.len(), 1);
     record.assets[0]
         .exported_sidecar()

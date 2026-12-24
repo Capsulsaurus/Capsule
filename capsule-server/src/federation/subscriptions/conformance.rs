@@ -64,6 +64,7 @@ fn subscription(
         min_protocol_version: "2026-06-01".to_owned(),
         subscribed_at: at(issued),
         updated_at: at(issued),
+        failing_since: None,
     }
 }
 
@@ -72,6 +73,7 @@ pub async fn run_all(store: &dyn SubscriptionStore) {
     a_first_put_creates_and_reads_back(store).await;
     a_longer_lived_token_replaces_and_keeps_subscribed_at(store).await;
     an_older_or_equal_token_is_kept(store).await;
+    a_failure_is_remembered_until_a_pull_succeeds(store).await;
     subscribers_are_listed_in_order_and_kept_apart(store).await;
     remove_forgets_exactly_one_key(store).await;
     live_jobs_are_distinct_ordered_and_live(store).await;
@@ -377,6 +379,57 @@ async fn live_jobs_are_distinct_ordered_and_live(store: &dyn SubscriptionStore) 
         scoped(ok(store.live_jobs(at(9)).await, "listing jobs")).is_empty(),
         "a job with no live token is not a job"
     );
+}
+
+async fn a_failure_is_remembered_until_a_pull_succeeds(store: &dyn SubscriptionStore) {
+    let u = subscription("settle", "u", "home", "a", 0, 6);
+    let v = subscription("settle", "v", "home", "a", 0, 6);
+    let elsewhere = subscription("settle", "u", "home", "b", 0, 6);
+    for posted in [&u, &v, &elsewhere] {
+        ok(store.put(posted.clone()).await, "a put");
+    }
+    let since = async |job: &JobKey| -> Vec<Option<Timestamp>> {
+        ok(store.of_job(job).await, "listing a job's subscriptions")
+            .iter()
+            .map(|held| held.failing_since)
+            .collect()
+    };
+    ok(store.settle(&u.job(), Some(at(1))).await, "a failure");
+    ok(
+        store.settle(&u.job(), Some(at(2))).await,
+        "a second failure",
+    );
+    assert_eq!(
+        since(&u.job()).await,
+        [Some(at(1)), Some(at(1))],
+        "every subscriber's row keeps the first failure"
+    );
+    assert_eq!(
+        since(&elsewhere.job()).await,
+        [None],
+        "and no other album's"
+    );
+
+    ok(
+        store
+            .put(subscription("settle", "u", "home", "a", 3, 9))
+            .await,
+        "a longer-lived capability",
+    );
+    ok(
+        store
+            .renew(subscription("settle", "v", "home", "a", 3, 9))
+            .await,
+        "a renewal",
+    );
+    assert_eq!(
+        since(&u.job()).await,
+        [Some(at(1)), Some(at(1))],
+        "a fresh capability is not a pull that succeeded"
+    );
+
+    ok(store.settle(&u.job(), None).await, "a success");
+    assert_eq!(since(&u.job()).await, [None, None], "a success clears it");
 }
 
 async fn of_job_lists_every_subscriber_of_one_album(store: &dyn SubscriptionStore) {

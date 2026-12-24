@@ -17,6 +17,7 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::receipts::{
     BlobRole as ReceiptRole, CustodyReceipt, ReceiptExpectations, verify_receipt,
 };
+use capsule_core::drop::{DROP_KEM_CT_LEN, PassphraseProof, UploadLinkId};
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::index::{AssetIndex, BlobRecord, PendingAsset, Reservation};
 use capsule_server::quota::{QuotaLimits, QuotaStore};
@@ -50,11 +51,7 @@ async fn provision(fixture: &Fixture, bearer: &str, body: &Value, expect: Status
 
 /// A plain link with the given caps.
 fn link_body(id: &str, caps: Value) -> Value {
-    let mut body = json!({
-        "opaque_id": id,
-        "drop_pubkey": BASE64.encode([7_u8; 32]),
-        "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-    });
+    let mut body = support::drop_link_request(id);
     for (key, value) in caps.as_object().expect("caps is an object") {
         body[key] = value.clone();
     }
@@ -71,18 +68,12 @@ async fn create_drop_with(
     fixture: &Fixture,
     id: &str,
     bytes: &[u8],
-    proof: Option<&str>,
+    proof: Option<Value>,
     expect: StatusCode,
 ) -> Value {
-    let mut body = json!({
-        "content_type": "image/jpeg",
-        "size": bytes.len(),
-        "ciphertext_hash": checksum(bytes),
-        "kem_ct": BASE64.encode([9_u8; 64]),
-        "suggested_filename": "from-a-guest.jpg",
-    });
+    let mut body = support::drop_request(bytes.len() as u64, &checksum(bytes));
     if let Some(proof) = proof {
-        body["passphrase_proof"] = json!(proof);
+        body["passphrase_proof"] = proof;
     }
     fixture
         .client
@@ -95,13 +86,36 @@ async fn create_drop_with(
         .json()
 }
 
-/// The Argon2id verifier a passphrase-gated link is provisioned with, and its matching proof.
+/// The Argon2id verifier the suite's passphrase-gated links are provisioned with.
 ///
-/// The server compares bytes and never derives, so the suite does not run Argon2id: what is
-/// under test is *possession of the derived value*, and a real KDF here would test `argon2`.
-fn gate() -> (String, String) {
-    let verifier = BASE64.encode([0xA5_u8; 32]);
-    (verifier.clone(), verifier)
+/// The server never derives it, so the suite does not run Argon2id: what is under test is
+/// *possession of the derived value*, and a real KDF here would test `argon2`.
+const VERIFIER: [u8; 32] = [0xA5; 32];
+
+/// The `passphrase_verifier` of a request that provisions such a link.
+fn gate() -> String {
+    BASE64.encode(VERIFIER)
+}
+
+/// A proof as a request carries it.
+fn wire(proof: &PassphraseProof) -> Value {
+    json!({
+        "sent_at": proof.sent_at,
+        "nonce": BASE64.encode(proof.nonce),
+        "mac": BASE64.encode(proof.mac),
+    })
+}
+
+/// A fresh proof for `id`, made at `offset` from the server's clock by a holder of `verifier`.
+fn proof(fixture: &Fixture, verifier: &[u8; 32], id: &str, offset: SignedDuration) -> Value {
+    let link = UploadLinkId::from_hex(id).expect("an opaque id");
+    let sent_at = u64::try_from((fixture.clock.now() + offset).as_second()).expect("after 1970");
+    wire(&PassphraseProof::new(verifier, &link.0, sent_at))
+}
+
+/// The proof an honest guest sends now.
+fn prove(fixture: &Fixture, id: &str) -> Value {
+    proof(fixture, &VERIFIER, id, SignedDuration::ZERO)
 }
 
 /// Send the whole blob as one chunk.
@@ -167,11 +181,22 @@ async fn a_guest_drop_lands_in_the_owners_inbox_and_never_in_an_album() {
     assert_eq!(drops[0]["opaque_id"], id);
     assert_eq!(
         drops[0]["kem_ct"],
-        BASE64.encode([9_u8; 64]),
+        BASE64.encode([9_u8; DROP_KEM_CT_LEN]),
         "the encapsulated key survives from the declaration to the inbox; without it the owner \
          holds bytes they can never decrypt"
     );
-    assert_eq!(drops[0]["suggested_filename"], "from-a-guest.jpg");
+    let declared = support::drop_request(bytes.len() as u64, &checksum(&bytes));
+    for field in [
+        "content_type",
+        "plaintext_size",
+        "chunk_size",
+        "nonce_prefix",
+    ] {
+        assert_eq!(
+            drops[0][field], declared[field],
+            "{field} is bound into the key wrap, so the owner needs it as it was declared"
+        );
+    }
     assert_eq!(drops[0]["adopting"], false);
 
     // The bytes are committed and content-addressed, and the asset index knows nothing.
@@ -442,19 +467,60 @@ async fn a_drop_that_names_an_album_is_refused_rather_than_ignored() {
     .await;
     let bytes = payload(b'g', 1024);
 
+    let mut body = support::drop_request(bytes.len() as u64, &checksum(&bytes));
+    body["album_id"] = json!(album().as_str());
     fixture
         .client
         .post(&format!("/d/{id}"))
-        .json(&json!({
-            "content_type": "image/jpeg",
-            "size": bytes.len(),
-            "ciphertext_hash": checksum(&bytes),
-            "kem_ct": BASE64.encode([9_u8; 64]),
-            "album_id": album().as_str(),
-        }))
+        .json(&body)
         .send()
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// Invariant 30, for each field a server that can open none of them can still check. A drop that
+/// passed with one wrong would be one its owner cannot open or adopt.
+#[tokio::test]
+async fn a_declaration_that_cannot_be_a_sealed_drop_is_refused_and_spends_no_cap() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(1);
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(&id, json!({ "max_file_count": 1 })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let bytes = payload(b'g', 1024);
+    let short_kem_ct = BASE64.encode([9_u8; DROP_KEM_CT_LEN - 1]);
+    let faults = [
+        ("size", json!(0)),
+        ("size", json!(1025)),
+        ("plaintext_size", json!(1024)),
+        ("plaintext_size", json!(u64::MAX)),
+        ("chunk_size", json!(1024)),
+        ("nonce_prefix", json!(BASE64.encode([7_u8; 6]))),
+        ("ciphertext_hash", json!("not-a-hash")),
+        ("kem_ct", json!(short_kem_ct)),
+        ("kem_ct", json!("!!")),
+        ("content_type", json!(" ")),
+    ];
+    for (field, value) in faults {
+        let mut body = support::drop_request(bytes.len() as u64, &checksum(&bytes));
+        body[field] = value;
+        let problem: Value = fixture
+            .client
+            .post(&format!("/d/{id}"))
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_REQUEST)
+            .json();
+        assert_eq!(problem["code"], "error.drop.malformed", "{field}");
+    }
+    create_drop(&fixture, &id, &bytes, StatusCode::CREATED).await;
 }
 
 #[tokio::test]
@@ -475,8 +541,8 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
 
     // A refusal that happens *after* the charge — the quota — must refund.
     let fixture_full = Fixture::with_quota(capsule_server::quota::QuotaLimits::new(
-        10,
-        20,
+        100,
+        200,
         SignedDuration::from_hours(24),
     ));
     let full_bearer = fixture_full.bearer().await;
@@ -493,7 +559,7 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
     assert_eq!(problem["code"], "error.quota.exceeded");
 
     // The link's one slot is still there, which is what the refund buys.
-    let small = payload(b'g', 4);
+    let small = payload(b'g', 100);
     create_drop(&fixture_full, &full_id, &small, StatusCode::CREATED).await;
 
     // And on the ordinary link, the second drop is refused for the cap rather than vanishing.
@@ -510,7 +576,7 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
 #[tokio::test]
 async fn a_held_opaque_id_cannot_be_reprovisioned_and_the_refusal_is_one_answer() {
     // #553: every guest a link reaches knows its opaque id. Were a re-provision a replace, any
-    // account could swap in its own drop key and take the guests' deposits, and the owner
+    // account could take the link over, and the guests' deposits with it, and the owner
     // could reset a spent link's totals.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
@@ -527,8 +593,7 @@ async fn a_held_opaque_id_cannot_be_reprovisioned_and_the_refusal_is_one_answer(
     .await;
     create_drop(&fixture, &id, &payload(b'g', 512), StatusCode::CREATED).await;
 
-    let mut takeover = link_body(&id, json!({}));
-    takeover["drop_pubkey"] = json!(BASE64.encode([0xEE_u8; 32]));
+    let takeover = link_body(&id, json!({}));
     let from_stranger = support::without_request_id(
         provision(&fixture, &stranger, &takeover, StatusCode::BAD_REQUEST).await,
     );
@@ -581,7 +646,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     // enumeration oracle exactly as on the share path.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
 
     let expired = opaque(2);
     provision(
@@ -618,6 +683,56 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     .await;
     create_drop(&fixture, &spent, &bytes, StatusCode::CREATED).await;
 
+    // The same three behind a passphrase. No proof is presented, which must not matter: a dead
+    // link that asked for one would say it once lived (#1639).
+    let gated = |id: &str, caps: Value| {
+        let mut body = link_body(id, caps);
+        body["passphrase_verifier"] = json!(gate());
+        body
+    };
+    let gated_expired = opaque(5);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(
+            &gated_expired,
+            json!({ "expires_at": "1970-01-01T00:00:01Z" }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let gated_revoked = opaque(6);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(&gated_revoked, json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    fixture
+        .client
+        .delete(&format!("/v1/drops/links/{gated_revoked}"))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let gated_spent = opaque(7);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(&gated_spent, json!({ "single_use": true })),
+        StatusCode::CREATED,
+    )
+    .await;
+    create_drop_with(
+        &fixture,
+        &gated_spent,
+        &bytes,
+        Some(prove(&fixture, &gated_spent)),
+        StatusCode::CREATED,
+    )
+    .await;
+
     fixture.clock.advance(SignedDuration::from_hours(1));
 
     let mut bodies = Vec::new();
@@ -626,6 +741,9 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
         expired,
         revoked,
         spent,
+        gated_expired,
+        gated_revoked,
+        gated_spent,
         "not-an-opaque-id".to_owned(),
     ] {
         bodies.push(support::without_request_id(
@@ -635,6 +753,127 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     for body in &bodies[1..] {
         assert_eq!(body, &bodies[0], "these must be byte-identical: {body}");
     }
+}
+
+/// The sealed private half comes back to the account that provisioned it, byte for byte, and to
+/// nobody else: not to another account, not to a caller with no session, and not to the guest the
+/// link was given to (#1473).
+#[tokio::test]
+async fn a_links_sealed_key_is_served_to_its_owner_only() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(8);
+    let body = link_body(
+        &id,
+        json!({ "passphrase_verifier": gate(), "max_file_count": 3 }),
+    );
+    provision(&fixture, &bearer, &body, StatusCode::CREATED).await;
+    let bytes = payload(b'g', 512);
+    let created = create_drop_with(
+        &fixture,
+        &id,
+        &bytes,
+        Some(prove(&fixture, &id)),
+        StatusCode::CREATED,
+    )
+    .await;
+    let sealed = body["sealed_drop_key"].as_str().expect("a sealed key");
+    assert!(!created.to_string().contains(sealed));
+
+    let list = |bearer: Option<String>| {
+        let mut request = fixture.client.get("/v1/drops/links");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", &bearer);
+        }
+        request.header("accept", "application/json").send()
+    };
+    let listed: Value = list(Some(bearer.clone()))
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let links = listed["links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["opaque_id"], id);
+    assert_eq!(links[0]["sealed_drop_key"], sealed);
+    assert_eq!(links[0]["has_passphrase"], true);
+    assert_eq!(links[0]["max_file_count"], 3);
+    assert_eq!(links[0]["used_files"], 1);
+    assert!(
+        !listed.to_string().contains(&gate()),
+        "whoever holds the verifier passes the gate, and no client needs it back"
+    );
+
+    list(None).await.assert_status(StatusCode::UNAUTHORIZED);
+    let other: Value = list(Some(
+        fixture
+            .other_bearer("01937b7c-0000-7000-8000-0000000000ee")
+            .await,
+    ))
+    .await
+    .assert_status(StatusCode::OK)
+    .json();
+    assert_eq!(other["links"], json!([]));
+
+    // Revoked, it is still listed: what arrived before still has to be opened.
+    fixture
+        .client
+        .delete(&format!("/v1/drops/links/{id}"))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let listed: Value = list(Some(bearer))
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(listed["links"][0]["sealed_drop_key"], sealed);
+    assert!(listed["links"][0]["revoked_at"].is_string());
+}
+
+#[tokio::test]
+async fn a_provision_with_an_unusable_key_verifier_or_suite_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(8);
+    for (field, value) in [
+        ("sealed_drop_key", json!("")),
+        ("sealed_drop_key", json!("!!")),
+        ("sealed_drop_key", json!(BASE64.encode([5_u8; 1025]))),
+        ("passphrase_verifier", json!(BASE64.encode([5_u8; 16]))),
+        ("passphrase_verifier", json!("$argon2id$v=19$")),
+        ("crypto_suite_id", json!(0)),
+    ] {
+        let mut body = link_body(&id, json!({}));
+        body[field] = value;
+        provision(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    }
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(&id, json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_provision_that_carries_the_drop_key_is_refused() {
+    // The public half travels in the link's fragment only. A server that took it could be asked
+    // for it, and an owner's client that sent it would not find out (#1639).
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(8);
+    let mut body = link_body(&id, json!({}));
+    body["drop_pubkey"] = json!(BASE64.encode([7_u8; 32]));
+    let refused = fixture
+        .client
+        .post("/v1/drops/links")
+        .header("authorization", &bearer)
+        .json(&body)
+        .send()
+        .await;
+    assert!(refused.status().is_client_error(), "{}", refused.status());
+    create_drop(&fixture, &id, &payload(b'g', 128), StatusCode::NOT_FOUND).await;
 }
 
 #[tokio::test]
@@ -1461,7 +1700,11 @@ async fn an_adoption_whose_asset_id_is_not_the_signed_file_id_is_refused_and_kee
 #[tokio::test]
 async fn the_owner_operations_need_a_credential_and_the_guest_path_does_not() {
     let fixture = Fixture::working();
-    for (method, path) in [("POST", "/v1/drops/links"), ("GET", "/v1/drops")] {
+    for (method, path) in [
+        ("POST", "/v1/drops/links"),
+        ("GET", "/v1/drops/links"),
+        ("GET", "/v1/drops"),
+    ] {
         let request = if method == "GET" {
             fixture.client.get(path)
         } else {
@@ -1478,7 +1721,7 @@ async fn the_owner_operations_need_a_credential_and_the_guest_path_does_not() {
     create_drop(
         &fixture,
         &opaque(9),
-        &payload(b'g', 8),
+        &payload(b'g', 128),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -1500,17 +1743,15 @@ async fn drop_session_creation_is_rate_limited_per_link() {
     )
     .await;
 
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
     for _ in 0..30 {
         fixture
             .client
             .post(&format!("/d/{id}"))
-            .json(&json!({
-                "content_type": "image/jpeg",
-                "size": bytes.len(),
-                "ciphertext_hash": checksum(&bytes),
-                "kem_ct": BASE64.encode([9_u8; 64]),
-            }))
+            .json(&support::drop_request(
+                bytes.len() as u64,
+                &checksum(&bytes),
+            ))
             .send()
             .await;
     }
@@ -1535,19 +1776,17 @@ async fn probing_a_link_that_does_not_exist_still_costs_the_prober() {
     // Charged before the link is resolved, so a caller walking the id space pays for it — the
     // same discipline the share path applies, and for the same reason.
     let fixture = Fixture::working();
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
     let unknown = opaque(9);
 
     for _ in 0..30 {
         fixture
             .client
             .post(&format!("/d/{unknown}"))
-            .json(&json!({
-                "content_type": "image/jpeg",
-                "size": bytes.len(),
-                "ciphertext_hash": checksum(&bytes),
-                "kem_ct": BASE64.encode([9_u8; 64]),
-            }))
+            .json(&support::drop_request(
+                bytes.len() as u64,
+                &checksum(&bytes),
+            ))
             .send()
             .await;
     }
@@ -1564,12 +1803,11 @@ async fn a_gated_link_refuses_a_drop_with_no_proof() {
     // passphrase-gated link spent the owner's quota for anyone holding the opaque id.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let (verifier, _) = gate();
     let id = opaque(60);
     provision(
         &fixture,
         &bearer,
-        &link_body(&id, json!({ "passphrase_verifier": verifier })),
+        &link_body(&id, json!({ "passphrase_verifier": gate() })),
         StatusCode::CREATED,
     )
     .await;
@@ -1577,6 +1815,11 @@ async fn a_gated_link_refuses_a_drop_with_no_proof() {
     let bytes = payload(b'p', 4096);
     let body = create_drop_with(&fixture, &id, &bytes, None, StatusCode::FORBIDDEN).await;
     assert_eq!(body["code"], "error.drop.passphrase_required");
+    assert_eq!(
+        body["server_time"],
+        fixture.clock.now().as_second(),
+        "a guest whose clock is far off proves again by the server's"
+    );
 }
 
 #[tokio::test]
@@ -1585,51 +1828,154 @@ async fn a_wrong_proof_is_refused_and_spends_no_cap() {
     // the passphrase exists to stop — so the refusal has to land before the reservation.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let (verifier, proof) = gate();
     let id = opaque(61);
     provision(
         &fixture,
         &bearer,
         &link_body(
             &id,
-            json!({ "passphrase_verifier": verifier, "max_file_count": 1 }),
+            json!({ "passphrase_verifier": gate(), "max_file_count": 1 }),
         ),
         StatusCode::CREATED,
     )
     .await;
 
     let bytes = payload(b'q', 4096);
-    for _ in 0..3 {
+    let now = SignedDuration::ZERO;
+    let right = prove(&fixture, &id);
+    // The nonce of a refused proof is not spent, or a guesser could burn an honest guest's.
+    let mut forged = right.clone();
+    forged["mac"] = json!(BASE64.encode([0_u8; 32]));
+    let mut malformed = right.clone();
+    malformed["nonce"] = json!(BASE64.encode([0_u8; 15]));
+    for (why, wrong) in [
+        ("forged", forged),
+        ("malformed", malformed),
+        ("another passphrase", proof(&fixture, &[0x5A; 32], &id, now)),
+        ("another link", proof(&fixture, &VERIFIER, &opaque(62), now)),
+    ] {
+        let body =
+            create_drop_with(&fixture, &id, &bytes, Some(wrong), StatusCode::FORBIDDEN).await;
+        assert_eq!(body["code"], "error.drop.passphrase_required", "{why}");
+    }
+
+    // The link's single file cap is intact: the right proof still opens a session.
+    create_drop_with(&fixture, &id, &bytes, Some(right), StatusCode::CREATED).await;
+}
+
+/// A proof is worth one use inside a few minutes, so one an observer captured is worth none
+/// (#1473).
+#[tokio::test]
+async fn a_captured_proof_opens_no_second_session() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(66);
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(&id, json!({ "passphrase_verifier": gate() })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let bytes = payload(b'q', 4096);
+
+    let captured = prove(&fixture, &id);
+    create_drop_with(
+        &fixture,
+        &id,
+        &bytes,
+        Some(captured.clone()),
+        StatusCode::CREATED,
+    )
+    .await;
+    // Until it is stale it is remembered, and once it is forgotten it is stale.
+    for wait in [0, 4, 5, 5, 30] {
+        fixture.clock.advance(SignedDuration::from_mins(wait));
         create_drop_with(
             &fixture,
             &id,
             &bytes,
-            Some(&BASE64.encode([0x5A_u8; 32])),
+            Some(captured.clone()),
             StatusCode::FORBIDDEN,
         )
         .await;
     }
 
-    // The link's single file cap is intact: the right proof still opens a session.
-    create_drop_with(&fixture, &id, &bytes, Some(&proof), StatusCode::CREATED).await;
+    // Five minutes either way is a guest's clock; past it is a replay's.
+    for (offset, expect) in [
+        (301, StatusCode::FORBIDDEN),
+        (-301, StatusCode::FORBIDDEN),
+        (300, StatusCode::CREATED),
+        (-299, StatusCode::CREATED),
+    ] {
+        let sent = proof(&fixture, &VERIFIER, &id, SignedDuration::from_secs(offset));
+        create_drop_with(&fixture, &id, &bytes, Some(sent), expect).await;
+    }
+}
+
+/// W4: the vector the browser's tests also read is admitted here, bytes as published. The two
+/// sides once encoded the proof differently, and no test presented one to the other (#1371).
+#[tokio::test]
+async fn the_pinned_proof_the_browser_makes_is_admitted() {
+    let vector: Value = serde_json::from_str(include_str!(
+        "../../capsule-core/tests/vectors/drop-proof.json"
+    ))
+    .expect("the vector is JSON");
+    let bytes_of = |field: &str| {
+        let text = vector[field].as_str().expect("hex");
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+            .collect::<Vec<u8>>()
+    };
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = vector["opaque_id"].as_str().expect("an id");
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(
+            id,
+            json!({ "passphrase_verifier": BASE64.encode(bytes_of("verifier_hex")) }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let sent_at = Timestamp::from_second(vector["sent_at"].as_i64().expect("seconds")).unwrap();
+    fixture
+        .clock
+        .advance(sent_at.duration_since(fixture.clock.now()));
+    let proof = json!({
+        "sent_at": vector["sent_at"],
+        "nonce": BASE64.encode(bytes_of("nonce_hex")),
+        "mac": BASE64.encode(bytes_of("mac_hex")),
+    });
+    create_drop_with(
+        &fixture,
+        id,
+        &payload(b'v', 128),
+        Some(proof),
+        StatusCode::CREATED,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn the_right_proof_opens_a_session() {
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let (verifier, proof) = gate();
     let id = opaque(62);
     provision(
         &fixture,
         &bearer,
-        &link_body(&id, json!({ "passphrase_verifier": verifier })),
+        &link_body(&id, json!({ "passphrase_verifier": gate() })),
         StatusCode::CREATED,
     )
     .await;
 
     let bytes = payload(b'r', 4096);
-    let opened = create_drop_with(&fixture, &id, &bytes, Some(&proof), StatusCode::CREATED).await;
+    let sent = Some(prove(&fixture, &id));
+    let opened = create_drop_with(&fixture, &id, &bytes, sent, StatusCode::CREATED).await;
     let upload_id = opened["upload_id"].as_str().expect("an upload id");
     send(&fixture, &id, upload_id, &bytes, StatusCode::NO_CONTENT).await;
 
@@ -1657,7 +2003,7 @@ async fn a_proof_presented_to_an_ungated_link_is_ignored() {
         &fixture,
         &id,
         &bytes,
-        Some(&BASE64.encode([0x11_u8; 32])),
+        Some(prove(&fixture, &id)),
         StatusCode::CREATED,
     )
     .await;
@@ -1668,14 +2014,13 @@ async fn a_gated_link_that_does_not_exist_is_still_indistinguishable() {
     // The 403 must not become an oracle over which opaque ids name a real link: an id that
     // resolves to nothing answers the same 404 it always did, proof or no proof.
     let fixture = Fixture::working();
-    let (_, proof) = gate();
     let bytes = payload(b't', 4096);
 
     create_drop_with(
         &fixture,
         &opaque(64),
         &bytes,
-        Some(&proof),
+        Some(prove(&fixture, &opaque(64))),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -1695,7 +2040,7 @@ async fn a_gated_link_that_does_not_exist_is_still_indistinguishable() {
 async fn a_saturated_limiter_partition_is_a_429_and_not_an_outage() {
     let fixture = Fixture::with_counter_ceiling(1);
     let bearer = fixture.bearer().await;
-    let bytes = payload(b'h', 64);
+    let bytes = payload(b'h', 128);
 
     let id = opaque(1);
     provision(
@@ -1733,12 +2078,10 @@ async fn a_saturated_limiter_partition_is_a_429_and_not_an_outage() {
         fixture
             .client
             .post(&format!("/d/{id}"))
-            .json(&json!({
-                "content_type": "image/jpeg",
-                "size": bytes.len(),
-                "ciphertext_hash": checksum(&bytes),
-                "kem_ct": BASE64.encode([9_u8; 64]),
-            }))
+            .json(&support::drop_request(
+                bytes.len() as u64,
+                &checksum(&bytes),
+            ))
             .send()
             .await;
     }
@@ -1757,12 +2100,7 @@ async fn create_drop_from(fixture: &Fixture, id: &str, bytes: &[u8], peer: &str)
             peer.parse().expect("a test address"),
             40_000,
         ))
-        .json(&json!({
-            "content_type": "image/jpeg",
-            "size": bytes.len(),
-            "ciphertext_hash": checksum(bytes),
-            "kem_ct": BASE64.encode([9_u8; 64]),
-        }))
+        .json(&support::drop_request(bytes.len() as u64, &checksum(bytes)))
         .send()
         .await
         .status()
@@ -1783,7 +2121,7 @@ async fn drop_session_creation_is_rate_limited_per_source_independently_of_the_l
         StatusCode::CREATED,
     )
     .await;
-    let bytes = payload(b'h', 64);
+    let bytes = payload(b'h', 128);
 
     // `DROP_SOURCE` is sixty an hour, each against a different unknown link.
     for tag in 0..60_u8 {
@@ -1980,7 +2318,7 @@ async fn assert_one_drop(fixture: &Fixture, bearer: &str, bytes: &[u8]) {
     assert_eq!(drops.len(), 1, "exactly one drop is filed: {body}");
     assert_eq!(drops[0]["ciphertext_hash"], checksum(bytes));
     assert_eq!(drops[0]["size"], bytes.len());
-    assert_eq!(drops[0]["kem_ct"], BASE64.encode([9_u8; 64]));
+    assert_eq!(drops[0]["kem_ct"], BASE64.encode([9_u8; DROP_KEM_CT_LEN]));
     let address = ContentAddress::parse(&checksum(bytes)).expect("an address");
     assert!(
         fixture.blobs.stat(&address).await.expect("stat").is_some(),

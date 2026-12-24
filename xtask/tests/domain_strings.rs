@@ -39,8 +39,9 @@ const OTHER: &[(&str, &str)] = &[
     ("custody-receipt/v2", "a record's version field"),
     ("owner-ledger/v1", "a record's version field"),
     ("owner-ledger/v2", "a record's version field"),
+    ("sealed-secret/v1", "a record's version field"),
     (
-        "share-metadata/v1",
+        "share-metadata/v2",
         "a record's version field, and the label that seals it",
     ),
 ];

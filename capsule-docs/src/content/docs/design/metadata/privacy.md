@@ -19,12 +19,14 @@ an asset leaves its owner's devices, this page says what goes with it.
 
 ## Threat
 
-The reader here is the person the asset is given to, who may be anyone a link reaches, and whoever they pass it on to.
+The reader here is the person the asset is given to outside its album, who may be anyone a link reaches, and whoever they
+pass it on to. A member of the album is not one of them: members read what the owner wrote, on this server or another.
 The server is not the adversary of this page: it cannot read metadata in any case. Nor can it enforce any of this, so
 the whole duty falls on the client that issues the share.
 
-Three limits first. Share links and federated pulls cross a boundary today, and only share links strip: plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382))
-does not exist. The strip covers the sidecar and not the file: an original that is shared carries its own EXIF. And a
+Three limits first. **A shared original is sent as it is.** The strip covers the sidecar and not the file, so a photo
+behind a link still carries the coordinates and the serial number its camera wrote into it. Share links are the one
+export there is: plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)) does not exist. And a
 location that has been coarsened still says roughly where.
 
 ## Design
@@ -82,8 +84,9 @@ E5. A share link carries each covered asset's stripped sidecar inside its sealed
 
 E6 (planned #1382). A plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
 
-E7 (planned #1608). A federated peer receives a stripped sidecar, as a link holder does. What a pull serves today is the
-owner's own sealed blob.
+E7. A member on another server gets what a member on this one gets: the owner's own sealed blob, with nothing stripped.
+Inviting someone to an album is what gives them its metadata, and the server that holds their account changes nothing
+about it. Their server cannot read the blob, as this one cannot.
 
 :::
 
@@ -132,4 +135,5 @@ Nothing tests that a new sidecar field adds a row here.
 ## Gaps
 
 - Edits and crops ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)).
+- Metadata inside a shared file ([#1776](https://github.com/Capsulsaurus/Capsule/issues/1776)).
 - Precision stated to the user, and exclusion zones ([#991](https://github.com/Capsulsaurus/Capsule/issues/991)).

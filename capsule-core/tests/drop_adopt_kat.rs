@@ -24,7 +24,7 @@ use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, WrappedFileKey,
 };
 use capsule_core::crypto::verify_asset::{VerifyOutcome, verify_asset};
-use capsule_core::drop::{open_drop_key, seal_drop_derand};
+use capsule_core::drop::{DropRandomness, UploadLinkId, open_drop_key, seal_drop_derand};
 use uuid::Uuid;
 
 /// A minimal, fully-valid adopter signing setup — the same construction the provenance suite and
@@ -93,10 +93,14 @@ fn browser_sealed_drop_adopts_and_verifies() {
     // Fixed inputs — mirrored in xtask/src/drop_kat.rs. The bun KAT proves the WASM seal produces
     // byte-identical output for these; here that same output is adopted.
     let drop_seed = [0x5D; 32];
+    let link = UploadLinkId([0xA5; 16]);
     let k = [0x11; 32];
-    let nonce_prefix = [0x22; 7];
-    let eseed = [0x33; 64];
-    let blob_nonce = [0x44; 12];
+    let randomness = DropRandomness {
+        k,
+        nonce_prefix: [0x22; 7],
+        eseed: [0x33; 64],
+        envelope_nonce: [0x44; 12],
+    };
     let plaintext: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
 
     // The guest's browser sealed this to the link's Drop Key public half.
@@ -104,17 +108,18 @@ fn browser_sealed_drop_adopts_and_verifies() {
     let sealed = seal_drop_derand(
         &plaintext,
         &drop_key.public_bytes(),
+        link,
         "image/jpeg",
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
+        Some("Été à la plage.jpg"),
+        &randomness,
     )
     .expect("seal the deterministic guest drop");
 
     // The adopter decapsulates K with the Drop Key private half and rewraps it under the album AMK.
-    let recovered_k = open_drop_key(&drop_key, &sealed.descriptor.kem_ct).expect("decapsulate K");
+    let opened = open_drop_key(&drop_key, link, &sealed.descriptor).expect("decapsulate K");
+    let recovered_k = *opened.file_key;
     assert_eq!(recovered_k, k, "the adopter recovers the guest's chosen K");
+    assert_eq!(opened.filename.as_deref(), Some("Été à la plage.jpg"));
 
     let f = AdopterFixture::new();
     let amk = Amk::from_bytes([0x5A; 32]);

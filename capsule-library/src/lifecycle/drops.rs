@@ -11,7 +11,7 @@ use capsule_core::crypto::encryption::{
     rederive_asset, seal_file_key, seal_metadata_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
-use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealPurpose};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealedSecret, SealedSecretKind};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceChain, ProvenanceRecord,
@@ -24,8 +24,9 @@ use capsule_core::crypto::verify_asset::{
 // headers below and pulled into scope locally at their (UFCS) call sites — keeping them out
 // of module scope avoids a `create_link`/`revoke_link` name clash with `ShareLinkIssuer`.
 use capsule_core::drop::{
-    AdoptedDrop, DropDescriptor, DropError, DropId, LinkCaps, PassphraseVerifier, PendingDrop,
-    SealedDrop, UploadLink, UploadLinkId, generate_opaque_id as generate_drop_id, open_drop_key,
+    AdoptedDrop, DropDescriptor, DropError, DropId, LinkCaps, OpenedDropKey, PassphraseVerifier,
+    PendingDrop, SealedDrop, UploadLink, UploadLinkId, generate_opaque_id as generate_drop_id,
+    open_drop_key,
 };
 use capsule_core::media::StillFormat;
 use capsule_core::metadata::crdt::Lww;
@@ -38,21 +39,11 @@ use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, re
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 
-/// The issuer-held state for one live upload link. The Drop Key private half is **escrowed**
-/// (sealed under the account master key) so it never sits in the clear at rest, mirroring
-/// how the account file seals device keys; the public half is returned to the caller for the
-/// URL fragment and never persisted server-side.
+/// One upload link this session knows, issued here or read back from the server
+/// ([`Workspace::restore_upload_link`]). The Drop Key's private half is in it **sealed** under the
+/// account master key, so it never sits in the clear; the server holds the same sealed bytes.
 pub(super) struct IssuedLink {
-    /// The random 128-bit opaque URL-path id.
-    opaque_id: [u8; 16],
-    /// The per-link caps the serve path enforces at drop-session creation.
-    caps: LinkCaps,
-    /// The Drop Key public half (KEM encapsulation key; travels in the URL fragment only).
-    drop_pubkey: Vec<u8>,
-    /// The Drop Key private half (X-Wing 32-byte seed) sealed under the account master key.
-    escrowed_drop_seed: Vec<u8>,
-    /// Optional Argon2id write-abuse-gate verifier.
-    passphrase: Option<PassphraseVerifier>,
+    link: UploadLink,
     /// RFC 3339 issuance time.
     created_at: String,
     /// Set once revoked; the serve path then refuses the link.
@@ -110,15 +101,15 @@ struct OpenedDrop {
 /// The longest file extension an adopted drop's media path may carry.
 const MAX_ADOPTED_EXT_LEN: usize = 10;
 
-/// The on-disk extension of an adopted drop, from the guest's `suggested_filename`.
+/// The on-disk extension of an adopted drop, from the guest's file name.
 ///
 /// The name is guest-supplied and unverified, and the extension becomes part of a library
 /// path, so it is admitted only as a short run of ASCII alphanumerics (lowercased); anything
 /// else — no name, no extension, a separator, a dot-only or overlong suffix — is `bin`, the
 /// same fallback an extensionless import gets. The extension is a filing hint only: the
 /// sidecar's `content_type` and the signed hash are what describe the bytes.
-fn adopted_extension(suggested_filename: Option<&str>) -> String {
-    suggested_filename
+fn adopted_extension(filename: Option<&str>) -> String {
+    filename
         .and_then(|name| name.rsplit_once('.'))
         .map(|(_, ext)| ext)
         .filter(|ext| {
@@ -138,12 +129,44 @@ impl Workspace {
     pub fn upload_link_pubkey(&self, link: &UploadLinkId) -> Option<&[u8]> {
         self.upload_links
             .get(link)
-            .map(|l| l.drop_pubkey.as_slice())
+            .map(|l| l.link.drop_pubkey.as_slice())
     }
 
-    /// The opaque URL-path id of an issued upload link (the `.../u/{opaque-id}` component).
-    pub fn upload_link_opaque_id(&self, link: &UploadLinkId) -> Option<[u8; 16]> {
-        self.upload_links.get(link).map(|l| l.opaque_id)
+    /// Take back a link this account issued, in an earlier session or on another device, from the
+    /// record the server keeps of it, so that what arrived through it can be opened. The caller
+    /// passes the [`SealedSecret`] the server returned for `link`; one that is not that link's own
+    /// Drop Key, sealed by this account, is refused.
+    ///
+    /// The passphrase gate does not come back: only the guest's side of it needs the salt.
+    ///
+    /// # Errors
+    ///
+    /// [`DropError::Crypto`] when the sealed key does not open as `link`'s.
+    pub fn restore_upload_link(
+        &mut self,
+        link: UploadLinkId,
+        sealed_drop_key: SealedSecret,
+        caps: LinkCaps,
+        created_at: String,
+        revoked_at: Option<String>,
+    ) -> std::result::Result<(), DropError> {
+        let drop_key = self.open_drop_key_seed(link, &sealed_drop_key)?;
+        tracing::debug!(link = %link.to_hex(), revoked = revoked_at.is_some(), "drop: link restored");
+        self.upload_links.insert(
+            link,
+            IssuedLink {
+                link: UploadLink {
+                    link_id: link,
+                    drop_pubkey: drop_key.public_bytes(),
+                    sealed_drop_key,
+                    caps,
+                    passphrase: None,
+                },
+                created_at,
+                revoked_at,
+            },
+        );
+        Ok(())
     }
 
     /// The optional Argon2id write-abuse verifier of an issued link — the record the serve
@@ -151,7 +174,7 @@ impl Workspace {
     pub fn upload_link_passphrase(&self, link: &UploadLinkId) -> Option<&PassphraseVerifier> {
         self.upload_links
             .get(link)
-            .and_then(|l| l.passphrase.as_ref())
+            .and_then(|l| l.link.passphrase.as_ref())
     }
 
     /// RFC 3339 issuance time of an issued upload link.
@@ -163,7 +186,8 @@ impl Workspace {
     pub fn upload_link_is_live(&self, link: &UploadLinkId, now: jiff::Timestamp) -> bool {
         self.upload_links.get(link).is_some_and(|l| {
             l.revoked_at.is_none()
-                && l.caps
+                && l.link
+                    .caps
                     .expires_at
                     .as_ref()
                     .is_none_or(|ts| ts.parse::<jiff::Timestamp>().is_ok_and(|exp| now < exp))
@@ -312,17 +336,25 @@ impl Workspace {
         })
     }
 
-    /// Recover the Drop Key keypair for an issued link by unsealing its escrowed seed.
+    /// Recover the Drop Key keypair for a link this session knows.
     fn drop_keypair(&self, link: &UploadLinkId) -> std::result::Result<DekKeypair, DropError> {
         let issued = self.upload_links.get(link).ok_or(DropError::NotFound)?;
-        let seed = self
-            .account
-            .master
+        self.open_drop_key_seed(*link, &issued.link.sealed_drop_key)
+    }
+
+    /// Open the sealed private half of `link`'s Drop Key.
+    fn open_drop_key_seed(
+        &self,
+        link: UploadLinkId,
+        sealed: &SealedSecret,
+    ) -> std::result::Result<DekKeypair, DropError> {
+        let seed = sealed
             .open(
-                SealPurpose::DropKey { link_id: link.0 },
-                &issued.escrowed_drop_seed,
+                &self.account.master,
+                SealedSecretKind::DropKey,
+                Uuid::from_bytes(link.0),
             )
-            .map_err(|_| DropError::Crypto("drop key escrow unseal failed"))?;
+            .map_err(|_| DropError::Crypto("sealed drop key does not open"))?;
         let seed: [u8; 32] = seed
             .as_slice()
             .try_into()
@@ -333,10 +365,11 @@ impl Workspace {
 
 impl capsule_core::drop::UploadLinkIssuer for Workspace {
     /// Provision an upload link: mint a fresh [Drop Key](capsule_core::crypto::keys::DekKeypair)
-    /// (X-Wing KEM), seal its private half under the account master key for this link,
-    /// draw a 128-bit opaque id, derive the optional Argon2id write-abuse verifier, and record
-    /// the link for revocation. The public half is returned for the URL fragment and
-    /// never persisted server-side. SSoT: [Web Upload].
+    /// (X-Wing KEM), draw a 128-bit opaque id, seal the private half for that id under the
+    /// account master key, derive the optional Argon2id write-abuse verifier, and record the
+    /// link for revocation. The caller provisions the link on the server with the sealed private
+    /// half, so every device of the account can open what arrives. The public half is returned
+    /// for the URL fragment and never sent to the server. SSoT: [Web Upload].
     ///
     /// [Web Upload]: https://docs/design/web-upload/
     fn create_link(
@@ -345,34 +378,31 @@ impl capsule_core::drop::UploadLinkIssuer for Workspace {
         passphrase: Option<&str>,
     ) -> std::result::Result<UploadLink, DropError> {
         let drop_key = DekKeypair::generate();
-        let drop_pubkey = drop_key.public_bytes();
-        let opaque_id = generate_drop_id();
         let passphrase = passphrase
             .map(|pw| PassphraseVerifier::derive(pw, self.argon2_params))
             .transpose()?;
-        let link_id = UploadLinkId(Uuid::now_v7());
-        let escrowed_drop_seed = self.account.master.seal(
-            SealPurpose::DropKey { link_id: link_id.0 },
-            drop_key.to_seed_bytes().as_slice(),
-        );
+        let link_id = UploadLinkId(generate_drop_id());
+        let link = UploadLink {
+            link_id,
+            drop_pubkey: drop_key.public_bytes(),
+            sealed_drop_key: SealedSecret::seal(
+                &self.account.master,
+                SealedSecretKind::DropKey,
+                Uuid::from_bytes(link_id.0),
+                drop_key.to_seed_bytes().as_slice(),
+            ),
+            caps,
+            passphrase,
+        };
         self.upload_links.insert(
             link_id,
             IssuedLink {
-                opaque_id,
-                caps: caps.clone(),
-                drop_pubkey: drop_pubkey.clone(),
-                escrowed_drop_seed,
-                passphrase,
+                link: link.clone(),
                 created_at: now_rfc3339(),
                 revoked_at: None,
             },
         );
-        Ok(UploadLink {
-            link_id,
-            opaque_id,
-            drop_pubkey,
-            caps,
-        })
+        Ok(link)
     }
 
     /// Revoke a link; the serve path refuses it within its fail-closed cache window.
@@ -398,6 +428,11 @@ impl capsule_core::drop::DropAdopter for Workspace {
             .iter()
             .map(|(drop_id, e)| PendingDrop {
                 drop_id: *drop_id,
+                filename: self
+                    .drop_keypair(&e.via_link)
+                    .and_then(|key| open_drop_key(&key, e.via_link, &e.descriptor))
+                    .ok()
+                    .and_then(|opened| opened.filename),
                 descriptor: e.descriptor.clone(),
                 via_link: e.via_link,
                 received_at: e.received_at.clone(),
@@ -431,9 +466,9 @@ impl capsule_core::drop::DropAdopter for Workspace {
         let descriptor = entry.descriptor.clone();
         let via_link = entry.via_link;
 
-        // Decapsulate the guest-chosen K with the link's escrowed Drop Key private half.
+        // Decapsulate the guest-chosen K and the file's name with the link's Drop Key.
         let drop_key = self.drop_keypair(&via_link)?;
-        let file_key = open_drop_key(&drop_key, &descriptor.kem_ct)?;
+        let OpenedDropKey { file_key, filename } = open_drop_key(&drop_key, via_link, &descriptor)?;
 
         let album = self
             .album(&album_id)
@@ -442,7 +477,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
         let amk = Amk::from_bytes(album.amks[&epoch]);
         let file_id = Uuid::now_v7();
 
-        let ext = adopted_extension(descriptor.suggested_filename.as_deref());
+        let ext = adopted_extension(filename.as_deref());
         let capture_timestamp = now_rfc3339();
         let capture_utc = capture_timestamp
             .parse::<jiff::Timestamp>()
@@ -537,10 +572,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             camera_id: None,
             capture_settings: None,
             media_subtype: None,
-            original_filename: descriptor
-                .suggested_filename
-                .as_deref()
-                .and_then(clean_file_name),
+            original_filename: filename.as_deref().and_then(clean_file_name),
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps: None,

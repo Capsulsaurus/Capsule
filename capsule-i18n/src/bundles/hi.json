@@ -2266,6 +2266,8 @@
   "share.scope.asset": "साझा आइटम",
   "share.unavailable.body": "हो सकता है यह समाप्त हो गया हो, रद्द कर दिया गया हो, या कभी मौजूद ही न रहा हो।",
   "share.unavailable.title": "यह लिंक उपलब्ध नहीं है",
+  "share.unusable.body": "इसका कुछ हिस्सा गायब है, या यह Capsule के पुराने वर्शन से बनाया गया था। जिसने इसे भेजा है, उनसे नया लिंक माँगें।",
+  "share.unusable.title": "यह लिंक नहीं खोला जा सकता",
   "share.viewer.opening": "साझा लिंक खोला जा रहा है…",
   "share.viewer.readonly_badge": "केवल देखने के लिए",
   "sharing.album_title": "एल्बम शीर्षक",

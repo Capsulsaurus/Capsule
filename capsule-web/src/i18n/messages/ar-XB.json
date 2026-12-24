@@ -2266,6 +2266,8 @@
   "share.scope.asset": "\u200f\u202eShared item\u202c\u200f",
   "share.unavailable.body": "\u200f\u202eIt may have expired, been revoked, or never existed.\u202c\u200f",
   "share.unavailable.title": "\u200f\u202eThis link is unavailable\u202c\u200f",
+  "share.unusable.body": "\u200f\u202ePart of it is missing, or it was made by an older version of Capsule. Ask the person who sent it for a new link.\u202c\u200f",
+  "share.unusable.title": "\u200f\u202eThis link can't be opened\u202c\u200f",
   "share.viewer.opening": "\u200f\u202eOpening shared link…\u202c\u200f",
   "share.viewer.readonly_badge": "\u200f\u202eRead-only share\u202c\u200f",
   "sharing.album_title": "\u200f\u202eAlbum Title\u202c\u200f",

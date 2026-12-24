@@ -1,11 +1,12 @@
-//! The owner's two share-link operations over the generated client (#622): register a link
+//! Share links. [`open`] is the recipient's side; the rest of this module is the owner's: the
+//! two share-link operations over the generated client (#622): register a link
 //! the issuing client published (`POST /v1/shares`), and revoke one (`DELETE
 //! /v1/shares/{opaque_id}`).
 //!
 //! Orchestration only. The link and everything it serves are built in `capsule-core`:
 //! [`ShareLinkIssuer::create_link`](capsule_core::sharing::ShareLinkIssuer::create_link) mints
-//! the opaque id, the fragment secret and the scope encapsulation, and
-//! `Workspace::publish_link` seals the `share-metadata/v1` record into a
+//! the opaque id, the link's keys and the scope encapsulation, and
+//! `Workspace::publish_link` seals the signed metadata record into a
 //! [`SharePublication`]. This module maps the two onto the generated `issue_share` request,
 //! calls the generated operations through [`AuthenticatedClient`] (so the bearer, the
 //! pre-flight refresh and the one `401` replay are the SDK's), and maps the generated typed
@@ -18,6 +19,8 @@
 //!
 //! The fragment secret never reaches this module's requests: [`issue_request`] reads the opaque
 //! id, the publication and the expiry, and the URL is assembled locally by [`share_url`].
+
+pub mod open;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -128,7 +131,7 @@ pub fn issue_request(
                 .map(|secret| BASE64.encode(secret)),
         ),
         expires_at: absent_unless(link.expires_at.clone()),
-        metadata_blob: rest::Nullable::Value(BASE64.encode(&publication.metadata_blob)),
+        metadata_blob: BASE64.encode(&publication.metadata_blob),
     }
 }
 

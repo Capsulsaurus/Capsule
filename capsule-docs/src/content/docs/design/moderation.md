@@ -19,7 +19,7 @@ An operator has legal duties and has to deal with abuse. The operator's server h
 
 Moderation power is itself a threat. An operator may act in silence, a peer may file false reports in bulk, a report may become a way to see content, and a takedown may hit somebody else's photo that happens to have the same bytes.
 
-Read this before relying on it: **moderation is mostly not built**. The stores, the report intake, the peer blocklist and the enforcement of holds on members and peers exist. No command places a hold or suspends an account ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)). The moderation record is neither signed nor chained ([#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)). Share links ignore holds ([#1372](https://github.com/Capsulsaurus/Capsule/issues/1372)). The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
+Read this before relying on it: **moderation is mostly not built**. The stores, the report intake, the peer blocklist and the enforcement of holds on members, peers and share links exist. No command places a hold or suspends an account ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)). The moderation record is neither signed nor chained ([#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)). The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
 
 Two limits stay whatever is built. Bytes a peer or viewer has already fetched cannot be recalled. And a record cannot stop a dishonest operator from acting silently. It makes an honest operator's actions provable, and a silent one visible to the user it affects.
 
@@ -130,7 +130,7 @@ A takedown is a **serving hold on an asset** and never on a content address. Two
 
 T1. A blob is served only through an asset that references it, that the caller is entitled to read, and that is not held. A held asset is never a path to its bytes, and another asset with the same bytes is decided by its own hold.
 
-T2 (planned #1372). A share link reaches a blob through the issuing account's assets and applies the same rule.
+T2. A share link reaches a blob through the issuing account's assets and applies the same rule.
 
 T3. A peer that fetches a held asset is told it is gone, since it already knows the asset. A stranger gets the answer for an unknown address.
 

@@ -257,6 +257,8 @@ pub enum CapabilityFilter {
     Album(AlbumId),
     /// Every live capability held by one peer — what a block cascades over.
     Peer(PeerId),
+    /// Every live capability this server issued — whom an album's news may be told to.
+    All,
 }
 
 /// What revoking an issued capability did.

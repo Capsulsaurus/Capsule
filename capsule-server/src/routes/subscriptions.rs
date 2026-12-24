@@ -139,6 +139,13 @@ pub struct SubscriptionView {
     /// `false` means the capability lapsed before anything renewed it; posting a fresh invite
     /// revives the subscription.
     pub live: bool,
+    /// When this server's pulls of the album began to fail, RFC 3339; absent while they succeed.
+    /// What was pulled before stays readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_since: Option<String>,
+    /// Whether the pulls have failed for 30 days or longer, so the album's home server is
+    /// probably gone. The next pull that succeeds clears it.
+    pub degraded: bool,
 }
 
 impl SubscriptionView {
@@ -152,6 +159,8 @@ impl SubscriptionView {
             expires_at: subscription.expires_at.to_string(),
             subscribed_at: subscription.subscribed_at.to_string(),
             live: subscription.is_live(now),
+            failing_since: subscription.failing_since.map(|since| since.to_string()),
+            degraded: subscription.is_degraded(now),
         }
     }
 }
@@ -359,6 +368,7 @@ pub async fn subscribe_album(
                 min_protocol_version: grant.min_protocol_version,
                 subscribed_at: now,
                 updated_at: now,
+                failing_since: None,
             },
             MAX_SUBSCRIPTIONS_PER_ACCOUNT,
         )

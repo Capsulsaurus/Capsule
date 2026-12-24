@@ -11334,6 +11334,16 @@
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
   },
+  "share.unusable.body": {
+    "message": "इसका कुछ हिस्सा गायब है, या यह Capsule के पुराने वर्शन से बनाया गया था। जिसने इसे भेजा है, उनसे नया लिंक माँगें।",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "यह लिंक नहीं खोला जा सकता",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
+  },
   "share.viewer.opening": {
     "message": "साझा लिंक खोला जा रहा है…",
     "origin": "machine",

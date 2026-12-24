@@ -97,8 +97,9 @@
 //! role.
 //!
 //! Non-accounts are not locked out of shared content either: `/s/{id}/blob/{hash}` serves
-//! exactly the addresses a share link enumerates, and the drop surface serves its own. Neither
-//! routes through here.
+//! exactly the addresses a share link enumerates, and the drop surface serves its own. A share
+//! link asks [`shareable`] whether its issuer could still read the blob; the drop surface does not
+//! route through here.
 //!
 //! # Trash is readable until its window closes (#1192)
 //!
@@ -146,7 +147,8 @@ pub use self::authority::{
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetState, BlobReference};
 use crate::loss::ReadFailures;
-use crate::store::{Clock, UserId};
+use crate::share::ShareRecord;
+use crate::store::{Clock, OwnerId, StoreError, UserId};
 
 /// The media serving module's collaborators, as one injectable value.
 ///
@@ -446,6 +448,72 @@ pub async fn resolve(
             ServeUnavailable("the loss could not be recorded".to_owned())
         })?;
     Ok(ServeResolution::Gone)
+}
+
+/// Whether an asset references `address`, or did until it was purged or replaced (#1372).
+///
+/// Such an address is never a share link's own record: its bytes are served through an asset or not
+/// at all. The references are read first. A purge drops them and records that it did in one write,
+/// so whichever side of a purge this falls on, one of the two reads sees the asset.
+///
+/// # Errors
+///
+/// Propagates the index's failure.
+pub async fn is_an_assets(
+    index: &dyn AssetIndex,
+    address: &ContentAddress,
+) -> Result<bool, StoreError> {
+    Ok(index.reference_count(address).await? > 0 || index.let_go(address).await?)
+}
+
+/// Whether the share link `link` may serve `address` now (#1372).
+///
+/// The issuer cannot lend out more than it could read: an address is served only while the issuer
+/// is entitled to an asset that references it, is under no serving hold and is live, or in trash
+/// inside its window. An address **no** asset references is refused, with one exception: the link's
+/// own sealed metadata record, which is no asset's and never was. The issuing client chooses what
+/// it names as its record, so an address an asset let go of is refused there too: a purge does not
+/// bring back what a takedown or a closed window took away.
+///
+/// # Errors
+///
+/// Returns [`ServeUnavailable`] when the index or the authority could not answer.
+#[tracing::instrument(skip_all, fields(issuer = %link.owner_id, %address))]
+pub async fn shareable(
+    context: &ServeContext,
+    link: &ShareRecord,
+    address: &ContentAddress,
+) -> Result<bool, ServeUnavailable> {
+    let references = context
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the asset index could not resolve a shared address");
+            ServeUnavailable("the index could not answer".to_owned())
+        })?;
+    if references.is_empty() {
+        // Asked after the references, so a purge between the two reads is seen here.
+        let own_record = *address == link.metadata
+            && !context.index().let_go(address).await.map_err(|error| {
+                tracing::error!(%error, "the asset index could not say whether an asset let a shared address go");
+                ServeUnavailable("the index could not answer".to_owned())
+            })?;
+        if !own_record {
+            tracing::info!("a shared blob that no asset references any more was refused");
+        }
+        return Ok(own_record);
+    }
+    let now = context.clock().now();
+    let issuer = OwnerId::new(link.owner_id.as_str());
+    let decided =
+        decide_over_holders(context, ReadPrincipal::Account(&issuer), references, now).await?;
+    let serves =
+        decided.is_ok_and(|reference| reference.hold.is_none() && reference.readable_at(now));
+    if !serves {
+        tracing::info!("a shared blob is held, deleted or no longer the issuer's to read");
+    }
+    Ok(serves)
 }
 
 /// Fold the read authority over every holder of an address (#462).

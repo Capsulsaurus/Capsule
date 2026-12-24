@@ -174,6 +174,7 @@ rawshift-image = { workspace = true, features = [
 # `schema` feature only. Never enable `preserve_order`: feature unification would turn on
 # serde_json's and reorder every committed JSON artifact in the workspace.
 schemars = { version = "1.2.3", optional = true, features = ["uuid1"] }
+base64 = { workspace = true }
 serde = { workspace = true }
 serde_bytes = "0.11"     # CBOR byte-string (de)serialization for keys/signatures
 serde_json = { workspace = true }

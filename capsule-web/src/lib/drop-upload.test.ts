@@ -5,7 +5,7 @@
 
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 
-import type { SealedDropWire } from './drop-seal';
+import { PassphraseProver, type SealedDropWire } from './drop-seal';
 import {
     type DropFailureCode,
     DropUploadError,
@@ -32,6 +32,17 @@ afterEach(restoreFetch);
 
 const CHUNK_SIZE = 1 << 20; // must match drop-upload.ts
 
+const LINK = 'a5'.repeat(16);
+
+/** A prover for `LINK` on the clock `now`, at the lowest cost the shipping module takes. */
+const prover = (now: () => number) =>
+    new PassphraseProver(
+        LINK,
+        'open sesame',
+        { saltHex: '9a'.repeat(32), memKib: 128 * 1024, tCost: 3, pCost: 1 },
+        now,
+    );
+
 /** A sealed drop with a synthetic ciphertext of `size` bytes and a throwaway descriptor. */
 function fakeSealed(size: number): SealedDropWire {
     const ciphertext = new Uint8Array(size);
@@ -42,10 +53,9 @@ function fakeSealed(size: number): SealedDropWire {
             content_type: 'image/jpeg',
             plaintext_size: size,
             chunk_size: 65536,
-            nonce_prefix: '00112233445566',
+            nonce_prefix: 'ABEiM0RVZg==',
             ciphertext_hash: 'a'.repeat(64),
             kem_ct: 'AAAA',
-            suggested_filename: 'photo.jpg',
         },
         ciphertext,
     };
@@ -125,18 +135,24 @@ describe('uploadDrop — chunking & progress', () => {
         );
         await uploadDrop({
             api: await testApi(),
-            opaqueId: 'o',
+            opaqueId: LINK,
             sealed: fakeSealed(10),
-            passphraseProof: 'deadbeef',
+            prover: prover(() => 1_800_000_000_000),
         });
         const body = sentJson(calls[0]) as Record<string, unknown>;
-        expect(body.passphrase_proof).toBe('deadbeef');
-        expect(body.size).toBe(10);
-        expect(body.content_type).toBe('image/jpeg');
-        expect(body.ciphertext_hash).toBe('a'.repeat(64));
-        expect(body.kem_ct).toBe('AAAA');
-        expect(body.suggested_filename).toBe('photo.jpg');
-        expect(body.descriptor).toBeUndefined();
+        const proof = body.passphrase_proof as Record<string, unknown>;
+        expect(proof.sent_at).toBe(1_800_000_000);
+        // Every field the owner needs back goes, and nothing else does: no file name among them.
+        delete body.passphrase_proof;
+        expect(body).toEqual({
+            content_type: 'image/jpeg',
+            size: 10,
+            plaintext_size: 10,
+            chunk_size: 65536,
+            nonce_prefix: 'ABEiM0RVZg==',
+            ciphertext_hash: 'a'.repeat(64),
+            kem_ct: 'AAAA',
+        });
 
         const calls2 = serve((call) =>
             call.method === 'POST' ? created() : chunkOk(10),
@@ -151,6 +167,58 @@ describe('uploadDrop — chunking & progress', () => {
         expect('passphrase_proof' in (sentJson(calls2[0]) as object)).toBe(
             false,
         );
+    });
+
+    test('proves again by the server clock when this one is wrong, once', async () => {
+        const SERVER_TIME = 1_800_000_000;
+        const refuse = () =>
+            new Response(
+                JSON.stringify({
+                    code: 'error.drop.passphrase_required',
+                    detail: 'x',
+                    server_time: SERVER_TIME,
+                }),
+                {
+                    status: 403,
+                    headers: { 'Content-Type': 'application/problem+json' },
+                },
+            );
+        const sentAt = (call: Parameters<typeof sentJson>[0]) =>
+            (
+                (sentJson(call) as Record<string, unknown>)
+                    .passphrase_proof as { sent_at: number }
+            ).sent_at;
+
+        // An hour behind: refused, proved again by the server's time, admitted.
+        const behind = prover(() => (SERVER_TIME - 3600) * 1000);
+        let posts = 0;
+        const calls = serve((call) => {
+            if (call.method !== 'POST') return chunkOk(10);
+            posts += 1;
+            return posts === 1 ? refuse() : created();
+        });
+        await uploadDrop({
+            api: await testApi(),
+            opaqueId: LINK,
+            sealed: fakeSealed(10),
+            prover: behind,
+        });
+        expect(sentAt(calls[0])).toBe(SERVER_TIME - 3600);
+        expect(sentAt(calls[1])).toBe(SERVER_TIME);
+        // The next file starts from what was learned.
+        expect(behind.prove().sent_at).toBe(SERVER_TIME);
+
+        // A clock that is right was refused for the passphrase, so nothing is sent again.
+        const wrong = serve(refuse);
+        await expect(
+            uploadDrop({
+                api: await testApi(),
+                opaqueId: LINK,
+                sealed: fakeSealed(10),
+                prover: prover(() => SERVER_TIME * 1000),
+            }),
+        ).rejects.toMatchObject({ code: 'passphrase' });
+        expect(wrong.length).toBe(1);
     });
 });
 

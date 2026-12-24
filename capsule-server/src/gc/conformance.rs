@@ -535,6 +535,300 @@ pub async fn a_shared_blob_survives_purging_one_holder(
 }
 
 // ===========================================================================================
+// Share links and purged assets (#1372)
+// ===========================================================================================
+
+/// The stores of one backend, and what a share link and the collector ask of them.
+struct LinkCase {
+    index: std::sync::Arc<dyn crate::index::AssetIndex>,
+    shares: std::sync::Arc<dyn crate::share::ShareStore>,
+    clock: std::sync::Arc<SteppedClock>,
+    serve: crate::serve::ServeContext,
+    references: super::References,
+}
+
+/// The account every link of [`a_link_neither_serves_nor_keeps_purged_bytes`] is issued by.
+const ISSUER: &str = "gc-link-issuer";
+
+impl LinkCase {
+    fn new(
+        index: std::sync::Arc<dyn crate::index::AssetIndex>,
+        shares: std::sync::Arc<dyn crate::share::ShareStore>,
+        marks: std::sync::Arc<dyn CollectionStore>,
+    ) -> Self {
+        use std::sync::Arc;
+        let clock = Arc::new(SteppedClock(std::sync::Mutex::new(at(0))));
+        let uploads: Arc<dyn crate::store::UploadSessionStore> =
+            Arc::new(crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone()));
+        let serve = crate::serve::ServeContext::new(
+            index.clone(),
+            Arc::new(crate::blob::InMemoryBlobStore::new()),
+            marks,
+            uploads.clone(),
+            Arc::new(crate::serve::MembershipAuthority::new(Arc::new(
+                crate::membership::InMemoryMembership::new(),
+            ))),
+            clock.clone(),
+        );
+        let references = super::References::new(
+            index.clone(),
+            uploads,
+            Arc::new(crate::drop::InMemoryDrops::new()),
+            shares.clone(),
+        );
+        Self {
+            index,
+            shares,
+            clock,
+            serve,
+            references,
+        }
+    }
+
+    /// A live link of [`ISSUER`]'s whose record is `metadata`, written straight to the store: the
+    /// route's own check cannot see what happens to the address afterwards.
+    async fn link(&self, metadata: &ContentAddress) -> crate::share::ShareRecord {
+        let opaque_id = metadata.as_str()[..crate::share::OPAQUE_ID_HEX_LEN].to_owned();
+        let record = crate::share::ShareRecord {
+            opaque_id,
+            owner_id: crate::store::UserId::new(ISSUER),
+            scope: capsule_core::sharing::ShareScope::Album(uuid::Uuid::nil()),
+            serves: [metadata.clone()].into(),
+            metadata: metadata.clone(),
+            wrapped_secret: None,
+            expires_at: None,
+            revoked_at: None,
+        };
+        assert_eq!(
+            ok(self.shares.issue(record.clone()).await, "issue a link"),
+            crate::share::IssueOutcome::Issued
+        );
+        record
+    }
+
+    /// Whether `link` serves its record, and what keeps the bytes of it.
+    async fn standing(&self, link: &crate::share::ShareRecord) -> (bool, Option<super::Reference>) {
+        let serves = crate::serve::shareable(&self.serve, link, &link.metadata)
+            .await
+            .expect("the serve decision is made");
+        let now = crate::store::Clock::now(self.clock.as_ref());
+        let kept = ok(
+            self.references.keeping(&link.metadata, now).await,
+            "ask what keeps a blob",
+        );
+        (serves, kept)
+    }
+
+    /// A published asset of `owner` whose original is `original`.
+    async fn upload(&self, asset: &str, owner: &str, original: &ContentAddress) {
+        use crate::store::{AlbumId, AssetId, BlobRole, OwnerId};
+        let id = AssetId::new(asset);
+        ok(
+            self.index
+                .reserve(crate::index::PendingAsset {
+                    asset_id: id.clone(),
+                    owner_id: OwnerId::new(owner),
+                    album_id: AlbumId::new(format!("{owner}-album")),
+                    protocol_version: "2026-01-01".to_owned(),
+                    crypto_suite_id: 1,
+                    created_at: at(0),
+                })
+                .await,
+            "reserve an asset",
+        );
+        for (role, address) in [
+            (BlobRole::Provenance, address(asset, "provenance")),
+            (BlobRole::Metadata, address(asset, "metadata")),
+            (BlobRole::Original, original.clone()),
+        ] {
+            let recorded = ok(
+                self.index
+                    .record_blob(
+                        &id,
+                        crate::index::BlobRecord {
+                            role,
+                            address,
+                            size: 16,
+                            manifest_sha256: None,
+                            named: None,
+                            amk_version: None,
+                            finalized_at: at(0),
+                        },
+                    )
+                    .await,
+                "record a blob",
+            );
+            assert!(
+                matches!(recorded, crate::index::BlobOutcome::Recorded { .. }),
+                "{recorded:?}"
+            );
+        }
+    }
+
+    /// Apply `action` to `asset`, naming `metadata` as its metadata blob where there is one.
+    async fn write(
+        &self,
+        asset: &str,
+        action: crate::index::OpAction,
+        metadata: Option<ContentAddress>,
+    ) {
+        let id = crate::store::AssetId::new(asset);
+        let row = ok(self.index.read(&id).await, "read an asset").expect("the asset exists");
+        let provenance = address(asset, action.as_str());
+        let sized = |address| crate::index::OpBlob { address, size: 16 };
+        let applied = ok(
+            self.index
+                .apply_op(crate::index::LifecycleOp {
+                    asset_id: id,
+                    owner_id: row.owner_id,
+                    album_id: row.album_id,
+                    action,
+                    manifest_hash: capsule_core::crypto::hash::Hash32::from_hex(
+                        provenance.as_str(),
+                    )
+                    .expect("a digest"),
+                    prior_provenance_hash: row.chain_head,
+                    amk_version: 1,
+                    provenance: sized(provenance),
+                    original: None,
+                    metadata: metadata.map(sized),
+                    retention_until: Some(
+                        crate::store::Clock::now(self.clock.as_ref())
+                            + SignedDuration::from_secs(5),
+                    ),
+                    at: crate::store::Clock::now(self.clock.as_ref()),
+                })
+                .await,
+            "write to an asset",
+        );
+        assert!(
+            matches!(applied, crate::index::OpOutcome::Applied { .. }),
+            "{applied:?}"
+        );
+    }
+
+    /// Delete `asset`, let its window close, and purge it, asserting that `link` serves nothing
+    /// from the close on.
+    async fn delete_and_purge(&self, asset: &str, link: &crate::share::ShareRecord) {
+        self.write(asset, crate::index::OpAction::Delete, None)
+            .await;
+        self.clock.advance(SignedDuration::from_secs(10));
+        assert!(!self.standing(link).await.0, "{asset}: its window closed");
+        let now = crate::store::Clock::now(self.clock.as_ref());
+        let purged = ok(
+            self.index
+                .purge(&crate::store::AssetId::new(asset), now)
+                .await,
+            "purge",
+        );
+        assert!(
+            matches!(purged, crate::index::PurgeOutcome::Purged(_)),
+            "{purged:?}"
+        );
+    }
+}
+
+/// A link whose record is an asset's blob, as a modified client can issue, serves it only as that
+/// asset allows, and after the purge neither serves it nor keeps its bytes. In every order.
+///
+/// A property of the index and the share store together: the purge must record what it dropped in
+/// the write that drops it, and the serve path and the collector must both ask.
+///
+/// The ids are fixed, so a harness runs this on stores no other case has written.
+pub async fn a_link_neither_serves_nor_keeps_purged_bytes(
+    index: std::sync::Arc<dyn crate::index::AssetIndex>,
+    shares: std::sync::Arc<dyn crate::share::ShareStore>,
+    marks: std::sync::Arc<dyn CollectionStore>,
+) {
+    use super::Reference::{Asset, Share};
+    use crate::index::{OpAction, ServingHold};
+
+    let case = LinkCase::new(index, shares, marks);
+    let photo = |name: &str| address("gc-link", name);
+    let nothing = (false, None);
+
+    // What the exemption is for.
+    let honest = case.link(&photo("a real record")).await;
+    assert_eq!(case.standing(&honest).await, (true, Some(Share)));
+
+    // Issued while the asset references it, then taken down, then purged.
+    case.upload("gc-link-before", ISSUER, &photo("before"))
+        .await;
+    let link = case.link(&photo("before")).await;
+    assert_eq!(case.standing(&link).await, (true, Some(Asset)));
+    ok(
+        case.index
+            .set_hold(
+                &crate::store::AssetId::new("gc-link-before"),
+                Some(ServingHold::Takedown),
+            )
+            .await,
+        "place a hold",
+    );
+    assert_eq!(case.standing(&link).await, (false, Some(Asset)));
+    case.delete_and_purge("gc-link-before", &link).await;
+    assert_eq!(case.standing(&link).await, nothing);
+
+    // Issued first, and the same bytes uploaded afterwards.
+    let link = case.link(&photo("after")).await;
+    assert_eq!(case.standing(&link).await, (true, Some(Share)));
+    case.upload("gc-link-after", ISSUER, &photo("after")).await;
+    assert_eq!(case.standing(&link).await, (true, Some(Asset)));
+    case.delete_and_purge("gc-link-after", &link).await;
+    assert_eq!(case.standing(&link).await, nothing);
+
+    // Issued after the purge.
+    let link = case.link(&address("gc-link-after", "metadata")).await;
+    assert_eq!(case.standing(&link).await, nothing);
+
+    // Held by two assets of the issuer's and one of a stranger's, which go one by one.
+    let link = case.link(&photo("shared")).await;
+    for (asset, owner) in [
+        ("gc-link-shared-1", ISSUER),
+        ("gc-link-shared-2", ISSUER),
+        ("gc-link-shared-3", "gc-link-stranger"),
+    ] {
+        case.upload(asset, owner, &photo("shared")).await;
+    }
+    case.write("gc-link-shared-1", OpAction::Delete, None).await;
+    case.clock.advance(SignedDuration::from_secs(10));
+    let now = crate::store::Clock::now(case.clock.as_ref());
+    ok(
+        case.index
+            .purge(&crate::store::AssetId::new("gc-link-shared-1"), now)
+            .await,
+        "purge",
+    );
+    assert_eq!(
+        case.standing(&link).await,
+        (true, Some(Asset)),
+        "the issuer's other asset still holds it"
+    );
+    case.delete_and_purge("gc-link-shared-2", &link).await;
+    assert_eq!(
+        case.standing(&link).await,
+        (false, Some(Asset)),
+        "a stranger's asset keeps the bytes and lends the link nothing"
+    );
+    case.delete_and_purge("gc-link-shared-3", &link).await;
+    assert_eq!(case.standing(&link).await, nothing);
+
+    // A blob an edit replaced is let go of as a purged one is.
+    case.upload("gc-link-edited", ISSUER, &photo("edited"))
+        .await;
+    let link = case.link(&address("gc-link-edited", "metadata")).await;
+    case.write(
+        "gc-link-edited",
+        OpAction::MetadataUpdate,
+        Some(photo("new metadata")),
+    )
+    .await;
+    assert_eq!(case.standing(&link).await, nothing);
+
+    assert_eq!(case.standing(&honest).await, (true, Some(Share)));
+}
+
+// ===========================================================================================
 // Faults and interleavings
 // ===========================================================================================
 

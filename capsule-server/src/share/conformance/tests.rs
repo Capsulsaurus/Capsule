@@ -38,9 +38,9 @@ conformance_cases! {
     a_second_revocation_changes_nothing,
     only_the_owner_can_revoke,
     revocation_does_not_leak_between_links,
-    a_live_link_names_every_address_it_serves,
-    a_revoked_or_expired_link_names_nothing,
-    a_shared_address_is_held_while_any_naming_link_is_live,
+    a_live_link_holds_its_record_and_nothing_else,
+    a_revoked_or_expired_link_holds_nothing,
+    a_shared_record_is_held_while_any_of_its_links_is_live,
 }
 
 /// The whole suite, in one pass on one store — the entry point the container case uses.
