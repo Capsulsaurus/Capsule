@@ -13,7 +13,7 @@
 //! keys of their own and be sent the album's next secrets.
 //!
 //! A leaf's keys are drawn inside OpenMLS while it builds a commit, so the hybrid signature cannot
-//! be part of the leaf. It travels beside the MLS message, in a [`SignedHandshake`] or a
+//! be part of the leaf. It travels beside the MLS message, in a [`SignedHandshake`](super::SignedHandshake) or a
 //! [`SignedKeyPackage`], keyed by the hash of the leaf it covers, and [`verify_leaf`] is the gate
 //! every ceremony runs before a leaf enters the group.
 

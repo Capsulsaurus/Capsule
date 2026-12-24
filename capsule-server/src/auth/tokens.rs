@@ -37,7 +37,7 @@
 //! expires records on. One clock, one rule, and
 //! [`ManualClock`](crate::store::memory::ManualClock) can walk over it.
 //!
-//! The form of a token and its hybrid signature are [`operational`](super::operational)'s.
+//! The form of a token and its hybrid signature are [`operational`]'s.
 
 use std::fmt;
 use std::sync::Arc;

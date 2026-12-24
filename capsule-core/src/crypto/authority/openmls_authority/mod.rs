@@ -980,7 +980,7 @@ impl OpenMlsAuthority {
     /// arrive via [`process_key_delivery`](Self::process_key_delivery). Returns the new
     /// `amk_version`.
     ///
-    /// Everything about the commit is judged before it is merged ([accept]): what its committer
+    /// Everything about the commit is judged before it is merged: what its committer
     /// may do, the epoch it attests, and every leaf it brings, against `directories`. A refused
     /// commit changes nothing and may be presented again.
     ///
