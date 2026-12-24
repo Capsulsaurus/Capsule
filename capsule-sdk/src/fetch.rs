@@ -64,6 +64,7 @@ use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::doctor::Code;
 use capsule_i18n::error_codes;
 use tracing::instrument;
 
@@ -699,6 +700,33 @@ impl FetchError {
             | Self::Rejected { code, .. }
             | Self::Unauthenticated { code, .. } => code.as_deref(),
             _ => None,
+        }
+    }
+
+    /// Its row in the table of findings, which says who acts on it and how.
+    ///
+    /// Without a fallback: a new variant does not compile until it has a row.
+    #[must_use]
+    pub fn finding(&self) -> Code {
+        match self {
+            Self::Gone => Code::BlobGone,
+            Self::AuthorizationChanged { .. } => Code::AccessRevoked,
+            Self::PendingUpload => Code::OriginalPending,
+            Self::Transient(_) | Self::Exhausted(_) => Code::TransferStalled,
+            Self::ServerFailed { .. } => Code::ServerFailed,
+            Self::Rejected { .. } => Code::RequestRefused,
+            Self::IntegrityFailed { .. } | Self::ChunkHashesRefused { .. } => Code::HashMismatch,
+            Self::Unauthenticated { .. } => Code::SignedOut,
+            Self::TooLarge { .. } => Code::BlobTooLarge,
+            Self::Sink(error) if error.kind() == std::io::ErrorKind::StorageFull => Code::DiskFull,
+            Self::Sink(_) | Self::LocalStorage(_) => Code::DeviceStorageFailed,
+            Self::Unreadable { state, .. } => match state {
+                Unreadable::Corrupt => Code::HashMismatch,
+                Unreadable::Unsupported => Code::BlobUnsupported,
+                Unreadable::BadStructure | Unreadable::SealedBad => Code::SealedBadAtSource,
+                Unreadable::KeyNotHeld => Code::KeyPending,
+                Unreadable::WrongKey => Code::KeyWrong,
+            },
         }
     }
 

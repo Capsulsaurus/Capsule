@@ -31,7 +31,7 @@
 //! [`enrollment`], [`escrow`], [`federation`], [`gc`], [`health`], [`index`], [`membership`],
 //! [`moderation`],
 //! [`negotiation`], [`quota`],
-//! [`scrub`], [`serve`],
+//! [`scrub`], [`doctor`], [`jobs`], [`serve`],
 //! [`share`], [`store`],
 //! [`sync`], [`upload`],
 //! [`verify`] — is framework-free and testable without a router, which is why the operator
@@ -77,6 +77,7 @@ pub mod config;
 pub mod counter;
 pub mod directory;
 pub mod discovery;
+pub mod doctor;
 pub mod drop;
 pub mod enrollment;
 pub mod escrow;
@@ -85,6 +86,7 @@ pub mod gc;
 pub mod hashing;
 pub mod health;
 pub mod index;
+pub mod jobs;
 pub mod ledger;
 pub mod limits;
 pub mod loss;

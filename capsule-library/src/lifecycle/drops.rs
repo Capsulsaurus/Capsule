@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
-use super::{AssetState, DerivativeStatus, Workspace, now_rfc3339};
+use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 
 /// One upload link this session knows, issued here or read back from the server

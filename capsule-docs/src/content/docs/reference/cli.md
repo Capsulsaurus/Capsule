@@ -86,6 +86,10 @@ two weeks for a sync, a check of the recovery secret is due, storage fills up, s
 quarantine, or a guest's file waits. Under `alerts.unchecked` it names what it could not check, for
 example because no library was named or the server did not answer.
 
+`capsule doctor --library PATH` goes further: it looks for damage and for what a sync left unsettled,
+and names the command that resolves each finding. It exits 1 on a finding, and 3 when nothing was
+found but a check could not run or its `--budget` was spent.
+
 `capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`

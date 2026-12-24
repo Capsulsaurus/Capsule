@@ -148,7 +148,7 @@ impl AlertReport {
 }
 
 /// What a person is told, and the command that settles it.
-fn sentence(alert: &Alert) -> String {
+pub(crate) fn sentence(alert: &Alert) -> String {
     let param = |name: &str| alert.params.get(name).map_or("", String::as_str);
     match alert.class {
         AlertClass::SyncStale => format!(

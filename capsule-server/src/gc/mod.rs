@@ -607,7 +607,9 @@ pub async fn collect(
 }
 
 /// Every owner ledger that does not verify on this host, in owner order.
-async fn unverified_ledgers(context: &CollectionContext) -> Result<Vec<Withheld>, StoreError> {
+pub(crate) async fn unverified_ledgers(
+    context: &CollectionContext,
+) -> Result<Vec<Withheld>, StoreError> {
     let Some((ledger, keys)) = &context.ledger else {
         return Ok(Vec::new());
     };

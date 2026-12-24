@@ -4,7 +4,6 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::keys::DekKeypair;
-use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::drop::seal_drop;
 use serde_json::json;
 

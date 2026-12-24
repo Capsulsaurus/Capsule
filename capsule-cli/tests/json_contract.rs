@@ -192,6 +192,9 @@
 //! - `library_init_info_and_rebuild_json_describe_the_library` — exit 0, one JSON document each.
 //! - `list_and_status_json_without_a_session_describe_an_empty_store` — exit 0, one JSON document
 //!   each; `status` with a server that does not answer.
+//! - `doctor_json_exits_by_what_it_found_and_names_no_file` — exit 0 on a sound library, 3 when the
+//!   budget cut the check short or the library is in use, 1 on damage, 2 on a library that is not
+//!   there and on a wrong passphrase.
 //! - `match_json_reports_the_file` — exit 0, one JSON document; a missing file is exit status 2.
 //! - `cull_json_reports_the_flags_and_the_sweep` — exit 0, one JSON document.
 //! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
@@ -1481,8 +1484,7 @@ fn run_json(scratch: &Scratch, args: &[&str]) -> Value {
         "{args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let document: Value =
-        serde_json::from_slice(&out.stdout).expect("one JSON document on stdout");
+    let document: Value = serde_json::from_slice(&out.stdout).expect("one JSON document on stdout");
     assert_eq!(document["schema"], 1, "{args:?}: {document}");
     document
 }
@@ -2642,5 +2644,86 @@ fn export_json_of_an_impossible_option_is_a_usage_error() {
         let done = spawn(&scratch, &args, "off");
         assert_eq!(done.status.code(), Some(2), "{extra:?}");
         assert!(done.stdout.is_empty());
+    }
+}
+
+/// `capsule doctor --json` over the scratch library: its exit status and its document.
+fn doctor(scratch: &Scratch, extra: &[&str]) -> (Option<i32>, Value) {
+    let library = scratch.library();
+    let mut args = vec!["doctor", "--library", path(&library)];
+    args.extend(["--passphrase-stdin", "--json"]);
+    args.extend(extra);
+    let out = spawn(scratch, &args, "off");
+    let document: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("a document: {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(document["schema"], 1);
+    (out.status.code(), document)
+}
+
+/// The original of the one asset under `media`.
+fn original_under(media: &Path) -> std::path::PathBuf {
+    let mut directories = vec![media.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).expect("a readable directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "jpg") {
+                return path;
+            }
+        }
+    }
+    panic!("no original under {}", media.display());
+}
+
+#[test]
+fn doctor_json_exits_by_what_it_found_and_names_no_file() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+
+    let (code, report) = doctor(&scratch, &["--deep"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["complete"], true);
+    let status = |report: &Value, name: &str| {
+        let checks = report["checks"].as_array().expect("the checks").clone();
+        let check = checks.into_iter().find(|check| check["name"] == name);
+        check.unwrap_or_else(|| panic!("{name}: {report:#}"))["status"].clone()
+    };
+    assert_eq!(status(&report, "account"), "not_applicable");
+
+    // Nothing was found, and nothing says that the original is sound.
+    let (code, report) = doctor(&scratch, &["--deep", "--budget", "1"]);
+    assert_eq!(code, Some(3), "{report:#}");
+    assert_eq!(report["complete"], false);
+    assert_eq!(status(&report, "library"), "cut_short");
+
+    let original = original_under(&scratch.library().join("media"));
+    std::fs::write(&original, b"rot").expect("damage it");
+    let (code, report) = doctor(&scratch, &[]);
+    assert_eq!(
+        code,
+        Some(0),
+        "the cheap check reads no original: {report:#}"
+    );
+    let (code, report) = doctor(&scratch, &["--deep"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    let found = &report["findings"][0];
+    assert_eq!(found["code"], "original_corrupt");
+    assert_eq!(found["class"], "at_risk");
+    assert_eq!(found["subject"], asset.as_str());
+    assert_eq!(found["command"], "capsule library check --content --repair");
+    assert!(!report.to_string().contains(".jpg"), "{report:#}");
+    assert_eq!(std::fs::read(&original).expect("still there"), b"rot");
+
+    // Neither of these says anything about a library.
+    let nowhere = scratch.0.join("nowhere");
+    for args in [
+        vec!["doctor", "--library", path(&nowhere), "--passphrase-stdin"],
+        vec!["doctor", "--library", path(&nowhere), "--budget", "1"],
+    ] {
+        let out = spawn(&scratch, &args, "off");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
     }
 }

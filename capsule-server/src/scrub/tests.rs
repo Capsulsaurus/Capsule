@@ -528,6 +528,38 @@ async fn a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back() {
 }
 
 #[tokio::test]
+async fn a_read_only_pass_finds_the_same_and_writes_nothing() {
+    let h = Harness::new();
+    for name in ["rotten", "gone"] {
+        h.publish(name).await;
+        let address = h.store(format!("{name}-original").as_bytes()).await;
+        h.record(&asset_id(name), BlobRole::Original, &address)
+            .await;
+    }
+    let rotten = h.store(b"rotten-original").await;
+    h.blobs.put(&rotten, b"rot").await.expect("damage");
+    let gone = h.store(b"gone-original").await;
+    h.blobs.remove(&gone).await.expect("remove");
+
+    let context = h.context.clone().read_only();
+    for _ in 0..2 {
+        let report = scrub(&context, deep()).await.expect("a pass");
+        assert_eq!(report.count("byte_mismatch"), 1, "{report:?}");
+        assert_eq!(report.count("dangling_reference"), 1, "{report:?}");
+        assert!(!report.budget_exhausted);
+    }
+    assert!(h.blobs.stat(&rotten).await.expect("stat").is_some());
+    assert_eq!(h.index.losses().await.expect("read"), Vec::new());
+    assert_eq!(h.positions.read().await.expect("read"), None);
+
+    let cut = scrub(&context, Depth::Deep { budget: 1 })
+        .await
+        .expect("a pass");
+    assert!(cut.budget_exhausted);
+    assert_eq!(cut.bytes_hashed, 0, "a budget is never exceeded");
+}
+
+#[tokio::test]
 async fn a_missing_blob_is_recorded_as_lost() {
     let h = Harness::new();
     h.publish("gone").await;

@@ -80,6 +80,8 @@ pub mod cohort;
 pub mod constants;
 #[cfg(feature = "native")]
 pub mod culling;
+/// What can be wrong, who must act on it, and the report both doctors make.
+pub mod doctor;
 // The cross-device add ceremony's wire form: the advertised key bundles, the relayed payloads
 // and the safety code. The Workspace verbs that draw and cross-sign them are `capsule-library`'s.
 // A plain comment for the reason `notify`'s is: an outer doc comment would resolve the module's

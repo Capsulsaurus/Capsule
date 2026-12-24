@@ -532,6 +532,13 @@ const TOOLING: &[Row] = &[
         class: "—",
     },
     Row {
+        scheme: "Server doctor `--json`",
+        declared: "{SCHEMA} (server doctor)",
+        constants: &[("SCHEMA", "capsule-server/src/cli/doctor.rs")],
+        bump: "A member removed, renamed or given another meaning",
+        class: "—",
+    },
+    Row {
         scheme: "FFI surface",
         declared: "{SCHEMA} in `capsule-sdk/bindings-surface.json`",
         constants: &[("SCHEMA", "xtask/src/bindings_surface.rs")],

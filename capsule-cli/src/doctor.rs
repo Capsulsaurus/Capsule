@@ -1,0 +1,243 @@
+//! `capsule doctor`: what is wrong with a library and its account, who acts on it, and what to run.
+//!
+//! It runs the checks other commands make and changes nothing. What each finding is called, whose
+//! it is and what resolves it is [`capsule_core::doctor`]'s table, which `capsule-server doctor`
+//! reads too (SSoT: failure matrix). It names assets by their id, never by a file name.
+
+use std::path::Path;
+
+use capsule_core::crypto::CryptoError;
+use capsule_core::doctor::{Code, Found, Report, Verdict};
+use capsule_core::notify::AlertClass;
+use capsule_library::library::LibraryError;
+use capsule_library::lifecycle::{LifecycleError, Workspace};
+use eyre::{Result, eyre};
+use jiff::Timestamp;
+
+use crate::alerts::{AlertReport, sentence};
+use crate::db::LocalDb;
+use crate::failure::{Kind, of_kind, usage};
+use crate::output::print_json;
+use crate::remote::RemoteConfig;
+use crate::status::{ConnectionStatus, ServerStatus};
+use crate::syncstore::{self, Unverified};
+use crate::syncverify::{Hold, HoldState};
+use crate::{integrity, repair};
+
+/// How many bytes of originals `--deep` hashes when no budget is given: one gibibyte.
+const DEFAULT_BUDGET: u64 = 1024 * 1024 * 1024;
+
+/// What the command was asked.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Options {
+    /// Also hash originals, and compare capture times with the originals' own.
+    pub deep: bool,
+    /// The most bytes a deep run hashes.
+    pub budget: Option<u64>,
+    /// One JSON document on stdout.
+    pub json: bool,
+}
+
+/// Check `library` and the account signed in to, print the report, and exit by its verdict.
+#[tracing::instrument(skip(passphrase))]
+pub(crate) async fn run(library: &Path, passphrase: &str, options: Options) -> Result<()> {
+    let mut report = Report::default();
+    let workspace = match crate::open_as_it_is(library, passphrase) {
+        Ok(workspace) => Some(workspace),
+        Err(error) => {
+            let (reason, found) = unopened(library, error)?;
+            report.could_not_run("library", reason, found);
+            None
+        }
+    };
+    if let Some(workspace) = &workspace {
+        check_library(&mut report, workspace, options);
+    }
+
+    let db = crate::db::init_sqlite()
+        .await
+        .map_err(|error| eyre!("Failed to open the local sync store: {error}"))?;
+    let unverified = syncstore::unverified(&db).await;
+    check_account(&mut report, &db, workspace.as_ref(), unverified).await?;
+
+    if options.json {
+        print_json(&report)?;
+    } else {
+        print!("{report}");
+    }
+    match report.verdict() {
+        Verdict::Clean => Ok(()),
+        Verdict::Findings => Err(of_kind(Kind::Findings, report.summary())),
+        Verdict::Unchecked => Err(of_kind(Kind::Unchecked, report.summary())),
+    }
+}
+
+/// Why a library that did not open was not checked, with the finding it is, if it is one. An
+/// invocation that names no library, or gives the wrong passphrase, is refused instead: it says
+/// nothing about any library.
+fn unopened(library: &Path, error: LifecycleError) -> Result<(&'static str, Option<Found>)> {
+    tracing::error!(%error, "doctor: the library did not open");
+    match error {
+        LifecycleError::Crypto(CryptoError::Auth(_)) => {
+            Err(usage("The passphrase does not open this library."))
+        }
+        _ if !library.join(".library").is_dir() => Err(usage(format!(
+            "There is no Capsule library at {}.",
+            library.display()
+        ))),
+        LifecycleError::Library(LibraryError::CatalogTooNew { found, supported }) => Ok((
+            "a newer version of Capsule wrote it",
+            Some(Found::new(
+                Code::CatalogNewer,
+                "the library",
+                format!("its index is version {found}, and this Capsule reads {supported}"),
+            )),
+        )),
+        LifecycleError::Library(LibraryError::Locked { .. }) => {
+            Ok(("another process has it open", None))
+        }
+        _ => Ok(("it did not open; the log says why", None)),
+    }
+}
+
+/// The files of the library.
+fn check_library(report: &mut Report, workspace: &Workspace, options: Options) {
+    let budget = options
+        .deep
+        .then(|| options.budget.unwrap_or(DEFAULT_BUDGET));
+    let checked = workspace.check_within(budget);
+    let found = checked.findings.iter().map(|finding| {
+        let mut evidence = integrity::describe(finding.damage).to_owned();
+        let code = finding.damage.code();
+        if matches!(code, Code::OriginalCorrupt | Code::OriginalMissing) && !finding.server_copy {
+            evidence.push_str("; no receipt says that the server holds it");
+        }
+        Found::new(code, finding.asset_id, evidence)
+    });
+    if checked.cut_short {
+        let reason = format!(
+            "the budget was spent after {} original(s); give a larger --budget to hash more",
+            checked.originals_hashed
+        );
+        report.cut_short("library", reason, found);
+    } else {
+        report.completed("library", found);
+    }
+    if options.deep {
+        let detected = repair::detect(workspace);
+        report.completed(
+            "capture_time",
+            detected.affected.iter().map(|affected| {
+                Found::new(
+                    Code::CaptureTimeFault,
+                    affected.asset_id,
+                    "it disagrees with the original's own",
+                )
+            }),
+        );
+    }
+}
+
+/// What the sync left unsettled, and what needs the account holder.
+async fn check_account(
+    report: &mut Report,
+    db: &LocalDb,
+    workspace: Option<&Workspace>,
+    unverified: Result<Vec<Unverified>, syncstore::SyncStoreError>,
+) -> Result<()> {
+    let remote = RemoteConfig::from_env();
+    let store = crate::session_store()?;
+    let signed_in = store.load()?.is_some();
+    let answers = signed_in
+        && matches!(
+            ServerStatus::check(&remote).await?.connection,
+            ConnectionStatus::Connected
+        );
+    let now = Timestamp::now();
+    let alerts = AlertReport::collect(db, workspace, &remote, &store, answers, now).await;
+
+    let raised = |check: &'static str| {
+        alerts.raised.iter().filter_map(move |alert| {
+            let (of, code) = place(alert.class)?;
+            (of == check).then(|| Found::new(code, "the account", sentence(alert)))
+        })
+    };
+    let blind = |check: &'static str| {
+        alerts
+            .unchecked
+            .iter()
+            .any(|&class| place(class).is_some_and(|(of, _)| of == check))
+    };
+
+    match unverified {
+        Ok(unverified) => {
+            let held = unverified
+                .iter()
+                .map(|entry| Found::new(held_code(entry), &entry.asset, entry.reason.clone()));
+            let found = held.chain(raised("sync"));
+            if blind("sync") {
+                report.could_not_run("sync", "what waits to be sent could not be read", found);
+            } else {
+                report.completed("sync", found);
+            }
+        }
+        Err(error) => {
+            tracing::error!(%error, "doctor: the sync store was not read");
+            report.could_not_run("sync", "the local store could not be read", raised("sync"));
+        }
+    }
+    for check in ["recovery", "quarantine"] {
+        if blind(check) {
+            report.could_not_run(check, "it could not be read from the library", []);
+        } else {
+            report.completed(check, raised(check));
+        }
+    }
+    if !signed_in {
+        report.not_applicable("account", "nobody is signed in on this device");
+    } else if blind("account") {
+        let reason = "the server did not say how the account stands";
+        report.could_not_run("account", reason, raised("account"));
+    } else {
+        report.completed("account", raised("account"));
+    }
+    Ok(())
+}
+
+/// The check an alert belongs to and the finding it is, or `None` for one that reports no fault.
+///
+/// Without a fallback: a new class does not compile until it has a place.
+fn place(class: AlertClass) -> Option<(&'static str, Code)> {
+    match class {
+        AlertClass::SyncStale => Some(("sync", Code::SyncStale)),
+        AlertClass::RecoveryCheckDue => Some(("recovery", Code::RecoveryCheckDue)),
+        AlertClass::QuotaSoft => Some(("account", Code::QuotaLow)),
+        AlertClass::QuotaGraceExpiring => Some(("account", Code::QuotaExceeded)),
+        AlertClass::QuarantinePending => Some(("quarantine", Code::QuarantinePending)),
+        // Somebody sent a file. `capsule status` says so, and nothing is wrong.
+        AlertClass::DropPending => None,
+    }
+}
+
+/// Which finding an entry of the feed that is not settled is.
+fn held_code(entry: &Unverified) -> Code {
+    let reason = entry.reason.as_str();
+    if entry.needs_an_update() {
+        Code::AlbumVersionNewer
+    } else if reason == Hold::SERVER_BEHIND {
+        Code::SyncServerBehind
+    } else if entry.overdue {
+        Code::KeyOverdue
+    } else if [Hold::AWAITING_KEYS, Hold::UNKNOWN_ALBUM].contains(&reason) {
+        Code::KeyPending
+    } else if reason == Hold::STALE {
+        Code::StaleRevival
+    } else if entry.state == HoldState::Quarantined {
+        Code::SyncRefused
+    } else {
+        Code::SyncUnverified
+    }
+}
+
+#[cfg(test)]
+mod tests;

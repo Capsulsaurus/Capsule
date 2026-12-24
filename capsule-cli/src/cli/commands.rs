@@ -409,6 +409,30 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Say what is wrong with a library and its account, who has to act on it and what to run.
+    /// Repairs nothing. Exits 0 when nothing needs anybody, 1 on a finding, 2 when it was called
+    /// wrongly, and 3 when nothing was found but a check could not run or was cut short
+    Doctor {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Also hash originals against their signed digests until the budget is spent, and compare
+        /// capture times with the originals' own
+        #[arg(long)]
+        deep: bool,
+        /// The most bytes of originals `--deep` hashes (default 1 GiB)
+        #[arg(long, value_name = "BYTES", requires = "deep")]
+        budget: Option<u64>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the report as one JSON document on stdout: each check with its status and counts,
+        /// each finding with its code, class, subject, evidence and command, and whether every
+        /// check completed
+        #[arg(long)]
+        json: bool,
+    },
     /// Show how the server signs people in: its identity provider, and whether it accepts
     /// passwords, from its public server-info record
     ServerInfo {

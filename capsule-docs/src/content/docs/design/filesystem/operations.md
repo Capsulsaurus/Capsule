@@ -145,4 +145,4 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 
 ## Gaps
 
-One triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Metrics are [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

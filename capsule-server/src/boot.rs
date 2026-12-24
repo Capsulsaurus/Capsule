@@ -120,6 +120,8 @@ use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
 use crate::index::memory::InMemoryAssetIndex;
 use crate::index::postgres::PostgresAssetIndex;
+use crate::jobs::postgres::PostgresJobRuns;
+use crate::jobs::{InMemoryJobRuns, JobRuns};
 use crate::ledger::rebuild::RebuildContext;
 use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{AnchoredLedger, FilesystemLedger};
@@ -256,6 +258,8 @@ pub struct Maintenance {
     pub collection: CollectionContext,
     /// The integrity scrub's collaborators (`scrub`).
     pub scrub: ScrubContext,
+    /// When each scheduled job last succeeded: written by the jobs, judged by `doctor`.
+    pub jobs: Arc<dyn JobRuns>,
     /// The index rebuild's collaborators (`rebuild`): the same index, blobs, owner ledgers and
     /// quota ledger the server writes.
     pub rebuild: RebuildContext,
@@ -735,6 +739,8 @@ struct Stores {
     marks: Arc<dyn CollectionStore>,
     /// Where the deep scrub stopped.
     positions: Arc<dyn ScrubPositions>,
+    /// When each scheduled job last succeeded.
+    jobs: Arc<dyn JobRuns>,
     quotas: Arc<dyn QuotaStore>,
     /// The share links: read by the application, and by the collector, which must not sweep a
     /// blob a live link serves (#653). Here rather than in [`Ports`] so both are one store.
@@ -852,6 +858,7 @@ impl Stores {
             .with_receipts(self.receipts.clone(), purge_signer)
             // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
             .with_quotas(self.quotas.clone()),
+            jobs: self.jobs.clone(),
             rebuild: RebuildContext::new(
                 self.index.clone(),
                 self.blobs.clone(),
@@ -1019,6 +1026,7 @@ impl Base {
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
             positions: Arc::new(InMemoryScrubPositions::default()),
+            jobs: Arc::new(InMemoryJobRuns::default()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
             // pull holds for an account as the durable ledger's usage statement does.
             quotas: Arc::new(InMemoryQuota::new().with_pulled(pulled.clone())),
@@ -1054,6 +1062,7 @@ impl Base {
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),
             positions: Arc::new(PostgresScrubPositions::new(connection.clone())),
+            jobs: Arc::new(PostgresJobRuns::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),
             shares: Arc::new(PostgresShares::new(connection.clone())),
             drops: Arc::new(PostgresDrops::new(connection.clone())),

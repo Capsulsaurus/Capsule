@@ -397,6 +397,22 @@ impl BlobStore for InMemoryBlobStore {
         })
     }
 
+    fn examine<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Recheck> {
+        Box::pin(async move {
+            let state = lock(&self.state);
+            let Some(bytes) = state.blobs.get(address) else {
+                return Ok(Recheck::Absent);
+            };
+            let size = bytes.len() as u64;
+            let found = capsule_core::crypto::hash::hash_bytes(bytes).to_hex();
+            Ok(if found == address.as_str() {
+                Recheck::Intact { size }
+            } else {
+                Recheck::Corrupt { found, size }
+            })
+        })
+    }
+
     fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
         Box::pin(async move { Ok(lock(&self.state).held.remove(address).is_some()) })
     }

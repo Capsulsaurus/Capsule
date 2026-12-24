@@ -51,6 +51,25 @@ fn succeeds(machine: &Machine, args: &[&str], stdin: &str) {
     );
 }
 
+/// The codes `capsule doctor` finds, which exits 1 exactly when it finds one.
+fn diagnosed(machine: &Machine, root: &Path) -> Vec<String> {
+    let out = machine.run(&with_library(&["doctor"], root), PASS);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let report: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("a document on stdout: {stderr}"));
+    assert_fields(&report, &["complete", "checks", "counts", "findings"]);
+    assert_eq!(report["complete"], true, "{report:#}");
+    let codes: Vec<String> = report["counts"]
+        .as_array()
+        .expect("counts")
+        .iter()
+        .map(|count| count["code"].as_str().expect("a code").to_owned())
+        .collect();
+    let expected = i32::from(!codes.is_empty());
+    assert_eq!(out.status.code(), Some(expected), "{codes:?} {stderr}");
+    codes
+}
+
 /// Move the last completed sync `days` into the past.
 fn age_the_last_sync(machine: &Machine, days: i64) {
     let out = machine.run(&["status", "--json"], "");
@@ -115,6 +134,7 @@ async fn status_raises_each_condition_and_exits_nine() {
         let (quiet, unchecked) = status(&machine, Some(root));
         assert_eq!(quiet, <[&str; 0]>::default());
         assert_eq!(unchecked, <[&str; 0]>::default());
+        assert_eq!(diagnosed(&machine, root), <[&str; 0]>::default());
 
         // A change the server does not have is nothing to warn about until two weeks have passed.
         succeeds(
@@ -142,6 +162,8 @@ async fn status_raises_each_condition_and_exits_nine() {
         machine.run(&repair, PASS);
         let damaged = ["recovery_check_due", "quota_soft", "quarantine_pending"];
         assert_eq!(raised(), damaged);
+        let found = ["quota_low", "quarantine_pending", "recovery_check_due"];
+        assert_eq!(diagnosed(&machine, root), found);
 
         let create = with_library(&["drop", "link", "create"], root);
         let fields = ["opaque_id", "url", "passphrase_protected", "limits"];

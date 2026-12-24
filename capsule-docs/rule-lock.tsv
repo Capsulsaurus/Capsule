@@ -1864,8 +1864,8 @@ design/server/runtime/metrics	P3	7a22f6bc3d914611
 design/server/runtime/metrics	P4	57c21e1e85da31e7
 design/server/storage/failure-matrix	C1	d169664aa2d8e77e
 design/server/storage/failure-matrix	C2	d090ab95286ba09f
-design/server/storage/failure-matrix	D1	b40f17e8d30dbde8
-design/server/storage/failure-matrix	D2	e3734fe527f40162
+design/server/storage/failure-matrix	D1	a1961a969c1b9059
+design/server/storage/failure-matrix	D2	d3e389d3e189bfa3
 design/server/storage/failure-matrix	D3	d1f8fb35f325bc56
 design/server/storage/failure-matrix	D4	8aa4652e4684b3e9
 design/server/storage/failure-matrix	D5	835d20c63edaade7

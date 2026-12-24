@@ -21,7 +21,9 @@ use capsule_library::import::{
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
-use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Places, Workspace};
+use capsule_library::lifecycle::{
+    DerivativeStatus, LifecycleError, LocationQuery, Places, Workspace,
+};
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::deadline::shown_after;
@@ -62,6 +64,7 @@ pub mod demo;
 mod device;
 mod diagnostics;
 mod docs;
+mod doctor;
 mod drop_inbox;
 pub mod drop_links;
 pub mod edit;
@@ -1552,6 +1555,22 @@ async fn dispatch(command: Commands) -> Result<()> {
                     format!("Something needs your attention: {}.", names.join(", ")),
                 ));
             }
+        }
+
+        // ── Doctor ────────────────────────────────────────────────────────
+        Commands::Doctor {
+            library,
+            deep,
+            budget,
+            passphrase_stdin,
+            json,
+        } => {
+            let passphrase = read_password(
+                passphrase_stdin.then_some("--passphrase-stdin"),
+                "Library passphrase".to_string(),
+            )?;
+            let options = doctor::Options { deep, budget, json };
+            doctor::run(&library, &passphrase, options).await?;
         }
 
         // ── Server info ───────────────────────────────────────────────────
@@ -3552,16 +3571,25 @@ fn camera_command(command: CameraCommands) -> Result<()> {
 /// [`open_workspace`] with the passphrase already in hand and without the unanchored-sidecar
 /// notice: the TUI's forms collect the passphrase themselves.
 fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
-    let mut ws = as_capsule_cli(
-        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| failed(&e, format!("Failed to open signed workspace: {e}")))?,
-    );
-    if let Some(store) = get_sqlite_db_path() {
-        ws.hold_newer(syncstore::newer_held(&store));
-    }
+    let mut ws = open_as_it_is(library, passphrase)
+        .map_err(|e| failed(&e, format!("Failed to open signed workspace: {e}")))?;
     let default_album = ws.default_album_id();
     ws.ensure_album(default_album, "Imports")
         .map_err(|e| failed(&e, format!("Failed to resolve the default album: {e}")))?;
+    Ok(ws)
+}
+
+/// Open the library without adding anything to it, and with the assets the sync knows a newer
+/// version wrote kept from being taken for damage.
+fn open_as_it_is(library: &Path, passphrase: &str) -> Result<Workspace, LifecycleError> {
+    let mut ws = as_capsule_cli(Workspace::open(
+        library,
+        passphrase.as_bytes(),
+        DeviceTier::Normal.params(),
+    )?);
+    if let Some(store) = get_sqlite_db_path() {
+        ws.hold_newer(syncstore::newer_held(&store));
+    }
     Ok(ws)
 }
 

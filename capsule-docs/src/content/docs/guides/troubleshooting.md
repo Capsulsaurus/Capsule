@@ -105,12 +105,25 @@ was given. The server then refuses new uploads (`503 error.upload.unavailable`) 
 reads until it restarts. Check the disk and the kernel log and replace the disk if it is failing,
 then restart the server and run `capsule-server scrub`. Clients send the interrupted files again.
 
+### Find out what is wrong with a server
+
+`capsule-server doctor` runs every cheap check, changes nothing, and prints for each finding whether
+it heals by itself, who has to act, and the command to run. Its codes are explained in the
+[failure matrix](/design/server/storage/failure-matrix/). Add `--deep` to read stored bytes back too.
+
 ### The index and the blob store disagree
 
 `capsule-server scrub` is a read-only integrity check, and it exits non-zero on any finding. After
 you restore a backup or lose the database, `capsule-server rebuild` compares the index with the
 owner ledgers. It changes nothing until you stop `serve` and run `capsule-server rebuild --apply`
 ([](/guides/self-hosting/#maintenance)).
+
+## Find out what is wrong with a library
+
+`capsule doctor --library PATH` checks the library's files, its sync, its quarantine and the account,
+repairs nothing, and prints the command that resolves each finding. With `--deep` it also hashes the
+originals, up to `--budget` bytes. Exit status 3 means that nothing was found but not everything
+could be checked.
 
 ## Imports and uploads
 

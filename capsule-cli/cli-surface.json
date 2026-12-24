@@ -1846,6 +1846,63 @@
       "name": "docs"
     },
     {
+      "about": "Say what is wrong with a library and its account, who has to act on it and what to run. Repairs nothing. Exits 0 when nothing needs anybody, 1 on a finding, 2 when it was called wrongly, and 3 when nothing was found but a check could not run or was cut short",
+      "args": [
+        {
+          "help": "Path to the Capsule library",
+          "id": "library",
+          "long": "library",
+          "positional": false,
+          "repeatable": false,
+          "required": true,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Also hash originals against their signed digests until the budget is spent, and compare capture times with the originals' own",
+          "id": "deep",
+          "long": "deep",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "The most bytes of originals `--deep` hashes (default 1 GiB)",
+          "id": "budget",
+          "long": "budget",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "BYTES"
+          ]
+        },
+        {
+          "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+          "id": "passphrase_stdin",
+          "long": "passphrase-stdin",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the report as one JSON document on stdout: each check with its status and counts, each finding with its code, class, subject, evidence and command, and whether every check completed",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "name": "doctor"
+    },
+    {
       "about": "Take files from people without an account, through upload links",
       "name": "drop",
       "subcommands": [

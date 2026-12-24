@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use capsule_core::cbor;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest};
+use capsule_core::doctor::Code;
 use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -58,6 +59,23 @@ pub enum Damage {
     OriginalMissing,
 }
 
+impl Damage {
+    /// Its row in the table of findings, which says who acts on it and how.
+    #[must_use]
+    pub const fn code(self) -> Code {
+        match self {
+            Self::OriginalWithoutRecord => Code::OriginalWithoutRecord,
+            Self::SidecarUnreadable => Code::SidecarUnreadable,
+            Self::SidecarRefused => Code::SidecarRefused,
+            Self::ChainMissing => Code::ChainMissing,
+            Self::ChainUnreadable => Code::ChainUnreadable,
+            Self::ChainRefused => Code::ChainRefused,
+            Self::OriginalCorrupt => Code::OriginalCorrupt,
+            Self::OriginalMissing => Code::OriginalMissing,
+        }
+    }
+}
+
 /// One damaged file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -79,6 +97,8 @@ pub struct IntegrityReport {
     pub assets: usize,
     /// Originals whose bytes were hashed.
     pub originals_hashed: usize,
+    /// Whether the byte budget left an original unhashed.
+    pub cut_short: bool,
     /// Every damaged file, by asset.
     pub findings: Vec<Finding>,
 }
@@ -131,8 +151,15 @@ impl Workspace {
     /// verifies record by record, nothing lies about without a record, and no original this
     /// device should hold is missing. With `content`, hash each original here against the digest
     /// its sidecar signs, which reads every byte of the library.
-    #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
     pub fn check(&self, content: bool) -> IntegrityReport {
+        self.check_within(content.then_some(u64::MAX))
+    }
+
+    /// [`check`](Self::check), hashing at most `budget` bytes of originals, or none without one. An
+    /// original that would exceed it is passed over, and the report says that it was cut short.
+    #[tracing::instrument(skip(self), fields(root = %self.root.display()))]
+    pub fn check_within(&self, budget: Option<u64>) -> IntegrityReport {
+        let mut left = budget;
         let mut report = IntegrityReport::default();
         let mut found: BTreeMap<(PathBuf, Uuid), Files> = BTreeMap::new();
         for entry in WalkDir::new(self.root.join("media"))
@@ -196,9 +223,15 @@ impl Workspace {
             report.assets += 1;
             let path = self.media_path(asset);
             let damage = if path.is_file() {
-                if !content {
+                let Some(left) = &mut left else {
                     continue;
-                }
+                };
+                let size = path.metadata().map_or(0, |meta| meta.len());
+                let Some(after) = left.checked_sub(size) else {
+                    report.cut_short = true;
+                    continue;
+                };
+                *left = after;
                 report.originals_hashed += 1;
                 match hash_file(&path) {
                     Ok(found) if found == asset.sidecar.hash => continue,

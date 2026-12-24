@@ -163,6 +163,7 @@ today: each refuses a blob of another kind.
 | Web and docs packages   | their `package.json`                                                                              | With the workspace                                 | —     |
 | CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json` | Rename or removal in the document format           | G     |
 | CLI `--json`            | :source[SCHEMA]{file="capsule-cli/src/output.rs"} (CLI), one number for every command             | A member removed, renamed or given another meaning | —     |
+| Server doctor `--json`  | :source[SCHEMA]{file="capsule-server/src/cli/doctor.rs"} (server doctor)                          | A member removed, renamed or given another meaning | —     |
 | FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`      | Reader would misread                               | G     |
 | wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                  | None stated                                        | —     |
 | Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`       | Reader would misread                               | G     |
