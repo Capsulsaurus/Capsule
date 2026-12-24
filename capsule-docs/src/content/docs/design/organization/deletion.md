@@ -176,4 +176,4 @@ A session that is already finalizing when the delete aborts it completes, and th
 
 ## Gaps
 
-Deletion of a whole stack [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482).
+Redaction in the apps [#1698](https://github.com/Capsulsaurus/Capsule/issues/1698).

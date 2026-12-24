@@ -18,8 +18,10 @@ use super::album::{
 };
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
+mod bulk;
 mod trash;
 
+pub use bulk::{BULK_CAP, BulkChange, BulkVerb};
 pub use trash::{
     DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry,
     fetch_staging_name,

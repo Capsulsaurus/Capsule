@@ -150,6 +150,8 @@
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 1 with the same document when one could not be put there.
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
+//!   names both members and changes neither, and the run then changes both.
 //! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
 //!   for push. What it reports is `e2e_case_25`'s to cover, over a real server.
 //! - `duplicates_json_lists_the_copies_and_what_keeping_one_did` — exit 0, one JSON document.
@@ -1358,6 +1360,54 @@ fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
     assert_eq!(merged["added"].as_array().unwrap().len(), 1);
     let listed = run_json(&scratch, &["duplicates", "list"]);
     assert_eq!(listed["photos"], serde_json::json!([]));
+}
+
+#[test]
+fn stack_json_changes_every_member_and_shows_it_first() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let (stack, first) = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let stack = uuid::Uuid::now_v7();
+        let ids = ws.asset_ids();
+        for id in &ids {
+            let membership = StackMembership {
+                stack_id: stack,
+                stack_type: StackType::Burst,
+                role: if *id == ids[0] {
+                    StackRole::Primary
+                } else {
+                    StackRole::Member
+                },
+                member_index: None,
+                unknown: Default::default(),
+            };
+            ws.set_stack_membership(id, Some(membership))
+                .expect("stack the asset");
+        }
+        (stack.to_string(), ids[0].to_string())
+    };
+    let trash = ["stack", "trash", "--asset", &first];
+    let listed = |scratch: &Scratch| {
+        let timeline = run_json(scratch, &["library", "list"]);
+        timeline["assets"].as_array().unwrap().len()
+    };
+
+    let planned = run_json(&scratch, &[&trash[..], &["--dry-run"]].concat());
+    assert_eq!(planned["applied"], false);
+    let changes = planned["assets"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|change| change["stack_id"] == *stack));
+    assert_eq!(changes.iter().filter(|c| c["named"] == true).count(), 1);
+    assert_eq!(listed(&scratch), 1);
+
+    let done = run_json(&scratch, &trash);
+    assert_eq!(done["applied"], true);
+    assert_eq!(done["assets"], planned["assets"]);
+    assert_eq!(listed(&scratch), 0);
+    run_json(&scratch, &["stack", "restore", "--asset", &first]);
+    assert_eq!(listed(&scratch), 1);
 }
 
 #[test]

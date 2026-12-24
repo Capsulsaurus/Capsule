@@ -260,7 +260,11 @@ H1. A hidden asset, a sidecar register that is visible when absent, is left out 
 
 H2. Hiding is neither deletion nor access control: the asset keeps its album and keeps syncing.
 
-H3 (planned #1482). Hiding or trashing a collapsed stack applies to every file in it, after a preview and under a cap.
+H3. Hiding, trashing or restoring a collapsed stack applies to every file in it, written as one: a failure or a crash leaves all of them as they were. What would change can be listed first, and a change of more than 200 files waits until the user confirms the number. The command-line client does this (`capsule stack`). A stack member whose time in the trash is over is left out, and does not keep the others from coming back.
+
+H3.1 (planned #1836). The apps do the same.
+
+H4. Each file's change is a signed record of its own and reaches other devices one by one, so for a moment another device can show part of a stack hidden.
 
 :::
 
@@ -282,6 +286,7 @@ The signed window, counted from the server's receipt of the delete, which no ser
 - Several albums: :rule[E1], :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/entries/tests.rs::a_photo_in_a_second_album_is_the_same_stored_original`, `capsule-library/src/lifecycle/entries/tests.rs::metadata_starts_the_same_and_is_edited_apart`. :rule[E3]: `capsule-server/tests/upload.rs::a_photo_in_a_second_album_takes_the_original_the_server_holds`, `capsule-server/tests/upload.rs::an_original_of_an_album_the_uploader_cannot_write_is_not_taken`, `capsule-e2e/tests/case_24_photo_in_two_albums.rs::e2e_case_24_a_photo_in_a_second_album_is_not_sent_again`. :rule[E5]: `capsule-cli/tests/json_contract.rs::album_add_json_puts_a_photo_in_a_second_album_once`. :rule[E6]: `capsule-library/src/lifecycle/entries/tests.rs::purging_one_entry_leaves_the_others`.
 - Moves: :rule[A4], :rule[A6] and :rule[S3]: `capsule-library/src/lifecycle/entries/tests.rs::a_move_leaves_a_signed_departure_that_names_no_album`, `capsule-library/src/lifecycle/entries/tests.rs::a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry`, `capsule-library/src/lifecycle/entries/tests.rs::a_move_from_an_album_this_device_cannot_write_to_changes_nothing`.
 - The owner's default: :rule[D3]: `capsule-server/src/album/conformance.rs::a_default_album_is_one_of_the_owners`, `capsule-library/src/lifecycle/default_album/tests.rs::the_owners_album_is_kept_and_yields_to_a_pick_and_to_one_not_held`.
+- Whole stacks: :rule[H3]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_stands_for_its_whole_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_whole_stack_goes_or_none_of_it_does`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_past_its_time_does_not_block_the_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_change_over_the_cap_waits_for_confirmation`, `capsule-cli/tests/json_contract.rs::stack_json_changes_every_member_and_shows_it_first`.
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
@@ -289,4 +294,4 @@ The signed window, counted from the server's receipt of the delete, which no ser
 
 ## Gaps
 
-album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).
+album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs in the apps [#1836](https://github.com/Capsulsaurus/Capsule/issues/1836), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).

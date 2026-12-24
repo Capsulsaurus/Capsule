@@ -87,6 +87,9 @@ CLI reference ([](/reference/cli/)) lists them all.
 - `capsule moderation record` shows what the server's operator did to your account, such as a suspension or a photo
   they stopped serving, and why if they said. Your library keeps each signed entry, so the command also tells you
   when an entry is later missing or changed, and when a photo is not served and no entry says why.
+- `capsule stack hide --asset <id>` hides a photo and every file stacked with it, such as the RAW of a JPEG or the
+  rest of a burst. `unhide`, `trash` and `restore` do the same for a whole stack. `--dry-run` lists the files first,
+  and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,

@@ -56,6 +56,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: super::DuplicatesCommands,
     },
+    /// Hide, trash or restore photos, each with everything stacked with it
+    Stack {
+        #[command(subcommand)]
+        command: super::StackCommands,
+    },
     /// See what the server's operator did to your account
     Moderation {
         #[command(subcommand)]

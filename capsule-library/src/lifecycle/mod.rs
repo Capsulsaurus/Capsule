@@ -120,8 +120,8 @@ pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
-    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry,
-    fetch_staging_name,
+    BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
+    PurgeOutcome, TrashEntry, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
@@ -182,6 +182,15 @@ pub enum LifecycleError {
         album_id: Uuid,
         /// How many there are.
         creates: usize,
+    },
+    /// A change to several photos at once touches more than it may without the number being
+    /// confirmed. Nothing was written.
+    #[error("{changes} photos would change, more than {cap}")]
+    BulkOverCap {
+        /// How many would change.
+        changes: usize,
+        /// How many may, unconfirmed.
+        cap: usize,
     },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any

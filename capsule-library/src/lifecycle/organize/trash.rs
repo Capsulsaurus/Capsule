@@ -134,7 +134,7 @@ pub struct PurgeOutcome {
 }
 
 /// The signed window of a delete now that keeps the asset for `window`.
-fn until_in(window: SignedDuration) -> String {
+pub(super) fn until_in(window: SignedDuration) -> String {
     // A window no date can hold ends at the last date.
     let now = Timestamp::now();
     now.checked_add(window)
@@ -290,7 +290,11 @@ impl Workspace {
 
     /// How long a delete of `asset_id` keeps it: `retain_days`, or what its album keeps deleted
     /// photos for.
-    fn retention_window(&self, asset_id: &Uuid, retain_days: Option<i64>) -> SignedDuration {
+    pub(super) fn retention_window(
+        &self,
+        asset_id: &Uuid,
+        retain_days: Option<i64>,
+    ) -> SignedDuration {
         if let Some(days) = retain_days {
             // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h, the correct
             // semantic for a UTC retention window.

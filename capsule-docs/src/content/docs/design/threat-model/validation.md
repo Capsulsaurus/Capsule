@@ -230,8 +230,8 @@ would do by hand: a scan, a watched folder, a duplicate review, a migration.
 B1. Absence is never a delete. A file missing from a scanned folder, a source that disappears or a scan that matches
 nothing changes nothing in the library. It is reported.
 
-B2 (planned #1482). A bulk trash, release or replace shows a dry-run list first, and a run past its cap pauses for
-confirmation. No automatic process deletes or purges what a user has not trashed.
+B2. A change to whole stacks can list what it would touch first, and one past its cap waits for confirmation
+(:rule[design/organization#H3]). No automatic process deletes or purges what a user has not trashed.
 
 B3 (planned #1287, #1289). Merging people, duplicates or stacks writes ordinary signed operations that never delete
 their inputs, so a merge can be undone and a replayed one does nothing.
@@ -239,7 +239,8 @@ their inputs, so a merge can be undone and a replayed one does nothing.
 B4 (planned #1287). A model, schema or feature migration carries user corrections forward or keeps them verbatim. It
 never asks the user to discard names, labels or edits to proceed.
 
-B5 (planned #1482). Hiding, trashing or restoring a stack member applies to the whole stack in one atomic batch.
+B5. Hiding, trashing or restoring a collapsed stack applies to the whole stack in one atomic batch
+(:rule[design/organization#H3]).
 
 B6. The server never moves a file a user can see. Its layout is opaque and content-addressed, and folder layouts exist
 only in exports ([](/design/export/)).
@@ -318,10 +319,11 @@ A1. Each blob of a bundle finalizes on its own, and its index rows and custody r
 failure ends the session and the partials are collected. A bundle becomes visible only once its provenance and metadata
 blobs have finalized, and a `replace` applies as one act when its manifest lands.
 
-A2 (planned #1482). A stack edit stages every file and renames them together. Any failure discards the bundle.
+A2. A stack edit stages every file and renames them together. Any failure discards the bundle.
 
-A3. A batch metadata change is staged and committed together under the same rule: a time correction today, and a
-duplicate merge, a rule action and a stack-wide hide or trash (planned #1482).
+A3. A batch metadata change is staged and committed together under the same rule: a time correction
+and a stack-wide hide, trash or restore. A duplicate merge completes the copy that is kept before it trashes the others,
+so one cut short loses nothing and is run again.
 
 A4. An epoch bump and its write-tier rotation are one MLS commit. The keys, the group and the ledger's attestation reach the album keystore in one write.
 
@@ -340,6 +342,7 @@ The index names one test for each server check. For the rest:
 - :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
 - :rule[C6]: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. :rule[C7]: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
 - :rule[C10]: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. :rule[C11]: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
+- :rule[B2], :rule[B5], :rule[A2]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_whole_stack_goes_or_none_of_it_does`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_change_over_the_cap_waits_for_confirmation`.
 - :rule[F1]: `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`. :rule[H1]: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`.
 - :rule[I1]: `capsule-server/tests/ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`. :rule[A1]: `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`.
 - :rule[A4]: `capsule-core/src/crypto/authority/openmls_authority/delivery/tests.rs::a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.

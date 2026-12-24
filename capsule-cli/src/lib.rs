@@ -91,6 +91,7 @@ mod server_keys;
 pub mod session;
 pub mod share;
 pub mod show;
+mod stack;
 pub mod stage_log;
 pub mod status;
 pub mod syncstore;
@@ -1230,6 +1231,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Drop ──────────────────────────────────────────────────────────
         Commands::Album { command } => album::run(command).await?,
         Commands::Duplicates { command } => duplicates::run(command)?,
+        Commands::Stack { command } => stack::run(command)?,
         Commands::Moderation { command } => moderation::run(command).await?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
