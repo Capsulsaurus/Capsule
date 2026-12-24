@@ -118,8 +118,9 @@ checked ([](/design/transfer/durability/#verify-before-destroy)). _If it fails:_
 server still can do is in the table above.
 
 A3. Server-served code is honest, on every browser surface. _If it fails:_ the server reads a share link's fragment, a
-passphrase or a drop's plaintext. Share links and drops are server-blind only within this bound. Native clients opening
-links themselves is [#1469](https://github.com/Capsulsaurus/Capsule/issues/1469).
+passphrase or a drop's plaintext. Share links and drops are server-blind only within this bound. A native client that
+opens a link itself does not rest on it (:rule[design/share-links#L1]): the command line does so, the apps not yet
+([#1780](https://github.com/Capsulsaurus/Capsule/issues/1780)).
 
 A4. The server's clock is right, and is the only clock that decides anything
 ([](/design/filesystem/server/#server-clock)). _If it fails:_ a clock ahead purges trash before its retention ends, which

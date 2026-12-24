@@ -138,13 +138,19 @@ impl Puller for Scripted {
     }
 }
 
+/// A [`JobSource`] of fixed jobs that keeps every pull's end it was told.
 #[derive(Debug)]
-struct Listed(Vec<JobKey>);
+struct Listed(Vec<JobKey>, Mutex<Vec<Option<Timestamp>>>);
 
 impl JobSource for Listed {
     fn jobs(&self) -> StoreFuture<'_, Vec<JobKey>> {
         let jobs = self.0.clone();
         Box::pin(async move { Ok(jobs) })
+    }
+
+    fn settle<'a>(&'a self, _job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        self.1.lock().expect("lock").push(failed_at);
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -181,6 +187,7 @@ struct Rig {
     peers: Arc<InMemoryPeers>,
     counters: Arc<Faulty>,
     puller: Arc<Scripted>,
+    source: Arc<Listed>,
     worker: PullWorker,
     job: JobKey,
 }
@@ -202,10 +209,11 @@ impl Rig {
         let counters = Arc::new(Faulty::default());
         let puller = Arc::new(Scripted::default());
         let job = JobKey::new(PeerId::new(PEER), AlbumId::new("album-1"));
+        let source = Arc::new(Listed(vec![job.clone()], Mutex::default()));
         let worker = PullWorker::with_holder(
             PullWorkerParts {
                 jobs: jobs.clone(),
-                source: Arc::new(Listed(vec![job.clone()])),
+                source: source.clone(),
                 puller: puller.clone(),
                 peers: peers.clone(),
                 counters: CounterContext::new(counters.clone(), shared.clone()),
@@ -220,6 +228,7 @@ impl Rig {
             peers,
             counters,
             puller,
+            source,
             worker,
             job,
         }
@@ -737,4 +746,24 @@ fn the_deadline_is_half_the_lease() {
         PULL_LEASE
     );
     assert!(BACKOFF_FLOOR < PULL_LEASE);
+}
+
+#[tokio::test]
+async fn a_pull_that_failed_or_succeeded_is_settled_and_a_deferred_one_is_not() {
+    let rig = Rig::with_jitter(Arc::new(Lowest));
+    let at = rig.now();
+    for report in [transport(), malformed(), over_budget(), ok(1)] {
+        rig.puller.then(report);
+        rig.round().await;
+        rig.clock.advance(PULL_INTERVAL);
+    }
+    assert_eq!(
+        *rig.source.1.lock().expect("lock"),
+        [
+            Some(at),
+            Some(at.checked_add(PULL_INTERVAL).expect("an instant")),
+            None
+        ],
+        "a caching budget is not the peer failing"
+    );
 }

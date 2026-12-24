@@ -13,9 +13,9 @@ description = "Browser (wasm-bindgen) surface for the Capsule guest web client â
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# `kat` adds `sealDropDerand`, the drop seal with every random value supplied, for the bun
-# known-answer test (`mise run build-wasm-kat`). Never in the module the web app ships: a page that
-# could choose a nonce could repeat one.
+# `kat` adds `sealDropDerand` and `proveDropPassphraseDerand`, a drop seal and a passphrase proof with
+# every random value supplied, for the bun known-answer test (`mise run build-wasm-kat`). Never in the
+# module the web app ships: a page that could choose a nonce could repeat one.
 kat = ["capsule-core/test-support"]
 
 [dependencies]
@@ -54,6 +54,11 @@ url = "2.5.9"
 # would have parsed itself. `wasm-bindgen`'s own companion crates, already under `reqwest`.
 js-sys = "0.3.107"
 wasm-bindgen-futures = "0.4.80"
+
+[dev-dependencies]
+# `capsule-core` with `test-support` on, so the tests can seal under a nonce prefix they chose. A
+# dev-dependency, so resolver 3 leaves the feature out of the module `mise run build-wasm` ships.
+capsule-core = { path = "../capsule-core", default-features = false, features = ["test-support"] }
 
 [build-dependencies]
 # The generator, as in `capsule-sdk/build.rs`; see the rationale there.

@@ -50,6 +50,11 @@
 //! which either. (A peer on probation is answered after the peer read alone, which tells it
 //! only its own standing.)
 
+//!
+//! # Sending
+//!
+//! The other half, [`sender`], is what this server says about its own albums.
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -59,6 +64,9 @@ use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
+pub mod sender;
+
+pub use self::sender::HintSender;
 use super::pull::{HintOutcome, JobKey, PullWorker};
 use crate::auth::operational::{self, OperationalKey};
 

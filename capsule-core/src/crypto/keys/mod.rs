@@ -22,6 +22,7 @@ pub(crate) mod keystore;
 pub(crate) mod master;
 pub(crate) mod p256;
 pub(crate) mod safety_code;
+pub(crate) mod sealed_secret;
 pub(crate) mod signer;
 pub(crate) mod software;
 
@@ -62,6 +63,9 @@ pub use p256::P256HybridSigningKey;
 pub use safety_code::{
     KEY_COMMITMENT_LEN, SAFETY_CODE_CHUNK, SAFETY_CODE_DIGITS, commitment_matches, key_commitment,
     safety_code,
+};
+pub use sealed_secret::{
+    MAX_SEALED_SECRET_LEN, Recipient, SEALED_SECRET_VERSION, SealedSecret, SealedSecretKind,
 };
 pub use signer::Signer;
 pub use software::SoftwareSigner;

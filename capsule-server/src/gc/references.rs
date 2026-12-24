@@ -34,7 +34,7 @@ pub enum Reference {
     Session,
     /// A guest's drop waiting for its owner's review (#1366).
     Inbox,
-    /// A live share link (#653).
+    /// A live share link, whose own record it is (#653).
     Share,
     /// A pulled album's claim (#1141).
     Pulled,
@@ -113,7 +113,9 @@ impl References {
         if self.index.reference_count(address).await? > 0 {
             return Ok(Some(Reference::Asset));
         }
-        if self.shares.names_live(address, now).await? {
+        // An address an asset let go of is no link's record, whatever link names it so: the purge
+        // that dropped the last reference is what decides about the bytes (#1372).
+        if self.shares.holds_record(address, now).await? && !self.index.let_go(address).await? {
             return Ok(Some(Reference::Share));
         }
         Ok(held_by(self.pulled.as_ref(), address)

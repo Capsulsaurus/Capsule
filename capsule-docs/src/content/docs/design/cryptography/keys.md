@@ -13,6 +13,7 @@ governs:
   - capsule-core/src/crypto/keys/keystore.rs
   - capsule-core/src/crypto/keys/keystore/**
   - capsule-core/src/crypto/keys/mod.rs
+  - capsule-core/src/crypto/keys/sealed_secret.rs
   - capsule-library/src/account.rs
 ---
 
@@ -79,7 +80,7 @@ Open an entry to see how each key is made, what opens it and where it is specifi
 
     - **Drop Key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, one pair per upload link
 
-      A guest seals to its public half ([](#non-registered-accounts)).
+      A guest seals to its public half ([](#non-registered-accounts)). The private half waits on the server for whichever device reviews ([](#keys-kept-on-the-server)).
 
   - **Backup wrap key**: :size[derive_wrap_key]{file="capsule-core/src/crypto/pwkdf.rs"}, one per artifact
 
@@ -157,15 +158,37 @@ People without an account hold keys too, and each kind is kept to what it needs.
 
 :::rules[Guests]{complete}
 
-N1 (planned #1365). A share link carries file keys and never an AMK: one key per asset it covers, under the link secret, with an optional passphrase layer ([](/design/share-links/#security-contract)). An asset link does this today, and an album link still carries the AMKs of the epochs it covers.
+N1. A share link carries file keys and never an AMK: one key per asset it covers, under the link secret, with an optional passphrase layer ([](/design/share-links/#security-contract)).
 
 N2. A guest cannot write into an album. A guest has no write key, so no manifest of theirs verifies.
 
-N3. An upload link has its own **Drop Key**, an X-Wing key pair minted by the client that provisions the link. The public half is in the URL fragment. The private half is sealed under the master key, for that link.
+N3. An upload link has its own **Drop Key**, an X-Wing key pair minted by the client that provisions the link. The public half is in the URL fragment. The private half is sealed under the master key, for that link, and kept on the server ([](#keys-kept-on-the-server)).
 
 N4. A guest seals under a random key encapsulated to the Drop Key. A trusted client adopts the drop by wrapping that key under the AMK ([](/design/web-upload/#drop-and-adoption-lifecycle)). Revoking the link ends new drops. One already received can still be adopted.
 
 :::
+
+### Keys Kept on the Server
+
+Some private keys are made by one device and needed by another before the two ever meet. An upload link's Drop Key is one: guests send files for weeks, and whichever device the owner picks up must open them. Such a key waits on the server, sealed.
+
+They all use one sealed record, so there is one shape to guard and review, and not one for each feature. It names its version, the kind of secret, the object the secret belongs to and what it is sealed under, around the ciphertext. All of that is readable; the secret is not.
+
+::source{file="capsule-core/src/crypto/keys/sealed_secret.rs" symbol="SealedSecret"}
+
+:::rules[Keys on the server]{complete}
+
+V1. A private key that waits on the server is a sealed secret of this shape and no other. A new kind takes a master-key purpose of its own (:rule[design/core/crypto/envelopes#S2]).
+
+V2. The server returns a sealed secret only to the owner's own signed-in sessions. No route for a guest, a member, a peer server or an operator returns it, and it is on no feed.
+
+V3. A client opens a sealed secret as the kind and for the object it asked about, never as what the record says it is.
+
+:::
+
+Whoever opens one can read what waits for the owner, and nothing else: an adopted drop is wrapped under its album's key, which this does not give.
+
+The record says what it is sealed under because that will change. When the master key leaves the devices, a sealed secret will be sealed to the devices themselves ([](#taking-the-root-off-the-devices)). A client too old to read one still lists the upload link it belongs to, so the link can be revoked.
 
 ### Delegated/Sponsored accounts
 
@@ -314,6 +337,5 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
-- [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

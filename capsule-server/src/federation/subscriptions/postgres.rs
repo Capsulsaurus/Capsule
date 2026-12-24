@@ -56,7 +56,7 @@ const SUBSCRIPTIONS: Port = Port {
 
 /// The columns every read selects, in the order [`subscription_from`] decodes them.
 const COLUMNS: &str = "subscriber_id, peer_id, album_id, scope, jti, token, issued_at, \
-                       expires_at, min_protocol_version, subscribed_at, updated_at";
+                       expires_at, min_protocol_version, subscribed_at, updated_at, failing_since";
 
 /// An instant as the port speaks it.
 fn instant(micros: i64) -> Result<Timestamp, StoreError> {
@@ -79,6 +79,7 @@ fn subscription_from(row: &QueryResult) -> Result<Subscription, StoreError> {
     let min_protocol_version: String = row.try_get("", "min_protocol_version").map_err(&failed)?;
     let subscribed_at: i64 = row.try_get("", "subscribed_at").map_err(&failed)?;
     let updated_at: i64 = row.try_get("", "updated_at").map_err(&failed)?;
+    let failing_since: Option<i64> = row.try_get("", "failing_since").map_err(&failed)?;
     Ok(Subscription {
         subscriber: UserId::new(subscriber),
         peer: PeerId::new(peer),
@@ -92,6 +93,7 @@ fn subscription_from(row: &QueryResult) -> Result<Subscription, StoreError> {
         min_protocol_version,
         subscribed_at: instant(subscribed_at)?,
         updated_at: instant(updated_at)?,
+        failing_since: failing_since.map(instant).transpose()?,
     })
 }
 
@@ -193,7 +195,7 @@ async fn put_on<C: ConnectionTrait>(
             DbBackend::Postgres,
             format!(
                 "INSERT INTO federation_subscriptions ({COLUMNS}) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
                  ON CONFLICT (subscriber_id, peer_id, album_id) DO UPDATE SET \
                  scope = EXCLUDED.scope, jti = EXCLUDED.jti, token = EXCLUDED.token, \
                  issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at, \
@@ -214,6 +216,7 @@ async fn put_on<C: ConnectionTrait>(
                 Value::from(subscription.min_protocol_version.clone()),
                 Value::from(to_micros(subscription.subscribed_at)),
                 Value::from(to_micros(subscription.updated_at)),
+                Value::from(subscription.failing_since.map(to_micros)),
             ],
         ))
         .await
@@ -436,6 +439,31 @@ impl SubscriptionStore for PostgresSubscriptions {
                 "listing a job's subscriptions",
             )
             .await
+        })
+    }
+
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            // The condition leaves a row already in the right state unwritten, so the ordinary
+            // successful pull writes nothing.
+            let changed = self
+                .connection
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE federation_subscriptions SET failing_since = $3 \
+                     WHERE peer_id = $1 AND album_id = $2 \
+                       AND (failing_since IS NULL) = ($3::bigint IS NOT NULL)",
+                    [
+                        Value::from(job.peer.as_str().to_owned()),
+                        Value::from(job.album.as_str().to_owned()),
+                        Value::from(failed_at.map(to_micros)),
+                    ],
+                ))
+                .await
+                .map_err(SUBSCRIPTIONS.failing("recording how a pull ended"))?
+                .rows_affected();
+            tracing::debug!(%job, changed, failing = failed_at.is_some(), "recorded how a pull ended");
+            Ok(())
         })
     }
 

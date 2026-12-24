@@ -84,6 +84,8 @@ fn every_label_matches_the_independent_vectors() {
         Label::ServerAddressHash,
         Label::ServerDeviceToken,
         Label::ServerOperationalMlDsa,
+        // In an HMAC's message, with a vector of its own in `drop-proof.json`.
+        Label::DropPassphraseProof,
         // Associated data, combiners, exporters and tagged hashes.
         Label::PasswordWrapEscrow,
         Label::PasswordWrapLibrary,

@@ -2349,7 +2349,11 @@ describe('the committed artifacts', () => {
             (declaration) => declaration.name,
         );
         expect(wasm).toEqual(
-            expect.arrayContaining(['openShare', 'sealDrop', 'ShareScope']),
+            expect.arrayContaining([
+                'openShareMetadata',
+                'sealDrop',
+                'ShareScope',
+            ]),
         );
     });
 });

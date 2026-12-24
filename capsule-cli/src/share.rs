@@ -1,4 +1,4 @@
-//! `capsule share create|revoke` — view-only share links issued against a real server (#654).
+//! `capsule share create|open|revoke` — view-only share links on a real server (#654, #1469).
 //!
 //! The CLI is a client: every leg here is a primitive somebody else owns, and this module only
 //! orders them.
@@ -10,7 +10,7 @@
 //!    and never grows; refusing costs nothing, issuing it costs a dead URL.
 //! 2. **Mint** — `ShareLinkIssuer::create_link` draws the opaque id and the fragment secret and
 //!    encapsulates the scope (under an Argon2id layer for a `--protect` link).
-//! 3. **Publish** — [`Workspace::publish_link`] seals the `share-metadata/v1` record and names
+//! 3. **Publish** — [`Workspace::publish_link`] seals the share metadata record and names
 //!    every address the link may serve. Every covered sidecar is passed through the strict
 //!    Privacy on Export strip ([`ExportPrivacy::default`]) first; the CLI offers no opt-in.
 //! 4. **Custody check** — every covered ciphertext must already be held by the server, read off
@@ -22,6 +22,11 @@
 //! 6. **URL** — [`share_url`] against the server origin. The fragment never leaves this process
 //!    except in the printed URL.
 //!
+//! `open` is the recipient's side, and needs neither a library nor a session: it fetches and checks
+//! the record ([`SharedLink`]), asks for the passphrase only when the record says there is one, and
+//! decrypts each file into the output folder. A file is named by its asset id and content type,
+//! never by a name the issuer chose, and gets that name only once all of it has authenticated.
+//!
 //! `revoke` checks the opaque id's shape locally and calls [`ShareClient::revoke`]. The server
 //! answers `204` whether the link was the caller's, was already revoked, or never existed, so a
 //! success says the link is not live for this account, which is what the user asked for.
@@ -30,11 +35,17 @@
 //! is not persisted by the workspace, so revocation is server-side only, by opaque id.
 
 use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::sharing::{OPAQUE_ID_LEN, ShareLinkIssuer as _, ShareScope, SharingError};
+use capsule_core::sharing::{
+    OPAQUE_ID_LEN, ScopeKind, ShareLinkIssuer as _, ShareScope, SharingError,
+};
 use capsule_core::sidecar::ExportPrivacy;
 use capsule_library::lifecycle::Workspace;
+use capsule_sdk::share::open::{OpenShareError, ShareUrl, SharedLink};
 use capsule_sdk::share::{ShareClient, ShareError, share_url};
 use colored::Colorize as _;
 use thiserror::Error;
@@ -116,6 +127,20 @@ pub enum ShareCommandError {
     /// The session or the custody check failed.
     #[error(transparent)]
     Remote(#[from] RemoteError),
+    /// Somebody's link did not open.
+    #[error(transparent)]
+    Open(#[from] OpenShareError),
+    /// The link's passphrase could not be read.
+    #[error("{0}")]
+    Passphrase(String),
+    /// A file could not be saved.
+    #[error("could not write {}: {error}", path.display())]
+    Save {
+        /// Where.
+        path: PathBuf,
+        /// Why.
+        error: std::io::Error,
+    },
 }
 
 impl ShareCommandError {
@@ -125,6 +150,7 @@ impl ShareCommandError {
         match self {
             Self::Share(error) => error.error_code(),
             Self::Remote(error) => error.error_code(),
+            Self::Open(error) => error.error_code(),
             _ => None,
         }
     }
@@ -301,6 +327,116 @@ pub async fn revoke(
     Ok(id)
 }
 
+/// What a successful `capsule share open` found and saved.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OpenedShare {
+    /// What the link was issued over: `asset` or `album`.
+    pub kind: ScopeKind,
+    /// The RFC 3339 expiry the issuer set, if any.
+    pub expires_at: Option<String>,
+    /// Every file the link shows, in the issuer's order.
+    pub files: Vec<OpenedFile>,
+}
+
+/// One file of an [`OpenedShare`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OpenedFile {
+    /// The asset's id.
+    pub asset_id: uuid::Uuid,
+    /// The file's media type.
+    pub content_type: String,
+    /// Its length in bytes.
+    pub size: u64,
+    /// Where it is saved.
+    pub path: PathBuf,
+    /// Whether this run wrote it. `false` when it was already there.
+    pub written: bool,
+}
+
+/// `capsule share open`: save every file the link at `url` shows into `out`.
+///
+/// `passphrase` is called once, and only for a link that has one.
+///
+/// # Errors
+///
+/// [`ShareCommandError`]. Files saved before a failure stay, and running the command again goes on
+/// from there.
+#[instrument(skip_all)]
+pub async fn open<E: std::fmt::Display>(
+    url: &str,
+    out: &Path,
+    passphrase: impl FnOnce() -> Result<String, E>,
+) -> Result<OpenedShare, ShareCommandError> {
+    let url = ShareUrl::parse(url)?;
+    let link = SharedLink::fetch(&url).await?;
+    let passphrase = link
+        .needs_passphrase()
+        .then(passphrase)
+        .transpose()
+        .map_err(|error| ShareCommandError::Passphrase(error.to_string()))?;
+    let share = link
+        .unlock(passphrase.as_deref())
+        .map_err(OpenShareError::from)?;
+
+    let saving = |path: &Path, error| ShareCommandError::Save {
+        path: path.to_owned(),
+        error,
+    };
+    fs::create_dir_all(out).map_err(|error| saving(out, error))?;
+    let mut files = Vec::new();
+    for asset in &link.record().assets {
+        let extension = capsule_core::content_type::extension_for(&asset.content_type);
+        let path = out.join(format!("{}.{extension}", asset.asset_id));
+        let written = !path.try_exists().map_err(|error| saving(&path, error))?;
+        if written {
+            let partial = out.join(format!(".{}.part", asset.asset_id));
+            let file = File::create(&partial).map_err(|error| saving(&partial, error))?;
+            let saved = match link.download(&share, asset, BufWriter::new(file)).await {
+                Ok(_) => fs::rename(&partial, &path).map_err(|error| saving(&path, error)),
+                Err(OpenShareError::Write(error)) => Err(saving(&partial, error)),
+                Err(error) => Err(error.into()),
+            };
+            if let Err(error) = saved {
+                if let Err(error) = fs::remove_file(&partial) {
+                    tracing::warn!(%error, "an unfinished shared file could not be removed");
+                }
+                return Err(error);
+            }
+        }
+        tracing::info!(asset_id = %asset.asset_id, size = asset.size, written, "share: file saved");
+        files.push(OpenedFile {
+            asset_id: asset.asset_id,
+            content_type: asset.content_type.clone(),
+            size: asset.size,
+            path,
+            written,
+        });
+    }
+    Ok(OpenedShare {
+        kind: share.kind(),
+        expires_at: link.record().expires_at.clone(),
+        files,
+    })
+}
+
+/// Print what `capsule share open` saved: each path on a line of its own, then the counts.
+pub fn render_opened(opened: &OpenedShare, out: &Path) {
+    for file in &opened.files {
+        println!("{}", file.path.display());
+    }
+    let written = opened.files.iter().filter(|file| file.written).count();
+    let present = opened.files.len() - written;
+    let saved = format!(
+        "Saved {written} {} to {}.",
+        if written == 1 { "file" } else { "files" },
+        out.display()
+    );
+    println!("{}", saved.green());
+    if present > 0 {
+        println!("Already there and left alone: {present}.");
+    }
+}
+
 /// Print what `capsule share create` registered: the count, the URL on a line of its own so it
 /// can be copied or piped, how to revoke it, and what the recipient needs besides the URL.
 pub fn render_issued(issued: &IssuedShare) {
@@ -359,6 +495,34 @@ pub fn describe_error(error: &ShareCommandError) -> String {
         ShareCommandError::Sharing(SharingError::ScopeUnavailable) => {
             "This library does not hold that album or asset, or the asset is in trash.".to_owned()
         }
+        ShareCommandError::Open(OpenShareError::NotALink) => {
+            "That is not a complete share link. Copy the whole URL, everything after its # \
+             included, and quote it. A link made by an older Capsule no longer opens: ask for a \
+             new one."
+                .to_owned()
+        }
+        ShareCommandError::Open(OpenShareError::NotFound) => {
+            "The server has no such link: it expired, was revoked, or never existed.".to_owned()
+        }
+        ShareCommandError::Open(OpenShareError::Sharing(error)) => match error {
+            SharingError::WrongPassphrase => "The passphrase is wrong.".to_owned(),
+            SharingError::PassphraseRequired => "The link needs its passphrase.".to_owned(),
+            SharingError::Crypto(_) => {
+                "The URL does not open what the server has. Check that you copied all of it."
+                    .to_owned()
+            }
+            SharingError::NotAuthentic => {
+                "The server sent something the link's sender did not publish, so it was not saved. \
+                 Tell whoever runs that server."
+                    .to_owned()
+            }
+            SharingError::Malformed(_) => {
+                "This version of capsule cannot read that link. Update capsule, or ask for a new \
+                 link."
+                    .to_owned()
+            }
+            other => other.to_string(),
+        },
         ShareCommandError::Remote(RemoteError::NotAuthenticated) => {
             crate::NOT_AUTHENTICATED.to_owned()
         }

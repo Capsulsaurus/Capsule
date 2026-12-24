@@ -9087,6 +9087,14 @@
     "message": "This link is unavailable",
     "context": "Guest share viewer: the single generic failure title shown for a not-found, revoked, or expired link — deliberately indistinguishable so a probe cannot tell which case applies."
   },
+  "share.unusable.body": {
+    "message": "Part of it is missing, or it was made by an older version of Capsule. Ask the person who sent it for a new link.",
+    "context": "Guest share viewer: body for share.unusable.title."
+  },
+  "share.unusable.title": {
+    "message": "This link can't be opened",
+    "context": "Guest share viewer: title when the URL can never open: it was cut off in copying, or made by a version of Capsule whose links no longer open. Unlike share.error.title, trying again does not help."
+  },
   "share.viewer.opening": {
     "message": "Opening shared link…",
     "context": "Guest share viewer (/s/…): loading state shown while the link is fetched and its scope is unwrapped client-side."

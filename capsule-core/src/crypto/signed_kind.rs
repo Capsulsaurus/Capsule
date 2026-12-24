@@ -94,6 +94,8 @@ signed_kinds! {
         BackupManifest = "capsule/backup-manifest/v1",
         /// A peering hello's proof of its device key, over the TLS exporter.
         PeeringHello = "capsule/peering-hello/v1",
+        /// A share link's record, by the key made for that link alone.
+        ShareRecord = "capsule/share-record/v1",
         /// A server's receipt for bytes it took custody of.
         CustodyReceipt = "capsule/custody-receipt/v1",
         /// A server's statement that it still stores what was asked about.

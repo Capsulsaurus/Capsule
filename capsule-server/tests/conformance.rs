@@ -298,6 +298,7 @@ async fn walk_every_declared_response() {
         ("GET", "/s/anything/wrapped-secret"),
         ("GET", "/s/anything/blob/deadbeef"),
         ("POST", "/v1/drops/links"),
+        ("GET", "/v1/drops/links"),
         ("DELETE", "/v1/drops/links/anything"),
         ("POST", "/d/anything"),
         ("PATCH", "/d/anything/anything"),
@@ -3372,15 +3373,10 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A real link over a blob this walk already stored.
+    // A real link.
     let share_metadata = payload(b's', 64);
     let share_address =
         capsule_server::blob::ContentAddress::parse(&checksum(&share_metadata)).expect("address");
-    fixture
-        .blobs
-        .put(&share_address, &share_metadata)
-        .await
-        .expect("the blob store accepts");
     let share_id = "abcdef0123456789abcdef0123456789";
     client
         .post("/v1/shares")
@@ -3390,6 +3386,10 @@ async fn walk_every_declared_response() {
             "opaque_id": share_id,
             "metadata_hash": share_address.as_str(),
             "serves": [share_address.as_str()],
+            "metadata_blob": base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &share_metadata,
+            ),
             "wrapped_secret": "AAAA",
         }))
         .send()
@@ -3487,6 +3487,10 @@ async fn walk_every_declared_response() {
             "opaque_id": share_id,
             "metadata_hash": share_address.as_str(),
             "serves": [share_address.as_str()],
+            "metadata_blob": base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &share_metadata,
+            ),
         }))
         .send()
         .await
@@ -5620,6 +5624,7 @@ async fn drops_block(
     let rotated_refresh = refresh_token;
     for (method, path) in [
         ("POST", "/v1/drops/links"),
+        ("GET", "/v1/drops/links"),
         ("GET", "/v1/drops"),
         ("POST", "/v1/drops/anything/adopt"),
         ("DELETE", "/v1/drops/anything"),
@@ -5678,39 +5683,34 @@ async fn drops_block(
     client
         .post("/v1/drops/links")
         .header("authorization", bearer)
-        .json(&serde_json::json!({
-            "opaque_id": "too-short",
-            "drop_pubkey": "AAAA",
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-        }))
+        .json(&support::drop_link_request("too-short"))
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
 
     // A real link, and a drop through it.
     let drop_link = "abcdef0123456789abcdef01234567aa";
+    let mut capped = support::drop_link_request(drop_link);
+    capped["max_file_size"] = json!(4096);
+    capped["max_file_count"] = json!(2);
     client
         .post("/v1/drops/links")
         .header("authorization", bearer)
         .header("accept", "application/json")
-        .json(&serde_json::json!({
-            "opaque_id": drop_link,
-            "drop_pubkey": "AAAA",
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-            "max_file_size": 4096,
-            "max_file_count": 2,
-        }))
+        .json(&capped)
         .send()
         .await
         .assert_status(StatusCode::CREATED);
+    client
+        .get("/v1/drops/links")
+        .header("authorization", bearer)
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
 
     let dropped = payload(b'd', 1024);
-    let drop_declaration = serde_json::json!({
-        "content_type": "image/jpeg",
-        "size": dropped.len(),
-        "ciphertext_hash": checksum(&dropped),
-        "kem_ct": "AAAA",
-    });
+    let drop_declaration = support::drop_request(dropped.len() as u64, &checksum(&dropped));
 
     // The guest path's own rejections, before the successful one.
     client
@@ -5747,12 +5747,7 @@ async fn drops_block(
         .assert_status(StatusCode::NOT_FOUND);
     client
         .post(&format!("/d/{drop_link}"))
-        .json(&serde_json::json!({
-            "content_type": "image/jpeg",
-            "size": 99_999,
-            "ciphertext_hash": checksum(&dropped),
-            "kem_ct": "AAAA",
-        }))
+        .json(&support::drop_request(99_999, &checksum(&dropped)))
         .send()
         .await
         .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
@@ -5953,12 +5948,10 @@ async fn drops_block(
     let opened: serde_json::Value = client
         .post(&format!("/d/{drop_link}"))
         .header("accept", "application/json")
-        .json(&serde_json::json!({
-            "content_type": "image/jpeg",
-            "size": second.len(),
-            "ciphertext_hash": checksum(&second),
-            "kem_ct": "AAAA",
-        }))
+        .json(&support::drop_request(
+            second.len() as u64,
+            &checksum(&second),
+        ))
         .send()
         .await
         .assert_status(StatusCode::CREATED)
@@ -6007,23 +6000,17 @@ async fn drops_block(
     client
         .post("/v1/drops/links")
         .header("authorization", bearer)
-        .json(&serde_json::json!({
-            "opaque_id": unbounded,
-            "drop_pubkey": "AAAA",
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-        }))
+        .json(&support::drop_link_request(unbounded))
         .send()
         .await
         .assert_status(StatusCode::CREATED);
     client
         .post(&format!("/d/{unbounded}"))
-        .json(&serde_json::json!({
-            "content_type": "image/jpeg",
-            "size": 512 * 1024 * 1024_u64,
-            // Bytes nobody holds: the ones above are the owner's already, and cost nothing.
-            "ciphertext_hash": checksum(b"never sent"),
-            "kem_ct": "AAAA",
-        }))
+        // Bytes nobody holds: the ones above are the owner's already, and cost nothing.
+        .json(&support::drop_request(
+            512 * 1024 * 1024,
+            &checksum(b"never sent"),
+        ))
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
@@ -6034,12 +6021,10 @@ async fn drops_block(
         let opened: serde_json::Value = client
             .post(&format!("/d/{unbounded}"))
             .header("accept", "application/json")
-            .json(&serde_json::json!({
-                "content_type": "image/jpeg",
-                "size": bytes.len(),
-                "ciphertext_hash": checksum(&bytes),
-                "kem_ct": "AAAA",
-            }))
+            .json(&support::drop_request(
+                bytes.len() as u64,
+                &checksum(&bytes),
+            ))
             .send()
             .await
             .assert_status(StatusCode::CREATED)
@@ -6105,11 +6090,13 @@ async fn drops_block(
     client
         .post("/v1/drops/links")
         .header("authorization", bearer)
-        .json(&serde_json::json!({
-            "opaque_id": drop_link,
-            "drop_pubkey": "AAAA",
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-        }))
+        .json(&support::drop_link_request(drop_link))
+        .send()
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    client
+        .get("/v1/drops/links")
+        .header("authorization", bearer)
         .send()
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);

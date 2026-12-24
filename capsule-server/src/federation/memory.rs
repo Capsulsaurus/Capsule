@@ -187,6 +187,7 @@ impl CapabilityStore for InMemoryCapabilities {
                 .filter(|record| match filter {
                     CapabilityFilter::Album(album) => &record.album_id == album,
                     CapabilityFilter::Peer(peer) => &record.peer_id == peer,
+                    CapabilityFilter::All => true,
                 })
                 .cloned()
                 .collect())

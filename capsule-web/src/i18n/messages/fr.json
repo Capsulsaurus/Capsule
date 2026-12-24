@@ -2266,6 +2266,8 @@
   "share.scope.asset": "Élément partagé",
   "share.unavailable.body": "Il a peut-être expiré, été révoqué ou n'a jamais existé.",
   "share.unavailable.title": "Ce lien n'est pas disponible",
+  "share.unusable.body": "Il en manque une partie, ou il a été créé par une ancienne version de Capsule. Demandez un nouveau lien à la personne qui vous l'a envoyé.",
+  "share.unusable.title": "Ce lien ne peut pas être ouvert",
   "share.viewer.opening": "Ouverture du lien partagé…",
   "share.viewer.readonly_badge": "Partage en lecture seule",
   "sharing.album_title": "Titre de l'album",

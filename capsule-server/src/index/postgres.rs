@@ -604,14 +604,12 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
         .await
         .map_err(PORT.failing("updating an asset row"))?;
 
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "DELETE FROM asset_blobs WHERE asset_id = $1",
-            [asset.clone()],
-        ))
-        .await
-        .map_err(PORT.failing("clearing an asset's blobs"))?;
+    let mut dropped = cleared(
+        transaction,
+        "DELETE FROM asset_blobs WHERE asset_id = $1 RETURNING address",
+        &asset,
+    )
+    .await?;
     for blob in &row.blobs {
         transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -628,14 +626,14 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
             .map_err(PORT.failing("recording an asset's blob"))?;
     }
 
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "DELETE FROM asset_superseded WHERE asset_id = $1",
-            [asset.clone()],
-        ))
-        .await
-        .map_err(PORT.failing("clearing an asset's superseded manifests"))?;
+    dropped.append(
+        &mut cleared(
+            transaction,
+            "DELETE FROM asset_superseded WHERE asset_id = $1 RETURNING address",
+            &asset,
+        )
+        .await?,
+    );
     for (position, address) in row.superseded.iter().enumerate() {
         transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -651,7 +649,45 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
             .map_err(PORT.failing("recording a superseded manifest"))?;
     }
 
+    for kept in row.references() {
+        dropped.remove(kept);
+    }
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    // In address order, so that two transactions dropping the same addresses never deadlock.
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO asset_let_go (address) \
+             SELECT address FROM unnest($1::bytea[]) AS address ORDER BY address \
+             ON CONFLICT (address) DO NOTHING",
+            [address::array(&dropped)],
+        ))
+        .await
+        .map_err(PORT.failing("recording the addresses an asset let go"))?;
+    tracing::debug!(asset = %row.asset_id, addresses = dropped.len(), "an asset let addresses go");
     Ok(())
+}
+
+/// The addresses the rows of `asset` that `delete` removes named.
+async fn cleared(
+    transaction: &DatabaseTransaction,
+    delete: &str,
+    asset: &Value,
+) -> Result<BTreeSet<ContentAddress>, StoreError> {
+    let failed = PORT.failing("clearing an asset's references");
+    transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            delete,
+            [asset.clone()],
+        ))
+        .await
+        .map_err(&failed)?
+        .iter()
+        .map(|row| row.try_get("", "address").map_err(&failed))
+        .collect()
 }
 
 /// The replay `op` is answered with, if its manifest has already been applied.
@@ -1769,6 +1805,23 @@ impl AssetIndex for PostgresAssetIndex {
                 .try_get("", "held")
                 .map_err(PORT.failing("reading a reference count"))?;
             sequence_from(held)
+        })
+    }
+
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        Box::pin(async move {
+            let failed = PORT.failing("asking whether an asset let an address go");
+            self.connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (SELECT 1 FROM asset_let_go WHERE address = $1) AS let_go",
+                    [Value::from(address)],
+                ))
+                .await
+                .map_err(&failed)?
+                .ok_or_else(|| PORT.undecodable("an EXISTS query returned no row".to_owned()))?
+                .try_get("", "let_go")
+                .map_err(&failed)
         })
     }
 

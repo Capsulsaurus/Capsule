@@ -30,7 +30,7 @@ pub mod drop;
 /// Always compiled: pure over its two traits, no native deps.
 pub mod ambient;
 
-/// Share-link generation, encapsulation crypto, and the recipient-side [`sharing::open_scope`]
+/// Share-link generation, encapsulation crypto, and the recipient-side [`sharing::ShareReader`]
 /// path. Always compiled: it depends only on `cbor` + `crypto`, both of which
 /// target `wasm32-unknown-unknown`, so the browser share viewer (via `capsule-wasm`) can unwrap
 /// a link client-side. The native issuer (`ShareLinkIssuer` on `capsule-library`'s `Workspace`)

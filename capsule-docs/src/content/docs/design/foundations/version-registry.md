@@ -18,6 +18,7 @@ governs:
   - capsule-cli/src/db/migrate.rs
   - capsule-core/src/crypto/authority/openmls_authority/mod.rs
   - capsule-core/src/crypto/keys/albumstore.rs
+  - capsule-core/src/crypto/keys/sealed_secret.rs
   - capsule-core/src/crypto/provenance/manifest.rs
   - capsule-core/src/crypto/provenance/record.rs
   - capsule-core/src/crypto/storage_attestation.rs
@@ -109,7 +110,7 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | Sidecar                    | :source[SIDECAR_SCHEMA_V1]{file="capsule-core/src/sidecar/sidecar_v1.rs"}; the newest a server takes is :source[MAX_KNOWN_SIDECAR_SCHEMA]{file="capsule-server/src/negotiation.rs"}          | Non-additive change                         | Q     |
 | Album and stack documents  | :source[ALBUM_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/album_doc.rs"}, :source[STACK_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/stack_doc.rs"}                                       | Non-additive change                         | Q     |
 | LQIP                       | :source[LQIP_FORMAT_V1]{file="capsule-core/src/lqip/mod.rs"}                                                                                                                                 | Any encoding change                         | F     |
-| Share metadata             | :source[SHARE_METADATA_VERSION]{file="capsule-core/src/sharing/mod.rs"}                                                                                                                      | Non-additive change                         | R     |
+| Share metadata             | :source[SHARE_METADATA_VERSION]{file="capsule-core/src/sharing/record.rs"}                                                                                                                   | Non-additive change                         | R     |
 | Custody receipt            | :source[RECEIPT_VERSION]{file="capsule-server/src/attestation/mod.rs"}                                                                                                                       | Non-additive change                         | —     |
 | Storage attestation        | :source[STORAGE_ATTESTATION_VERSION]{file="capsule-core/src/crypto/storage_attestation.rs"}                                                                                                  | Non-additive change                         | R     |
 | Attestation-key succession | :source[ATTESTATION_SUCCESSION_VERSION]{file="capsule-core/src/crypto/attestation_keys.rs"}                                                                                                  | Signed fields change                        | R     |
@@ -140,6 +141,7 @@ today: each refuses a blob of another kind.
 | Catalog               | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"} | One appended step                               | R                         |
 | CLI database          | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                       | One appended step                               | R                         |
 | Album store           | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                           | Encoding change                                 | R                         |
+| Sealed secret         | :source[SEALED_SECRET_VERSION]{file="capsule-core/src/crypto/keys/sealed_secret.rs"}                                                                                      | Encoding change                                 | R                         |
 | Device signer record  | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                     | Encoding change                                 | R                         |
 | Attestation key pins  | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                 | Encoding change                                 | R                         |
 | Rewrite commit record | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                   | Encoding change                                 | R                         |

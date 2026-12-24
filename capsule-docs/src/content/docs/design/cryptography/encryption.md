@@ -193,7 +193,7 @@ A sealed key is not a blob. It is a field of a signed or server-held record, has
 
 :::rules[Envelopes]{complete}
 
-E1 (planned #1410). An envelope carries no unauthenticated selector. A suite id or KDF parameter carried with it is associated data, and Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)). The drop and share-scope wraps carry an unauthenticated suite prefix today.
+E1. An envelope carries no unauthenticated selector. A suite id or KDF parameter carried with it is associated data, and Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)).
 
 :::
 
@@ -352,4 +352,3 @@ Not tested: a manifest and its blob that finalize at the same instant.
 ## Gaps
 
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
-- [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410): unauthenticated suite prefix on two wraps.

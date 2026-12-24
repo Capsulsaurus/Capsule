@@ -283,15 +283,9 @@ async fn a_suspended_account_issues_no_share_link() {
 
 #[tokio::test]
 async fn a_suspended_account_provisions_no_drop_link() {
-    use base64::Engine as _;
-
     let (status, body) = suspended_post(
         "/v1/drops/links",
-        serde_json::json!({
-            "opaque_id": "abcdef0123456789abcdef0123450002",
-            "drop_pubkey": base64::engine::general_purpose::STANDARD.encode([7_u8; 32]),
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-        }),
+        support::drop_link_request("abcdef0123456789abcdef0123450002"),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -424,6 +418,7 @@ async fn an_unreachable_moderation_store_issues_no_share_link() {
             "opaque_id": "abcdef0123456789abcdef0123450003",
             "metadata_hash": checksum(b"m"),
             "serves": [checksum(b"m")],
+            "metadata_blob": "bQ==",
         }))
         .send()
         .await

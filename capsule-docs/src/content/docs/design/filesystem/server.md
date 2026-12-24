@@ -147,7 +147,7 @@ The index holds ids of asset, owner, album and uploader; each blob's hash, role 
 
 :::rules[Index content]{complete}
 
-P1 (planned #1637). No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). Today a guest's drop sends its file name in plaintext.
+P1. No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). A guest's drop seals its file name beside the key (:rule[design/web-upload#U5]).
 
 P2. Every content address is stored as 32 raw bytes, and the database checks the length.
 
@@ -167,7 +167,7 @@ The server cannot read `is_deleted`: a delete is a signed manifest recorded on t
 
 :::rules[Collection]{complete}
 
-GC1. A blob is referenced by a committed row of any role, a superseded record not yet released, a live share link ([](/design/share-links/#storing-the-record)), or a pulled federated album's claim ([](/design/federation/)). A trashed asset still holds its references.
+GC1. A blob is referenced by a committed row of any role, a superseded record not yet released, a live share link's own record ([](/design/share-links/#storing-the-record)), or a pulled federated album's claim ([](/design/federation/)). A trashed asset still holds its references.
 
 GC2. Zero references marks; a sweep needs the grace window and zero again. A reference that reappears cancels the mark, and a reference that cannot be read fails the pass.
 

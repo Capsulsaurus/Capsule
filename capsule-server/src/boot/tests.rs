@@ -663,6 +663,7 @@ async fn a_pull_worker_is_assembled_and_started_only_when_federation_is_switched
     .expect("it assembles");
     assert!(off.pull_worker.is_none(), "a URL alone federates nothing");
     assert!(off.spawn_pull_worker().is_none(), "and nothing is pulled");
+    assert!(off.spawn_hint_sender().is_none(), "and no peer is told");
     let federation: crate::federation::FederationContext = kynos::di::Provides::provide(&off.app);
     assert!(federation.hints().is_none(), "and no hint reaches anything");
 
@@ -689,6 +690,9 @@ async fn a_pull_worker_is_assembled_and_started_only_when_federation_is_switched
         "the loop runs until the process stops"
     );
     running.abort();
+    on.spawn_hint_sender()
+        .expect("a federating server tells its peers")
+        .abort();
 }
 
 /// Assert `stores` refuses a pulled page holding a blob new to its one subscriber, as the
@@ -717,6 +721,7 @@ async fn a_new_pulled_blob_is_refused_at_a_zero_budget(stores: &super::Stores) {
             min_protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
             subscribed_at: now,
             updated_at: now,
+            failing_since: None,
         })
         .await
         .expect("the subscription is recorded");
@@ -1102,6 +1107,7 @@ async fn the_in_memory_quota_counts_the_blobs_pulled_albums_hold() {
                 min_protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
                 subscribed_at: lapsed,
                 updated_at: lapsed,
+                failing_since: None,
             })
             .await
             .expect("the subscription is recorded");
@@ -1184,6 +1190,7 @@ async fn the_pull_worker_reads_the_subscriptions_and_peers_the_application_write
             min_protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
             subscribed_at: now,
             updated_at: now,
+            failing_since: None,
         })
         .await
         .expect("the subscription is recorded");

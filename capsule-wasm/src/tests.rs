@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::*;
 
 /// The full variant set, written out so the exhaustive match below is meaningful.
-fn every_sharing_error() -> [SharingError; 7] {
+fn every_sharing_error() -> [SharingError; 9] {
     [
         SharingError::ScopeUnavailable,
         SharingError::NotFound,
@@ -11,6 +11,8 @@ fn every_sharing_error() -> [SharingError; 7] {
         SharingError::WrongPassphrase,
         SharingError::PassphraseCost,
         SharingError::Crypto("kem"),
+        SharingError::NotAuthentic,
+        SharingError::Unsupported,
         SharingError::Malformed("record"),
     ]
 }
@@ -30,7 +32,8 @@ fn sharing_code_maps_each_variant() {
         err::SCOPE_UNAVAILABLE
     );
     assert_eq!(sharing_code(&SharingError::NotFound), err::MALFORMED);
-    assert_eq!(sharing_code(&SharingError::Crypto("kem")), err::MALFORMED);
+    assert_eq!(sharing_code(&SharingError::NotAuthentic), err::TAMPERED);
+    assert_eq!(sharing_code(&SharingError::Unsupported), err::UNSUPPORTED);
     assert_eq!(
         sharing_code(&SharingError::Malformed("record")),
         err::MALFORMED
@@ -41,42 +44,45 @@ fn sharing_code_maps_each_variant() {
 /// must be indistinguishable, so both collapse to `wrong_secret`. A viewer that could
 /// tell them apart would report *which* half of the link was wrong.
 #[test]
-fn open_code_cannot_distinguish_a_wrong_passphrase_from_a_wrong_fragment() {
+fn sharing_code_cannot_distinguish_a_wrong_passphrase_from_a_wrong_fragment() {
     assert_eq!(
-        open_code(&SharingError::WrongPassphrase),
-        open_code(&SharingError::Crypto("decapsulate"))
+        sharing_code(&SharingError::WrongPassphrase),
+        sharing_code(&SharingError::Crypto("decapsulate"))
     );
-    assert_eq!(open_code(&SharingError::WrongPassphrase), err::WRONG_SECRET);
     assert_eq!(
-        open_code(&SharingError::PassphraseRequired),
+        sharing_code(&SharingError::WrongPassphrase),
+        err::WRONG_SECRET
+    );
+    assert_eq!(
+        sharing_code(&SharingError::PassphraseRequired),
         err::PASSPHRASE_REQUIRED
     );
-    assert_eq!(open_code(&SharingError::ScopeUnavailable), err::MALFORMED);
-    assert_eq!(open_code(&SharingError::NotFound), err::MALFORMED);
+    assert_eq!(sharing_code(&SharingError::NotFound), err::MALFORMED);
     // No passphrase was tried, so none was wrong.
-    assert_eq!(open_code(&SharingError::PassphraseCost), err::MALFORMED);
+    assert_eq!(sharing_code(&SharingError::PassphraseCost), err::MALFORMED);
     // A record that opened but is not understood is not a wrong secret: telling the guest
     // their link is wrong would send them to re-check a link that is fine.
     assert_eq!(
-        open_code(&SharingError::Malformed("record")),
+        sharing_code(&SharingError::Malformed("record")),
         err::MALFORMED
     );
 }
 
 /// Every code the boundary can emit. The viewer maps exactly this set to catalog keys, so
 /// a code outside it reaches the UI as an unmapped string.
-const DECLARED_CODES: [&str; 6] = [
+const DECLARED_CODES: [&str; 7] = [
     err::MALFORMED,
     err::PASSPHRASE_REQUIRED,
     err::WRONG_SECRET,
     err::SCOPE_UNAVAILABLE,
     err::TAMPERED,
+    err::UNSUPPORTED,
     err::SEAL_FAILED,
 ];
 
 /// Two guards on adding a `SharingError` variant upstream. The match is exhaustive, so a
-/// new variant fails the build here rather than reaching the viewer unmapped; and both
-/// codes must be one of [`DECLARED_CODES`], so the arm you are forced to add cannot answer
+/// new variant fails the build here rather than reaching the viewer unmapped; and its
+/// code must be one of [`DECLARED_CODES`], so the arm you are forced to add cannot answer
 /// with an ad-hoc literal the viewer has no catalog key for.
 #[test]
 fn every_sharing_error_variant_maps_to_a_declared_code() {
@@ -89,22 +95,14 @@ fn every_sharing_error_variant_maps_to_a_declared_code() {
             | SharingError::WrongPassphrase
             | SharingError::PassphraseCost
             | SharingError::Crypto(_)
+            | SharingError::NotAuthentic
+            | SharingError::Unsupported
             | SharingError::Malformed(_) => {}
         }
         assert!(
             DECLARED_CODES.contains(&sharing_code(e)),
             "sharing_code({e:?}) = {:?} is not a declared boundary code",
             sharing_code(e)
-        );
-        assert!(
-            DECLARED_CODES.contains(&open_code(e)),
-            "open_code({e:?}) = {:?} is not a declared boundary code",
-            open_code(e)
-        );
-        assert!(
-            DECLARED_CODES.contains(&recovery_code(e)),
-            "recovery_code({e:?}) = {:?} is not a declared boundary code",
-            recovery_code(e)
         );
     }
 
@@ -120,32 +118,15 @@ fn every_sharing_error_variant_maps_to_a_declared_code() {
     );
 }
 
-/// #598: a wrapped key that does not open is an authentication failure, so the viewer
-/// reports it as it reports a tampered blob; every other recovery error keeps its
-/// `sharing_code`.
-#[test]
-fn recovery_code_reports_a_wrapped_key_that_does_not_open_as_tampered() {
-    assert_eq!(
-        recovery_code(&SharingError::Crypto("asset file key recovery failed")),
-        err::TAMPERED
-    );
-    for e in every_sharing_error()
-        .iter()
-        .filter(|e| !matches!(e, SharingError::Crypto(_)))
-    {
-        assert_eq!(recovery_code(e), sharing_code(e), "{e:?}");
-    }
-}
-
 #[test]
 fn hex_array_decodes_a_canonical_32_byte_field() {
-    let bytes: [u8; LINK_SECRET_LEN] = std::array::from_fn(|i| i as u8);
+    let bytes: [u8; 32] = std::array::from_fn(|i| i as u8);
     let encoded = hex::encode(bytes);
     assert_eq!(encoded.len(), 64);
 
     // Surrounding whitespace is trimmed, as the browser hands the fragment over.
-    let decoded = hex_array::<LINK_SECRET_LEN>(&format!("  {encoded}\n"))
-        .expect("a canonical 64-char hex field decodes");
+    let decoded =
+        hex_array::<32>(&format!("  {encoded}\n")).expect("a canonical 64-char hex field decodes");
     assert_eq!(decoded, bytes);
 }
 
@@ -238,87 +219,67 @@ fn decode_lqip_paints_the_fallback_fill_for_a_malformed_dominant_colour() {
     }
 }
 
-/// #614: the metadata view hands the viewer exactly the shapes `decryptBlob` and the serve
-/// path take, and its link scope is the base64 `openShare` opens.
+/// #614: the metadata view hands the viewer the shapes `decryptBlob` and the serve path take, and
+/// opens the link they belong to.
 #[test]
-fn the_metadata_view_projects_the_record_in_the_shapes_the_viewer_takes() {
-    use capsule_core::crypto::hash::Hash32;
-    use capsule_core::sharing::{encapsulate_scope, publish_share};
+fn the_metadata_view_projects_the_record_and_unlocks_it() {
+    use capsule_core::crypto::encryption::{StreamId, encrypt_asset_vec_with_prefix};
+    use capsule_core::crypto::hash::hash_bytes;
+    use capsule_core::sharing::{LinkKeys, ScopeMaterial, encapsulate_scope, publish_share};
 
-    let fragment = [0xA1u8; LINK_SECRET_LEN];
-    let opaque_id = [0x5Eu8; OPAQUE_ID_LEN];
-    let file_id = Uuid::from_u128(7);
-    let material = ScopeMaterial::Asset {
-        file_id,
-        file_key: [0x42; 32],
+    let keys = LinkKeys::generate();
+    let opaque_id = [0x5Eu8; 16];
+    let asset_id = Uuid::from_u128(7);
+    let id = StreamId::without_epoch([7; 7]);
+    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&[0x42; 32], id, b"a photo");
+    let material = ScopeMaterial {
+        kind: ScopeKind::Asset,
+        file_keys: std::collections::BTreeMap::from([(asset_id, [0x42; 32].into())]),
     };
     let fast = Argon2Params {
         mem_kib: 64,
         t_cost: 1,
         p_cost: 1,
     };
-    let wrapped = encapsulate_scope(&material, &fragment, &opaque_id, None, fast).unwrap();
-    let wrapped_key = WrappedFileKey(vec![0xCD; WRAPPED_FILE_KEY_LEN]);
-    let asset = SharedAsset {
-        asset_id: file_id,
-        content_hash: Hash32([0xEE; 32]),
-        content_type: "image/png".to_owned(),
-        size: 5008,
-        amk_version: 3,
-        nonce_prefix: [0x07; NONCE_PREFIX_LEN],
-        key_mode: KeyMode::Wrapped,
-        wrapped_file_key: Some(wrapped_key.clone()),
-        sidecar: None,
-    };
-    let publication = publish_share(
-        &wrapped,
-        &fragment,
-        &opaque_id,
-        Some("2030-01-01T00:00:00Z".to_owned()),
-        vec![asset],
-    )
-    .unwrap();
+    for passphrase in [None, Some("pw")] {
+        let wrapped =
+            encapsulate_scope(&material, &keys.secret, &opaque_id, passphrase, fast).unwrap();
+        let asset = SharedAsset {
+            asset_id,
+            content_hash: hash_bytes(&ciphertext),
+            content_type: "image/png".to_owned(),
+            size: 7,
+            key_epoch: 0,
+            nonce_prefix: [7; 7],
+            sidecar: None,
+        };
+        let expires_at = Some("2030-01-01T00:00:00Z".to_owned());
+        let publication =
+            publish_share(&wrapped, &keys, &opaque_id, expires_at, vec![asset]).unwrap();
 
-    let view = open_share_metadata_wasm(
-        &publication.metadata_blob,
-        &hex::encode(opaque_id),
-        &hex::encode(fragment),
-    )
-    .expect("the record opens under its own URL");
-    assert_eq!(view.expires_at().as_deref(), Some("2030-01-01T00:00:00Z"));
+        let view = open_share_metadata_wasm(
+            &publication.metadata_blob,
+            &hex::encode(opaque_id),
+            &keys.fragment().to_hex(),
+        )
+        .expect("the record opens under its own URL");
+        assert_eq!(view.expires_at().as_deref(), Some("2030-01-01T00:00:00Z"));
+        let assets = view.assets();
+        assert_eq!(assets.len(), 1);
+        let a = &assets[0];
+        assert_eq!(a.asset_id(), asset_id.to_string());
+        assert_eq!(a.content_hash(), hash_bytes(&ciphertext).to_hex());
+        assert_eq!(a.content_type(), "image/png");
+        assert_eq!(a.size().to_bits(), 7f64.to_bits());
 
-    let scope = view.link_scope_b64().unwrap().expect("a link-only scope");
-    let opened = open_share(
-        &scope,
-        &hex::encode(opaque_id),
-        &hex::encode(fragment),
-        None,
-    )
-    .expect("openShare takes the projected scope");
-    assert_eq!(opened.scope_kind(), "asset");
-
-    let assets = view.assets();
-    assert_eq!(assets.len(), 1);
-    let a = &assets[0];
-    assert_eq!(a.asset_id(), file_id.to_string());
-    assert_eq!(a.content_hash(), "ee".repeat(32));
-    assert_eq!(a.content_type(), "image/png");
-    assert_eq!(a.size().to_bits(), 5008f64.to_bits());
-    assert_eq!(a.amk_version(), 3);
-    assert_eq!(a.nonce_prefix_hex(), "07".repeat(NONCE_PREFIX_LEN));
-    assert_eq!(a.key_mode(), "wrapped");
-    assert_eq!(a.wrapped_file_key_hex(), Some(hex::encode(&wrapped_key.0)));
-}
-
-#[test]
-fn decode_wrapped_round_trips_a_canonical_wrapped_scope() {
-    let wrapped = WrappedScope::LinkOnly {
-        blob: b"sealed-scope-material".to_vec(),
-    };
-    let cbor = capsule_core::cbor::to_canonical_vec(&wrapped).expect("canonical CBOR");
-    let b64 = BASE64.encode(&cbor);
-
-    let decoded = decode_wrapped(&b64).expect("the material the serve path returns decodes");
-    assert_eq!(decoded, wrapped);
-    assert!(!decoded.is_passphrase_protected());
+        assert_eq!(view.needs_passphrase(), passphrase.is_some());
+        let opened = view
+            .unlock(publication.wrapped_secret, passphrase.map(str::to_owned))
+            .expect("the link unlocks");
+        assert_eq!(opened.scope_kind(), "asset");
+        assert_eq!(
+            opened.decrypt_blob(&a.asset_id(), &ciphertext).unwrap(),
+            b"a photo"
+        );
+    }
 }

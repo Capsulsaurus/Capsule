@@ -585,6 +585,7 @@ mod postgres_conformance {
                 min_protocol_version: "2026-06-01".to_owned(),
                 subscribed_at: at,
                 updated_at: at,
+                failing_since: None,
             })
             .await
             .expect("subscribing");

@@ -367,6 +367,7 @@ impl RemotePuller {
             min_protocol_version: grant.min_protocol_version,
             subscribed_at: live.subscribed_at,
             updated_at: now,
+            failing_since: None,
         };
         match parts.subscriptions.renew(successor.clone()).await {
             Ok(None) => {

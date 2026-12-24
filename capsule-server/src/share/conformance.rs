@@ -17,9 +17,9 @@
 //! - **Instants are not moved.** `expires_at` and `revoked_at` may lose sub-microsecond
 //!   precision and nothing more — an expiry that moved later is a link live past its owner's
 //!   choice.
-//! - **Only a live link holds a blob from the collector.** `names_live` answers for every
-//!   address a live link serves and for nothing else, and a revoked or expired link holds
-//!   nothing — so a link's blobs are kept exactly while it can serve them (#653).
+//! - **Only a live link holds its record from the collector.** `holds_record` answers for a live
+//!   link's metadata record and for nothing else it serves, and a revoked or expired link holds
+//!   nothing (#653, #1372).
 //!
 //! # Reusing a harness
 //!
@@ -342,71 +342,71 @@ pub async fn revocation_does_not_leak_between_links(h: &dyn Harness) {
 // What the collector asks (#653)
 // ===========================================================================================
 
-/// Whether a live link names `address` at `when`.
-async fn names_live(h: &dyn Harness, address: &ContentAddress, when: Timestamp) -> bool {
+/// Whether `address` is the record of a link that is live at `when`.
+async fn holds_record(h: &dyn Harness, address: &ContentAddress, when: Timestamp) -> bool {
     ok(
-        h.shares().names_live(address, when).await,
-        "ask whether a live link names an address",
+        h.shares().holds_record(address, when).await,
+        "ask whether an address is a live link's record",
     )
 }
 
-/// A live link names every address in its serve set, and nothing outside it.
-pub async fn a_live_link_names_every_address_it_serves(h: &dyn Harness) {
+/// A live link holds its own record, and none of the assets' blobs it serves beside it (#1372).
+pub async fn a_live_link_holds_its_record_and_nothing_else(h: &dyn Harness) {
     let case = "names";
     let record = link(case, 1, &user(case, "alice"));
     issue(h, record.clone()).await;
+    assert!(record.serves.len() > 1, "the link serves assets' blobs too");
     for address in &record.serves {
-        assert!(
-            names_live(h, address, at(10)).await,
-            "a live link must hold every address it serves, the metadata record included"
+        assert_eq!(
+            holds_record(h, address, at(10)).await,
+            *address == record.metadata,
+            "a link must hold its record, and leave an asset's blob to the asset"
         );
     }
-    assert!(
-        !names_live(h, &address(&format!("{case}/1/elsewhere")), at(10)).await,
-        "a link holds nothing it does not enumerate"
-    );
 }
 
-/// A revoked link names nothing, and neither does one past its expiry.
-pub async fn a_revoked_or_expired_link_names_nothing(h: &dyn Harness) {
+/// A revoked link holds nothing, and neither does one past its expiry.
+pub async fn a_revoked_or_expired_link_holds_nothing(h: &dyn Harness) {
     let case = "unnamed";
     let alice = user(case, "alice");
     let revoked = link(case, 1, &alice);
     issue(h, revoked.clone()).await;
     assert!(revoke(h, &alice, &revoked.opaque_id, at(10)).await);
     assert!(
-        !names_live(h, &revoked.metadata, at(11)).await,
+        !holds_record(h, &revoked.metadata, at(11)).await,
         "a revoked link holds nothing for the collector"
     );
 
     let expiring = link(case, 2, &alice);
     issue(h, expiring.clone()).await;
-    assert!(names_live(h, &expiring.metadata, at(3_599)).await);
+    assert!(holds_record(h, &expiring.metadata, at(3_599)).await);
     assert!(
-        !names_live(h, &expiring.metadata, at(3_600)).await,
+        !holds_record(h, &expiring.metadata, at(3_600)).await,
         "a link is not live at its own expiry instant, so it holds nothing from then on"
     );
 }
 
-/// An address two links serve stays held while either is live.
-pub async fn a_shared_address_is_held_while_any_naming_link_is_live(h: &dyn Harness) {
+/// A record two links share stays held while either is live.
+pub async fn a_shared_record_is_held_while_any_of_its_links_is_live(h: &dyn Harness) {
     let case = "overlap";
     let alice = user(case, "alice");
     let common = address(&format!("{case}/common"));
     let mut first = link(case, 1, &alice);
-    first.serves.insert(common.clone());
     let mut second = link(case, 2, &alice);
-    second.serves.insert(common.clone());
+    for link in [&mut first, &mut second] {
+        link.serves.insert(common.clone());
+        link.metadata = common.clone();
+    }
     second.expires_at = None;
     issue(h, first.clone()).await;
     issue(h, second.clone()).await;
     assert!(revoke(h, &alice, &first.opaque_id, at(10)).await);
     assert!(
-        names_live(h, &common, at(11)).await,
-        "the second link is still live and still serves it"
+        holds_record(h, &common, at(11)).await,
+        "the second link is still live and it is still its record"
     );
     assert!(revoke(h, &alice, &second.opaque_id, at(12)).await);
-    assert!(!names_live(h, &common, at(13)).await);
+    assert!(!holds_record(h, &common, at(13)).await);
 }
 
 // ===========================================================================================
@@ -429,9 +429,9 @@ pub async fn run_all(h: &dyn Harness) {
     only_the_owner_can_revoke(h).await;
     revocation_does_not_leak_between_links(h).await;
 
-    a_live_link_names_every_address_it_serves(h).await;
-    a_revoked_or_expired_link_names_nothing(h).await;
-    a_shared_address_is_held_while_any_naming_link_is_live(h).await;
+    a_live_link_holds_its_record_and_nothing_else(h).await;
+    a_revoked_or_expired_link_holds_nothing(h).await;
+    a_shared_record_is_held_while_any_of_its_links_is_live(h).await;
 }
 
 #[cfg(test)]

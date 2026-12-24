@@ -739,6 +739,7 @@ async fn subscribe(subscriptions: &dyn SubscriptionStore, case: &str, user: &str
                 min_protocol_version: "2026-06-01".to_owned(),
                 subscribed_at: at(0),
                 updated_at: at(0),
+                failing_since: None,
             })
             .await,
         "subscribing",

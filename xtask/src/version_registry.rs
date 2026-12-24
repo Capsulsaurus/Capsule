@@ -291,7 +291,10 @@ const FORMATS: &[Row] = &[
     Row {
         scheme: "Share metadata",
         declared: "{SHARE_METADATA_VERSION}",
-        constants: &[("SHARE_METADATA_VERSION", "capsule-core/src/sharing/mod.rs")],
+        constants: &[(
+            "SHARE_METADATA_VERSION",
+            "capsule-core/src/sharing/record.rs",
+        )],
         bump: "Non-additive change",
         class: "R",
     },
@@ -410,6 +413,16 @@ const STORAGE: &[Row] = &[
         constants: &[(
             "ALBUM_STORE_VERSION",
             "capsule-core/src/crypto/keys/albumstore.rs",
+        )],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
+        scheme: "Sealed secret",
+        declared: "{SEALED_SECRET_VERSION}",
+        constants: &[(
+            "SEALED_SECRET_VERSION",
+            "capsule-core/src/crypto/keys/sealed_secret.rs",
         )],
         bump: "Encoding change",
         class: "R",

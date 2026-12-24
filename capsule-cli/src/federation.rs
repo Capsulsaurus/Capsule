@@ -53,6 +53,11 @@ pub struct SubscriptionEntry {
     pub expires_at: String,
     /// When this subscription was first recorded, RFC 3339.
     pub subscribed_at: String,
+    /// When the server's pulls of the album began to fail, RFC 3339; absent while they succeed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failing_since: Option<String>,
+    /// Whether they have failed for 30 days or longer.
+    pub degraded: bool,
     /// Whether the album is still being pulled. `false` means the capability lapsed; posting a
     /// fresh invite revives it.
     pub live: bool,
@@ -68,6 +73,8 @@ impl From<rest::types::SubscriptionView> for SubscriptionEntry {
             issued_at: view.issued_at,
             expires_at: view.expires_at,
             subscribed_at: view.subscribed_at,
+            failing_since: view.failing_since.into_option(),
+            degraded: view.degraded,
             live: view.live,
         }
     }

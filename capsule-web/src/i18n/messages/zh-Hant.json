@@ -2266,6 +2266,8 @@
   "share.scope.asset": "分享的項目",
   "share.unavailable.body": "它可能已過期、已撤銷或從未存在。",
   "share.unavailable.title": "此連結無法使用",
+  "share.unusable.body": "連結缺少一部分，或是由舊版 Capsule 建立的。請向傳送者索取新連結。",
+  "share.unusable.title": "此連結無法開啟",
   "share.viewer.opening": "正在開啟分享連結…",
   "share.viewer.readonly_badge": "唯讀分享",
   "sharing.album_title": "相簿標題",

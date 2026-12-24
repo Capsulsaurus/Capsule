@@ -995,7 +995,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
 
     // B falls behind: A rotates `Trip` once more and pushes a photo of the new epoch, while B
     // imports one under the old epoch. B's next push must not replace A's escrow with its shorter
-    // one, which would cost a later recovery the newest epoch. It takes the new epoch from it, and
+    // one, which would cost a later recovery the newest epoch: the recovery below still opens every
+    // one of A's. It takes the new epoch from it, and
     // the photo the server refuses under the old epoch is sealed again and sent (#1491).
     let staged = home_b.path().join("stranded.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
@@ -1010,10 +1011,6 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     let behind = remote::push(&remote, &store_b, &mut b, PushOptions::default())
         .await
         .expect("B's push runs");
-    assert_eq!(
-        behind.album_keys_escrowed, 0,
-        "a device behind stores nothing"
-    );
     let sent = behind
         .outcomes
         .iter()

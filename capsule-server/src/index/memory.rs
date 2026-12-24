@@ -10,7 +10,7 @@
 //! the right trade for a double that is never asked about more rows than a test wrote, and the
 //! wrong one for anything else.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use capsule_core::crypto::hash::Hash32;
@@ -59,11 +59,25 @@ struct Inner {
     recorded: BTreeMap<OwnerId, Timestamp>,
     /// The blobs on record as lost.
     losses: BTreeMap<ContentAddress, super::Loss>,
+    /// Every address a row referenced and dropped.
+    let_go: BTreeSet<ContentAddress>,
 }
 
 impl Inner {
+    /// Write `row` back, remembering every address it no longer references.
+    fn put(&mut self, row: AssetRow) {
+        if let Some(before) = self.rows.get(&row.asset_id) {
+            let dropped = before
+                .references()
+                .filter(|address| !row.references().any(|kept| kept == *address))
+                .cloned();
+            self.let_go.extend(dropped);
+        }
+        self.rows.insert(row.asset_id.clone(), row);
+    }
+
     /// The addresses lost and not repaired.
-    fn lost(&self) -> std::collections::BTreeSet<ContentAddress> {
+    fn lost(&self) -> BTreeSet<ContentAddress> {
         self.losses
             .values()
             .filter(|loss| loss.repaired_at.is_none())
@@ -84,7 +98,7 @@ impl Inner {
             let minted = self.mint(row);
             let mut row = row.clone();
             row.move_to(minted);
-            self.rows.insert(row.asset_id.clone(), row);
+            self.put(row);
         }
         named.len()
     }
@@ -212,7 +226,7 @@ impl Inner {
             None
         };
 
-        self.rows.insert(asset.clone(), row.clone());
+        self.put(row.clone());
         BlobOutcome::Recorded {
             row: Box::new(row),
             minted,
@@ -342,7 +356,7 @@ impl Inner {
         let sync_seq = minted.owner;
         row.move_to(minted);
         self.applied.insert(op.manifest_hash, minted);
-        self.rows.insert(op.asset_id.clone(), row.clone());
+        self.put(row.clone());
         tracing::info!(
             asset = %op.asset_id,
             action = op.action.as_str(),
@@ -392,7 +406,7 @@ impl Inner {
             }
         }
         tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
-        self.rows.insert(row.asset_id.clone(), row);
+        self.put(row);
         RestoreOutcome::Restored
     }
 }
@@ -806,6 +820,10 @@ impl AssetIndex for InMemoryAssetIndex {
         })
     }
 
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        Box::pin(async move { Ok(lock(&self.inner).let_go.contains(address)) })
+    }
+
     fn rows<'a>(
         &'a self,
         after: Option<&'a AssetId>,
@@ -857,7 +875,7 @@ impl AssetIndex for InMemoryAssetIndex {
     fn purge<'a>(&'a self, asset: &'a AssetId, now: Timestamp) -> IndexFuture<'a, PurgeOutcome> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
-            let Some(row) = inner.rows.get_mut(asset) else {
+            let Some(row) = inner.rows.get(asset) else {
                 return Ok(PurgeOutcome::Unknown);
             };
             // Re-checked under the lock: the caller's listing may predate a restore.
@@ -865,12 +883,13 @@ impl AssetIndex for InMemoryAssetIndex {
                 tracing::info!(%asset, state = ?row.state, ?refusal, "a purge skipped a row that is no longer purgeable");
                 return Ok(refusal);
             }
+            let mut row = row.clone();
             row.blobs.clear();
             // The chain goes with the bytes it describes. A purge is the end of the retention
             // window the user's own signed delete fixed, so there is nothing left to rebut with
             // and nothing left to rebut about.
             row.superseded.clear();
-            let row = row.clone();
+            inner.put(row.clone());
             tracing::info!(%asset, "purged a tombstoned asset's blob references");
             Ok(PurgeOutcome::Purged(Box::new(row)))
         })

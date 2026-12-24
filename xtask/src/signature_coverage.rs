@@ -205,6 +205,17 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
+        object: "Share record",
+        kinds: &[SignedKind::ShareRecord],
+        cells: &[
+            "A key made for the one link",
+            "The record as sealed, with the scope or its hash in it",
+            "Against the key's hash, which the URL carries",
+            "Sealed",
+            "Built",
+        ],
+    },
+    Row {
         object: "Peering hello",
         kinds: &[SignedKind::PeeringHello],
         cells: &["Device", "Role and TLS exporter", "Both peers", "", "Built"],
@@ -317,17 +328,6 @@ const CLIENT: &[Row<5>] = &[
             "Both, the epoch current and the device unrevoked",
             "Not sent",
             "Built on clients",
-        ],
-    },
-    Row {
-        object: "Share record and scope",
-        kinds: &[],
-        cells: &[
-            "Issuing device",
-            "Inside the sealed record",
-            "Not in the browser's power to resolve yet",
-            "Sealed",
-            "Planned [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)",
         ],
     },
     Row {

@@ -15,11 +15,12 @@
 
 use std::path::PathBuf;
 
-/// The operations the pull worker calls, as `(method, path)` in the document.
+/// The operations this server calls on a peer, a pull's and the hint's, as `(method, path)` in the document.
 const KEPT: &[(&str, &str)] = &[
     ("get", "/v1/sync"),
     ("get", "/v1/blob/{hash}"),
     ("post", "/v1/federation/capabilities/refresh"),
+    ("post", "/v1/federation/hints"),
 ];
 
 fn main() {
@@ -68,7 +69,7 @@ fn main() {
                 .get(*path)
                 .and_then(|item| item.get(*method))
                 .is_some(),
-            "the pull worker calls {method} {path}, and the committed document no longer declares it"
+            "this server calls {method} on a peer: {path}, and the committed document no longer declares it"
         );
     }
 
@@ -80,7 +81,7 @@ fn main() {
         .into_os_string()
         .into_string()
         .expect("UTF-8 OUT_DIR path");
-    // `uuid` off: the three operations carry no `format: uuid`, and leaving it on would add a
+    // `uuid` off: the operations carry no `format: uuid`, and leaving it on would add a
     // crate requirement for nothing. Date-times, should one appear, map to `jiff`, the
     // workspace's one datetime crate and already in the server's tree; the generator's default
     // is `time`. String enums stay closed, as they were before spargen 0.8 made them open.

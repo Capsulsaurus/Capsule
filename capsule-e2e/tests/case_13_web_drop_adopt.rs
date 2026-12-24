@@ -21,22 +21,16 @@ use capsule_core::crypto::primitives::CRYPTO_SUITE_ID;
 use capsule_core::crypto::provenance::KeyMode;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::drop::{
-    AdoptedDrop, DropAdopter as _, LinkCaps, SealedDrop, UploadLinkIssuer as _, seal_drop,
+    AdoptedDrop, DropAdopter as _, DropDescriptor, LinkCaps, SealedDrop, UploadLinkIssuer as _,
+    seal_drop,
 };
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::push::{push_asset, wire_envelope};
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server, entry_for};
+use capsule_sdk::drop_links::{DropLinkClient, ListedDropKey};
 use capsule_sdk::rest;
-use capsule_sdk::rest::types::{AdoptRequest, CreateDropRequest, ProvisionLinkRequest};
+use capsule_sdk::rest::types::{AdoptRequest, CreateDropRequest, CreateDropRequestPassphraseProof};
 use capsule_sdk::verify::{AssetQuery, StorageVerifyClient, VerifyTransport};
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
 
 /// What the server leg left behind: the owner, what the library's adoption returned, and the
 /// guest's sealed drop and plaintext to compare against.
@@ -55,38 +49,43 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
     let album = owner.workspace.default_album_id();
     let generated = owner.generated(server);
 
-    // The owner's library issues the link; the server learns its opaque id and Drop Key.
+    // The owner's library issues the link; the server learns its opaque id and never its Drop Key.
     let link = owner
         .workspace
-        .create_link(LinkCaps::default(), None)
+        .create_link(LinkCaps::default(), Some("open sesame"))
         .expect("the library issues an upload link");
-    let opaque_id = hex(&link.opaque_id);
-    let provisioned = generated
-        .provision_link(
-            rest::ProvisionLinkParamsRequired {
-                x_capsule_protocol: PROTOCOL_VERSION.into(),
-            },
-            ProvisionLinkRequest {
-                opaque_id: opaque_id.clone(),
-                drop_pubkey: BASE64.encode(&link.drop_pubkey),
-                crypto_suite_id: CRYPTO_SUITE_ID,
-                expires_at: rest::Nullable::Absent,
-                max_total_bytes: rest::Nullable::Absent,
-                max_file_count: rest::Nullable::Absent,
-                max_file_size: rest::Nullable::Absent,
-                single_use: Some(false),
-                passphrase_verifier: rest::Nullable::Absent,
-            },
-        )
-        .await
-        .expect("the link provisions")
-        .into_inner();
-    assert_eq!(provisioned.opaque_id, opaque_id);
+    let opaque_id = link.link_id.to_hex();
+    let links =
+        DropLinkClient::new(owner.session.clone(), server.base_url()).expect("the API root parses");
+    links.provision(&link).await.expect("the link provisions");
+    // What the server returns to the owner is what a later session opens the drop with.
+    let listed = links.list().await.expect("the owner lists its links");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].link, link.link_id);
+    assert_eq!(
+        listed[0].sealed_drop_key,
+        ListedDropKey::Sealed(link.sealed_drop_key.clone())
+    );
 
     // The guest: a bare generated client — no session, no default headers, no handshake.
     let guest = rest::Client::new(server.base_url()).expect("the API root parses");
     let plaintext = synthetic_jpeg();
-    let sealed = seal_drop(&plaintext, &link.drop_pubkey, "image/jpeg").expect("the drop seals");
+    let sealed = seal_drop(
+        &plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        Some("drop.jpg"),
+    )
+    .expect("the drop seals");
+    let proof = link
+        .passphrase
+        .as_ref()
+        .expect("the link has a passphrase")
+        .prove(
+            link.link_id,
+            u64::try_from(jiff::Timestamp::now().as_second()).expect("after 1970"),
+        );
     let ciphertext_hash = sealed.descriptor.ciphertext_hash.to_hex();
     let created = guest
         .create_drop(
@@ -95,9 +94,15 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
                 content_type: "image/jpeg".to_owned(),
                 size: sealed.ciphertext.len() as u64,
                 ciphertext_hash: ciphertext_hash.clone(),
+                plaintext_size: sealed.descriptor.plaintext_size,
+                chunk_size: sealed.descriptor.chunk_size,
+                nonce_prefix: BASE64.encode(sealed.descriptor.nonce_prefix),
                 kem_ct: BASE64.encode(&sealed.descriptor.kem_ct),
-                passphrase_proof: rest::Nullable::Absent,
-                suggested_filename: rest::Nullable::Value("drop.jpg".to_owned()),
+                passphrase_proof: rest::Nullable::Value(CreateDropRequestPassphraseProof {
+                    sent_at: proof.sent_at,
+                    nonce: BASE64.encode(proof.nonce),
+                    mac: BASE64.encode(proof.mac),
+                }),
             },
         )
         .await
@@ -142,6 +147,24 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
     assert_eq!(pending.ciphertext_hash, ciphertext_hash);
     assert_eq!(pending.size, sealed.ciphertext.len() as u64);
     assert!(!pending.adopting);
+    // The inbox returns every field the drop's key is bound to, so the owner can open it from the
+    // server's answer alone.
+    let served = SealedDrop {
+        descriptor: DropDescriptor {
+            content_type: pending.content_type.clone(),
+            plaintext_size: pending.plaintext_size,
+            chunk_size: pending.chunk_size,
+            nonce_prefix: BASE64
+                .decode(&pending.nonce_prefix)
+                .expect("base64")
+                .try_into()
+                .expect("a nonce prefix"),
+            ciphertext_hash: sealed.descriptor.ciphertext_hash,
+            kem_ct: BASE64.decode(&pending.kem_ct).expect("base64"),
+        },
+        ciphertext: sealed.ciphertext.clone(),
+    };
+    assert_eq!(served.descriptor, sealed.descriptor);
     assert_eq!(
         std::fs::read(server.blob_path(&ciphertext_hash)).expect("the drop is filed"),
         sealed.ciphertext
@@ -150,7 +173,7 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
     // The owner's library decapsulates and adopts in place: a wrapped-key create manifest.
     let drop_id = owner
         .workspace
-        .receive_drop(link.link_id, sealed.clone())
+        .receive_drop(link.link_id, served)
         .expect("the library receives the drop");
     let adopted = owner
         .workspace

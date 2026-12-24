@@ -1874,6 +1874,10 @@ pub async fn a_lifecycle_write_retains_the_manifest_it_supersedes(index: &dyn As
         1,
         "a retained manifest is a reference, which is what keeps the collector off it"
     );
+    assert!(
+        !ok(index.let_go(&first).await, "ask what was let go"),
+        "and one the asset has not let go of"
+    );
 
     // A second write extends the record rather than replacing it: the chain is the whole point.
     let mut again = op(
@@ -1913,6 +1917,10 @@ pub async fn a_lifecycle_write_retains_the_manifest_it_supersedes(index: &dyn As
         ok(index.reference_count(&first).await, "count after a purge"),
         0,
         "a purge is the close of the retention window, so the chain goes with the bytes"
+    );
+    assert!(
+        ok(index.let_go(&first).await, "ask what was let go"),
+        "and the purge says that it dropped the chain"
     );
 }
 
@@ -1968,6 +1976,17 @@ pub async fn a_replace_repoints_the_original_the_upload_path_may_not_move(index:
         "the asset holds the new bytes"
     );
     assert_ne!(row.address_for(BlobRole::Original), Some(&before));
+    assert!(
+        ok(index.let_go(&before).await, "ask what was let go"),
+        "a replaced original is one the asset let go of"
+    );
+    assert!(
+        !ok(
+            index.let_go(&address("op-repl-newbytes")).await,
+            "ask what was let go"
+        ),
+        "the one it holds now is not"
+    );
     assert_eq!(
         row.address_for(BlobRole::Metadata),
         Some(&address("op-repl-newmeta"))
@@ -2204,6 +2223,52 @@ pub async fn references_are_counted_from_the_rows_that_name_them(index: &dyn Ass
         2,
         "trash still occupies storage, which is what makes it recoverable",
     );
+}
+
+/// A purge records every address it drops, for good, another asset's hold on it or not (#1372).
+pub async fn a_purge_records_what_it_let_go(index: &dyn AssetIndex) {
+    let shared = address("let-go-shared");
+    let let_go = async |address: &ContentAddress| {
+        ok(index.let_go(address).await, "ask what an asset let go")
+    };
+    assert!(!let_go(&shared).await, "nothing ever referenced it");
+
+    let mut assets = Vec::new();
+    for tag in [1, 2] {
+        let (asset, _) = publish(index, "let-go", tag).await;
+        record(index, &asset, blob(BlobRole::Original, "let-go-shared")).await;
+        assets.push(asset);
+    }
+    for (tag, (asset, left)) in (1_u32..).zip(assets.iter().zip([1, 0])) {
+        let row = ok(index.read(asset).await, "read").expect("the row exists");
+        let held: Vec<ContentAddress> = row.references().cloned().collect();
+        let mut delete = op(
+            "let-go",
+            tag,
+            OpAction::Delete,
+            row.chain_head,
+            manifest(120 + u8::try_from(tag).expect("a small tag")),
+        );
+        delete.retention_until = Some(Timestamp::UNIX_EPOCH);
+        delete.provenance = sized(&format!("let-go-delete-{tag}"));
+        assert!(matches!(
+            ok(index.apply_op(delete).await, "delete"),
+            OpOutcome::Applied { .. }
+        ));
+        assert_eq!(let_go(&shared).await, tag > 1, "a delete drops nothing");
+        assert!(matches!(
+            ok(index.purge(asset, Timestamp::UNIX_EPOCH).await, "purge"),
+            PurgeOutcome::Purged(_)
+        ));
+        for address in held.iter().chain([&shared]) {
+            assert!(let_go(address).await, "the purge dropped {address}");
+        }
+        assert_eq!(
+            ok(index.reference_count(&shared).await, "count"),
+            left,
+            "the record is of what was dropped, not of who still holds it"
+        );
+    }
 }
 
 /// Purging drops the references and keeps the tombstone.
@@ -3988,6 +4053,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_superseded_manifest_is_served_as_a_provenance_reference(index).await;
     references_are_counted_from_the_rows_that_name_them(index).await;
     purging_drops_the_references_and_keeps_the_tombstone(index).await;
+    a_purge_records_what_it_let_go(index).await;
     a_purge_rechecks_state_and_retention_under_the_lock(index).await;
     a_restore_clears_the_retention_floor(index).await;
     a_restore_after_the_retention_window_is_refused(index).await;

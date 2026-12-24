@@ -57,12 +57,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::PeerId;
 use super::capability::Scope;
 use super::pull::{JobKey, JobSource};
-use crate::store::{AlbumId, Clock, StoreFuture, UserId};
+use crate::store::{AlbumId, Clock, StoreFuture, UserId, deadline};
 
 pub mod conformance;
 pub mod memory;
@@ -83,6 +83,12 @@ pub const MAX_CAPABILITY_BYTES: usize = 8 * 1024 - "Authorization: Bearer \r\n".
 /// catalogue. A lapsed subscription counts, because it is still a row its subscriber can revive
 /// with a fresh invite; unsubscribing frees its place.
 pub const MAX_SUBSCRIPTIONS_PER_ACCOUNT: u32 = 1_000;
+
+/// How long an album's pulls fail before its subscriptions are marked degraded: 30 days.
+///
+/// Long enough that a peer moving house or replacing a disk never shows as lost, and short
+/// enough that a member learns while the album's owner still remembers the server.
+pub const DEGRADED_AFTER: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 /// A capability token as a subscription holds it.
 ///
@@ -135,12 +141,25 @@ pub struct Subscription {
     pub subscribed_at: Timestamp,
     /// When its capability was last replaced.
     pub updated_at: Timestamp,
+    /// When its job's pulls began to fail, while none has succeeded since; `None` once one does.
+    ///
+    /// Kept here and not beside the job's schedule, which is forgotten a week after its last
+    /// attempt: a peer gone for good also stops renewing the capability, so within a day the
+    /// job stops running, and only a durable row still knows how long the album has been stale.
+    pub failing_since: Option<Timestamp>,
 }
 
 impl Subscription {
     /// The job this subscription feeds.
     pub fn job(&self) -> JobKey {
         JobKey::new(self.peer.clone(), self.album.clone())
+    }
+
+    /// Whether its album is marked degraded at `now`: its pulls have failed for
+    /// [`DEGRADED_AFTER`] or longer (design/federation/pull.md, F5).
+    pub fn is_degraded(&self, now: Timestamp) -> bool {
+        self.failing_since
+            .is_some_and(|since| deadline(since, DEGRADED_AFTER) <= now)
     }
 
     /// Whether its capability is still honoured at `now`.
@@ -186,7 +205,8 @@ pub trait SubscriptionStore: fmt::Debug + Send + Sync {
     /// Record `subscription` under its `(subscriber, peer, album)` key.
     ///
     /// Atomic: with a subscription already under the key, its token is replaced only when the
-    /// posted one's `expires_at` is later, and its `subscribed_at` is kept either way.
+    /// posted one's `expires_at` is later, and its `subscribed_at` and `failing_since` are kept
+    /// either way: a fresh capability is not a pull that succeeded.
     fn put(&self, subscription: Subscription) -> StoreFuture<'_, PutOutcome>;
 
     /// [`put`](Self::put), unless it would create a key while the subscriber already holds
@@ -223,6 +243,11 @@ pub trait SubscriptionStore: fmt::Debug + Send + Sync {
     /// Every subscription feeding `job`, live or lapsed, ordered by subscriber.
     fn of_job<'a>(&'a self, job: &'a JobKey) -> StoreFuture<'a, Vec<Subscription>>;
 
+    /// Record how `job`'s last pull ended, on every subscription feeding it: `Some(at)` for one
+    /// that failed at `at`, which keeps an earlier `failing_since`, and `None` for one that
+    /// succeeded, which clears it.
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()>;
+
     /// Every job with at least one subscription live at `now`, each once, in [`JobKey`] order.
     fn live_jobs(&self, now: Timestamp) -> StoreFuture<'_, Vec<JobKey>>;
 }
@@ -248,6 +273,10 @@ impl JobSource for SubscriptionJobs {
             tracing::debug!(jobs = jobs.len(), "listed the live subscriptions' jobs");
             Ok(jobs)
         })
+    }
+
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        self.store.settle(job, failed_at)
     }
 }
 

@@ -274,6 +274,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: ShareCommands,
     },
+    /// Take files from people without an account, through upload links
+    Drop {
+        #[command(subcommand)]
+        command: DropCommands,
+    },
     /// Follow albums whose home is another server: subscribe with the capability a share
     /// invite carried, list what this account follows, and unsubscribe
     Federation {
@@ -1106,9 +1111,92 @@ pub(crate) enum ShareCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Open a share link somebody sent you, and save the files it shows. Needs no account: the
+    /// files are decrypted here, and the server that has them learns neither the link's secret nor
+    /// its passphrase
+    Open {
+        /// The whole URL you were sent, with everything after its #. Quote it
+        #[arg(value_name = "URL")]
+        url: String,
+        /// Folder to save the files in; made if missing. A file already there is left alone
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// Read the link's passphrase from stdin instead of prompting, if it has one
+        #[arg(long)]
+        link_passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: what was shared, and each file's asset
+        /// id, content type, size, path, and whether it was written
+        #[arg(long)]
+        json: bool,
+    },
     /// Revoke a share link, so its URL stops opening
     Revoke {
         /// The link's opaque id: the 32 hex characters after /s/ in its URL
+        #[arg(value_name = "OPAQUE_ID")]
+        opaque_id: String,
+        /// Print the outcome as one JSON document on stdout: the revoked link's opaque id
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum DropCommands {
+    /// Issue, list and revoke the links people upload through
+    Link {
+        #[command(subcommand)]
+        command: DropLinkCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum DropLinkCommands {
+    /// Issue an upload link, and print the URL to send. Files sent through it are encrypted in the
+    /// sender's browser and wait for you to accept them
+    Create {
+        /// Path to the Capsule library whose keys open what is sent
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// When the link stops taking files, as an RFC 3339 timestamp (e.g. 2026-12-31T23:59:59Z)
+        #[arg(long, value_name = "TIMESTAMP")]
+        expires_at: Option<String>,
+        /// The most bytes the link takes in total, counted encrypted
+        #[arg(long, value_name = "BYTES")]
+        max_total_bytes: Option<u64>,
+        /// The most files the link takes
+        #[arg(long, value_name = "COUNT")]
+        max_file_count: Option<u32>,
+        /// The most bytes one file may have, counted encrypted
+        #[arg(long, value_name = "BYTES")]
+        max_file_size: Option<u64>,
+        /// Close the link after its first file
+        #[arg(long)]
+        single_use: bool,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Protect the link with a passphrase the sender must type before uploading
+        #[arg(long)]
+        protect: bool,
+        /// With --protect, read the link passphrase from stdin instead of prompting (the line
+        /// after the library passphrase when --passphrase-stdin is also given)
+        #[arg(long, requires = "protect")]
+        link_passphrase_stdin: bool,
+        /// Print the issued link as one JSON document on stdout: its opaque id, URL, limits, and
+        /// whether it is passphrase-protected
+        #[arg(long)]
+        json: bool,
+    },
+    /// List this account's upload links, oldest first, revoked ones included
+    List {
+        /// Print the links as one JSON array on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke an upload link, so it takes no more files. What already arrived stays
+    Revoke {
+        /// The link's opaque id: the 32 hex characters after /u/ in its URL
         #[arg(value_name = "OPAQUE_ID")]
         opaque_id: String,
         /// Print the outcome as one JSON document on stdout: the revoked link's opaque id

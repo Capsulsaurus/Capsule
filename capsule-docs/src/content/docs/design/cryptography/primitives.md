@@ -141,7 +141,7 @@ P3. Wrap refuses parameters outside the bounds above. Only a build for tests als
 
 P4. Unwrap checks the declared parameters against the bounds before running Argon2id. Out of bounds is its own error, never "wrong passphrase".
 
-P5 (planned #1513). A passphrase verifier also uses a 32-byte salt. Upload links draw 16 bytes today.
+P5. A passphrase verifier also uses a 32-byte random salt.
 
 P6. A writer never emits parameters that an older reader in the supported window would refuse. Raising a ceiling is a change to the table above.
 
@@ -335,4 +335,3 @@ Not tested: the compiled-in ML-DSA against published vectors.
 ## Gaps
 
 - [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): MLS commits, messages and GroupInfo are signed with Ed25519 alone.
-- [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.

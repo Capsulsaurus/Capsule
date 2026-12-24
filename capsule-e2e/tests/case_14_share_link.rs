@@ -4,8 +4,8 @@
 //! which is what `capsule share create` and `capsule share revoke` run, over the session
 //! `capsule auth login` persists. The viewer's leg has nothing but the printed URL: a bare
 //! generated client with no session fetches what the public `/s/` path serves, and the
-//! `capsule-wasm` entry points the web viewer calls (`open_share_metadata_wasm`, `open_share`,
-//! `ShareScope::decrypt_blob`) open it natively, as
+//! `capsule-wasm` entry points the web viewer calls (`open_share_metadata_wasm`,
+//! `ShareMetadataView::unlock`, `ShareScope::decrypt_blob`) open it natively, as
 //! `capsule-server/tests/share.rs::a_published_link_opens_through_the_browser_surface_from_what_the_server_serves`
 //! does in-process.
 //!
@@ -14,16 +14,15 @@
 //! issue a link over originals the server does not hold yet; and revocation turning the link
 //! into the public path's one indistinguishable `404`.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_cli::remote::RemoteConfig;
 use capsule_cli::session::SessionStore;
 use capsule_cli::share::{self, CreateRequest, IssuedShare, ShareCommandError};
-use capsule_core::sharing::ShareScope;
+use capsule_core::sharing::{ShareScope, SharingError};
 use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
 use capsule_sdk::rest;
+use capsule_sdk::share::open::OpenShareError;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -86,40 +85,27 @@ async fn open_as_viewer(
     let view = capsule_wasm::open_share_metadata_wasm(&record, id, fragment)
         .expect("the served record opens with the URL alone");
 
-    let scope = if passphrase.is_some() {
-        assert_eq!(
-            view.link_scope_b64().expect("projects"),
-            None,
-            "a passphrase link's scope is not in the fragment-sealed record"
-        );
-        let wrapped = viewer
-            .share_wrapped_secret(id)
-            .await
-            .expect("a passphrase link serves its wrapped scope")
-            .into_inner();
+    assert_eq!(view.needs_passphrase(), passphrase.is_some());
+    let wrapped = if passphrase.is_some() {
         // A wrong passphrase is not tried here: every `capsule-wasm` refusal builds a
         // `JsError`, which aborts off wasm32. `capsule_core::sharing`'s own tests cover it.
-        BASE64.encode(&wrapped)
+        let served = viewer
+            .share_wrapped_secret(id)
+            .await
+            .expect("a passphrase link serves its wrapped scope");
+        Some(served.into_inner().to_vec())
     } else {
-        view.link_scope_b64()
-            .expect("projects")
-            .expect("a link-only record carries its scope")
+        None
     };
-    let scope = capsule_wasm::open_share(&scope, id, fragment, passphrase.map(str::to_owned))
+    let scope = view
+        .unlock(wrapped, passphrase.map(str::to_owned))
         .expect("the scope opens");
 
     let mut opened = Vec::new();
     for asset in view.assets() {
         let ciphertext = blob(&viewer, id, &asset.content_hash()).await;
         let plaintext = scope
-            .decrypt_blob(
-                &asset.asset_id(),
-                asset.amk_version(),
-                &asset.nonce_prefix_hex(),
-                &asset.content_hash(),
-                &ciphertext,
-                asset.wrapped_file_key_hex(),
-            )
+            .decrypt_blob(&asset.asset_id(), &ciphertext)
             .expect("every covered asset decrypts");
         opened.push((asset.asset_id(), plaintext));
     }
@@ -250,6 +236,49 @@ async fn e2e_case_14_a_link_the_cli_issues_opens_from_its_url_and_stops_when_rev
         vec![(large.to_string(), source_bytes(&owner, "large.jpg"))]
     );
 
+    // The native client opens the same links, with neither a library nor a session, and leaves what
+    // it already saved alone (#1469).
+    let folder = tempfile::tempdir().expect("a folder to save in");
+    let no_passphrase = || Err("an album link without a passphrase asks for none");
+    let first = share::open(&album_link.url, folder.path(), no_passphrase)
+        .await
+        .expect("`capsule share open` opens the album link");
+    assert_eq!(first.kind, capsule_core::sharing::ScopeKind::Album);
+    let mut saved: Vec<_> = first
+        .files
+        .iter()
+        .map(|file| {
+            assert!(file.written);
+            let bytes = std::fs::read(&file.path).expect("the file is saved");
+            assert_eq!(bytes.len() as u64, file.size);
+            (file.asset_id.to_string(), bytes)
+        })
+        .collect();
+    saved.sort();
+    assert_eq!(saved, expected);
+    let again = share::open(&album_link.url, folder.path(), no_passphrase)
+        .await
+        .expect("opening it again succeeds");
+    assert!(again.files.iter().all(|file| !file.written));
+    assert_eq!(
+        std::fs::read_dir(folder.path()).expect("lists").count(),
+        2,
+        "nothing unfinished is left behind"
+    );
+    let protected = tempfile::tempdir().expect("a folder to save in");
+    let answer = |passphrase: &'static str| move || Ok::<_, String>(passphrase.to_owned());
+    match share::open(&asset_link.url, protected.path(), answer("a guess")).await {
+        Err(ShareCommandError::Open(OpenShareError::Sharing(SharingError::WrongPassphrase))) => {}
+        other => panic!("a wrong passphrase opens nothing: {other:?}"),
+    }
+    let one = share::open(&asset_link.url, protected.path(), answer(LINK_PASSPHRASE))
+        .await
+        .expect("the passphrase opens it");
+    assert_eq!(
+        std::fs::read(&one.files[0].path).expect("the file is saved"),
+        source_bytes(&owner, "large.jpg")
+    );
+
     // Revocation turns the link into the same 404 an id that never existed gets.
     let never_issued = Uuid::now_v7().simple().to_string();
     let baseline = not_found(&server, &never_issued).await;
@@ -262,6 +291,11 @@ async fn e2e_case_14_a_link_the_cli_issues_opens_from_its_url_and_stops_when_rev
         baseline,
         "a revoked link is indistinguishable from one that never existed"
     );
+
+    match share::open(&album_link.url, folder.path(), no_passphrase).await {
+        Err(ShareCommandError::Open(OpenShareError::NotFound)) => {}
+        other => panic!("a revoked link does not open: {other:?}"),
+    }
 
     // The other link is untouched, and revoking it again answers the same.
     assert_eq!(

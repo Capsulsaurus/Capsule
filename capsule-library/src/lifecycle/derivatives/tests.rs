@@ -562,7 +562,7 @@ fn adopt(
     use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
 
     let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).unwrap();
-    let sealed = seal_drop(bytes, &link.drop_pubkey, content_type).unwrap();
+    let sealed = seal_drop(bytes, &link.drop_pubkey, link.link_id, content_type, None).unwrap();
     let ciphertext = sealed.ciphertext.clone();
     let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
     let adopted = DropAdopter::adopt(ws, drop_id, album).expect("the adoption commits");

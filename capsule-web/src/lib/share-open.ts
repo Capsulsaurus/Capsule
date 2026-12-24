@@ -1,23 +1,21 @@
 // Client-side share-link open surface.
 //
 // Thin wrapper over the `capsule-wasm` module (built by `mise run build-wasm`). All the
-// share-link crypto — Argon2id passphrase unwrap, link-secret decapsulation, and STREAM blob
-// decryption — runs here in the browser: the URL `#{secret}` fragment and any passphrase never
-// reach the server (SSoT: the Share Links design doc). The wasm side is byte-identical to the
-// Rust issuer, proven by the cross-language KAT in `share-open.test.ts`.
+// share-link crypto — the check that the link's own key signed its record, the Argon2id passphrase
+// unwrap, link-secret decapsulation, and STREAM blob decryption — runs here in the browser: the URL
+// fragment and any passphrase never reach the server (SSoT: the Share Links design doc). The wasm
+// side is the Rust issuer's own code, proven by the cross-language KAT in `share-open.test.ts`.
 
 import {
     type CapsuleApi,
-    openShare,
     openShareMetadata,
     type SharedMetadataResponse,
+    type ShareMetadataView,
     type ShareScope,
-    shareIsPassphraseProtected,
 } from '@/generated/wasm/capsule_wasm';
 import { apiFailure } from './wasm';
 
 export type { ShareScope };
-export { openShare, openShareMetadata, shareIsPassphraseProtected };
 
 /** One covered asset, as the sealed share metadata record describes it. */
 export interface ShareAsset {
@@ -26,10 +24,6 @@ export interface ShareAsset {
     contentHash: string;
     contentType: string;
     size: number;
-    amkVersion: number;
-    noncePrefixHex: string;
-    keyMode: 'derived' | 'wrapped';
-    wrappedFileKeyHex?: string;
 }
 
 /** The opened share metadata record: what the viewer lists and decrypts. */
@@ -44,60 +38,46 @@ export interface ShareMetadata {
  *
  * - `unavailable`: the link is not served, or this URL's fragment does not open it. One state on
  *   purpose: a wrong fragment must look like a missing link.
- * - `redirect`: a peer that does not host the share pointed at its home server.
- * - `passphrase`: the record opened; the scope needs the passphrase to open.
- * - `open`: the record opened, and `wrapped` opens with the fragment alone.
- *
- * `wrapped` is the base64 canonical-CBOR `WrappedScope` that {@link openShare} takes.
+ * - `unusable`: this URL or its record is not one this viewer reads, because the URL was cut off
+ *   or an earlier version made the link. Trying again cannot help; only a new link can.
+ * - `passphrase`: the record opened; `unlock` opens the link with the passphrase, or throws
+ *   `wrong_secret` and can be called again.
+ * - `open`: the record opened, and `scope` with it.
  */
 export type ShareLoad =
     | { kind: 'unavailable' }
-    | { kind: 'redirect'; homeServer: string }
-    | { kind: 'passphrase'; meta: ShareMetadata; wrapped: string }
-    | { kind: 'open'; meta: ShareMetadata; wrapped: string };
+    | { kind: 'unusable' }
+    | {
+          kind: 'passphrase';
+          meta: ShareMetadata;
+          unlock: (passphrase: string) => ShareScope;
+      }
+    | { kind: 'open'; meta: ShareMetadata; scope: ShareScope };
 
-/** Base64 of raw octets, the encoding {@link openShare} takes its wrapped scope in. */
-function toBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-}
-
-/** Copy the wasm record into plain objects, so nothing the caller holds needs freeing. */
-function readMetadata(
-    view: ReturnType<typeof openShareMetadata>,
-): ShareMetadata & { linkScope: string | undefined } {
+/** Copy what the record lists into plain objects, so nothing of it the caller holds needs
+ *  freeing. */
+function readMetadata(view: ShareMetadataView): ShareMetadata {
     const assets = view.assets().map((asset) => {
         const record: ShareAsset = {
             assetId: asset.assetId,
             contentHash: asset.contentHash,
             contentType: asset.contentType,
             size: asset.size,
-            amkVersion: asset.amkVersion,
-            noncePrefixHex: asset.noncePrefixHex,
-            keyMode: asset.keyMode === 'wrapped' ? 'wrapped' : 'derived',
-            wrappedFileKeyHex: asset.wrappedFileKeyHex,
         };
         asset.free();
         return record;
     });
-    const meta = {
-        expiresAt: view.expiresAt() ?? null,
-        assets,
-        linkScope: view.linkScopeB64(),
-    };
-    view.free();
-    return meta;
+    return { expiresAt: view.expiresAt() ?? null, assets };
 }
 
 /**
  * Load a share link the way the server serves it: the metadata record (`GET /s/{opaque_id}`),
  * then the sealed record at its `metadata_hash` (`/s/{opaque_id}/blob/{hash}`), opened here with
  * the fragment, then — for a passphrase link only — the wrapped secret as octets
- * (`/s/{opaque_id}/wrapped-secret`). A link-only link's scope is inside the record.
+ * (`/s/{opaque_id}/wrapped-secret`). A link-only link's keys are inside the record.
  *
- * Throws a stable code (`malformed`) for a record this reader cannot use,
- * and lets a network failure propagate; every refusal the server makes is `unavailable`.
+ * Throws a stable code (`tampered` for a record the link's issuer did not publish), and lets a
+ * network failure propagate; every refusal the server makes is `unavailable`.
  */
 export async function loadShare(
     api: CapsuleApi,
@@ -113,25 +93,29 @@ export async function loadShare(
         return refused(error);
     }
 
-    let opened: ReturnType<typeof readMetadata>;
+    let view: ShareMetadataView;
     try {
-        opened = readMetadata(openShareMetadata(blob, opaqueId, fragment));
+        view = openShareMetadata(blob, opaqueId, fragment);
     } catch (error) {
-        if (shareOpenCode(error) === 'wrong_secret')
-            return { kind: 'unavailable' };
+        const code = shareOpenCode(error);
+        if (code === 'wrong_secret') return { kind: 'unavailable' };
+        if (code === 'malformed') return { kind: 'unusable' };
         throw error;
     }
-    const { linkScope, ...meta } = opened;
+    const meta = readMetadata(view);
 
-    if (!served.passphrase_protected) {
-        // A link with no passphrase has no wrapped secret on the server; its scope is in the
-        // record, and a record without one cannot be opened.
-        if (linkScope === undefined) throw new Error('malformed');
-        return { kind: 'open', meta, wrapped: linkScope };
+    // The signed record says whether there is a passphrase; what the server says about it is not
+    // read, so it cannot talk a viewer into another answer.
+    if (!view.needsPassphrase()) {
+        return { kind: 'open', meta, scope: view.unlock() };
     }
     try {
-        const wrapped = toBase64(await api.shareWrappedSecret(opaqueId));
-        return { kind: 'passphrase', meta, wrapped };
+        const wrapped = await api.shareWrappedSecret(opaqueId);
+        return {
+            kind: 'passphrase',
+            meta,
+            unlock: (passphrase) => view.unlock(wrapped, passphrase),
+        };
     } catch (error) {
         return refused(error);
     }
@@ -141,65 +125,25 @@ export async function loadShare(
 function refused(error: unknown): ShareLoad {
     const failure = apiFailure(error);
     if (failure === null || failure.status < 400) throw error;
-    // A peer that does not host the share returns a home-server pointer (never content, never a
-    // redirect), which the caller resolves.
-    const home = failure.status === 421 && failure.body?.home_server;
-    return typeof home === 'string'
-        ? { kind: 'redirect', homeServer: home }
-        : { kind: 'unavailable' };
-}
-
-/** The per-asset crypto-envelope params the serve response carries; exactly what
- *  {@link decryptShareBlob} feeds `ShareScope.decryptBlob`. */
-export interface ShareAssetCryptoParams {
-    /** The served `asset_id` (the file UUID the per-file key is derived for). */
-    assetId: string;
-    /** The ciphertext's content address (`content_hash`), which the served octets must hash to. */
-    contentHash: string;
-    /** The crypto-manifest AMK epoch (`amk_version`); `0` for an asset-scoped grant. */
-    amkVersion: number;
-    /** Lowercase-hex of the asset's STREAM nonce prefix (`nonce_prefix`). */
-    noncePrefixHex: string;
-    /** How the asset's file key is obtained (`key_mode`). Absent means `derived`, as it is
-     *  wire-absent on a derived manifest; `wrapped` is an adopted web-upload drop. */
-    keyMode?: 'derived' | 'wrapped';
-    /** Lowercase-hex of the AMK-sealed `wrapped_file_key`; present iff `keyMode` is
-     *  `wrapped`. */
-    wrappedFileKeyHex?: string;
+    return { kind: 'unavailable' };
 }
 
 /**
  * Decrypt one covered asset's ciphertext blob to plaintext, entirely in the browser.
  *
- * The single decrypt path shared by the guest viewer and the cross-language KAT: it derives the
- * asset's per-file key from the opened {@link ShareScope} and STREAM-decrypts the `ciphertext`
- * (the bytes from `/s/{opaque-id}/blob/{hash}`), once they hash to the address the share's record
- * names. An AEAD tag alone does not say which file it is. A `wrapped`
- * asset's key is unwrapped from its `wrappedFileKeyHex` rather than re-derived. Throws a stable
- * machine code (`scope_unavailable`, `tampered`, `unsupported`, `malformed`) mapped by {@link shareOpenCode};
- * `malformed` too when `keyMode` and `wrappedFileKeyHex` disagree, since a manifest carries the
- * wrapped key iff its mode is `wrapped`.
+ * `ciphertext` is the bytes of `/s/{opaque-id}/blob/{contentHash}`, held to that address first: an
+ * AEAD tag alone does not say which file it is. Throws a stable machine code (`scope_unavailable`,
+ * `tampered`, `unsupported`, `malformed`) mapped by {@link shareOpenCode}.
  */
 export function decryptShareBlob(
     scope: ShareScope,
-    params: ShareAssetCryptoParams,
+    assetId: string,
     ciphertext: Uint8Array,
 ): Uint8Array<ArrayBuffer> {
-    const wrapped = params.keyMode === 'wrapped';
-    if (wrapped !== (params.wrappedFileKeyHex !== undefined)) {
-        throw new Error('malformed');
-    }
     // wasm-bindgen copies the plaintext out of wasm memory (`.slice()`) into a fresh, unshared
     // `ArrayBuffer`, but declares it as a bare `Uint8Array`; narrowing it here is what lets the
     // viewer hand it to `Blob` without a copy.
-    return scope.decryptBlob(
-        params.assetId,
-        params.amkVersion,
-        params.noncePrefixHex,
-        params.contentHash,
-        ciphertext,
-        wrapped ? params.wrappedFileKeyHex : undefined,
-    ) as Uint8Array<ArrayBuffer>;
+    return scope.decryptBlob(assetId, ciphertext) as Uint8Array<ArrayBuffer>;
 }
 
 /**

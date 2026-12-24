@@ -82,14 +82,23 @@ labels! {
         SealAlbumStore = "master-seal/album-store/v1",
         /// Seals one album's escrowed keys.
         SealAlbumEscrow = "master-seal/album-escrow/v1",
-        /// Seals the private half of an upload link's Drop Key.
+        /// Seals the private half of an upload link's Drop Key, salted with the link's opaque id.
         SealDropKey = "master-seal/drop-key/v1",
 
         // HKDF-SHA512, under a share link's secret and salted with its opaque id.
         /// The key that wraps a share link's scope.
-        ShareScopeWrap = "share-scope-wrap/v1",
+        ShareScopeWrap = "share-scope-wrap/v2",
         /// The key that seals a share link's metadata record.
-        ShareMetadata = "share-metadata/v1",
+        ShareMetadata = "share-metadata/v2",
+
+        // HKDF-SHA512, under the KEM secret of a guest drop.
+        /// The key that wraps a drop's file key and name, salted with the hash of the link and the
+        /// descriptor.
+        DropKeyWrap = "drop-key-wrap/v1",
+
+        // HMAC-SHA-256, under an upload link's passphrase verifier.
+        /// Opens the message of a guest's proof that it knows the passphrase.
+        DropPassphraseProof = "capsule/drop-passphrase-proof/v1",
 
         // HKDF-SHA512, under a backup artifact's wrap key.
         /// Seals the artifact's ledger of album keys.

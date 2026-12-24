@@ -175,7 +175,17 @@ pub async fn live_filters_by_album_and_peer_and_excludes_the_revoked_and_expired
     .into_iter()
     .map(|record| record.jti)
     .collect();
-    assert_eq!(by_peer, vec![b.jti]);
+    assert_eq!(by_peer, vec![b.jti.clone()]);
+
+    let every: Vec<String> = ok(
+        h.capabilities().live(&CapabilityFilter::All, later).await,
+        "list every live capability",
+    )
+    .into_iter()
+    .map(|record| record.jti)
+    .collect();
+    assert!(every.contains(&a.jti) && every.contains(&b.jti));
+    assert!(!every.contains(&revoked.jti) && !every.contains(&expiring.jti));
 }
 
 /// Revoking an issued capability sets `revoked_at`, publishes its `jti`, and is idempotent.

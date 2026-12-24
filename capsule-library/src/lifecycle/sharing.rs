@@ -1,9 +1,9 @@
 //! View-only share links — the [`ShareLinkIssuer`] half of the workspace and the scope
 //! material it encapsulates.
 
-use capsule_core::crypto::provenance::KeyMode;
+use capsule_core::crypto::provenance::ManifestCore;
 use capsule_core::sharing::{
-    LINK_SECRET_LEN, RevocationRecord, ScopeMaterial, ShareLink, ShareLinkId, ShareLinkIssuer,
+    LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId, ShareLinkIssuer,
     ShareLinkRecord, SharePublication, ShareScope, SharedAsset, SharingError, encapsulate_scope,
     generate_opaque_id, publish_share,
 };
@@ -19,71 +19,80 @@ impl Workspace {
         self.share_links.get(link)
     }
 
-    /// Resolve the scope's decryption material to encapsulate into a link. Fails with
-    /// [`SharingError::ScopeUnavailable`] if the scope is not managed by this workspace.
-    fn scope_material(
+    /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of
+    /// the album that is not in trash. An asset in trash is not shareable: asset scope refuses it,
+    /// and album scope leaves it out.
+    fn covered_assets(
         &self,
         scope: ShareScope,
-    ) -> std::result::Result<ScopeMaterial, SharingError> {
+    ) -> std::result::Result<Vec<&AssetState>, SharingError> {
         match scope {
             ShareScope::Asset(asset_id) => {
                 let asset = self
                     .assets
                     .get(&asset_id)
                     .ok_or(SharingError::ScopeUnavailable)?;
-                let album = self
-                    .albums
-                    .get(&asset.album_id)
-                    .ok_or(SharingError::ScopeUnavailable)?;
-                let head = &asset
-                    .chain
-                    .records()
-                    .last()
-                    .expect("provenance chain is never empty")
-                    .manifest
-                    .core;
-                if !album.amks.contains_key(&head.file_key_epoch().0) {
+                if asset_is_deleted(asset) {
+                    tracing::info!(%asset_id, "share link: an asset in trash is not shareable");
                     return Err(SharingError::ScopeUnavailable);
                 }
-                // Carry the head's file key, honouring its `key_mode`: a derived key is folded
-                // under the manifest's `nonce_prefix` (which the recipient re-uses to decrypt),
-                // and an adopted drop's is unwrapped from `wrapped_file_key`.
-                let file_key = self.original_file_key(album, head).map_err(|e| {
-                    tracing::warn!(%asset_id, error = %e, "share link: asset file key recovery failed");
-                    SharingError::Crypto("asset file key recovery failed")
-                })?;
-                Ok(ScopeMaterial::Asset {
-                    file_id: asset_id,
-                    file_key,
-                })
+                Ok(vec![asset])
             }
             ShareScope::Album(album_id) => {
-                let album = self
-                    .albums
-                    .get(&album_id)
-                    .ok_or(SharingError::ScopeUnavailable)?;
-                Ok(ScopeMaterial::Album {
-                    album_id,
-                    amks: album.amks.clone(),
-                })
+                if !self.albums.contains_key(&album_id) {
+                    return Err(SharingError::ScopeUnavailable);
+                }
+                let mut covered: Vec<&AssetState> = self
+                    .assets
+                    .values()
+                    .filter(|asset| asset.album_id == album_id && !asset_is_deleted(asset))
+                    .collect();
+                covered.sort_by_key(|asset| asset.asset_id);
+                Ok(covered)
             }
         }
     }
 
+    /// The keys to encapsulate into a link over `scope`: the file key of each asset it covers now,
+    /// and no album key, so an asset added later stays closed to the link (#1365).
+    ///
+    /// One key that cannot be recovered fails the whole link, rather than publish an album with an
+    /// asset missing from it.
+    fn scope_material(
+        &self,
+        scope: ShareScope,
+    ) -> std::result::Result<ScopeMaterial, SharingError> {
+        let mut material = ScopeMaterial {
+            kind: match scope {
+                ShareScope::Asset(_) => ScopeKind::Asset,
+                ShareScope::Album(_) => ScopeKind::Album,
+            },
+            file_keys: std::collections::BTreeMap::new(),
+        };
+        for asset in self.covered_assets(scope)? {
+            let asset_id = asset.asset_id;
+            let album = self
+                .albums
+                .get(&asset.album_id)
+                .ok_or(SharingError::ScopeUnavailable)?;
+            let head = head_core(asset);
+            let epoch = head.file_key_epoch().0;
+            if !album.amks.contains_key(&epoch) {
+                tracing::warn!(%asset_id, epoch, "share link: no album key of the asset's epoch");
+                return Err(SharingError::ScopeUnavailable);
+            }
+            let file_key = self.original_file_key(album, head).map_err(|e| {
+                tracing::warn!(%asset_id, error = %e, "share link: asset file key recovery failed");
+                SharingError::Crypto("asset file key recovery failed")
+            })?;
+            material.file_keys.insert(asset_id, file_key.into());
+        }
+        Ok(material)
+    }
+
     /// The per-asset records a link over `scope` covers (#622): for each asset, the key-free
     /// parameters a viewer needs to fetch its original's ciphertext and decrypt it under the
-    /// opened scope, read off the asset's **head** manifest and signed sidecar.
-    ///
-    /// - **Asset scope** covers that one asset. The scope material carries its file key
-    ///   directly, so the record says `derived` and no wrapped key, and names the epoch the file's
-    ///   header does, as [`SharedAsset`] documents for an asset-scoped grant: the wrapped key would be a field the
-    ///   viewer never reads.
-    /// - **Album scope** covers every asset in the album that is not in trash, in asset-id order
-    ///   so the same album publishes the same record. Each keeps the epoch of its file key, its key mode
-    ///   and wrapped key, because the viewer recovers the file key from the grant's AMKs.
-    ///
-    /// An asset in trash is not shareable: asset scope refuses it with
-    /// [`SharingError::ScopeUnavailable`], and album scope leaves it out.
+    /// opened scope, read off the asset's **head** manifest and signed sidecar, in asset-id order.
     ///
     /// Each record carries the asset's sidecar as it may cross the boundary: the
     /// [Privacy on Export] strip ([`sidecar_for_export`]) under `privacy`, the per-export
@@ -101,68 +110,32 @@ impl Workspace {
         scope: ShareScope,
         privacy: ExportPrivacy,
     ) -> std::result::Result<Vec<SharedAsset>, SharingError> {
-        let record = |asset: &AssetState, grant: Grant| {
-            let head = &asset
-                .chain
-                .records()
-                .last()
-                .expect("provenance chain is never empty")
-                .manifest
-                .core;
-            let (amk_version, key_mode, wrapped_file_key) = match grant {
-                Grant::FileKey => (head.stream_id().key_epoch, KeyMode::Derived, None),
-                Grant::Amks => (
-                    head.file_key_epoch().0,
-                    head.key_mode,
-                    head.wrapped_file_key.clone(),
-                ),
-            };
-            SharedAsset {
-                asset_id: asset.asset_id,
-                content_hash: head.ciphertext_hash,
-                content_type: asset.sidecar.content_type.clone(),
-                size: head.plaintext_size,
-                amk_version,
-                nonce_prefix: head.nonce_prefix,
-                key_mode,
-                wrapped_file_key,
-                sidecar: Some(sidecar_for_export(&asset.sidecar, privacy).to_canonical_vec()),
-            }
-        };
-        match scope {
-            ShareScope::Asset(asset_id) => {
-                let asset = self
-                    .assets
-                    .get(&asset_id)
-                    .ok_or(SharingError::ScopeUnavailable)?;
-                if asset_is_deleted(asset) {
-                    tracing::info!(%asset_id, "share link: an asset in trash is not shareable");
-                    return Err(SharingError::ScopeUnavailable);
+        Ok(self
+            .covered_assets(scope)?
+            .into_iter()
+            .map(|asset| {
+                let head = head_core(asset);
+                SharedAsset {
+                    asset_id: asset.asset_id,
+                    content_hash: head.ciphertext_hash,
+                    content_type: asset.sidecar.content_type.clone(),
+                    size: head.plaintext_size,
+                    key_epoch: head.stream_id().key_epoch,
+                    nonce_prefix: head.nonce_prefix,
+                    sidecar: Some(sidecar_for_export(&asset.sidecar, privacy).to_canonical_vec()),
                 }
-                Ok(vec![record(asset, Grant::FileKey)])
-            }
-            ShareScope::Album(album_id) => {
-                if !self.albums.contains_key(&album_id) {
-                    return Err(SharingError::ScopeUnavailable);
-                }
-                let mut covered: Vec<&AssetState> = self
-                    .assets
-                    .values()
-                    .filter(|asset| asset.album_id == album_id && !asset_is_deleted(asset))
-                    .collect();
-                covered.sort_by_key(|asset| asset.asset_id);
-                Ok(covered
-                    .into_iter()
-                    .map(|asset| record(asset, Grant::Amks))
-                    .collect())
-            }
-        }
+            })
+            .collect())
     }
 
-    /// Everything the server needs to serve `link` (#622): the sealed `share-metadata/v1`
-    /// record over [`shared_assets`](Self::shared_assets), its content address, the `serves`
+    /// Everything the server needs to serve `link` (#622): the signed and sealed
+    /// metadata record over [`shared_assets`](Self::shared_assets), its content address, the `serves`
     /// set, and for a passphrase link the wrapped secret — [`publish_share`] under the link's
-    /// own fragment, opaque id, scope encapsulation and expiry.
+    /// own keys, opaque id, scope encapsulation and expiry.
+    ///
+    /// Call it straight after [`create_link`](ShareLinkIssuer::create_link): the link holds the
+    /// keys of what the scope covered then, so an asset added in between is listed but does not
+    /// open.
     ///
     /// The record is sealed with a fresh nonce on every call, so two calls for one link yield
     /// two different `metadata_hash`es; publish once per link and register what that call
@@ -194,7 +167,7 @@ impl Workspace {
         let covered = assets.len();
         let publication = publish_share(
             &link.wrapped_scope,
-            &link.fragment_secret,
+            &link.keys,
             &link.opaque_id,
             link.expires_at.clone(),
             assets,
@@ -209,21 +182,22 @@ impl Workspace {
     }
 }
 
-/// How a link's scope material yields a covered asset's file key, which decides what that
-/// asset's [`SharedAsset`] record must carry.
-#[derive(Clone, Copy)]
-enum Grant {
-    /// The material is the file key itself (an asset-scoped grant).
-    FileKey,
-    /// The material is the album's AMK ledger, from which the viewer recovers the key.
-    Amks,
+/// The manifest an asset's bytes are read under: the head of its provenance chain.
+fn head_core(asset: &AssetState) -> &ManifestCore {
+    &asset
+        .chain
+        .records()
+        .last()
+        .expect("provenance chain is never empty")
+        .manifest
+        .core
 }
 
 impl ShareLinkIssuer for Workspace {
     /// Issue a view-only share link: resolve the scope's decryption material, encapsulate
-    /// it around a fresh CSPRNG link secret (and, if a passphrase is given, an Argon2id
+    /// it around fresh [`LinkKeys`] (and, if a passphrase is given, an Argon2id
     /// layer on top), draw a 128-bit opaque id, and record the link for revocation. The
-    /// fragment secret is returned to the caller and never persisted server-side.
+    /// link's keys are returned to the caller and never persisted.
     fn create_link(
         &mut self,
         scope: ShareScope,
@@ -231,11 +205,11 @@ impl ShareLinkIssuer for Workspace {
         passphrase: Option<&str>,
     ) -> std::result::Result<ShareLink, SharingError> {
         let material = self.scope_material(scope)?;
-        let fragment_secret = capsule_core::crypto::rng::random_array::<LINK_SECRET_LEN>();
+        let keys = LinkKeys::generate();
         let opaque_id = generate_opaque_id();
         let wrapped_scope = encapsulate_scope(
             &material,
-            &fragment_secret,
+            &keys.secret,
             &opaque_id,
             passphrase,
             self.argon2_params,
@@ -258,7 +232,7 @@ impl ShareLinkIssuer for Workspace {
             link_id,
             opaque_id,
             scope,
-            fragment_secret,
+            keys,
             wrapped_scope,
             expires_at,
         })

@@ -255,28 +255,40 @@
       "okm": "4c56b08eeb31984fccc1993d7c15d445d9b51c8ac7f67deabc2c3b47c79100ac"
     },
     {
-      "label": "share-scope-wrap/v1",
+      "label": "drop-key-wrap/v1",
       "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "salt": "404142434445464748494a4b4c4d4e4f5051525354555657",
-      "okm": "4c19808e6f59f7d23de7efe4ffe7055bde6e6ab2b6d56da5aa73b2bb9ca84622"
+      "okm": "897d3cf4226efdf0c0e7b2a4c3744285784c363e541c728b8e37c58b2454550d"
     },
     {
-      "label": "share-scope-wrap/v1",
+      "label": "drop-key-wrap/v1",
       "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "salt": "",
-      "okm": "a7bc4cc55f5742ad4a31fce706be00c7e2f691ccab3e409212d838ea6dd99aa5"
+      "okm": "ce50ab1731ab2638269782d7891f81d7fd541ee25626d745e5a0a10bcf3867e3"
     },
     {
-      "label": "share-metadata/v1",
+      "label": "share-scope-wrap/v2",
       "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "salt": "404142434445464748494a4b4c4d4e4f5051525354555657",
-      "okm": "62b2fdfd41a2ecd3ce84c6368ac53fcf2d959f98d07d1281c48c2d8e60bdc481"
+      "okm": "92fc21416886507e04fc18d3ccd0af0397a2ebccc46b16e21267ff25513f77f8"
     },
     {
-      "label": "share-metadata/v1",
+      "label": "share-scope-wrap/v2",
       "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "salt": "",
-      "okm": "c58e895244e0ae4abde6ef034a0ef1b59ffda221741366b37b21c1af805b8b81"
+      "okm": "52a48d5086038e4c9e79ea37cefe87d60563fc9c0bfca6688a46e635ddb4b43c"
+    },
+    {
+      "label": "share-metadata/v2",
+      "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "salt": "404142434445464748494a4b4c4d4e4f5051525354555657",
+      "okm": "e79a5ae11d03680b01956031a10775a13f4eb0b4cf7b707f5e1a8ee91e19fdb8"
+    },
+    {
+      "label": "share-metadata/v2",
+      "ikm": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "salt": "",
+      "okm": "a2c02a60291356cfa4045fb78dcff0c4c57ec24239890533a5ea59afdb1e9d2f"
     },
     {
       "label": "backup-ledger-seal/v1",
