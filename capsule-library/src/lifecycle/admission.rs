@@ -3,14 +3,62 @@
 //!
 //! [Closing an Epoch]: https://docs/design/cryptography/write-authorization/#closing-an-epoch
 
+use std::collections::BTreeMap;
+
 use capsule_core::crypto::authority::{Admission, AdmissionCore, AlbumAuthority as _};
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::DeviceDirectory;
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceRecord};
-use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
+use capsule_core::crypto::keys::{AmkVersion, DeviceDirectory};
+use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::verify_asset::{
+    PendingReason, RejectReason, VerifyOutcome, verify_asset_hashed,
+};
 use uuid::Uuid;
 
-use super::{AssetState, RemoteHead, Result, SyncApplyOutcome, Workspace};
+use super::{AssetState, QuarantineReason, RemoteHead, Result, SyncApplyOutcome, Workspace};
+
+/// The creates on the account's feed that this library does not hold, which closing an epoch must
+/// admit all the same. Whoever closes one reads the feed to its head first, and gives each such
+/// create to [`Workspace::note_feed_create`].
+///
+/// The default value says that the feed holds nothing this library lacks.
+#[derive(Clone, Debug, Default)]
+pub struct FeedCreates {
+    /// The creates that verified, by asset.
+    verified: BTreeMap<Uuid, FeedCreate>,
+    /// The album of each asset whose create may be an honest one and could not be verified.
+    unsettled: BTreeMap<Uuid, Uuid>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FeedCreate {
+    album_id: Uuid,
+    epoch: AmkVersion,
+    create_hash: Hash32,
+}
+
+impl FeedCreates {
+    /// Whether the create of `asset_id` verified already.
+    #[must_use]
+    pub fn holds(&self, asset_id: &Uuid) -> bool {
+        self.verified.contains_key(asset_id)
+    }
+
+    /// Note that the create of `asset_id` could not be read. Its album stays at its epoch, unless
+    /// the create is noted later on.
+    pub fn unsettle(&mut self, album_id: Uuid, asset_id: Uuid) {
+        self.unsettled.insert(asset_id, album_id);
+    }
+
+    /// Note that the server purged `asset_id`, so there is no create left to admit.
+    pub fn purged(&mut self, asset_id: &Uuid) {
+        self.unsettled.remove(asset_id);
+    }
+
+    /// How many creates of `album_id` are not settled.
+    pub(super) fn unsettled_of(&self, album_id: &Uuid) -> usize {
+        self.unsettled.values().filter(|id| *id == album_id).count()
+    }
+}
 
 impl Workspace {
     /// `verify_asset` against the album's authority, for a record this device may admit.
@@ -52,23 +100,93 @@ impl Workspace {
         })
     }
 
-    /// Record in the album's authority every create of its current epoch this library holds, so
-    /// that closing the epoch admits them.
-    pub(super) fn record_creates(&mut self, album_id: Uuid) -> Result<()> {
-        let ceiling = self.authority(&album_id)?.epoch_ceiling();
-        let creates: Vec<(Uuid, Hash32)> = self
-            .assets
-            .values()
-            .filter(|asset| asset.album_id == album_id)
-            .filter_map(create_of)
-            .filter(|create| create.core.amk_version == ceiling)
-            .map(|create| (create.core.file_id, create.statement_hash()))
-            .collect();
-        tracing::debug!(%album_id, epoch = ceiling.0, creates = creates.len(), "creates recorded for the epoch's closing");
-        if let Some(authority) = self.authorities.get_mut(&album_id) {
-            authority.record_creates(creates);
+    /// Verify the create of `asset_id`, an entry of the account's feed in `album_id`, and note in
+    /// `feed` what closing the album's epoch has to do about it.
+    ///
+    /// One that may verify later leaves the album unsettled: it is of a later schema or epoch, or a
+    /// device this one has not heard of made it. One that never verifies is left out, and so is a
+    /// late one that waits for the user, whose epoch is closed already.
+    ///
+    /// # Errors
+    ///
+    /// The failure of this workspace that stopped the check.
+    pub fn note_feed_create(
+        &self,
+        feed: &mut FeedCreates,
+        album_id: Uuid,
+        asset_id: Uuid,
+        create: &[u8],
+    ) -> Result<()> {
+        use QuarantineReason::{Rejected, UnknownAlbum, UnsupportedRecordVersion};
+        feed.unsettled.remove(&asset_id);
+        match self.check_record(album_id, create, None, None)? {
+            Ok(record) if record.asset_id == asset_id => {
+                let create = FeedCreate {
+                    album_id,
+                    epoch: record.manifest.core.amk_version,
+                    create_hash: record.manifest.statement_hash(),
+                };
+                feed.verified.insert(asset_id, create);
+            }
+            Ok(record) => {
+                tracing::warn!(%album_id, %asset_id, found = %record.asset_id, "a feed entry holds the create of another asset; it is not admitted");
+            }
+            Err(SyncApplyOutcome::Pending(PendingReason::NotAdmitted)) => {
+                tracing::info!(%album_id, %asset_id, "a create came after its epoch closed and waits for the user");
+            }
+            Err(
+                outcome @ (SyncApplyOutcome::Pending(_)
+                | SyncApplyOutcome::Quarantined(
+                    UnknownAlbum(_)
+                    | UnsupportedRecordVersion { .. }
+                    | Rejected(
+                        RejectReason::WrongEpoch
+                        | RejectReason::UnknownDevice
+                        | RejectReason::UntrustedAuthority,
+                    ),
+                )),
+            ) => {
+                tracing::warn!(%album_id, %asset_id, ?outcome, "a create on the feed does not verify yet");
+                feed.unsettle(album_id, asset_id);
+            }
+            Err(outcome) => {
+                tracing::warn!(%album_id, %asset_id, ?outcome, "a create on the feed is refused; closing the epoch leaves it out");
+            }
         }
         Ok(())
+    }
+
+    /// Every create that closing the album's current epoch has to admit: those of the epoch that
+    /// this library holds or keeps the chain of after a purge, and what `feed` adds. A late create
+    /// that verified from the feed is one of the account's own, and is admitted with them.
+    pub(super) fn creates_to_close(
+        &self,
+        album_id: &Uuid,
+        feed: &FeedCreates,
+    ) -> Result<Vec<(Uuid, Hash32)>> {
+        let authority = self.authority(album_id)?;
+        let ceiling = authority.epoch_ceiling();
+        let on_feed = feed.verified.iter().filter(|(asset_id, create)| {
+            create.album_id == *album_id
+                && matches!(
+                    authority.admission(create.epoch, asset_id, &create.create_hash),
+                    Admission::Open | Admission::Late
+                )
+        });
+        let held = self
+            .assets
+            .values()
+            .filter_map(create_of)
+            .chain(self.purged.values().filter_map(create_in))
+            .filter(|create| create.core.album_id == *album_id)
+            .filter(|create| create.core.amk_version == ceiling)
+            .map(|create| (create.core.file_id, create.statement_hash()));
+        let creates: Vec<_> = on_feed
+            .map(|(asset_id, create)| (*asset_id, create.create_hash))
+            .chain(held)
+            .collect();
+        tracing::debug!(%album_id, epoch = ceiling.0, creates = creates.len(), "creates gathered for the epoch's closing");
+        Ok(creates)
     }
 
     /// Admit the create of an asset this workspace now holds, when its epoch closed without it.
@@ -166,7 +284,12 @@ impl Workspace {
 
 /// The create an asset's chain starts with.
 fn create_of(asset: &AssetState) -> Option<&AssetManifest> {
-    let create = &asset.chain.records().first()?.manifest;
+    create_in(&asset.chain)
+}
+
+/// The create `chain` starts with.
+fn create_in(chain: &ProvenanceChain) -> Option<&AssetManifest> {
+    let create = &chain.records().first()?.manifest;
     create.core.action.is_create().then_some(create)
 }
 
@@ -178,4 +301,4 @@ fn is_own_and_live(device_id: &Uuid, directory: &DeviceDirectory) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

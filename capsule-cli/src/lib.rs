@@ -249,7 +249,7 @@ pub async fn run() -> Result<()> {
     tracing::trace!("Parsed CLI arguments: {:#?}", cli);
     remote::RemoteConfig::from_env().trust_configured_ca();
     match cli.command {
-        Some(command) => dispatch(command).await,
+        Some(command) => Box::pin(dispatch(command)).await,
         // `cli::parse` lets a bare invocation through only on a terminal.
         None => tui::run().await,
     }

@@ -451,6 +451,8 @@ design/cryptography/album-keys	R3	8c2986bb032f0706
 design/cryptography/album-keys	R4	cb953f790b29a799
 design/cryptography/album-keys	R5	569400d8cf66e3ec
 design/cryptography/album-keys	R6	8edf897bba037fe2
+design/cryptography/album-keys	R7	51141045747779ee
+design/cryptography/album-keys	R8	3ac8ad11d80809d6
 design/cryptography/comments	A1	ba0f8a31bc0fd856
 design/cryptography/comments	A2	fa958c0c5a9c325e
 design/cryptography/comments	A3	dbf9af15c481b03d
@@ -666,9 +668,11 @@ design/cryptography/write-authorization	C4	fb839885f0377513
 design/cryptography/write-authorization	C5	0d95b6b84f1d8ba3
 design/cryptography/write-authorization	C6	782e7b5243aa7cc2
 design/cryptography/write-authorization	C7	d3cacec321601110
+design/cryptography/write-authorization	C8	a445e87343814c93
+design/cryptography/write-authorization	C9	1ad8454af3d5f096
 design/cryptography/write-authorization	O1	d4d34ad56709a0da
 design/cryptography/write-authorization	O2	49be6ac6aeb3a0a3
-design/cryptography/write-authorization	O3	c44ffd16882193d4
+design/cryptography/write-authorization	O3	d59c57dcdb7c1b98
 design/cryptography/write-authorization	O4	c73c5df13cbd43fa
 design/cryptography/write-authorization	W1	746296ca07add4d4
 design/cryptography/write-authorization	W2	b1edbac326d49b3e
@@ -1913,7 +1917,7 @@ design/threat-model	A8	bea4b65fcddc740c
 design/threat-model	A9	f1ddc41554833d29
 design/threat-model	A10	5a2411ca4cba75c3
 design/threat-model	A11	0f6bf05f57a9c074
-design/threat-model	A12	8e7c68ad2c606d81
+design/threat-model	A12	6a16b3fc779cabd0
 design/threat-model	A13	15b81e8e8d18b504
 design/threat-model	A14	75dde144ecdc6c46
 design/threat-model	A15	b78339a7ea95ba6f

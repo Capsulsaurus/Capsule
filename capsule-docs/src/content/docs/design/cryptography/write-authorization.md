@@ -136,7 +136,9 @@ So closing an epoch fixes what it admitted (:adr[0036]). Whoever opens the next 
 
 ::source{file="capsule-core/src/crypto/authority/admission.rs" symbol="EpochClosing"}
 
-A photo taken offline, or one the closing device had not synced, comes after its epoch closed. It is not suspicious, and it looks exactly like a forged one. So it waits until somebody who may write now says that it belongs.
+The device that closes an epoch may hold only some of its photos, since a sync lists the photos of other devices and does not take them into the library. So it reads the account's feed first, and a photo is admitted because it verifies, not because this device has it.
+
+A photo taken offline, or one that reaches the server after the closing, comes after its epoch closed. It is not suspicious, and it looks exactly like a forged one. So it waits until somebody who may write now says that it belongs.
 
 :::rules[Closed epochs]{complete}
 
@@ -154,6 +156,10 @@ C6. A device admits a late create of its own account by itself, if the device th
 
 C7. A set of admitted creates is taken from anyone, and only if it has the digest and the count the epoch was closed with.
 
+C8. Whoever closes an epoch has read the account's feed to its head, and admits every create of that epoch that verifies, whichever device made it, purged assets that it keeps the chain of included. If the feed cannot be read to its head, or holds a create that may still verify, the epoch stays open and the client says so. A create that never verifies holds up nothing. The closing and the set it is over reach the keystore in one write.
+
+C9. A create of the account's own that arrives while an epoch is being closed is late. A client accepts it while the device that made it is not revoked, and the next closing admits it for good. If that device is revoked before then, it waits for the user (:rule[C6]).
+
 :::
 
 The sets are stored beside the epochs they belong to and travel with them, in the album store, a backup and an escrow. An escrow has a limit of size, so it leaves out the oldest sets when they take too much of it.
@@ -167,6 +173,7 @@ The sets are stored beside the epochs they belong to and travel with them, in th
 | An old version served as new                    | Terminal reject: not the chain head                                           |
 | A derivative of another asset                   | Terminal reject: `source_asset_id` is another                                 |
 | A create came after its epoch closed            | Pending, until it is admitted                                                 |
+| The feed cannot be read when an epoch is due    | The epoch stays open, and the next push tries again                           |
 | The AMK is late                                 | Pending, and reported after 7 days                                            |
 | The album was recovered with no authority       | A typed refusal: its assets are readable and cannot be verified as authorized |
 
@@ -181,7 +188,8 @@ The negative cases are the point of this page, and each rejection has a test.
 - A key that does not come: `capsule-cli/src/remote/tests.rs::an_asset_whose_key_does_not_come_is_reported_after_a_week` and `capsule-cli/src/syncverify/tests.rs::an_epoch_not_known_here_waits_and_a_bad_signature_does_not`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
 - Closed epochs, in the core: `verify_asset/tests.rs::a_create_signed_after_its_epoch_closed_is_held`, `an_admitted_create_cannot_be_exchanged_for_another_of_the_asset`, `a_later_action_of_a_closed_epoch_is_judged_by_its_chain`; `authority/admission/tests.rs::a_create_is_judged_by_every_epoch_closed_since`, `an_admission_needs_the_current_write_key_and_a_live_device`; `authority/reference/tests.rs::a_ledger_carries_what_each_epoch_admitted`; `authority/openmls_authority/accept/tests.rs::a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw`.
-- Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`.
+- Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`, `a_rotation_admits_the_create_of_a_purged_asset`, `a_rotation_admits_a_late_create_the_feed_holds`.
+- What a closing admits: `capsule-library/src/lifecycle/rotation/tests.rs::a_rotation_admits_what_only_the_feed_holds`, `an_album_waits_while_the_feed_holds_a_create_that_may_still_verify`; `capsule-cli/src/remote/tests.rs::an_album_waits_until_the_whole_feed_is_settled`; and over a real server `capsule-e2e/tests/case_06_backup_restore.rs::e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device`.
 - An escrow's limit: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_escrow_leaves_out_the_oldest_creates_and_keeps_every_key`.
 
 `verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it.
@@ -189,6 +197,6 @@ The negative cases are the point of this page, and each rejection has a test.
 ## Gaps
 
 - [#1788](https://github.com/Capsulsaurus/Capsule/issues/1788): changes signed under a closed epoch.
-- [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create, and rebuilding the sets a recovery lost.
+- [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create of a device revoked since, and rebuilding the sets a recovery lost.
 - [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): an album judged by its MLS group.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

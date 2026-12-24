@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::super::fast_workspace;
 use super::*;
+use crate::lifecycle::FeedCreates;
 
 /// The `Workspace` populates `metadata_blob_hash` per the sealing order, the sidecar
 /// binds to the manifest through the prior head, and a one-byte sidecar mutation quarantines.
@@ -314,7 +315,10 @@ fn an_older_asset_is_still_changed_after_a_rotation() {
         |a, asset| a.restore(asset).unwrap(),
     ];
     for (epoch, change) in (2..).zip(changes) {
-        assert_eq!(pair.a.rotate_epoch(album).unwrap(), epoch);
+        assert_eq!(
+            pair.a.rotate_epoch(album, &FeedCreates::default()).unwrap(),
+            epoch
+        );
         let store = pair.a.album_store_snapshot().unwrap();
         pair.b.apply_album_store(&store);
         change(&mut pair.a, &asset);

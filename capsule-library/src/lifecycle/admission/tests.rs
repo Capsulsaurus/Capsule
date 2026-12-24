@@ -22,27 +22,71 @@ fn create_hash(pair: &Pair) -> Hash32 {
 
 /// Mark `a`, the device that made the asset, revoked in the directory `b` goes by.
 fn revoke_a(pair: &mut Pair) {
-    let maker = pair.a.account.device.device_id;
-    let mut core = pair.b.directory.core.clone();
+    revoke(&mut pair.b, pair.a.account.device.device_id);
+}
+
+/// Mark `revoked` as such in the directory `ws` goes by.
+pub(in crate::lifecycle) fn revoke(ws: &mut Workspace, revoked: Uuid) {
+    let mut core = ws.directory.core.clone();
     core.directory_version += 1;
     for device in &mut core.devices {
-        if device.device_id == maker {
+        if device.device_id == revoked {
             device.revoked_at = Some("2026-06-01T00:00:00Z".into());
         }
     }
-    pair.b.directory = core.sign(&pair.b.account.user_ik);
+    ws.directory = core.sign(&ws.account.user_ik);
 }
 
 #[test]
 fn a_rotation_admits_every_create_the_library_holds() {
     let mut pair = pair();
     let hash = create_hash(&pair);
-    pair.a.rotate_epoch(pair.album).unwrap();
+    pair.a
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
     let authority = pair.a.authority(&pair.album).unwrap();
     let admitted = authority.creates_of(FIRST).unwrap();
     assert!(admitted.contains(&pair.asset, &hash));
     assert_eq!(admitted.len(), 1);
     assert_eq!(pair.a.verify(&pair.asset).unwrap(), VerifyOutcome::Accept);
+}
+
+/// A purge keeps the chain, and another device that reads it judges the create first.
+#[test]
+fn a_rotation_admits_the_create_of_a_purged_asset() {
+    let mut pair = pair();
+    let hash = create_hash(&pair);
+    pair.a.soft_delete(&pair.asset, 30).unwrap();
+    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 31);
+    pair.a.purge_at(&pair.asset, later).unwrap();
+    assert!(pair.a.asset(&pair.asset).is_none());
+    pair.a
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
+    let ids = (pair.album, pair.asset);
+    assert_eq!(admission(&pair.a, ids, &hash), Admission::Admitted);
+}
+
+/// A photo the last closing left out is admitted by the next one, while the device that made it is
+/// live. After that its revocation changes nothing.
+#[test]
+fn a_rotation_admits_a_late_create_the_feed_holds() {
+    let mut pair = pair();
+    let hash = create_hash(&pair);
+    let ids = (pair.album, pair.asset);
+    pair.b
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
+    let wire = head_wire(&pair.a, pair.asset);
+    let mut feed = FeedCreates::default();
+    pair.b
+        .note_feed_create(&mut feed, pair.album, pair.asset, &wire.manifest_cbor)
+        .unwrap();
+    assert_eq!(admission(&pair.b, ids, &hash), Admission::Late);
+    pair.b.rotate_epoch(pair.album, &feed).unwrap();
+    revoke_a(&mut pair);
+    let applied = pair.b.apply_remote_entry(entry(pair.album, &wire, None));
+    assert!(applied.as_ref().unwrap().facts().is_some(), "{applied:?}");
 }
 
 /// The other device rotated before it heard of the photo. The photo is the account's own, so
@@ -52,7 +96,9 @@ fn a_late_create_of_an_own_device_is_admitted_as_it_is_adopted() {
     let mut pair = pair();
     let hash = create_hash(&pair);
     let ids = (pair.album, pair.asset);
-    pair.b.rotate_epoch(pair.album).unwrap();
+    pair.b
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
     assert_eq!(admission(&pair.b, ids, &hash), Admission::Late);
     pair.adopt_create();
     assert_eq!(admission(&pair.b, ids, &hash), Admission::Admitted);
@@ -62,7 +108,7 @@ fn a_late_create_of_an_own_device_is_admitted_as_it_is_adopted() {
     drop(b);
     let mut b = Workspace::open(&root, b"device b", FAST_PARAMS).unwrap();
     assert_eq!(admission(&b, ids, &hash), Admission::Admitted);
-    b.rotate_epoch(ids.0).unwrap();
+    b.rotate_epoch(ids.0, &FeedCreates::default()).unwrap();
     assert_eq!(admission(&b, ids, &hash), Admission::Admitted);
     assert_eq!(b.verify(&ids.1).unwrap(), VerifyOutcome::Accept);
 }
@@ -72,7 +118,9 @@ fn a_late_create_of_an_own_device_is_admitted_as_it_is_adopted() {
 #[test]
 fn a_late_create_of_a_revoked_device_waits_for_the_users_decision() {
     let mut pair = pair();
-    pair.b.rotate_epoch(pair.album).unwrap();
+    pair.b
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
     revoke_a(&mut pair);
     let wire = head_wire(&pair.a, pair.asset);
     let apply = |b: &Workspace| {
@@ -101,7 +149,9 @@ fn a_late_create_of_a_revoked_device_waits_for_the_users_decision() {
 #[test]
 fn an_original_is_kept_until_its_create_is_admitted() {
     let mut pair = pair();
-    pair.b.rotate_epoch(pair.album).unwrap();
+    pair.b
+        .rotate_epoch(pair.album, &FeedCreates::default())
+        .unwrap();
     let write_key = pair
         .b
         .albums

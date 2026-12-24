@@ -8,7 +8,8 @@
 //! [Where an AMK Comes From]: https://docs/design/cryptography/album-keys/#where-an-amk-comes-from
 
 use capsule_core::crypto::authority::{
-    AlbumAuthority as _, HistoryPolicy, MlsDeviceIdentity, OpenMlsAuthority, OpenMlsAuthorityError,
+    AdmittedCreates, AlbumAuthority as _, HistoryPolicy, MlsDeviceIdentity, OpenMlsAuthority,
+    OpenMlsAuthorityError,
 };
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
 use uuid::Uuid;
@@ -60,8 +61,7 @@ impl Workspace {
         OpenedEpoch::of(&group, group.epoch_ceiling())
     }
 
-    /// Open the next epoch of `album_id` in its group, and close the current one over the creates
-    /// its ledger holds.
+    /// Open the next epoch of `album_id` in its group, and close the current one over `creates`.
     ///
     /// A group that is not at the album's epoch cannot open the next one, since its epochs count its
     /// commits. That is so once a backup brought an epoch another device opened. A group of another
@@ -71,7 +71,11 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::Group`] when the group does not open in this build or does not commit.
-    pub(super) fn advance_group(&self, album_id: &Uuid) -> Result<OpenedEpoch> {
+    pub(super) fn advance_group(
+        &self,
+        album_id: &Uuid,
+        creates: &AdmittedCreates,
+    ) -> Result<OpenedEpoch> {
         let album = self.album(album_id)?;
         let Some(state) = &album.group else {
             tracing::debug!(%album_id, "album has no MLS group; its next keys are random");
@@ -86,7 +90,6 @@ impl Workspace {
             tracing::warn!(%album_id, %device, group_epoch = at, album_epoch = album.current_epoch, "album MLS group cannot open the album's next epoch; let go, and the album runs on its ledger");
             return Ok(OpenedEpoch::random());
         }
-        let creates = self.authority(album_id)?.open_creates();
         let version = group.advance_alone(self.account.user_id, creates)?;
         OpenedEpoch::of(&group, version)
     }

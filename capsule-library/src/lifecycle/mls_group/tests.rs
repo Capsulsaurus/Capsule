@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
+use crate::lifecycle::FeedCreates;
 
 /// The album's group as its keystore entry holds it.
 fn group_of(ws: &Workspace, album: Uuid) -> OpenMlsAuthority {
@@ -40,12 +41,12 @@ fn an_album_takes_the_keys_of_every_epoch_from_its_group() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     assert_agreed(&ws, album);
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     assert_agreed(&ws, album);
 
     drop(ws);
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
-    assert_eq!(ws.rotate_epoch(album).unwrap(), 3);
+    assert_eq!(ws.rotate_epoch(album, &FeedCreates::default()).unwrap(), 3);
     assert_agreed(&ws, album);
 }
 
@@ -57,7 +58,7 @@ fn the_group_follows_the_account_to_the_id_the_server_gave() {
     let album = ws.create_album("Trip").unwrap();
     let named = Uuid::now_v7();
     ws.bind_account_id(named).unwrap();
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     assert_agreed(&ws, album);
     assert_eq!(group_of(&ws, album).owner(), named);
 }
@@ -67,7 +68,7 @@ fn an_escrow_carries_the_keys_and_the_ledger_and_no_group() {
     let (lib, recovered) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     let escrow = ws.album_key_escrow(&album).unwrap();
     let opened = PersistedAlbum::open_escrow(&escrow, &ws.account.master, album).unwrap();
     assert!(opened.group.is_none());
@@ -83,7 +84,10 @@ fn an_escrow_carries_the_keys_and_the_ledger_and_no_group() {
     .unwrap();
     other.adopt_album_key_escrows(&[(album, escrow)]).unwrap();
     // It goes on alone, with random keys its ledger attests.
-    assert_eq!(other.rotate_epoch(album).unwrap(), 3);
+    assert_eq!(
+        other.rotate_epoch(album, &FeedCreates::default()).unwrap(),
+        3
+    );
     let keys = other.album(&album).unwrap();
     assert!(keys.group.is_none());
     assert_eq!(keys.amks.values().collect::<BTreeSet<_>>().len(), 3);
@@ -100,9 +104,9 @@ fn a_group_left_behind_is_let_go() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     let old = ws.album(&album).unwrap().group.clone();
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     ws.albums.get_mut(&album).unwrap().group = old;
-    assert_eq!(ws.rotate_epoch(album).unwrap(), 3);
+    assert_eq!(ws.rotate_epoch(album, &FeedCreates::default()).unwrap(), 3);
     assert!(ws.album(&album).unwrap().group.is_none());
 }
 
@@ -118,7 +122,7 @@ fn a_group_this_build_cannot_open_is_kept_and_not_rotated_past() {
     drop(ws);
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert!(matches!(
-        ws.rotate_epoch(album),
+        ws.rotate_epoch(album, &FeedCreates::default()),
         Err(LifecycleError::Group(_))
     ));
     let keys = ws.album(&album).unwrap();

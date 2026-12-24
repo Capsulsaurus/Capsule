@@ -1690,6 +1690,10 @@ pub struct PushSummary {
     /// Albums that opened a new epoch when the run ended, because the last one was 30 days old. The
     /// next push escrows its keys before it sends anything sealed with them.
     pub rotated_albums: usize,
+    /// Albums that were due for a new epoch when the run ended and stay at theirs, each with why.
+    /// The next push tries them again. None while the account has another device, since the schedule
+    /// then stands still.
+    pub waiting_rotations: Vec<RotationWait>,
     /// Whether this was a dry run (nothing left the device).
     pub dry_run: bool,
     /// One entry per asset considered, in library order.
@@ -1701,18 +1705,6 @@ impl PushSummary {
     #[must_use]
     pub fn is_no_op(&self) -> bool {
         self.uploaded_blobs == 0 && self.merged_blobs == 0
-    }
-
-    /// Rotate the albums of `workspace` that are due at `now`, but for those with something this run
-    /// left to send.
-    fn rotate_due_albums(
-        &mut self,
-        workspace: &mut Workspace,
-        now: jiff::Timestamp,
-    ) -> Result<(), RemoteError> {
-        let unsettled = self.unsettled_albums(workspace);
-        self.rotated_albums = workspace.rotate_due_albums(now, &unsettled)?.len();
-        Ok(())
     }
 
     /// The albums of `workspace` the server does not hold all of after this run: an asset did not
@@ -2205,6 +2197,8 @@ pub struct PushRun<'a> {
     /// Deduplication would make sending it safe; skipping it is only the cheaper of two correct
     /// runs.
     pub delegated: BTreeSet<Uuid>,
+    /// The time the rotation schedule is judged at when the run ends; `None` is now.
+    pub rotate_at: Option<jiff::Timestamp>,
 }
 
 impl std::fmt::Debug for PushRun<'_> {
@@ -2212,6 +2206,7 @@ impl std::fmt::Debug for PushRun<'_> {
         f.debug_struct("PushRun")
             .field("assets", &self.assets)
             .field("delegated", &self.delegated)
+            .field("rotate_at", &self.rotate_at)
             .field("events", &self.events)
             .field("observed", &self.observer.is_some())
             .finish()
@@ -2243,17 +2238,19 @@ async fn push_with(
 ) -> Result<PushSummary, RemoteError> {
     // Only a run over the whole library knows what the server still lacks.
     let whole = run.assets.is_none() && !options.dry_run;
+    let rotate_at = run.rotate_at;
     let mut summary = push_in_windows(
         remote,
         workspace,
-        session,
+        session.clone(),
         options,
         run,
         LaneWindows::default(),
     )
     .await?;
     if whole {
-        summary.rotate_due_albums(workspace, jiff::Timestamp::now())?;
+        let now = rotate_at.unwrap_or_else(jiff::Timestamp::now);
+        Box::pin(summary.rotate_due_albums(remote, session, workspace, now)).await?;
     }
     Ok(summary)
 }
@@ -3031,6 +3028,13 @@ pub fn custody_line(summary: &PushSummary) -> String {
         let _ = write!(
             line,
             " {failed} assets' records after their create were not applied; `--json` says why."
+        );
+    }
+    if !summary.waiting_rotations.is_empty() {
+        let _ = write!(
+            line,
+            " {} albums are due for new keys and keep the ones they have for now; `--json` says why.",
+            summary.waiting_rotations.len()
         );
     }
     line
@@ -4149,8 +4153,10 @@ pub async fn list(
 }
 
 pub(crate) mod held;
+mod rotation;
 
 pub use held::HoldReason;
+pub use rotation::{RotationWait, RotationWaitReason};
 
 #[cfg(test)]
 pub(crate) mod tests;

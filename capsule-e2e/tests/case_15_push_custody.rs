@@ -205,7 +205,7 @@ async fn e2e_case_15_a_create_refused_for_a_stale_epoch_is_resealed_and_verified
         .expect("the stale asset bundles");
     let epoch = device
         .workspace
-        .rotate_epoch(album)
+        .rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
         .expect("the album rotates");
     assert!(epoch > refused_bundle.amk_version);
 

@@ -173,6 +173,10 @@ R5. The schedule stands still while the account has another device that is not r
 
 R6. A device that is behind takes the later epochs from the album's escrow. It does so only if the escrow holds every key the device holds, unchanged, and the ledger in it has the root the device already trusts.
 
+R7. No rotation closes an epoch before the device has read the account's feed to its head (:rule[design/cryptography/write-authorization#C8]). An album that is due and must wait for that is reported by the push, with the reason.
+
+R8. A rotation whose keys could not be written to the keystore did not happen. The library goes on at the old epoch, or it would seal photos under keys that no restart finds.
+
 :::
 
 Only a device that holds the admin key rotates an album, because the ledger has to attest the new epoch. The commit of a group with one member is delivered to nobody.
@@ -191,12 +195,13 @@ A library founds its first album before the server has given the account an id. 
 | Two devices hold different keys for one epoch       | Neither escrow replaces the other. Both are kept and the divergence is reported       |
 | An escrow was served under another album's id       | Refused by name                                                                       |
 | An escrow does not open                             | Left alone: replacing what cannot be read could destroy epochs this device cannot see |
+| The keystore cannot be written during a rotation    | The album stays at its epoch, and the push fails with the error                       |
 | An AMK has not arrived                              | The asset is _pending_ ([](/design/cryptography/write-authorization/#three-outcomes)) |
 
 ## Validation
 
 - Founding: `capsule-library/src/lifecycle/mls_group/tests.rs::an_album_takes_the_keys_of_every_epoch_from_its_group`, `the_group_follows_the_account_to_the_id_the_server_gave`, `an_escrow_carries_the_keys_and_the_ledger_and_no_group`, `a_group_left_behind_is_let_go`, `a_group_this_build_cannot_open_is_kept_and_not_rotated_past`.
-- Schedule: `capsule-library/src/lifecycle/rotation/tests.rs::an_album_rotates_thirty_days_after_its_epoch_opened`, `an_album_with_something_to_send_waits_and_holds_up_no_other`, `nothing_rotates_while_the_account_has_another_device`, `an_epoch_opened_at_an_unknown_time_or_in_the_future_starts_its_interval_now`; `capsule-cli/src/remote/tests.rs::an_album_rotates_after_a_push_that_left_nothing_to_send`.
+- Schedule: `capsule-library/src/lifecycle/rotation/tests.rs::an_album_rotates_thirty_days_after_its_epoch_opened`, `an_album_with_something_to_send_waits_and_holds_up_no_other`, `nothing_rotates_while_the_account_has_another_device`, `an_epoch_opened_at_an_unknown_time_or_in_the_future_starts_its_interval_now`, `a_rotation_that_is_not_written_leaves_the_album_at_its_epoch`; `capsule-cli/src/remote/tests.rs::an_album_rotates_after_a_push_that_left_nothing_to_send`.
 - Later epochs: `capsule-library/src/lifecycle/newer_epochs/tests.rs::a_device_behind_takes_the_new_epoch_and_seals_its_photo_again`, `an_escrow_that_may_not_be_followed_changes_nothing`.
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `openmls_authority/delivery/tests.rs::a_reader_is_never_handed_a_write_key_it_can_open`, `a_sealed_write_key_opens_for_its_epoch_alone`, `a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.

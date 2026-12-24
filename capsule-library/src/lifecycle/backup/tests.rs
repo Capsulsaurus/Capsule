@@ -12,7 +12,7 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use tempfile::TempDir;
 
 use super::*;
-use crate::lifecycle::{FAST_PARAMS, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, FeedCreates, fast_workspace};
 
 /// The device key a ledger authority ignores.
 fn any_dsk() -> Arc<dyn Signer> {
@@ -1589,7 +1589,7 @@ fn an_earlier_epochs_missing_key_does_not_refuse_the_asset() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (mut a, restored) = edited_restored(lib.path(), src.path());
     let album = restored.album_id;
-    assert_eq!(a.rotate_epoch(album).unwrap(), 2);
+    assert_eq!(a.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
     let mut head = restored.provenance[1].manifest.core.clone();
     head.amk_version = AmkVersion(2);
     let prior = head.prior_provenance_hash;

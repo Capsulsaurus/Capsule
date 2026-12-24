@@ -1365,7 +1365,8 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     }
     let assets = ws.asset_ids();
     if run.rotate {
-        ws.rotate_epoch(album).unwrap();
+        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
+            .unwrap();
     }
 
     let mock = LaneMock {
@@ -1392,13 +1393,24 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     (summary, assets, mock, scratch)
 }
 
+/// Rotate what is due of `ws` an interval from now, after a run that left `summary`.
+async fn rotate_after(summary: &mut PushSummary, ws: &mut Workspace, at: &(RemoteConfig, Session)) {
+    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
+    let (remote, session) = at;
+    summary
+        .rotate_due_albums(remote, session.clone(), ws, due)
+        .await
+        .expect("the keystore is written");
+}
+
 /// The album is due to rotate when the run ends. It rotates if the server has all of it, and not
 /// while an asset or a record of it is still to be sent.
-#[test]
-fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
+#[tokio::test]
+async fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
     let scratch = Scratch::new();
     let (mut ws, asset) = trash_library(&scratch);
-    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
+    // The feed lists what the library holds itself, so nothing of it has to be verified.
+    let at = feed_of(vec![listed(&ws, &asset, 0)]).await;
     let sent = AssetPushOutcome::new(asset, AssetPushStatus::Verified);
     let mut deferred = sent.clone();
     deferred.deferred = 1;
@@ -1408,7 +1420,7 @@ fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
             outcomes: vec![left],
             ..Default::default()
         };
-        summary.rotate_due_albums(&mut ws, due).unwrap();
+        rotate_after(&mut summary, &mut ws, &at).await;
         assert_eq!(summary.rotated_albums, 0);
     }
     let failure = TrashFailure {
@@ -1423,11 +1435,86 @@ fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
         live_records: vec![failed_trash(asset, failure)],
         ..Default::default()
     };
-    summary.rotate_due_albums(&mut ws, due).unwrap();
+    rotate_after(&mut summary, &mut ws, &at).await;
     assert_eq!(summary.rotated_albums, 0);
     summary.live_records.clear();
-    summary.rotate_due_albums(&mut ws, due).unwrap();
+    rotate_after(&mut summary, &mut ws, &at).await;
     assert_eq!(summary.rotated_albums, 1);
+    assert!(summary.waiting_rotations.is_empty());
+}
+
+/// D1 of #1532's review: an epoch closes only over a feed that was read to its head and holds
+/// nothing that may still verify. Here the feed fails, then a photo whose create cannot be read
+/// arrives while the first page is judged. Once the server purged that photo the album rotates.
+#[tokio::test]
+async fn an_album_waits_until_the_whole_feed_is_settled() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let album = ws.default_album_id().to_string();
+    let elsewhere = Scratch::new();
+    let (mut theirs, foreign) = trash_library(&elsewhere);
+    theirs.set_caption(&foreign, "edited").expect("edited");
+    // An edited head, whose create the server does not serve.
+    let mut unread = listed(&theirs, &foreign, 1);
+    unread["album_id"] = album.clone().into();
+    let mut purged = unread.clone();
+    purged["change"] = "deleted".into();
+    purged["purged"] = true.into();
+    purged["manifest_cbor"] = "".into();
+    purged["sync_seq"] = 3.into();
+    let first = listed(&ws, &asset, 0);
+
+    let failing = remote_at(
+        &serve_mock(|line| {
+            let status = if line.starts_with("GET /v1/sync") {
+                400
+            } else {
+                404
+            };
+            (status, "application/json", "{}".to_owned())
+        })
+        .await,
+    );
+    // Each later page is there only once the one before was taken.
+    let paged = async |pages: Vec<serde_json::Value>| {
+        remote_at(
+            &serve_mock(move |line| {
+                if !line.starts_with("GET /v1/sync") {
+                    return (404, "application/json", "{}".to_owned());
+                }
+                let at = (0..pages.len())
+                    .rev()
+                    .find(|at| line.contains(&format!("cursor=page-{at}")))
+                    .map_or(0, |at| at + 1);
+                let page = serde_json::json!({
+                    "entries": pages.get(at).into_iter().collect::<Vec<_>>(),
+                    "next_cursor": format!("page-{at}"),
+                    "has_more": false,
+                });
+                (200, "application/json", page.to_string())
+            })
+            .await,
+        )
+    };
+    let unsettled = paged(vec![first.clone(), unread.clone()]).await;
+    let settled = paged(vec![first, unread, purged]).await;
+
+    for (at, reason) in [
+        (&failing, RotationWaitReason::FeedUnread),
+        (&unsettled, RotationWaitReason::CreatesUnsettled),
+    ] {
+        let mut summary = PushSummary::default();
+        rotate_after(&mut summary, &mut ws, at).await;
+        assert_eq!(summary.rotated_albums, 0);
+        let [wait] = &summary.waiting_rotations[..] else {
+            panic!("{summary:#?}");
+        };
+        assert_eq!((&wait.album_id, wait.reason), (&album, reason), "{wait:?}");
+        assert!(custody_line(&summary).contains("1 albums are due for new keys"));
+    }
+    let mut summary = PushSummary::default();
+    rotate_after(&mut summary, &mut ws, &settled).await;
+    assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
 }
 
 /// **A refused create is re-sealed and sent through the lane once more.** With a newer epoch to

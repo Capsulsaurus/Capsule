@@ -140,7 +140,7 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
     assert_eq!(view.group_name.as_deref(), Some("Trip"));
 
     // Leave: Alice removes her assertion → her constituent no longer admits into the group.
-    assert!(alice.leave_album_group(a_album, false).unwrap());
+    assert!(alice.leave_album_group(a_album, None).unwrap());
     assert!(alice.album_group_assertion(&a_album).is_none());
     let a_c_after = alice.local_constituent(a_album, "alice.tld", true, false);
     assert!(
@@ -352,7 +352,7 @@ fn a_replayed_assertion_does_not_undo_leaving() {
     let second = ws.album_group_assertion(&album).unwrap().clone();
     assert_eq!(second.name(), Some("Lisbon"));
 
-    assert!(ws.leave_album_group(album, false).unwrap());
+    assert!(ws.leave_album_group(album, None).unwrap());
     for old in [&first, &second] {
         assert!(!ws.merge_album_group_assertion(album, old, &author).unwrap());
     }

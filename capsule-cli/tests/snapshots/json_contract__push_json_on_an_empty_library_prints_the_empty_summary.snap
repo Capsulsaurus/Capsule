@@ -24,6 +24,7 @@ status: 0
   "created_albums": 0,
   "album_keys_escrowed": 0,
   "rotated_albums": 0,
+  "waiting_rotations": [],
   "dry_run": false,
   "outcomes": []
 }

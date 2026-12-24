@@ -39,6 +39,7 @@ struct EpochAttestation<'a> {
     unknown: &'a BTreeMap<String, Value>,
 }
 
+#[derive(Clone)]
 struct Entry {
     write_tier_pub: HybridVerifyingKey,
     closes: Option<EpochClosing>,
@@ -131,6 +132,7 @@ impl<'de> Deserialize<'de> for LedgerEntry {
 }
 
 /// A reference album authority backed by an admin-signed epoch ledger.
+#[derive(Clone)]
 pub struct ReferenceAuthority {
     album_id: Uuid,
     admin_pub: HybridVerifyingKey,
@@ -228,6 +230,12 @@ impl ReferenceAuthority {
     /// [`attest_epoch`](Self::attest_epoch) closing it.
     pub fn record_creates(&mut self, creates: impl IntoIterator<Item = (Uuid, Hash32)>) {
         self.admissions.record(creates);
+    }
+
+    /// The creates admitted under the current epoch so far.
+    #[must_use]
+    pub fn open_creates(&self) -> &AdmittedCreates {
+        self.admissions.open()
     }
 
     /// Mark an epoch's AMK content key as now locally held (e.g. an in-flight

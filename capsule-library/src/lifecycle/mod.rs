@@ -88,6 +88,7 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::AuthorRefusal;
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
@@ -105,7 +106,7 @@ pub use self::organize::{
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
-pub use self::rotation::ROTATION_INTERVAL;
+pub use self::rotation::{ROTATION_INTERVAL, Rotations};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
@@ -136,6 +137,17 @@ pub enum LifecycleError {
     /// The album's MLS group could not be founded, read or moved on.
     #[error(transparent)]
     Group(#[from] capsule_core::crypto::authority::OpenMlsAuthorityError),
+    /// The account's feed holds creates that this device could not verify yet, so closing the
+    /// album's epoch could leave out honest ones. Nothing changed.
+    #[error(
+        "album {album_id} stays at its epoch: {creates} photo(s) on the server could not be verified yet"
+    )]
+    CreatesUnsettled {
+        /// The album.
+        album_id: Uuid,
+        /// How many there are.
+        creates: usize,
+    },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.
@@ -326,6 +338,7 @@ type Result<T> = std::result::Result<T, LifecycleError>;
 /// its content keys and no capabilities — see [`AlbumStore`](capsule_core::crypto::keys::AlbumStore).
 /// That state is modelled honestly here rather than papered over by minting fresh signing keys
 /// that attest nothing and no peer trusts.
+#[derive(Clone)]
 pub struct AlbumKeys {
     /// Album id.
     pub album_id: Uuid,
