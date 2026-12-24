@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::blob::{InMemoryBlobStore, QuarantineReason};
 use crate::index::memory::InMemoryAssetIndex;
-use crate::index::{AssetIndex as _, BlobRecord, PendingAsset};
+use crate::index::{BlobRecord, PendingAsset};
 use crate::share::InMemoryShares;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
 use crate::store::{AlbumId, OwnerId, SystemClock, UploadId};

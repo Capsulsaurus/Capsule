@@ -307,9 +307,9 @@ impl Endpoint {
             | Self::TotpDisable
             | Self::Refresh
             | Self::Logout
-            | Self::OidcReauthenticate => AuthError::SessionExpired,
+            | Self::OidcReauthenticate
+            | Self::ChangeAccountId => AuthError::SessionExpired,
             // Two `401`s: the password was wrong, or the session it was presented on is gone.
-            Self::ChangeAccountId => AuthError::SessionExpired,
             Self::Reauthenticate => {
                 if code.as_deref() == Some(error_codes::REQUEST_UNAUTHENTICATED) {
                     AuthError::SessionExpired

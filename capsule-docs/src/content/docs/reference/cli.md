@@ -62,24 +62,32 @@ A failure prints its sentence on stderr. With `--json` the last line of stderr i
 a command that did part of its work has printed its document before:
 
 ```json
-{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"Not authenticated. Run 'capsule auth login' first."},"schema":1}
+{
+    "error": {
+        "code": null,
+        "exit_status": 5,
+        "kind": "not_authenticated",
+        "message": "Not authenticated. Run 'capsule auth login' first."
+    },
+    "schema": 1
+}
 ```
 
 `code` is the server's stable code when it gave one. `kind` and the exit status say what to do next. The
 list is closed for this `schema`:
 
-| Exit status | `kind` | Meaning |
-| --- | --- | --- |
-| 1 | `failed` | A failure with no class of its own |
-| 1 | `findings` | A check found something to act on |
-| 2 | `usage` | The command was given wrongly, and nothing was done |
-| 3 | `unchecked` | Nothing was found, but a check could not run |
-| 4 | `refused` | The server answered and refused |
-| 5 | `not_authenticated` | There is no session, or it has ended |
-| 6 | `integrity` | Bytes, a signature or a history did not verify |
-| 7 | `unreachable` | The server was not reached or could not answer; try again later |
-| 8 | `partial` | The command ran to its end and part of it failed; the document names the parts |
-| 9 | `attention` | The command did its work, and something needs your attention |
+| Exit status | `kind`              | Meaning                                                                        |
+| ----------- | ------------------- | ------------------------------------------------------------------------------ |
+| 1           | `failed`            | A failure with no class of its own                                             |
+| 1           | `findings`          | A check found something to act on                                              |
+| 2           | `usage`             | The command was given wrongly, and nothing was done                            |
+| 3           | `unchecked`         | Nothing was found, but a check could not run                                   |
+| 4           | `refused`           | The server answered and refused                                                |
+| 5           | `not_authenticated` | There is no session, or it has ended                                           |
+| 6           | `integrity`         | Bytes, a signature or a history did not verify                                 |
+| 7           | `unreachable`       | The server was not reached or could not answer; try again later                |
+| 8           | `partial`           | The command ran to its end and part of it failed; the document names the parts |
+| 9           | `attention`         | The command did its work, and something needs your attention                   |
 
 `capsule status --library PATH` is the command to run from a timer. It exits 9 when changes have waited
 two weeks for a sync, a check of the recovery secret is due, storage fills up, something is in

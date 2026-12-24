@@ -168,13 +168,13 @@ D5. No key, token, caption, file name or plaintext hash appears in the output.
 
 Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/#maintenance)).
 
-| Job             | Cadence     | Alert                             | State                                                        |
-| --------------- | ----------- | --------------------------------- | ------------------------------------------------------------ |
-| `scrub`         | Daily       | Non-zero, or 48 h without one     | Built                                                        |
-| `scrub --deep`  | Daily slice | Any blob unread for 30 days       | Built: :rule[design/filesystem/operations#K5]                |
-| `gc --apply`    | Daily       | Non-zero, or 72 h without success | Built                                                        |
-| `purge --apply` | Daily       | Non-zero                          | Built                                                        |
-| `doctor --json` | Hourly      | Exit not 0                        | Built                                                        |
+| Job             | Cadence     | Alert                             | State                                         |
+| --------------- | ----------- | --------------------------------- | --------------------------------------------- |
+| `scrub`         | Daily       | Non-zero, or 48 h without one     | Built                                         |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days       | Built: :rule[design/filesystem/operations#K5] |
+| `gc --apply`    | Daily       | Non-zero, or 72 h without success | Built                                         |
+| `purge --apply` | Daily       | Non-zero                          | Built                                         |
+| `doctor --json` | Hourly      | Exit not 0                        | Built                                         |
 
 A job that completes records when it did. `gc` and `purge` record only an applied run that nothing withheld. The server's doctor reports `job_overdue` once `scrub` is 48 hours old, `gc` or `purge` 72, or a round of `scrub --deep` 30 days, and for a job that never ran.
 

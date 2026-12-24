@@ -393,11 +393,10 @@ pub struct Ending {
 
 impl Ending {
     /// Print what failed on stderr, and return the process's exit status: 0, or that of the
-    /// [`failure::Kind`] the command failed with.
+    /// kind the command failed with.
     ///
     /// Call it once the runtime is gone. A task that ends with the runtime may log, and the
     /// failure is the last line of stderr.
-    #[must_use]
     pub fn report(self) -> std::process::ExitCode {
         self.failure
             .map_or(std::process::ExitCode::SUCCESS, |error| {

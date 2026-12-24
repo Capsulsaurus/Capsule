@@ -47,7 +47,7 @@ use crate::syncstore::SyncStoreError;
 
 /// The class of a failure. A script branches on it, or on the exit status it stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// Any failure without a class of its own.
     Failed,
     /// A check ran and found something to act on.
@@ -72,7 +72,8 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order of the documentation's table.
-    pub const ALL: [Self; 10] = [
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 10] = [
         Self::Failed,
         Self::Findings,
         Self::Usage,
@@ -87,7 +88,7 @@ impl Kind {
 
     /// The process's exit status.
     #[must_use]
-    pub const fn exit_status(self) -> u8 {
+    pub(crate) const fn exit_status(self) -> u8 {
         match self {
             Self::Failed | Self::Findings => 1,
             Self::Usage => 2,
@@ -103,7 +104,7 @@ impl Kind {
 
     /// The name in the JSON line.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Failed => "failed",
             Self::Findings => "findings",
@@ -130,7 +131,7 @@ impl Kind {
 
 /// A classified failure and the sentence that says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
+pub(crate) struct Failure {
     /// Its class.
     pub kind: Kind,
     /// The stable `error.*` catalog code, when one applies.
@@ -150,7 +151,7 @@ impl Failure {
 
     /// What `report` carries, with the whole report as the sentence.
     #[must_use]
-    pub fn of(report: &eyre::Report) -> Self {
+    pub(crate) fn of(report: &eyre::Report) -> Self {
         let message = format!("{report:#}");
         for cause in report.chain() {
             if let Some(failure) = cause.downcast_ref::<Self>() {
@@ -387,9 +388,10 @@ impl Classify for PushError {
             Self::Upload(error) => return error.classify(),
             Self::CreateRefused { source, .. } => return source.classify(),
             Self::Verify(error) => return error.classify(),
-            Self::QuotaPaused { .. } => Kind::Refused,
             Self::UnknownBlob { .. } => Kind::Failed,
-            Self::NotDurable { .. } | Self::ReceiptMissing { .. } => Kind::Refused,
+            Self::QuotaPaused { .. } | Self::NotDurable { .. } | Self::ReceiptMissing { .. } => {
+                Kind::Refused
+            }
             Self::ReceiptRejected { .. } => Kind::Integrity,
         };
         (kind, owned(self.error_code()))

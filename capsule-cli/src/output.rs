@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 /// The version of every document `capsule --json` prints, the failure line included.
-pub const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 
 /// The member that carries [`SCHEMA`].
 const SCHEMA_MEMBER: &str = "schema";

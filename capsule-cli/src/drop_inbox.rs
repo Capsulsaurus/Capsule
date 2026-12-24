@@ -4,7 +4,7 @@
 //! What waits in the inbox is a stranger's word about a file: its type, its size and the name
 //! sealed beside its key. `list` shows that, and says when a drop does not open. `adopt` fetches
 //! the sealed bytes into a file, has the library check and open them and sign the asset they
-//! become ([`DropAdopter::adopt`]), has the server make them that asset's original, and pushes the
+//! become (`DropAdopter::adopt`), has the server make them that asset's original, and pushes the
 //! asset's metadata, without which no other device sees it. Every one of those steps can be
 //! repeated: an adoption cut short after the library made its asset goes on with that asset.
 
