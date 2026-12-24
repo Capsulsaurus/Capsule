@@ -24,6 +24,7 @@ use capsule_sdk::albums::{AlbumClient, AlbumTransport};
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod backup;
 mod drops;
 
 const NEW_PASSPHRASE: &str = "the new device's passphrase";
@@ -598,4 +599,25 @@ async fn escrow_and_two_factor_run_without_a_terminal() {
         machine.refuses(&disable, "000000\n", "not turned off");
     })
     .await;
+}
+
+/// The library's own flags after `command`.
+fn with_library<'a>(command: &[&'a str], root: &'a Path) -> Vec<&'a str> {
+    let mut args = command.to_vec();
+    args.extend(["--library", text(root), "--passphrase-stdin", "--json"]);
+    args
+}
+
+/// Set recovery up for the account of the library at `root`, and give its secret.
+fn set_up_recovery(machine: &Machine, root: &Path) -> String {
+    let mut child = machine.spawn(&with_library(&["auth", "escrow"], root));
+    let (mut stdin, mut stdout) = pipes(&mut child);
+    let logged = logs(&mut child);
+    stdin.write_all(PASS.as_bytes()).expect("the passphrase");
+    let shown = event(&mut stdout, "secret", &["event", "recovery_secret"]);
+    let secret = shown["recovery_secret"].as_str().expect("a secret");
+    writeln!(stdin, "{secret}").expect("the answer");
+    let ended = child.wait().expect("the run ends");
+    assert!(ended.success(), "{}", logged.join().expect("the log"));
+    secret.to_owned()
 }

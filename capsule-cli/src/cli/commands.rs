@@ -258,6 +258,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: PlacesCommands,
     },
+    /// Write a library to one encrypted file, check such a file, and restore from it
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommands,
+    },
     /// Keep a library's cache within the budget the current connection class allows
     Cache {
         #[command(subcommand)]
@@ -786,6 +791,47 @@ pub(crate) enum CacheCommands {
         /// Print the plan as one JSON document on stdout
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// What every `capsule backup` command is given.
+#[derive(Args, Debug)]
+pub(crate) struct BackupArgs {
+    /// The backup file
+    #[arg(value_name = "FILE")]
+    pub(crate) file: PathBuf,
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub(crate) library: PathBuf,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub(crate) passphrase_stdin: bool,
+    /// Read the recovery secret from stdin, on the line after the library passphrase when that is
+    /// read from there too
+    #[arg(long)]
+    pub(crate) recovery_secret_stdin: bool,
+    /// Print the outcome as one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum BackupCommands {
+    /// Write every photo of a library, with its keys and history, to one file that only your
+    /// recovery secret opens. Takes the recovery secret in force, and writes nothing when an
+    /// original is not on this device
+    Export(BackupArgs),
+    /// Check that a backup file is whole and that every original in it decrypts. Changes nothing
+    Verify(BackupArgs),
+    /// Say what restoring a backup file would add to a library, and with --commit add it. A photo
+    /// the library already holds is never changed
+    Restore {
+        #[command(flatten)]
+        args: BackupArgs,
+        /// Write the photos. Without this flag nothing is changed.
+        #[arg(long)]
+        commit: bool,
     },
 }
 

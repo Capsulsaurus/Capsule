@@ -209,7 +209,19 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) 
 
     // ── 8. Backup export ─────────────────────────────────────────────────────
     say.step(8, "Export a portable, signed backup artifact");
-    ws.export_backup(&backup_path, b"recovery-passphrase")
+    let secret = [0x2Au8; 32];
+    let root_escrow = ws
+        .sign_root_escrow(&secret, DEMO_TIER.params(), 1, None)
+        .map_err(|e| eyre!("sign the recovery backup: {e}"))?;
+    ws.adopt_recovery_key(&root_escrow, None)
+        .map_err(|e| eyre!("name the recovery key: {e}"))?;
+    ws.keep_recovery_copy(&root_escrow, Vec::new())
+        .map_err(|e| eyre!("keep the recovery backup: {e}"))?;
+    if ws.export_backup(&backup_path, b"password").is_ok() {
+        return Err(eyre!("a backup was exported under a weak passphrase"));
+    }
+    say.ok("a passphrase that is not the recovery secret is refused, and nothing is written");
+    ws.export_backup(&backup_path, &secret)
         .map_err(|e| eyre!("export: {e}"))?;
     let size = std::fs::metadata(&backup_path)?.len();
     say.ok("deterministic tar with HMAC + hybrid-signed MANIFEST + sealed AMK ledger");
@@ -222,7 +234,6 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) 
     say.step(9, "Restore into a FRESH library and verify byte-equality");
     // A second device of the account, as a recovery makes one: the master key and the sealed
     // identity, then the account's directory, which each restored asset is verified against.
-    let secret = [0x2Au8; 32];
     let escrow = ws
         .escrow_master_key(&secret, DeviceTier::LowRam)
         .map_err(|e| eyre!("escrow the master key: {e}"))?;
@@ -241,7 +252,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) 
         .extend_account_directory(ws.device_directory())
         .map_err(|e| eyre!("adopt the account directory: {e}"))?;
     let import = fresh
-        .import_backup(&backup_path, b"recovery-passphrase")
+        .import_backup(&backup_path, &secret)
         .map_err(|e| eyre!("import backup: {e}"))?;
     if let Some(refused) = import.refused.first() {
         return Err(eyre!(
@@ -273,7 +284,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) 
     // Another account's directory does not list the exporter, so it is refused.
     let mut reject_lib = Workspace::create(&root.join("reject"), b"x", DEMO_TIER)
         .map_err(|e| eyre!("reject ws: {e}"))?;
-    match reject_lib.import_backup(&backup_path, b"recovery-passphrase") {
+    match reject_lib.import_backup(&backup_path, &secret) {
         Err(_) => say.ok("a backup signed by an untrusted exporter is refused"),
         Ok(_) => return Err(eyre!("untrusted exporter backup was wrongly accepted")),
     }

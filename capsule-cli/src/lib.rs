@@ -42,6 +42,7 @@ use crate::utils::directories::{
 };
 
 mod ask;
+mod backup;
 pub mod cache;
 pub mod camera_discovery;
 pub mod camera_import;
@@ -441,6 +442,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 }
             }
         },
+
+        // ── Backup ────────────────────────────────────────────────────────
+        Commands::Backup { command } => backup::run(command).await?,
 
         // ── Cache ─────────────────────────────────────────────────────────
         Commands::Cache { command } => match command {

@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use capsule_core::backup::BackupError;
 use capsule_library::lifecycle::LifecycleError;
 use capsule_sdk::albums::{AlbumError, LifecycleOpError};
 use capsule_sdk::auth::AuthError;
@@ -752,7 +753,14 @@ impl Classify for LifecycleError {
             | Self::DirectoryRolledBack { .. }
             | Self::UntrustedDirectory(_)
             | Self::UntrustedEscrow(_)
-            | Self::SafetyNumberDiffers => Kind::Integrity,
+            | Self::SafetyNumberDiffers
+            | Self::Backup(
+                BackupError::Auth(_)
+                | BackupError::Corrupt(_)
+                | BackupError::Changed(_)
+                | BackupError::UnknownExporter(_)
+                | BackupError::AmkIncomplete(_),
+            ) => Kind::Integrity,
             _ => Kind::Failed,
         };
         (kind, None)

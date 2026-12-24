@@ -62,8 +62,14 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
-  all of them, photos in the trash included. A backup needs every original in the library, so run it
-  first.
+  all of them, photos in the trash included.
+- `capsule backup export --library ./photos backup.tar` writes the whole library to one encrypted file.
+  It opens with your recovery secret and nothing else, so set recovery up first. It needs every original
+  on this device: it names the ones that are not, and writes nothing until you fetch them.
+- `capsule backup verify --library ./photos backup.tar` reads the file through and tells you whether every
+  original in it opens.
+- `capsule backup restore --library ./photos backup.tar` says what the file would add, and with `--commit`
+  adds it. It never changes a photo you already have. On a new machine run `capsule auth recover` first.
 
 ## Organize
 

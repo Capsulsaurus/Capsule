@@ -177,6 +177,12 @@ pub enum LifecycleError {
     /// An export needs every original, and these are not on this device. Nothing was written.
     #[error("nothing was exported: {} original(s) are not on this device: {}", .0.len(), id_list(.0))]
     OriginalsNotHere(Vec<Uuid>),
+    /// The secret does not open this account's recovery backup. Nothing was written.
+    #[error("that recovery secret does not open this account's recovery backup")]
+    WrongRecoverySecret,
+    /// This device keeps no copy of the account's recovery backup to prove a secret against.
+    #[error("this device holds no recovery backup to check the secret against")]
+    NoRecoveryCopy,
     /// A place could not be named.
     #[error(transparent)]
     Place(crate::places::PlaceError),

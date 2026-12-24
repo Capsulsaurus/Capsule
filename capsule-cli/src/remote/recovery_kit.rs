@@ -391,6 +391,40 @@ pub async fn check(
     }
 }
 
+/// The recovery secret `typed` stands for, proven to be the one in force, and whether the server
+/// was asked which one that is.
+///
+/// A server that is gone or does not answer is when a backup matters most, so then the copy this
+/// library keeps decides.
+///
+/// # Errors
+///
+/// [`RemoteError::NoRecoveryCopy`] and [`RemoteError::WrongRecoverySecret`].
+#[instrument(skip_all)]
+pub async fn secret_in_force(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    library: &mut Workspace,
+    typed: &str,
+) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), RemoteError> {
+    let asked = match super::auth_recovery(remote, store, Some(library)).await {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the server was not asked for the recovery backup in force");
+            false
+        }
+    };
+    for candidate in recovery_secret_candidates(typed) {
+        let candidate = zeroize::Zeroizing::new(candidate);
+        match library.check_recovery_secret(&candidate)? {
+            None => return Err(RemoteError::NoRecoveryCopy),
+            Some(VerifyOutcome::Verified) => return Ok((candidate, asked)),
+            Some(VerifyOutcome::NotVerified | VerifyOutcome::CostRefused) => {}
+        }
+    }
+    Err(RemoteError::WrongRecoverySecret)
+}
+
 fn opens(library: &Workspace, typed: &str) -> Result<Option<bool>, RemoteError> {
     let mut opened = None;
     for candidate in recovery_secret_candidates(typed) {

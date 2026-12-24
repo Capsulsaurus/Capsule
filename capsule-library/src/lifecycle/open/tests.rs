@@ -185,7 +185,7 @@ fn legacy_library_without_album_store_opens_empty() {
     // And every key-bearing operation refuses with a typed error rather than panicking.
     assert!(matches!(ws2.verify(&id), Err(LifecycleError::NotFound(_))));
     assert!(matches!(
-        ws2.export_backup(&src.path().join("b.tar"), b"pw"),
+        ws2.export_backup_with_params(&src.path().join("b.tar"), b"pw", FAST_PARAMS),
         Err(LifecycleError::NotFound(_))
     ));
 }
@@ -1701,7 +1701,7 @@ fn an_asset_whose_original_is_not_here_is_held_and_named_by_an_export() {
 
     let out = lib.path().join("backup.tar");
     assert!(matches!(
-        ws.export_backup(&out, b"passphrase"),
+        ws.export_backup_with_params(&out, b"passphrase", FAST_PARAMS),
         Err(LifecycleError::OriginalsNotHere(ids)) if ids == vec![gone]
     ));
     assert!(!out.exists(), "nothing is written");

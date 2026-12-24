@@ -5,13 +5,6 @@ use capsule_e2e::fixtures::synthetic_jpeg;
 
 use super::*;
 
-/// The library's own flags.
-fn with_library<'a>(command: &[&'a str], root: &'a Path) -> Vec<&'a str> {
-    let mut args = command.to_vec();
-    args.extend(["--library", text(root), "--passphrase-stdin", "--json"]);
-    args
-}
-
 /// A file sent through a link by somebody with no account is listed under the name its sender
 /// gave it, becomes an asset the server holds with its metadata, and leaves the inbox. One that is
 /// rejected is gone.
