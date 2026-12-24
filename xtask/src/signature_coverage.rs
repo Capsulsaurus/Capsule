@@ -243,6 +243,39 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
+        object: "Identity rotation",
+        kinds: &[SignedKind::IdentityRotation],
+        cells: &[
+            "Recovery key in force",
+            "The account, both identity keys and the directory version that first carries the change",
+            "",
+            "Server, and every reader that pinned the recovery key",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Recovery-key change",
+        kinds: &[SignedKind::RecoveryKeyChange],
+        cells: &[
+            "Recovery key in force",
+            "The account, both recovery keys and the directory version that first carries the change",
+            "",
+            "Every reader that pinned the recovery key",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Escrow write",
+        kinds: &[SignedKind::EscrowWrite],
+        cells: &[
+            "Root slot: the new recovery key, and the one in force or the User IK. Album slot: a device",
+            "The account, the slot, the blob's hash and the generation; for the root slot the recovery key and which key authorizes",
+            "",
+            "Server, and the device that recovers",
+            "Built",
+        ],
+    },
+    Row {
         object: "Account id change",
         kinds: &[SignedKind::AccountId],
         cells: &[
@@ -251,17 +284,6 @@ const CLIENT: &[Row<5>] = &[
             "",
             "Server, for an account that holds nothing, once",
             "Built",
-        ],
-    },
-    Row {
-        object: "Identity rotation, recovery-key change",
-        kinds: &[],
-        cells: &[
-            "Recovery key, or IK with a lock",
-            "[](/design/cryptography/keys/#identity-rotation)",
-            "Pinned recovery key",
-            "Pinned recovery key",
-            "Planned [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)",
         ],
     },
     Row {
@@ -317,17 +339,6 @@ const CLIENT: &[Row<5>] = &[
             "",
             "",
             "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
-        ],
-    },
-    Row {
-        object: "Escrow write",
-        kinds: &[],
-        cells: &[
-            "Account",
-            "With a generation",
-            "",
-            "Generation and time lock",
-            "Planned [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)",
         ],
     },
     Row {

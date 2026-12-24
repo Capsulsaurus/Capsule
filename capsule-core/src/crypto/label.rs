@@ -43,6 +43,10 @@ labels! {
     /// salt, input or output takes a new label rather than a new meaning for this one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum Label {
+        // HKDF-SHA512, under the Argon2id output of the recovery secret and salted with the user id.
+        /// The seed of the account's recovery key.
+        RecoveryAnchor = "recovery-anchor/v1",
+
         // HKDF-SHA512, under an album key.
         /// The AES key of an asset file, salted with `file_id || nonce_prefix`.
         AssetFile = "asset-file/v1",

@@ -87,7 +87,7 @@ I3. Registration carries the identity public key and a signature by it over a do
 
 I4. An account created through an identity provider is anchored by its first directory publish.
 
-I5 (planned #1361). The first directory publish, which verifies under the anchor, also pins the account's recovery verification key.
+I5. The account's recovery key is pinned by its first escrow and not by a publish. A publish may name that key and no other (:rule[design/cryptography/keys#Z8]).
 
 I6. An account that registered a key and publishes no directory is deleted 7 days after registration, with its sessions and settings. It cannot have written an asset, so nothing is lost and the address is free again. An account a provider created or is linked to is never deleted for this, nor is one registered before registration carried a key, nor one that holds an asset, a share or a drop link. A publish and the deletion exclude each other, and whichever is first wins.
 

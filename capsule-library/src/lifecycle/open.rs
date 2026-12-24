@@ -1245,6 +1245,7 @@ impl Workspace {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&account.user_ik)

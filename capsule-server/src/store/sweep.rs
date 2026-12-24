@@ -79,7 +79,7 @@ const UNPUBLISHED: &str = "a.identity_key IS NOT NULL AND a.oidc_issuer IS NULL 
 ///
 /// `albums` is among them because a client derives its default album's id from its master key,
 /// and would find it taken by nobody when it registered again.
-const ACCOUNT_ROWS: [(&str, &str); 11] = [
+const ACCOUNT_ROWS: [(&str, &str); 10] = [
     ("auth_sessions", "user_id"),
     ("revoke_all_challenges", "user_id"),
     ("enrollment_codes", "user_id"),
@@ -87,7 +87,6 @@ const ACCOUNT_ROWS: [(&str, &str); 11] = [
     ("device_cohorts", "user_id"),
     ("activity_events", "user_id"),
     ("escrows", "user_id"),
-    ("sealed_identities", "user_id"),
     ("album_key_escrows", "user_id"),
     ("album_members", "user_id"),
     ("albums", "owner_id"),

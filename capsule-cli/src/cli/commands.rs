@@ -1487,9 +1487,39 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Replace the account's existing recovery backup; the previous recovery secret stops
-        /// working
+        /// working seven days later, or at once with --current-secret
         #[arg(long)]
         replace: bool,
+        /// With --replace, prompt for the current recovery secret, so that the new one takes
+        /// effect at once
+        #[arg(long, requires = "replace")]
+        current_secret: bool,
+        /// Read the current recovery secret from the next line of stdin instead of prompting
+        #[arg(long, requires = "replace", conflicts_with = "current_secret")]
+        current_secret_stdin: bool,
+    },
+    /// Show how the account's recovery backup stands, or stop a change to it
+    ///
+    /// A new recovery secret stored without the current one waits seven days. Every sync says so,
+    /// and --cancel stops it with the current secret.
+    Recovery {
+        /// Path to the Capsule library, to compare the backup with the one it last saw
+        #[arg(long, value_name = "PATH")]
+        library: Option<PathBuf>,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long, requires = "library")]
+        passphrase_stdin: bool,
+        /// Stop the change that waits, and keep the current recovery secret
+        #[arg(long, requires = "library")]
+        cancel: bool,
+        /// With --cancel, read the current recovery secret from the next line of stdin instead of
+        /// prompting
+        #[arg(long, requires = "cancel")]
+        recovery_secret_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: the backup in force, how it differs
+        /// from the one this library last saw, and the seconds until a change takes effect
+        #[arg(long)]
+        json: bool,
     },
     /// Recover the signed-in account onto this machine from its recovery backup
     Recover {

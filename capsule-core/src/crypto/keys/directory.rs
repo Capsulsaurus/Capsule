@@ -35,6 +35,7 @@ use super::kem::{DEK_PUBLIC_LEN, encapsulate_to_public};
 use super::kem_p256::{DEK_P256_PUBLIC_LEN, encapsulate_to_p256_public};
 use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
+use crate::crypto::recovery_key::DirectoryRecovery;
 use crate::crypto::signed_kind::SignedKind;
 
 /// A device's published **DEK** public encapsulation key: the bytes a peer wraps a key to so
@@ -213,6 +214,10 @@ pub struct DirectoryCore {
     pub updated_at: String,
     /// The user's devices.
     pub devices: Vec<DeviceEntry>,
+    /// The account's recovery key, and the signed changes that led to the present keys. Absent
+    /// until the first recovery backup is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<DirectoryRecovery>,
     /// Keys a newer writer added that this build does not know, preserved verbatim and signed
     /// over. Empty (and so wire-absent) on everything this build writes.
     ///
@@ -233,6 +238,7 @@ impl<'de> Deserialize<'de> for DirectoryCore {
             directory_version: m.take("directory_version")?,
             updated_at: m.take("updated_at")?,
             devices: m.take("devices")?,
+            recovery: m.take_opt("recovery")?,
             unknown: m.into_unknown(),
         })
     }
@@ -413,6 +419,7 @@ impl DeviceDirectory {
                 revoked_at: None,
                 unknown: BTreeMap::new(),
             }],
+            recovery: None,
             unknown: BTreeMap::new(),
         }
         .sign(&HybridSigningKey::from_seed_bytes(&[0xD1; 32], &[0xD2; 32]))

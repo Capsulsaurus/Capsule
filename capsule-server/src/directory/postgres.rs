@@ -32,7 +32,7 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory};
+use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory, Succession, refusal};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, stored, to_micros};
 use crate::store::{StoreError, StoreFuture, UserId};
@@ -127,7 +127,11 @@ pub(crate) async fn fetch_held(
 }
 
 impl DeviceDirectoryStore for PostgresDeviceDirectory {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
 
@@ -141,33 +145,9 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                 .await
                 .map_err(PORT.failing("locking an account's device directory"))?;
 
-            if let Some(held) = fetch_through(&transaction, &record.user_id).await? {
-                // The anchor first, for the reason the in-memory adapter gives: a document under
-                // the wrong key is refused for *that*, never for being stale.
-                if held.identity_key != record.identity_key {
-                    tracing::warn!(
-                        user = %record.user_id,
-                        "a device directory publish was refused: it is signed under a key that \
-                         is not this account's identity anchor"
-                    );
-                    return Ok(PublishOutcome::IdentityMismatch);
-                }
-                if record.directory_version <= held.directory_version {
-                    tracing::info!(
-                        user = %record.user_id,
-                        stored = held.directory_version,
-                        submitted = record.directory_version,
-                        "a device directory publish was refused: it does not advance"
-                    );
-                    return Ok(PublishOutcome::Stale {
-                        stored: held.directory_version,
-                    });
-                }
-            } else {
-                tracing::info!(
-                    user = %record.user_id,
-                    "a first device directory establishes this account's identity anchor"
-                );
+            let held = fetch_through(&transaction, &record.user_id).await?;
+            if let Some(refused) = refusal(held.as_ref(), &record, after.as_ref()) {
+                return Ok(refused);
             }
 
             let version =
@@ -179,8 +159,8 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                     ),
                 })?;
             let published_at = stored(record.published_at);
-            // The anchor column is written on the first publish and rewritten on later ones
-            // with the value it already holds — the comparison above is what makes that true.
+            // The anchor column moves only by a rotation: otherwise the comparison above made it
+            // the value it already holds.
             transaction
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -190,6 +170,7 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                      ON CONFLICT (user_id) DO UPDATE SET \
                        directory_version = EXCLUDED.directory_version, \
                        document = EXCLUDED.document, \
+                       identity_key = EXCLUDED.identity_key, \
                        published_at = EXCLUDED.published_at",
                     [
                         Value::from(record.user_id.as_str().to_owned()),

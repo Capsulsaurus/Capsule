@@ -42,6 +42,7 @@ use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::blob::address::CONTENT_ADDRESS_LEN;
+use crate::directory::conformance::publish_next;
 use crate::directory::{DeviceDirectoryStore, PublishedDirectory};
 use crate::ledger::LedgerHead;
 use crate::membership::{MemberRole, MembershipStore, RosterRecord};
@@ -3212,6 +3213,7 @@ pub(crate) fn stand_directory(
             })
             .into_iter()
             .collect(),
+        recovery: None,
         unknown: std::collections::BTreeMap::new(),
     };
     PublishedDirectory {
@@ -3254,9 +3256,7 @@ impl Stand<'_> {
             "provision an album",
         );
         ok(
-            self.directories
-                .publish(stand_directory(&writer, 1, true, false))
-                .await,
+            publish_next(self.directories, stand_directory(&writer, 1, true, false)).await,
             "publish a directory",
         );
         ok(
@@ -3283,7 +3283,10 @@ impl Stand<'_> {
             Lapse::DeviceRevoked | Lapse::DeviceUnlisted => {
                 let revoked = lapse == Lapse::DeviceRevoked;
                 let next = stand_directory(&authority.uploader, 2, revoked, revoked);
-                ok(self.directories.publish(next).await, "publish a directory");
+                ok(
+                    publish_next(self.directories, next).await,
+                    "publish a directory",
+                );
             }
             Lapse::WriterRemoved | Lapse::WriterDemoted => {
                 let left = (lapse == Lapse::WriterDemoted)

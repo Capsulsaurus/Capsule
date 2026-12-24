@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">Esta lista de dispositivos está assinada pela chave de outra conta.</string>
     <string name="error_directory_malformed">Não foi possível ler a lista de dispositivos.</string>
     <string name="error_directory_not_published">Esta conta ainda não publicou uma lista de dispositivos.</string>
+    <string name="error_directory_recovery_mismatch">Este dispositivo não tem a chave de recuperação atual da sua conta. Sincronize-o e tente novamente.</string>
     <string name="error_directory_unavailable">O Capsule não conseguiu acessar a lista de dispositivos. Tente novamente.</string>
     <string name="error_directory_unsupported_media_type">Não foi possível ler essa lista de dispositivos.</string>
     <string name="error_directory_untrusted_signature">A lista de dispositivos desta conta não está assinada pela chave da conta em que este dispositivo confia.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Muitas tentativas de adicionar dispositivo. Aguarde e tente novamente.</string>
     <string name="error_enrollment_relay_malformed">Não foi possível ler a solicitação de adição de dispositivo.</string>
     <string name="error_escrow_album_keys_full">O backup de recuperação desta conta não tem espaço para as chaves de mais um álbum.</string>
+    <string name="error_escrow_generation_conflict">Seu backup de recuperação foi alterado em outro dispositivo. Atualize e tente novamente.</string>
     <string name="error_escrow_identity_not_stored">O backup de recuperação desta conta não inclui a chave de identidade dela, então este dispositivo não pode ser recuperado como a mesma conta. Configure a recuperação novamente em um dispositivo onde a biblioteca desta conta ainda abre e depois recupere com o novo segredo de recuperação.</string>
     <string name="error_escrow_malformed">Não foi possível salvar o backup de recuperação.</string>
     <string name="error_escrow_not_stored">Nenhum backup de recuperação está salvo para esta conta.</string>
+    <string name="error_escrow_proof_invalid">Este dispositivo não conseguiu provar que pode alterar seu backup de recuperação.</string>
     <string name="error_escrow_unavailable">O Capsule não conseguiu acessar o backup de recuperação. Tente novamente.</string>
     <string name="error_federation_album_not_found">Não foi possível encontrar esse álbum.</string>
     <string name="error_federation_audience_mismatch">Esta concessão de acesso é para outro álbum.</string>

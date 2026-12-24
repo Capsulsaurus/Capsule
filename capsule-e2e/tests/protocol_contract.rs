@@ -18,9 +18,8 @@
 //! The `413` contract: Kynos's body-size backstop answers with a problem body, the server codes
 //! it `error.request.too_large`, and the SDK relays that code.
 
-use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_e2e::push::ensure_album;
-use capsule_e2e::{Device, PASSWORD, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSWORD, Server};
 use capsule_sdk::auth::{AuthClient, AuthError};
 use capsule_sdk::net::negotiation::UpgradeReason;
 use capsule_sdk::push::{bundle_blobs, create_request};
@@ -184,14 +183,11 @@ async fn a_body_past_the_transport_limit_reaches_the_sdk_as_a_coded_413() {
     // 33 MiB: past the 1 MiB `MAX_BOUNDED_BODY_BYTES` cap the escrow route's group mounts
     // (and past the 32 MiB backstop besides). Fast Argon2id parameters, because
     // nothing here derives — the bytes never reach the escrow route's own checks.
-    let oversized = WrappedSecret {
-        mem_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-        salt: [0; 32],
-        nonce: [0; 12],
-        ciphertext: vec![0; 33 * 1024 * 1024],
-    };
+    let mut oversized = device
+        .workspace
+        .sign_root_escrow(b"a secret", FAST_KDF, 1, None)
+        .expect("the escrow signs");
+    oversized.blobs.wrapped_master = vec![0; 33 * 1024 * 1024];
     let refused = recovery
         .store_escrow(&oversized)
         .await

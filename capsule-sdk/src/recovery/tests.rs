@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::recover_master_key;
+use capsule_core::crypto::escrow_write::{RootAuthority, RootBlobs};
+use capsule_core::crypto::pwkdf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -36,6 +38,9 @@ fn fast_params() -> Argon2Params {
 /// The one path the escrow operations are served on, per the committed document.
 const ESCROW_ROUTE: &str = "/v1/auth/escrow";
 
+/// Where its status is, served from the same slot.
+const STATUS_ROUTE: &str = "/v1/auth/escrow/status";
+
 #[derive(Clone, Default)]
 struct EscrowStore {
     blob: Arc<Mutex<Option<Vec<u8>>>>,
@@ -53,6 +58,27 @@ impl EscrowStore {
     fn fetch(&self) -> Option<Vec<u8>> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
         self.blob.lock().unwrap().clone()
+    }
+
+    /// The slot's status, as the server reports it.
+    fn status(&self) -> MockResponse {
+        let blob = self.blob.lock().unwrap();
+        let Some(escrow) = blob.as_deref() else {
+            return MockResponse::problem(404, error_codes::ESCROW_NOT_STORED, "none");
+        };
+        let escrow = RootEscrow::from_bytes(escrow).unwrap();
+        let anchor = &escrow.write.as_ref().unwrap().recovery;
+        MockResponse::json(
+            200,
+            serde_json::json!({ "current": {
+                "generation": self.puts.load(Ordering::SeqCst),
+                "stored_at": STORED_AT_BASE,
+                "digest": hex::encode(escrow.blobs.digest()),
+                "signed_by": "identity",
+                "recovery": BASE64_STANDARD
+                    .encode(capsule_core::cbor::to_canonical_vec(anchor).unwrap()),
+            }}),
+        )
     }
 
     /// How many `GET`s the mock has answered.
@@ -227,6 +253,9 @@ fn escrow_handler(store: EscrowStore) -> Handler {
     Arc::new(move |req| {
         let store = store.clone();
         Box::pin(async move {
+            if req.path == STATUS_ROUTE {
+                return store.status();
+            }
             if req.path != ESCROW_ROUTE {
                 return MockResponse::bytes(501, Vec::new());
             }
@@ -248,6 +277,7 @@ fn escrow_handler(store: EscrowStore) -> Handler {
                         serde_json::json!({
                             "stored_at": mock_stored_at(n).to_string(),
                             "replaced": replaced,
+                            "generation": n + 1,
                         }),
                     )
                 }
@@ -306,6 +336,89 @@ fn wrap(master: &[u8; 32], secret: &[u8]) -> WrappedSecret {
     .unwrap()
 }
 
+/// `blob` as the whole escrow a server holds, signed by keys this module's mock never checks.
+fn signed(blob: &WrappedSecret) -> RootEscrow {
+    let user = Uuid::from_u128(0xA1);
+    let (key, anchor) = RecoveryAnchor::mint(b"any", fast_params(), user).unwrap();
+    let blobs = RootBlobs {
+        wrapped_master: capsule_core::cbor::to_canonical_vec(blob).unwrap(),
+        sealed_identity: b"sealed".to_vec(),
+    };
+    let authority = RootAuthority::Recovery;
+    RootEscrow::sign(blobs, user, 1, anchor, &key, authority, &key)
+}
+
+fn workspace(dir: &tempfile::TempDir) -> Workspace {
+    Workspace::create_with_params(dir.path(), b"passphrase", fast_params()).unwrap()
+}
+
+/// What a device compares and shows comes from the status, and no escrow is a state and not an
+/// error.
+#[tokio::test]
+async fn the_standing_names_the_escrow_in_force_and_a_change_that_waits() {
+    let store = EscrowStore::default();
+    let base = start_mock(escrow_handler(store)).await;
+    let client = RecoveryClient::new(session_for(&base), &base).unwrap();
+    assert_eq!(client.standing().await.unwrap(), None);
+    let escrow = signed(&wrap(&[1; 32], b"one"));
+    client.store_escrow(&escrow).await.unwrap();
+    let standing = client.standing().await.unwrap().unwrap();
+    assert_eq!(standing.current.seen.generation, 1);
+    assert_eq!(
+        standing.current.seen.digest,
+        hex::encode(escrow.blobs.digest())
+    );
+    assert_eq!(
+        standing.recovery.as_ref(),
+        escrow.write.as_ref().map(|write| &write.recovery)
+    );
+    assert_eq!(standing.pending, None);
+
+    let revision = |generation: u64| serde_json::json!({ "generation": generation, "stored_at": STORED_AT_BASE, "digest": "ab", "signed_by": "identity" });
+    let waiting = serde_json::json!({
+        "current": revision(1), "pending": revision(2), "effective_in": 60
+    });
+    let handler: Handler = Arc::new(move |_| {
+        let waiting = waiting.clone();
+        Box::pin(async move { MockResponse::json(200, waiting) })
+    });
+    let base = start_mock(handler).await;
+    let client = RecoveryClient::new(session_for(&base), &base).unwrap();
+    let (pending, seconds) = client.standing().await.unwrap().unwrap().pending.unwrap();
+    assert_eq!((pending.seen.generation, seconds), (2, 60));
+}
+
+/// The two ways a signed store is refused have their own answers: one is for a person, the other
+/// for a retry.
+#[tokio::test]
+async fn an_unproven_store_and_a_lost_race_are_told_apart() {
+    for (status, code) in [
+        (403, error_codes::ESCROW_PROOF_INVALID),
+        (409, error_codes::ESCROW_GENERATION_CONFLICT),
+    ] {
+        let handler: Handler =
+            Arc::new(move |_| Box::pin(async move { MockResponse::problem(status, code, "no") }));
+        let base = start_mock(handler).await;
+        let client = RecoveryClient::new(session_for(&base), &base).unwrap();
+        let root = client
+            .store_escrow(&signed(&wrap(&[1; 32], b"one")))
+            .await
+            .unwrap_err();
+        let album = client
+            .store_album_keys(Uuid::now_v7(), b"keys")
+            .await
+            .unwrap_err();
+        for error in [root, album] {
+            assert_eq!(error.error_code(), Some(code));
+            assert!(matches!(
+                (status, &error),
+                (403, RecoveryError::Unproven { .. })
+                    | (409, RecoveryError::GenerationConflict { .. })
+            ));
+        }
+    }
+}
+
 /// Store → fetch round-trips the escrow verbatim, and the fetched blob unwraps to
 /// the original master key.
 #[tokio::test]
@@ -316,7 +429,7 @@ async fn escrow_store_fetch_round_trip() {
 
     let master = [0x11u8; 32];
     let blob = wrap(&master, b"correct horse battery staple");
-    client.store_escrow(&blob).await.unwrap();
+    client.store_escrow(&signed(&blob)).await.unwrap();
 
     let cache = client.fetch_escrow().await.unwrap();
     assert_eq!(cache.blob(), &blob, "fetched blob equals stored blob");
@@ -355,22 +468,32 @@ async fn store_escrow_returns_stored_at_and_replaced() {
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
     let master = [0x12u8; 32];
 
-    let first = client.store_escrow(&wrap(&master, b"one")).await.unwrap();
+    let first = client
+        .store_escrow(&signed(&wrap(&master, b"one")))
+        .await
+        .unwrap();
     assert_eq!(
         first,
         EscrowStored {
             stored_at: mock_stored_at(0),
             replaced: false,
+            generation: 1,
+            effective_in: None,
         }
     );
     assert_eq!(first.old_artifact_guidance(), None);
 
-    let second = client.store_escrow(&wrap(&master, b"two")).await.unwrap();
+    let second = client
+        .store_escrow(&signed(&wrap(&master, b"two")))
+        .await
+        .unwrap();
     assert_eq!(
         second,
         EscrowStored {
             stored_at: mock_stored_at(1),
             replaced: true,
+            generation: 2,
+            effective_in: None,
         }
     );
     assert_eq!(
@@ -387,14 +510,14 @@ async fn an_unparseable_stored_at_is_an_invalid_response() {
         Box::pin(async move {
             MockResponse::json(
                 200,
-                serde_json::json!({ "stored_at": "yesterday", "replaced": false }),
+                serde_json::json!({ "stored_at": "yesterday", "replaced": false, "generation": 1 }),
             )
         })
     });
     let base = start_mock(handler).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
     let error = client
-        .store_escrow(&wrap(&[0x13u8; 32], b"whatever"))
+        .store_escrow(&signed(&wrap(&[0x13u8; 32], b"whatever")))
         .await
         .expect_err("`yesterday` is not RFC 3339");
     assert!(
@@ -410,11 +533,11 @@ async fn an_unparseable_stored_at_is_an_invalid_response() {
 fn cache_staleness_against_a_latest_stored_at() {
     let blob = wrap(&[0x14u8; 32], b"s");
     let at = mock_stored_at(5);
-    let known = EscrowCache::with_stored_at(blob.clone(), at);
+    let known = EscrowCache::new(signed(&blob.clone())).unwrap().at(at);
     assert!(known.is_older_than(mock_stored_at(6)));
     assert!(!known.is_older_than(at), "the same instant is current");
     assert!(!known.is_older_than(mock_stored_at(4)));
-    assert!(EscrowCache::new(blob).is_older_than(at));
+    assert!(EscrowCache::new(signed(&blob)).unwrap().is_older_than(at));
 }
 
 /// Fetch with nothing stored is a typed `NotEnrolled`, not a panic or opaque error.
@@ -438,7 +561,7 @@ async fn verify_correct_secret_against_cache() {
 
     let master = [0x22u8; 32];
     let blob = wrap(&master, b"the-right-secret");
-    client.store_escrow(&blob).await.unwrap();
+    client.store_escrow(&signed(&blob)).await.unwrap();
     let mut cache = client.fetch_escrow().await.unwrap();
 
     let fetches = store.fetch_count();
@@ -466,8 +589,10 @@ async fn verify_against_a_current_stored_at_fetches_nothing() {
 
     let master = [0x23u8; 32];
     let blob = wrap(&master, b"the-right-secret");
-    let stored = client.store_escrow(&blob).await.unwrap();
-    let mut cache = EscrowCache::with_stored_at(blob, stored.stored_at);
+    let stored = client.store_escrow(&signed(&blob)).await.unwrap();
+    let mut cache = EscrowCache::new(signed(&blob))
+        .unwrap()
+        .at(stored.stored_at);
 
     assert_eq!(
         client
@@ -497,12 +622,14 @@ async fn verify_refreshes_first_when_a_newer_stored_at_is_known() {
 
     let master = [0x34u8; 32];
     let old_blob = wrap(&master, b"old-secret");
-    let old = client.store_escrow(&old_blob).await.unwrap();
-    let mut cache = EscrowCache::with_stored_at(old_blob, old.stored_at);
+    let old = client.store_escrow(&signed(&old_blob)).await.unwrap();
+    let mut cache = EscrowCache::new(signed(&old_blob))
+        .unwrap()
+        .at(old.stored_at);
 
     // Another device rotates; this device learns the rotation's stored_at.
     let new_blob = wrap(&master, b"new-secret");
-    let rotated = client.store_escrow(&new_blob).await.unwrap();
+    let rotated = client.store_escrow(&signed(&new_blob)).await.unwrap();
     assert!(rotated.stored_at > old.stored_at);
 
     assert_eq!(
@@ -542,10 +669,12 @@ async fn a_known_stale_cache_fails_a_wrong_secret_with_one_fetch() {
 
     let master = [0x35u8; 32];
     let old_blob = wrap(&master, b"old-secret");
-    let old = client.store_escrow(&old_blob).await.unwrap();
-    let mut cache = EscrowCache::with_stored_at(old_blob, old.stored_at);
+    let old = client.store_escrow(&signed(&old_blob)).await.unwrap();
+    let mut cache = EscrowCache::new(signed(&old_blob))
+        .unwrap()
+        .at(old.stored_at);
     let rotated = client
-        .store_escrow(&wrap(&master, b"new-secret"))
+        .store_escrow(&signed(&wrap(&master, b"new-secret")))
         .await
         .unwrap();
 
@@ -571,8 +700,10 @@ async fn fallback_refresh_keeps_stored_at_only_when_the_blob_is_unchanged() {
 
     let master = [0x36u8; 32];
     let old_blob = wrap(&master, b"old-secret");
-    let old = client.store_escrow(&old_blob).await.unwrap();
-    let mut cache = EscrowCache::with_stored_at(old_blob.clone(), old.stored_at);
+    let old = client.store_escrow(&signed(&old_blob)).await.unwrap();
+    let mut cache = EscrowCache::new(signed(&old_blob.clone()))
+        .unwrap()
+        .at(old.stored_at);
 
     // Unchanged refresh: a wrong secret fetches the same blob, and the stamp survives.
     assert_eq!(
@@ -588,7 +719,7 @@ async fn fallback_refresh_keeps_stored_at_only_when_the_blob_is_unchanged() {
 
     // Changed refresh: another device rotates, and the refreshed copy carries no stamp.
     let new_blob = wrap(&master, b"new-secret");
-    client.store_escrow(&new_blob).await.unwrap();
+    client.store_escrow(&signed(&new_blob)).await.unwrap();
     assert_eq!(
         client
             .verify(&mut cache, b"new-secret", &master, None)
@@ -613,12 +744,12 @@ async fn verify_refreshes_stale_cache_then_passes() {
     let master = [0x33u8; 32];
     // Enroll and cache the OLD wrap.
     let old_blob = wrap(&master, b"old-secret");
-    client.store_escrow(&old_blob).await.unwrap();
+    client.store_escrow(&signed(&old_blob)).await.unwrap();
     let mut cache = client.fetch_escrow().await.unwrap();
 
     // Another device rotates the escrow to a NEW secret (server-side replace).
     let new_blob = wrap(&master, b"new-secret");
-    *store.blob.lock().unwrap() = Some(capsule_core::cbor::to_canonical_vec(&new_blob).unwrap());
+    *store.blob.lock().unwrap() = Some(signed(&new_blob).to_bytes());
 
     // Verifying with the NEW secret against the STALE cache: the first compare
     // fails, the stale-cache refresh pulls the new blob, and the retry passes.
@@ -643,7 +774,7 @@ async fn verify_wrong_secret_fails_after_refresh() {
 
     let master = [0x44u8; 32];
     let blob = wrap(&master, b"real-secret");
-    client.store_escrow(&blob).await.unwrap();
+    client.store_escrow(&signed(&blob)).await.unwrap();
     let mut cache = client.fetch_escrow().await.unwrap();
 
     assert_eq!(
@@ -674,14 +805,16 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
     let base = start_mock(escrow_handler(store)).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
 
-    let master = [0x55u8; 32];
+    let dir = tempfile::TempDir::new().unwrap();
+    let ws = workspace(&dir);
     let old_secret = b"the-old-lost-secret";
 
     // Enroll the original escrow.
-    client
-        .store_escrow(&wrap(&master, old_secret))
-        .await
+    let first = ws
+        .sign_root_escrow(old_secret, fast_params(), 1, None)
         .unwrap();
+    client.store_escrow(&first).await.unwrap();
+    let old_key = ws.open_recovery_key(&first, old_secret).unwrap().unwrap();
 
     // Fixture "asset" ciphertext blobs — re-wrap must not touch these.
     let asset_a = b"encrypted-asset-ciphertext-A".to_vec();
@@ -692,7 +825,14 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
     // Run the guided re-wrap (fast params, Shamir enrolled).
     let secret = MintedSecret::generate();
     let rewrap = client
-        .guided_rewrap_with_params(&secret, secret.as_bytes(), &master, fast_params(), true)
+        .guided_rewrap_with_params(
+            &secret,
+            secret.as_bytes(),
+            &ws,
+            Some(&old_key),
+            fast_params(),
+            true,
+        )
         .await
         .unwrap();
 
@@ -709,6 +849,8 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
         EscrowStored {
             stored_at: mock_stored_at(1),
             replaced: true,
+            generation: 2,
+            effective_in: None,
         },
         "the re-wrap displaced the enrolled escrow"
     );
@@ -717,8 +859,18 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
         Some(rewrap.stored.stored_at),
         "the cached copy carries the server's stored_at"
     );
-    let recovered = recover_master_key(refetched.blob(), secret.as_bytes()).unwrap();
-    assert_eq!(*recovered, master, "master key is UNCHANGED after re-wrap");
+    assert_eq!(
+        ws.verify_escrow(refetched.blob(), secret.as_bytes()),
+        VerifyOutcome::Verified,
+        "master key is UNCHANGED after re-wrap"
+    );
+    // The old recovery key authorized the next generation, which the server takes at once.
+    assert_eq!(refetched.escrow().generation(), 2);
+    assert!(
+        refetched
+            .escrow()
+            .verify(ws.user_id(), &old_key.verifying_key())
+    );
 
     // The OLD secret unwraps nothing — the lost secret is dead everywhere.
     assert!(recover_master_key(refetched.blob(), old_secret).is_err());
@@ -752,11 +904,16 @@ async fn a_mistyped_new_secret_leaves_the_old_escrow_alone() {
     let base = start_mock(escrow_handler(store.clone())).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
     let master = [0x57u8; 32];
-    client.store_escrow(&wrap(&master, b"old")).await.unwrap();
+    client
+        .store_escrow(&signed(&wrap(&master, b"old")))
+        .await
+        .unwrap();
 
+    let dir = tempfile::TempDir::new().unwrap();
+    let ws = workspace(&dir);
     let secret = MintedSecret::generate();
     let error = client
-        .guided_rewrap_with_params(&secret, b"copied wrong", &master, fast_params(), true)
+        .guided_rewrap_with_params(&secret, b"copied wrong", &ws, None, fast_params(), true)
         .await
         .unwrap_err();
     assert!(matches!(error, RecoveryError::SecretNotTypedBack));
@@ -772,12 +929,14 @@ async fn guided_rewrap_without_a_prior_escrow_has_no_old_artifact_guidance() {
     let base = start_mock(escrow_handler(EscrowStore::default())).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
 
+    let dir = tempfile::TempDir::new().unwrap();
     let secret = MintedSecret::generate();
     let rewrap = client
         .guided_rewrap_with_params(
             &secret,
             secret.as_bytes(),
-            &[0x56u8; 32],
+            &workspace(&dir),
+            None,
             fast_params(),
             false,
         )
@@ -793,11 +952,22 @@ async fn guided_rewrap_no_shamir_when_not_enrolled() {
     let base = start_mock(escrow_handler(EscrowStore::default())).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
     let master = [0x66u8; 32];
-    client.store_escrow(&wrap(&master, b"old")).await.unwrap();
+    client
+        .store_escrow(&signed(&wrap(&master, b"old")))
+        .await
+        .unwrap();
 
+    let dir = tempfile::TempDir::new().unwrap();
     let secret = MintedSecret::generate();
     let rewrap = client
-        .guided_rewrap_with_params(&secret, secret.as_bytes(), &master, fast_params(), false)
+        .guided_rewrap_with_params(
+            &secret,
+            secret.as_bytes(),
+            &workspace(&dir),
+            None,
+            fast_params(),
+            false,
+        )
         .await
         .unwrap();
     assert!(rewrap.shamir.is_none());
@@ -842,7 +1012,7 @@ async fn a_refused_blob_is_malformed_with_the_servers_code() {
     let base = start_mock(handler).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
     let error = client
-        .store_escrow(&wrap(&[0x77u8; 32], b"whatever"))
+        .store_escrow(&signed(&wrap(&[0x77u8; 32], b"whatever")))
         .await
         .expect_err("the server refused the blob");
     assert!(
@@ -936,7 +1106,7 @@ async fn a_session_that_cannot_mint_a_bearer_is_an_auth_failure() {
     // And the same on the write path, which has a body to construct and still fails before
     // it is sent.
     let error = client
-        .store_escrow(&wrap(&[0x99u8; 32], b"whatever"))
+        .store_escrow(&signed(&wrap(&[0x99u8; 32], b"whatever")))
         .await
         .expect_err("the session cannot produce a token");
     assert!(
@@ -1030,7 +1200,7 @@ fn an_escrow_write_426_is_the_typed_upgrade_refusal() {
     }
     for error in [
         store_escrow_error(gate_426()),
-        store_sealed_identity_error(gate_426()),
+        escrow_status_error(gate_426()),
         store_album_keys_error(gate_426()),
     ] {
         let RecoveryError::UpgradeRequired(refusal) = &error else {

@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use super::{AccountIds, AdoptOutcome, Adoption};
 use crate::auth::{AccountRegistry, Registration, TotpEnrollment, TotpSecret, TotpStore};
 use crate::directory::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory};
-use crate::escrow::{AlbumKeyRecord, EscrowRecord, EscrowStore};
+use crate::escrow::{AlbumKeyRecord, EscrowStore, RootRecord};
 use crate::store::{AlbumId, UserId};
 
 /// The ports one account's id is spread over.
@@ -60,13 +60,16 @@ async fn adopt(h: &dyn Harness, from: &UserId, to: &UserId, key: &[u8]) -> Adopt
 async fn publish(h: &dyn Harness, user: &UserId) {
     let outcome = h
         .directories()
-        .publish(PublishedDirectory {
-            user_id: user.clone(),
-            directory_version: 1,
-            document: b"signed".to_vec(),
-            identity_key: KEY.to_vec(),
-            published_at: Timestamp::UNIX_EPOCH,
-        })
+        .publish(
+            PublishedDirectory {
+                user_id: user.clone(),
+                directory_version: 1,
+                document: b"signed".to_vec(),
+                identity_key: KEY.to_vec(),
+                published_at: Timestamp::UNIX_EPOCH,
+            },
+            None,
+        )
         .await
         .expect("publishes");
     assert!(matches!(outcome, PublishOutcome::Published { .. }));
@@ -134,21 +137,19 @@ pub async fn another_key_moves_nothing(h: &dyn Harness) {
 
 /// An account that published, or that holds any escrow, stays where it is.
 pub async fn an_account_that_holds_something_does_not_move(h: &dyn Harness) {
-    let record = |user: &UserId| EscrowRecord {
-        user_id: user.clone(),
-        blob: vec![1],
-        stored_at: Timestamp::UNIX_EPOCH,
-    };
-    for n in 4..8 {
+    for n in 4..7 {
         let from = account(h, n).await;
         match n {
             4 => publish(h, &from).await,
             5 => {
-                h.escrows().store(record(&from)).await.expect("stores");
-            }
-            6 => {
+                let record = RootRecord {
+                    user_id: from.clone(),
+                    escrow: vec![1],
+                    generation: 1,
+                    stored_at: Timestamp::UNIX_EPOCH,
+                };
                 h.escrows()
-                    .store_identity(record(&from))
+                    .store_root(record, Timestamp::UNIX_EPOCH, None)
                     .await
                     .expect("stores");
             }
@@ -158,6 +159,7 @@ pub async fn an_account_that_holds_something_does_not_move(h: &dyn Harness) {
                         user_id: from.clone(),
                         album_id: AlbumId::new("018f3f1e-4b7a-7c9d-8e2f-00000000a1b1"),
                         blob: vec![1],
+                        generation: 1,
                         stored_at: Timestamp::UNIX_EPOCH,
                     })
                     .await

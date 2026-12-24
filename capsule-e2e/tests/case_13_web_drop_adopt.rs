@@ -266,7 +266,7 @@ async fn e2e_case_13_a_guest_drop_is_deposited_without_a_handshake_and_adopted_i
         adopted,
         sealed,
         plaintext,
-    } = adopt_in_place(&server).await;
+    } = Box::pin(adopt_in_place(&server)).await;
     let asset = adopted.asset_id();
 
     // The adopted drop is a library asset: its plaintext is held, it re-verifies through the
@@ -319,7 +319,7 @@ async fn e2e_case_13_a_guest_drop_is_deposited_without_a_handshake_and_adopted_i
            real SDK push path cannot satisfy #405's created_by_user == caller rule"]
 async fn e2e_case_13_an_adopted_drop_is_published_once_its_index_tier_is_pushed() {
     let server = Server::boot().await;
-    let AdoptedInPlace { owner, adopted, .. } = adopt_in_place(&server).await;
+    let AdoptedInPlace { owner, adopted, .. } = Box::pin(adopt_in_place(&server)).await;
     let asset = adopted.asset_id();
 
     let pushed = push_asset(&owner, &server, &asset).await;

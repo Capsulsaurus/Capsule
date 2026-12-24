@@ -270,8 +270,7 @@ async fn walk_every_declared_response() {
         ("POST", "/v1/auth/logout/all"),
         ("PUT", "/v1/auth/escrow"),
         ("GET", "/v1/auth/escrow"),
-        ("PUT", "/v1/auth/escrow/identity"),
-        ("GET", "/v1/auth/escrow/identity"),
+        ("GET", "/v1/auth/escrow/status"),
         ("PUT", "/v1/auth/escrow/albums/anything"),
         ("GET", "/v1/auth/escrow/albums"),
         ("GET", "/v1/auth/profile"),
@@ -3854,102 +3853,17 @@ async fn walk_every_declared_response() {
     }
 
     // ── The master-key escrow ────────────────────────────────────────────────────
-    client
-        .put("/v1/auth/escrow")
-        .body("application/octet-stream", vec![7_u8; 64])
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    client
-        .get("/v1/auth/escrow")
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    client
-        .put("/v1/auth/escrow")
-        .header(
-            "authorization",
-            &format!("Bearer {}", rotated.refresh_token),
-        )
-        .body("application/octet-stream", vec![7_u8; 64])
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
-    client
-        .get("/v1/auth/escrow")
-        .header(
-            "authorization",
-            &format!("Bearer {}", rotated.refresh_token),
-        )
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
-
-    // 415: not octet-stream. 400: a body that cannot be an escrow at any version.
-    client
-        .put("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .body("application/json", "{}")
-        .send()
-        .await
-        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    client
-        .put("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .body("application/octet-stream", Vec::<u8>::new())
-        .send()
-        .await
-        .assert_status(StatusCode::BAD_REQUEST);
-
-    // 404: nothing escrowed yet — asserted before the store, which is why this order matters.
-    client
-        .get("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND);
-
-    // 500 on both: the store cannot answer.
-    fixture.escrows.set_unavailable(true);
-    client
-        .put("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .body("application/octet-stream", vec![7_u8; 64])
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    client
-        .get("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    fixture.escrows.set_unavailable(false);
-
-    // 200 on both.
-    client
-        .put("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .header("accept", "application/json")
-        .body("application/octet-stream", vec![7_u8; 64])
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .get("/v1/auth/escrow")
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
+    // The account's directory again, now with the device that signs its album keys.
+    let mut owner = support::owner_keys::Owner::seeded();
+    owner.identity = account_ik.clone();
+    owner.publish(&fixture, 50, false).await;
+    escrow_block(client, &fixture, &owner, &bearer, &rotated.refresh_token).await;
 
     // ── Taking the id of a library that began offline (#1720) ──────────────────────────────
     account_id_block(client, &fixture).await;
 
-    // ── The sealed identity beside the escrow (#544) ───────────────────────────────────────
-    sealed_identity_block(client, &fixture, &bearer, &rotated.refresh_token).await;
-
     // ── The album key escrows beside it (#741) ─────────────────────────────────────────────
-    album_keys_block(client, &fixture, &bearer, &rotated.refresh_token).await;
+    album_keys_block(client, &fixture, &owner, &bearer, &rotated.refresh_token).await;
 
     // ── The profile surface ──────────────────────────────────────────────────────
     profile_block(client, &fixture).await;
@@ -4981,99 +4895,71 @@ async fn account_id_block(client: &support::Client, fixture: &Fixture) {
     post(Some(access), good).await.assert_status(StatusCode::OK);
 }
 
-/// Every declared answer of `PUT`/`GET /v1/auth/escrow/identity`, in the escrow block's order:
-/// the `404` before anything is stored, which is why the order matters.
-async fn sealed_identity_block(
+/// Every declared answer of `PUT`/`GET /v1/auth/escrow` and of its status: the `404` before
+/// anything is stored, which is why the order matters.
+async fn escrow_block(
     client: &support::Client,
     fixture: &Fixture,
+    owner: &support::owner_keys::Owner,
     bearer: &str,
     refresh_token: &str,
 ) {
-    const PATH: &str = "/v1/auth/escrow/identity";
+    const PATH: &str = "/v1/auth/escrow";
+    const STATUS: &str = "/v1/auth/escrow/status";
     let refresh = format!("Bearer {refresh_token}");
+    let secret = owner.secret("the walk's");
+    let first = owner.root(1, 1, &secret, None);
+    let store = async |bearer: Option<&str>, media: &str, body: Vec<u8>, expect| {
+        let mut request = client.put(PATH).header("accept", "application/json");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", bearer);
+        }
+        request.body(media, body).send().await.assert_status(expect);
+    };
+    let read = async |bearer: Option<&str>, expect| {
+        for path in [PATH, STATUS] {
+            let mut request = client.get(path);
+            if let Some(bearer) = bearer {
+                request = request.header("authorization", bearer);
+            }
+            request.send().await.assert_status(expect);
+        }
+    };
+    let octets = "application/octet-stream";
 
-    // 401 without a credential; 403 with a refresh token where an access token belongs.
-    client
-        .put(PATH)
-        .body("application/octet-stream", vec![9_u8; 96])
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    client
-        .get(PATH)
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    client
-        .put(PATH)
-        .header("authorization", &refresh)
-        .body("application/octet-stream", vec![9_u8; 96])
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
-    client
-        .get(PATH)
-        .header("authorization", &refresh)
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
+    store(None, octets, first.clone(), StatusCode::UNAUTHORIZED).await;
+    store(Some(&refresh), octets, first.clone(), StatusCode::FORBIDDEN).await;
+    read(None, StatusCode::UNAUTHORIZED).await;
+    read(Some(&refresh), StatusCode::FORBIDDEN).await;
+    let bearer = Some(bearer);
+    let json = "application/json";
+    store(
+        bearer,
+        json,
+        b"{}".to_vec(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+    )
+    .await;
+    store(bearer, octets, Vec::new(), StatusCode::BAD_REQUEST).await;
+    read(bearer, StatusCode::NOT_FOUND).await;
+    let ahead = owner.root(2, 1, &secret, None);
+    store(bearer, octets, ahead, StatusCode::CONFLICT).await;
+    let forged = support::owner_keys::Owner::seeded().root(1, 1, &secret, None);
+    store(bearer, octets, forged, StatusCode::FORBIDDEN).await;
 
-    // 415: not octet-stream. 400: empty.
-    client
-        .put(PATH)
-        .header("authorization", bearer)
-        .body("application/json", "{}")
-        .send()
-        .await
-        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    client
-        .put(PATH)
-        .header("authorization", bearer)
-        .body("application/octet-stream", Vec::<u8>::new())
-        .send()
-        .await
-        .assert_status(StatusCode::BAD_REQUEST);
-
-    // 404: the escrow above is stored, and the identity still is not — the two are independent.
-    client
-        .get(PATH)
-        .header("authorization", bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND);
-
-    // 500 on both.
     fixture.escrows.set_unavailable(true);
-    client
-        .put(PATH)
-        .header("authorization", bearer)
-        .body("application/octet-stream", vec![9_u8; 96])
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    client
-        .get(PATH)
-        .header("authorization", bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    store(
+        bearer,
+        octets,
+        first.clone(),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    read(bearer, StatusCode::SERVICE_UNAVAILABLE).await;
     fixture.escrows.set_unavailable(false);
 
-    // 200 on both.
-    client
-        .put(PATH)
-        .header("authorization", bearer)
-        .header("accept", "application/json")
-        .body("application/octet-stream", vec![9_u8; 96])
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .get(PATH)
-        .header("authorization", bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
+    store(bearer, octets, first, StatusCode::OK).await;
+    read(bearer, StatusCode::OK).await;
 }
 
 /// Every declared answer of `PUT /v1/auth/escrow/albums/{album_id}` and
@@ -5081,12 +4967,15 @@ async fn sealed_identity_block(
 async fn album_keys_block(
     client: &support::Client,
     fixture: &Fixture,
+    owner: &support::owner_keys::Owner,
     bearer: &str,
     refresh_token: &str,
 ) {
     const ALBUM: &str = "/v1/auth/escrow/albums/0198f3c2-9c4a-7b3d-8f21-4d7c9a1b2e35";
     const LIST: &str = "/v1/auth/escrow/albums";
     let refresh = format!("Bearer {refresh_token}");
+    let id = "0198f3c2-9c4a-7b3d-8f21-4d7c9a1b2e35";
+    let first = owner.album(id, 1, vec![5; 96]);
 
     // 401 without a credential; 403 with a refresh token where an access token belongs.
     client
@@ -5137,12 +5026,28 @@ async fn album_keys_block(
         .await
         .assert_status(StatusCode::BAD_REQUEST);
 
+    // 403 for a store no device signed, and 409 for one that is not the next generation.
+    let forged = support::owner_keys::Owner::seeded().album(id, 1, vec![5; 96]);
+    let ahead = owner.album(id, 2, vec![5; 96]);
+    for (escrow, expect) in [
+        (forged, StatusCode::FORBIDDEN),
+        (ahead, StatusCode::CONFLICT),
+    ] {
+        client
+            .put(ALBUM)
+            .header("authorization", bearer)
+            .body("application/octet-stream", escrow)
+            .send()
+            .await
+            .assert_status(expect);
+    }
+
     // 500 on both.
     fixture.escrows.set_unavailable(true);
     client
         .put(ALBUM)
         .header("authorization", bearer)
-        .body("application/octet-stream", vec![5_u8; 96])
+        .body("application/octet-stream", first.clone())
         .send()
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
@@ -5159,7 +5064,7 @@ async fn album_keys_block(
         .put(ALBUM)
         .header("authorization", bearer)
         .header("accept", "application/json")
-        .body("application/octet-stream", vec![5_u8; 96])
+        .body("application/octet-stream", first.clone())
         .send()
         .await
         .assert_status(StatusCode::OK);
@@ -5173,16 +5078,21 @@ async fn album_keys_block(
 
     // 409: the account's album key escrows at their byte bound, filled with ceiling-sized slots
     // under album ids of their own; the next new slot is refused.
-    let largest = vec![6_u8; capsule_server::escrow::MAX_ALBUM_KEY_ESCROW_BYTES];
+    let ceiling = capsule_server::escrow::MAX_ALBUM_KEY_ESCROW_BYTES;
+    let sealed = ceiling - (owner.album(id, 1, vec![6; ceiling / 2]).len() - ceiling / 2);
     let fill = capsule_server::escrow::MAX_ALBUM_KEY_ESCROW_TOTAL_BYTES
         / capsule_server::escrow::MAX_ALBUM_KEY_ESCROW_BYTES;
     for n in 0..=fill {
-        let path = format!("/v1/auth/escrow/albums/0198f3c2-0000-7000-8000-{n:012x}");
+        let id = format!("0198f3c2-0000-7000-8000-{n:012x}");
+        let path = format!("/v1/auth/escrow/albums/{id}");
         let response = client
             .put(&path)
             .header("authorization", bearer)
             .header("accept", "application/json")
-            .body("application/octet-stream", largest.clone())
+            .body(
+                "application/octet-stream",
+                owner.album(&id, 1, vec![6; sealed]),
+            )
             .send()
             .await;
         if n < fill - 1 {
@@ -6717,14 +6627,12 @@ async fn account_budgets_block(
             .await
             .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
-    for path in ["/v1/auth/escrow", "/v1/auth/escrow/identity"] {
-        client
-            .get(path)
-            .header("authorization", bearer)
-            .send()
-            .await
-            .assert_status(StatusCode::TOO_MANY_REQUESTS);
-    }
+    client
+        .get("/v1/auth/escrow")
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
     client
         .post("/v1/auth/refresh")
         .json(&json!({ "refresh_token": refresh_token }))

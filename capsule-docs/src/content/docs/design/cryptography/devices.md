@@ -187,4 +187,3 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory version in force at receipt.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel's key agreement.
-- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): the recovery key in the directory ([](/design/cryptography/keys/#identity-rotation)).

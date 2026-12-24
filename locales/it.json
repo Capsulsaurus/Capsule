@@ -9974,6 +9974,11 @@
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
   },
+  "error.directory.recovery_mismatch": {
+    "message": "Questo dispositivo non ha la chiave di recupero attuale del tuo account. Sincronizzalo e riprova.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
+  },
   "error.directory.unavailable": {
     "message": "Capsule non è riuscito a raggiungere l'elenco dei dispositivi. Riprova.",
     "origin": "machine",
@@ -10104,6 +10109,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "Il backup di recupero è stato modificato su un altro dispositivo. Aggiorna e riprova.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "Il backup di ripristino di questo account non include la sua chiave di identità, quindi questo dispositivo non può essere ripristinato come lo stesso account. Configura di nuovo il ripristino da un dispositivo su cui la libreria di questo account si apre ancora, quindi esegui il ripristino con il nuovo segreto di ripristino.",
     "origin": "machine",
@@ -10118,6 +10128,11 @@
     "message": "Nessun backup di ripristino salvato per questo account.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "Questo dispositivo non è riuscito a dimostrare di poter modificare il backup di recupero.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule non è riuscito a raggiungere il backup di ripristino. Riprova.",

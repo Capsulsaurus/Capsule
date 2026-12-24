@@ -53,6 +53,7 @@ mod places;
 mod provenance;
 mod rebase;
 mod reseal;
+mod root_escrow;
 mod rotation;
 mod sharing;
 mod superseded;
@@ -92,7 +93,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::authors::AuthorRefusal;
+pub use self::authors::{AuthorChange, AuthorRefusal};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
@@ -108,6 +109,7 @@ pub use self::organize::{
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
@@ -301,6 +303,10 @@ pub enum LifecycleError {
         /// Why it was refused.
         reason: AuthorRefusal,
     },
+    /// The recovery backup the server has in force is not signed by a key this device knows as
+    /// the account's. Its recovery key is not taken into the directory.
+    #[error("the recovery backup on the server is not this account's: {0}")]
+    UntrustedEscrow(String),
     /// Something is expected from an account whose devices this device has never seen
     /// ([`trust_author`](Workspace::trust_author)).
     #[error("this device does not know the devices of account {0}")]

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use capsule_core::cbor;
 use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::recovery_key::{Followed, RecoveryStanding, follow};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -21,8 +22,13 @@ const AUTHORS_DIR: &str = "authors";
 /// What this device holds of another account.
 #[derive(Serialize, Deserialize)]
 struct KnownAuthor {
-    /// The identity key pinned at first contact.
+    /// The identity key pinned at first contact, or the one a pinned recovery key signed into its
+    /// place since.
     identity: HybridVerifyingKey,
+    /// The recovery key pinned with it. Another one is pinned only when this one signed the
+    /// change, so it is not always the one `directory` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<HybridVerifyingKey>,
     /// The newest directory seen under it.
     directory: DeviceDirectory,
 }
@@ -30,7 +36,7 @@ struct KnownAuthor {
 /// Why another account's identity key or device directory was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AuthorRefusal {
-    /// The account is known under another identity key.
+    /// The account is known under another identity key, and its recovery key signed no change.
     #[error("its identity key is not the one this device pinned")]
     IdentityChanged,
     /// The directory does not verify under the identity key sent with it.
@@ -49,12 +55,26 @@ pub enum AuthorRefusal {
     },
 }
 
+/// What changed when [`Workspace::trust_author`] took a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthorChange {
+    /// This device had never seen the account, and took its keys on trust.
+    pub first_contact: bool,
+    /// The account's recovery key replaced its identity key. The person is told.
+    pub rotated: bool,
+    /// What became of the account's recovery key. An [`Unendorsed`](RecoveryStanding::Unendorsed)
+    /// one deserves the warning of a first contact: whoever holds the account's identity key could
+    /// have named it. The key pinned before stays pinned.
+    pub recovery: RecoveryStanding,
+}
+
 impl Workspace {
     /// Take `directory` as the devices of the account `user_id`, whose identity key the server
     /// gave as `identity`.
     ///
     /// The first key seen for an account is pinned, on trust. From then on another key is
-    /// refused, and so is a directory older than the newest one seen. Both survive a restart.
+    /// refused unless the account's pinned recovery key signed it into place, and so is a
+    /// directory older than the newest one seen. Both survive a restart.
     ///
     /// # Errors
     ///
@@ -68,25 +88,46 @@ impl Workspace {
         user_id: Uuid,
         identity: &HybridVerifyingKey,
         directory: &DeviceDirectory,
-    ) -> Result<()> {
+    ) -> Result<AuthorChange> {
         let known = self.known_author(&user_id)?;
-        if let Some(reason) = refusal(&user_id, known.as_ref(), identity, directory) {
+        let followed = judge(&user_id, known.as_ref(), identity, directory).map_err(|reason| {
             tracing::warn!(%reason, "author refused");
-            return Err(LifecycleError::UntrustedAuthor { user_id, reason });
+            LifecycleError::UntrustedAuthor { user_id, reason }
+        })?;
+        let change = AuthorChange {
+            first_contact: known.is_none(),
+            rotated: followed.rotated,
+            recovery: followed.recovery,
+        };
+        if change.recovery == RecoveryStanding::Unendorsed {
+            tracing::warn!(
+                "the account names another recovery key, which the pinned one did not sign; the pin stays"
+            );
         }
         if user_id == self.account.user_id {
             // Its own devices are the workspace's directory, which has its own way in.
-            return Ok(());
+            return Ok(change);
         }
         if known
             .as_ref()
             .is_some_and(|known| known.directory == *directory)
         {
-            return Ok(());
+            return Ok(change);
         }
-        let first_contact = known.is_none();
+        let named = directory
+            .core
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.anchor.key.clone());
+        let recovery = match change.recovery {
+            RecoveryStanding::Unendorsed => known.and_then(|known| known.recovery),
+            RecoveryStanding::Unchanged | RecoveryStanding::First | RecoveryStanding::Endorsed => {
+                named
+            }
+        };
         let bytes = cbor::to_canonical_vec(&KnownAuthor {
-            identity: identity.clone(),
+            identity: followed.identity,
+            recovery,
             directory: directory.clone(),
         })
         .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -97,11 +138,12 @@ impl Workspace {
         }
         write_durable(&path, &bytes).map_err(io)?;
         tracing::info!(
-            first_contact,
+            first_contact = change.first_contact,
+            rotated = change.rotated,
             devices = directory.core.devices.len(),
             "author's device directory adopted"
         );
-        Ok(())
+        Ok(change)
     }
 
     /// The devices of the account `user_id`: this account's own, or those
@@ -122,6 +164,12 @@ impl Workspace {
         if *user_id == self.account.user_id {
             return Ok(Some(KnownAuthor {
                 identity: self.account.user_ik.verifying_key(),
+                recovery: self
+                    .directory
+                    .core
+                    .recovery
+                    .as_ref()
+                    .map(|recovery| recovery.anchor.key.clone()),
                 directory: self.directory.clone(),
             }));
         }
@@ -143,31 +191,41 @@ impl Workspace {
     }
 }
 
-/// Why `directory`, offered under `identity` for `user_id`, may not replace `known`.
-fn refusal(
+/// Follow what is known of `user_id` to `directory`, offered under `identity`.
+fn judge(
     user_id: &Uuid,
     known: Option<&KnownAuthor>,
     identity: &HybridVerifyingKey,
     directory: &DeviceDirectory,
-) -> Option<AuthorRefusal> {
-    if known.is_some_and(|known| known.identity != *identity) {
-        return Some(AuthorRefusal::IdentityChanged);
-    }
-    if !directory.verify(identity) {
-        return Some(AuthorRefusal::Unsigned);
-    }
+) -> std::result::Result<Followed, AuthorRefusal> {
+    let pinned = known.map_or(identity, |known| &known.identity);
+    let followed = follow(
+        pinned,
+        known.and_then(|known| known.recovery.as_ref()),
+        directory,
+    );
+    let followed = match followed {
+        Some(followed) if followed.identity == *identity => followed,
+        None if pinned == identity => return Err(AuthorRefusal::Unsigned),
+        Some(_) | None => return Err(AuthorRefusal::IdentityChanged),
+    };
     if directory.core.user_id != *user_id {
-        return Some(AuthorRefusal::AnotherAccount);
+        return Err(AuthorRefusal::AnotherAccount);
     }
-    let seen = &known?.directory;
+    let Some(known) = known else {
+        return Ok(followed);
+    };
+    let seen = &known.directory;
     let offered = directory.core.directory_version;
     let version = seen.core.directory_version;
     // A signature is not deterministic, so the same version is the same signed core.
-    let rolled_back = offered < version || (offered == version && directory.core != seen.core);
-    rolled_back.then_some(AuthorRefusal::RolledBack {
-        seen: version,
-        offered,
-    })
+    if offered < version || (offered == version && directory.core != seen.core) {
+        return Err(AuthorRefusal::RolledBack {
+            seen: version,
+            offered,
+        });
+    }
+    Ok(followed)
 }
 
 #[cfg(test)]

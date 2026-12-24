@@ -3,16 +3,15 @@
 //!
 //! # What is stored, and what the server knows about it
 //!
-//! The account master key, wrapped under a key derived from the user's recovery secret. The
-//! server stores **opaque bytes**: it never derives, never unwraps, never inspects the wrap
-//! format, and cannot tell a real escrow from random noise of the same length. The
-//! ≥128-bit entropy floor design/backup-recovery.md sets on the recovery secret is enforced
-//! *client-side*, in `capsule_core`, because it is a property of a secret the server never
-//! sees — a server-side check would be a check on something that has already been hashed away.
+//! The account master key, wrapped under a key derived from the user's recovery secret, and the
+//! account's sealed identity, which that master key opens. The server never derives, never
+//! unwraps, and cannot tell a real wrap from random noise of the same length. The entropy floor
+//! design/backup-recovery.md sets on the recovery secret is enforced *client-side*.
 //!
-//! The only judgement made here is a coarse size bound, and it is not a validation of the
-//! format: it is a refusal to store something that cannot be an escrow at any version, so a
-//! misdirected upload does not silently become an account's recovery blob.
+//! What the server does judge is **who stores**, because a store destroys what was there. Each
+//! one carries a signed statement ([`capsule_core::crypto::escrow_write`]) naming the slot, the
+//! blob's hash and the next generation, and [`authority`] decides whether it takes effect at
+//! once, waits out [`ESCROW_LOCK`](authority::ESCROW_LOCK) or is refused.
 //!
 //! # Single active escrow, and why replacement is one operation
 //!
@@ -23,9 +22,9 @@
 //! that deleted-then-wrote, would leave a window in which the old secret still works, or worse,
 //! a window in which neither does and the account has no recovery path at all.
 //!
-//! So [`EscrowStore::store`] is a replace, not an insert plus a delete, and every adapter owes
-//! atomicity across it. This is the same lesson as the sequence mint and the directory anchor,
-//! in the place where getting it wrong loses a library rather than an entry.
+//! So [`EscrowStore::store_root`] is a replace, not an insert plus a delete, and every adapter
+//! owes atomicity across it. The wrapped master key and the identity it opens are one record for
+//! the same reason: after a crash, neither may be found without the one that fits it.
 //!
 //! # It is not versioned, and that is deliberate
 //!
@@ -34,25 +33,11 @@
 //! that retained the blob it unwraps would preserve exactly the artifact the rotation exists to
 //! destroy. Recovery from a bad rotation is the backup *artifact*, which the user holds.
 //!
-//! # The sealed identity rides beside it
+//! A change that waits is held beside the escrow in force until it takes effect or the recovery
+//! key overrides it. Nothing runs when the wait ends: [`RootSlot::settle`] is applied at each
+//! read and each store, so the answer depends on the clock alone.
 //!
-//! A recovered device needs two things to open as the account it recovers: the master key, which
-//! the escrow above carries, and the account's **user identity key**. The IK is drawn at random,
-//! not derived from the master key — rotating the master key must not rotate the identity — and
-//! the server pins it on the first directory publish, so a recovered device cannot mint
-//! its own. `capsule_core`'s `Workspace::sealed_identity` seals it under the master key, and this
-//! port holds that blob in a second slot beside the escrow ([`EscrowStore::store_identity`],
-//! [`EscrowStore::fetch_identity`]).
-//!
-//! It adds no second root and no new trust in the server. The sealed identity opens only under
-//! the master key, and the master key comes out of the escrow only under the recovery secret, so
-//! whoever can open one could already open the other; the server holds two ciphertexts it can
-//! read neither of. It obeys every rule the escrow does — one per account, opaque, replaced in
-//! one operation, never versioned — and the two slots are independent: storing one never
-//! touches the other, because the escrow is re-wrapped on every recovery-secret rotation and
-//! the identity is not.
-//!
-//! # Album keys ride beside it too, one slot per album (#741)
+//! # Album keys ride beside it, one slot per album (#741)
 //!
 //! The master key and the identity open a recovered library as the account, but its albums'
 //! content keys (AMKs) are random per album and epoch, so a library holding only those two can
@@ -60,18 +45,18 @@
 //! signing seeds and its authority — is therefore held here as well, sealed by the client under
 //! the master key ([`EscrowStore::store_album_keys`], [`EscrowStore::list_album_keys`]).
 //!
-//! The same argument as the sealed identity's: whoever can open one could open the escrow
-//! already, so this is a wrap reachable from the master key and not a second root. It differs
-//! in one respect: there is one slot **per album**, not per account, because albums are created
+//! It is no second root: whoever can open one could open the escrow
+//! already. There is one slot **per album**, not per account, because albums are created
 //! and rotated independently and one device rewriting a single blob for every album would drop
 //! the albums another device had escrowed since. Each slot is still replaced by one operation,
-//! never versioned, and opaque; a client re-stores an album's slot whenever its state changes.
+//! never versioned, and opaque; a device signs the store, and a client re-stores an album's slot whenever its state changes.
 //!
 //! # Adapters
 //!
 //! [`InMemoryEscrow`] is the deterministic double and [`PostgresEscrow`] the durable adapter;
 //! both pass the one suite in [`conformance`].
 
+pub mod authority;
 pub mod conformance;
 pub mod postgres;
 
@@ -138,22 +123,84 @@ pub enum AlbumKeysStored {
     /// Refused, with nothing written: the account's album key escrows would pass
     /// [`MAX_ESCROWED_ALBUMS`] or [`MAX_ALBUM_KEY_ESCROW_TOTAL_BYTES`].
     Full,
+    /// Refused, with nothing written: the slot is at this generation, and the one submitted is not
+    /// the next.
+    Conflict(u64),
 }
 
-/// One account's escrowed master key, or its sealed user identity key — the two blobs share
-/// one shape, and which one a record is follows from the [`EscrowStore`] method it went through.
+/// The wrapped master key and the sealed identity of one account, as one store left them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EscrowRecord {
+pub struct RootRecord {
     /// The account it belongs to.
     pub user_id: UserId,
-    /// The wrapped master key (or the sealed identity), exactly as the client sent it.
-    pub blob: Vec<u8>,
+    /// The [`RootEscrow`](capsule_core::crypto::escrow_write::RootEscrow), exactly as the client
+    /// sent it.
+    pub escrow: Vec<u8>,
+    /// The generation its statement names; 0 for one stored before stores were signed.
+    pub generation: u64,
     /// When the server accepted it.
     ///
     /// Served back so a client can tell whether its cached copy is the current one — the
     /// stale-cache rule in design/backup-recovery.md, which exists because a rotation from
     /// another device would otherwise manufacture false verification failures on this one.
     pub stored_at: Timestamp,
+}
+
+/// A change that waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRoot {
+    /// What will be in force.
+    pub record: RootRecord,
+    /// From when.
+    pub effective_at: Timestamp,
+}
+
+/// An account's root slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootSlot {
+    /// The escrow in force.
+    pub current: RootRecord,
+    /// The change that waits to replace it.
+    pub pending: Option<PendingRoot>,
+}
+
+impl RootSlot {
+    /// The slot as it stands at `now`: a change whose wait is over is the escrow in force, and
+    /// what it replaced is gone.
+    #[must_use]
+    pub fn settle(self, now: Timestamp) -> Self {
+        match self.pending {
+            Some(pending) if pending.effective_at <= now => {
+                tracing::info!(
+                    user = %pending.record.user_id,
+                    generation = pending.record.generation,
+                    "an escrow change that waited is in force"
+                );
+                Self {
+                    current: pending.record,
+                    pending: None,
+                }
+            }
+            _ => self,
+        }
+    }
+}
+
+/// What storing the root slot did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootStored {
+    /// The new escrow is in force.
+    Stored {
+        /// Whether it displaced an earlier one.
+        replaced: Replaced,
+        /// Whether it overrode a change that was waiting.
+        cancelled: bool,
+    },
+    /// The new escrow waits, in place of any that waited before it.
+    Locked,
+    /// Refused, with nothing written: the slot is at this generation, and the one submitted is not
+    /// the next.
+    Conflict(u64),
 }
 
 /// Why an escrow was refused.
@@ -212,42 +259,48 @@ pub struct AlbumKeyRecord {
     pub user_id: UserId,
     /// The album it is the keys of, as a canonical lowercase hyphenated UUID.
     pub album_id: AlbumId,
-    /// The sealed album keys, exactly as the client sent them.
+    /// The [`AlbumEscrow`](capsule_core::crypto::escrow_write::AlbumEscrow), exactly as the client
+    /// sent it, or the sealed keys alone at generation 0.
     pub blob: Vec<u8>,
+    /// The generation its statement names; 0 for one stored before stores were signed.
+    pub generation: u64,
     /// When the server accepted it.
     pub stored_at: Timestamp,
 }
 
 /// Where escrowed master keys live.
 pub trait EscrowStore: std::fmt::Debug + Send + Sync {
-    /// Store `record`, replacing whatever this account had, and report whether one was replaced.
+    /// Store `record` in the account's root slot, if it is the generation after the one in force
+    /// at `now`.
     ///
-    /// **One operation.** An adapter that deleted and then inserted would leave a window with no
-    /// escrow at all, and one that inserted before deleting would leave a window in which the
-    /// secret the user is rotating *away from* still works. Either is a recovery path the user
-    /// did not ask for.
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced>;
-
-    /// The escrow currently held for `user`, or `None`.
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>>;
-
-    /// Store `record` as the account's **sealed identity**, replacing whatever sealed identity it
-    /// had, and report whether one was replaced.
+    /// Without `effective_at` it is in force at once: it replaces what was there and drops any
+    /// change that waited. With it, it waits until then, replacing any change that waited before
+    /// it, and what is in force stays.
     ///
-    /// The same one-operation replace [`store`](Self::store) owes, in a slot of its own: it never
-    /// reads, writes or replaces the account's escrow.
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced>;
+    /// **One operation**, the generation check and the settling at `now` included. An adapter that
+    /// deleted and then inserted would leave a window with no escrow at all, and one that inserted
+    /// before deleting would leave a window in which the secret the user is rotating *away from*
+    /// still works. Either is a recovery path the user did not ask for.
+    fn store_root(
+        &self,
+        record: RootRecord,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored>;
 
-    /// The sealed identity currently held for `user`, or `None`. Independent of whether an
-    /// escrow is held.
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>>;
+    /// The account's root slot as it stands at `now`, or `None` where nothing is stored.
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>>;
 
     /// Store `record` as the key escrow of its album, replacing whatever that album's slot held,
     /// and report whether one was replaced.
     ///
-    /// The same one-operation replace [`store`](Self::store) owes, in a slot per
-    /// `(user, album)`: it never touches another album's slot, the escrow or the sealed
-    /// identity.
+    /// The same one-operation replace, generation check included, that
+    /// [`store_root`](Self::store_root) owes, in a slot per `(user, album)`: it never touches
+    /// another album's slot or the root slot.
     ///
     /// Bounded per account: a store that would take the account's slots past
     /// [`album_keys_fit`] is [`AlbumKeysStored::Full`] and writes nothing. The bound is checked
@@ -272,14 +325,67 @@ pub enum Replaced {
     Yes,
 }
 
+/// What `slot`, already settled, becomes when `record` is stored in it, and what that did. The
+/// slot is `None` when nothing is to be written.
+fn place(
+    slot: Option<RootSlot>,
+    record: RootRecord,
+    effective_at: Option<Timestamp>,
+) -> (Option<RootSlot>, RootStored) {
+    let user = record.user_id.clone();
+    let generation = record.generation;
+    let at = slot.as_ref().map_or(0, |slot| slot.current.generation);
+    if generation != at + 1 {
+        tracing::info!(%user, at, submitted = generation, "an escrow was refused: it is not the next generation");
+        return (None, RootStored::Conflict(at));
+    }
+    match (slot, effective_at) {
+        (Some(slot), Some(effective_at)) => {
+            tracing::warn!(%user, generation, %effective_at, restarted = slot.pending.is_some(), "an escrow change waits");
+            let pending = Some(PendingRoot {
+                record,
+                effective_at,
+            });
+            (Some(RootSlot { pending, ..slot }), RootStored::Locked)
+        }
+        // Nothing is stored that a wait could protect.
+        (None, _) => {
+            tracing::info!(%user, generation, "an escrow was stored for the first time");
+            let slot = RootSlot {
+                current: record,
+                pending: None,
+            };
+            let stored = RootStored::Stored {
+                replaced: Replaced::No,
+                cancelled: false,
+            };
+            (Some(slot), stored)
+        }
+        // The previous record is dropped here and nowhere retained. A "previous escrow" table
+        // would preserve exactly the artifact a rotation exists to destroy.
+        (Some(before), None) => {
+            let cancelled = before.pending.is_some();
+            tracing::info!(%user, generation, cancelled, "an escrow was replaced; the previous wrapped master key is gone");
+            let slot = RootSlot {
+                current: record,
+                pending: None,
+            };
+            let stored = RootStored::Stored {
+                replaced: Replaced::Yes,
+                cancelled,
+            };
+            (Some(slot), stored)
+        }
+    }
+}
+
 /// A deterministic in-memory adapter.
 ///
 /// One mutex over the whole map, which is what makes the replace atomic. A Postgres adapter gets
 /// the same property from a single upsert — never a delete followed by an insert.
 #[derive(Debug, Default)]
 pub struct InMemoryEscrow {
-    held: Mutex<BTreeMap<UserId, EscrowRecord>>,
-    identities: Mutex<BTreeMap<UserId, EscrowRecord>>,
+    held: Mutex<BTreeMap<UserId, RootSlot>>,
     album_keys: Mutex<BTreeMap<(UserId, String), AlbumKeyRecord>>,
 }
 
@@ -298,51 +404,37 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl EscrowStore for InMemoryEscrow {
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
+    fn store_root(
+        &self,
+        record: RootRecord,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored> {
         Box::pin(async move {
             let mut held = lock(&self.held);
-            let user = record.user_id.clone();
-            let bytes = record.blob.len();
-            let replaced = held.insert(user.clone(), record);
-            // The previous blob is dropped here and nowhere retained. A "previous escrow" table
-            // would preserve exactly the artifact a rotation exists to destroy.
-            if replaced.is_some() {
-                tracing::info!(
-                    %user,
-                    bytes,
-                    "an escrow was replaced; the previous wrapped master key is gone"
-                );
-                return Ok(Replaced::Yes);
+            let slot = held
+                .get(&record.user_id)
+                .cloned()
+                .map(|slot| slot.settle(now));
+            let (slot, stored) = place(slot, record, effective_at);
+            if let Some(slot) = slot {
+                held.insert(slot.current.user_id.clone(), slot);
             }
-            tracing::info!(%user, bytes, "an escrow was stored for the first time");
-            Ok(Replaced::No)
+            Ok(stored)
         })
     }
 
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        Box::pin(async move { Ok(lock(&self.held).get(user).cloned()) })
-    }
-
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>> {
         Box::pin(async move {
-            let mut identities = lock(&self.identities);
-            let user = record.user_id.clone();
-            let bytes = record.blob.len();
-            if identities.insert(user.clone(), record).is_some() {
-                tracing::info!(
-                    %user,
-                    bytes,
-                    "a sealed identity was replaced; the previous one is gone"
-                );
-                return Ok(Replaced::Yes);
-            }
-            tracing::info!(%user, bytes, "a sealed identity was stored for the first time");
-            Ok(Replaced::No)
+            Ok(lock(&self.held)
+                .get(user)
+                .cloned()
+                .map(|slot| slot.settle(now)))
         })
-    }
-
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        Box::pin(async move { Ok(lock(&self.identities).get(user).cloned()) })
     }
 
     fn store_album_keys(&self, record: AlbumKeyRecord) -> StoreFuture<'_, AlbumKeysStored> {
@@ -357,6 +449,13 @@ impl EscrowStore for InMemoryEscrow {
                 .fold((0, 0), |(slots, total), (_, held)| {
                     (slots + 1, total + held.blob.len())
                 });
+            let at = album_keys
+                .get(&(user.clone(), album.clone()))
+                .map_or(0, |held| held.generation);
+            if record.generation != at + 1 {
+                tracing::info!(%user, %album, at, submitted = record.generation, "an album key escrow was refused: it is not the next generation");
+                return Ok(AlbumKeysStored::Conflict(at));
+            }
             if !album_keys_fit(other_slots, other_bytes, bytes) {
                 tracing::warn!(
                     %user,

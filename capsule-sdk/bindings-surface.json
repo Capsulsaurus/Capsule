@@ -230,6 +230,13 @@
             },
             {
               "kind": "func",
+              "name": "escrowStanding",
+              "signature": "func escrowStanding(apiBaseUrl: String) async throws -> FfiEscrowStanding?",
+              "doc": "How this account's escrow stands (`GET /v1/auth/escrow/status`), or nothing when none is\nstored. A device asks on every sync, and tells the person of a change it did not make and\nof one that waits.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "fetchBlobToPath",
               "signature": "func fetchBlobToPath(blobBaseUrl: String, hash: String, size: UInt64, path: String) async throws",
               "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.",
@@ -498,6 +505,13 @@
             },
             {
               "kind": "func",
+              "name": "adoptRecoveryKey",
+              "signature": "func adoptRecoveryKey(escrow: Data, replaces: FfiReplacedEscrow?) throws -> Data?",
+              "doc": "Name the recovery key of `escrow`, the one in force, in the account's device directory.\nReturns the directory to publish, or nothing when it is named already. An escrow no key of\nthe account signed is refused.\n\n`replaces` is the escrow it replaced, with its secret, when the caller has them: other\naccounts then follow the change without a warning.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "albums",
               "signature": "func albums() throws -> [FfiAlbum]",
               "doc": "Every album this workspace holds key material for, in the one album order every app\nshows as is: the album with the most recent visible, untrashed asset first, an empty\nalbum by its creation time, ties by ascending id (`Workspace::albums`).",
@@ -576,8 +590,8 @@
             {
               "kind": "func",
               "name": "escrowBlob",
-              "signature": "func escrowBlob(recoverySecret: Data, tier: FfiDeviceTier) throws -> Data",
-              "doc": "Mint the **master-key escrow blob** under `recovery_secret`, as opaque canonical CBOR —\nthe bytes [`FfiSession::escrow_put`](crate::ffi::FfiSession::escrow_put) stores.\n\nThe master key never crosses this boundary: it is wrapped inside `capsule-core` and only\nthe wrapped blob comes out. `recovery_secret` is the ≥128-bit secret shown to the user\nexactly once at first-device enrollment.",
+              "signature": "func escrowBlob(recoverySecret: Data, tier: FfiDeviceTier, generation: UInt64, replaces: FfiReplacedEscrow?) throws -> Data",
+              "doc": "Mint the account's **signed escrow** under `recovery_secret`, as opaque canonical CBOR —\nthe bytes [`FfiSession::escrow_put`](crate::ffi::FfiSession::escrow_put) stores.\n\n`generation` is one above the one in force\n([`FfiSession::escrow_standing`](crate::ffi::FfiSession::escrow_standing)), or 1. `replaces`\nis the escrow in force with its secret. With it the new one takes effect at once; without\nit the server makes a replacement wait.\n\nThe master key never crosses this boundary: it is wrapped inside `capsule-core` and only\nthe wrapped blob comes out. `recovery_secret` is the ≥128-bit secret shown to the user\nexactly once at first-device enrollment.",
               "members": []
             },
             {
@@ -1083,6 +1097,49 @@
         },
         {
           "kind": "struct",
+          "name": "FfiEscrowStanding",
+          "signature": "public struct FfiEscrowStanding: Equatable, Hashable",
+          "doc": "How the account's escrow stands: what a device compares with what it last saw, and a change\nthat waits.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "generation",
+              "signature": "public var generation: UInt64",
+              "doc": "The generation in force.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "digest",
+              "signature": "public var digest: String",
+              "doc": "The hash of the escrow in force, lowercase hex.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "storedAt",
+              "signature": "public var storedAt: String",
+              "doc": "When the server accepted it, RFC 3339.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "signedBy",
+              "signature": "public var signedBy: String",
+              "doc": "Which key authorized it: `recovery`, `identity` or `none`.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "changeEffectiveIn",
+              "signature": "public var changeEffectiveIn: UInt64?",
+              "doc": "The seconds until a waiting change takes effect, when there is one. Show it to the person.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
           "name": "FfiEscrowStored",
           "signature": "public struct FfiEscrowStored: Equatable, Hashable",
           "doc": "FFI mirror of [`EscrowStored`] — what [`FfiSession::escrow_put`] did.",
@@ -1099,6 +1156,20 @@
               "name": "replaced",
               "signature": "public var replaced: Bool",
               "doc": "Whether this displaced an earlier escrow: `false` is a first enrollment (recovery set\nup), `true` a replacement (the previous recovery secret has stopped working).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "generation",
+              "signature": "public var generation: UInt64",
+              "doc": "The generation stored.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "effectiveIn",
+              "signature": "public var effectiveIn: UInt64?",
+              "doc": "The seconds until it takes effect, when it does not at once. The earlier secret works\nuntil then, and the person who has it can stop the change.",
               "members": []
             }
           ]
@@ -1837,6 +1908,28 @@
               "name": "source",
               "signature": "public var source: FfiRungSource",
               "doc": "What fills it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiReplacedEscrow",
+          "signature": "public struct FfiReplacedEscrow: Equatable, Hashable",
+          "doc": "An escrow about to be replaced, with the secret that opens it.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "escrow",
+              "signature": "public var escrow: Data",
+              "doc": "The bytes [`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returned.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "recoverySecret",
+              "signature": "public var recoverySecret: Data",
+              "doc": "Its recovery secret.",
               "members": []
             }
           ]
@@ -3950,6 +4043,13 @@
             },
             {
               "kind": "fun",
+              "name": "escrowStanding",
+              "signature": "suspend fun escrowStanding(apiBaseUrl: kotlin.String): FfiEscrowStanding?",
+              "doc": "How this account's escrow stands (`GET /v1/auth/escrow/status`), or nothing when none is\nstored. A device asks on every sync, and tells the person of a change it did not make and\nof one that waits.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "fetchBlobToPath",
               "signature": "suspend fun fetchBlobToPath(blobBaseUrl: kotlin.String, hash: kotlin.String, size: kotlin.ULong, path: kotlin.String)",
               "doc": "**Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's\n[`FfiBlobRef`] declares) into the file at `path`, replacing one already there.\n\nThe blob streams to disk as it arrives, so memory is bounded whatever its size. It lands\nin `{path}.partial` and is renamed to `path` only once its content address checks out:\n`path` never holds part of a blob, and keeps what it held before on any error. A fetch\nthat is cut off, or meets a full disk, leaves the partial, and the next call with the\nsame `path` resumes from it, also after the app restarts. A caller that gives up for good\ndeletes both files.\nA session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in\nagain; every other failure is [`FfiError::Fetch`].\n\n`blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),\nthe server's `/v1` root.",
@@ -4218,6 +4318,13 @@
             },
             {
               "kind": "fun",
+              "name": "adoptRecoveryKey",
+              "signature": "fun adoptRecoveryKey(escrow: kotlin.ByteArray, replaces: FfiReplacedEscrow?): kotlin.ByteArray?",
+              "doc": "Name the recovery key of `escrow`, the one in force, in the account's device directory.\nReturns the directory to publish, or nothing when it is named already. An escrow no key of\nthe account signed is refused.\n\n`replaces` is the escrow it replaced, with its secret, when the caller has them: other\naccounts then follow the change without a warning.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "albums",
               "signature": "fun albums(): List<FfiAlbum>",
               "doc": "Every album this workspace holds key material for, in the one album order every app\nshows as is: the album with the most recent visible, untrashed asset first, an empty\nalbum by its creation time, ties by ascending id (`Workspace::albums`).",
@@ -4296,8 +4403,8 @@
             {
               "kind": "fun",
               "name": "escrowBlob",
-              "signature": "fun escrowBlob(recoverySecret: kotlin.ByteArray, tier: FfiDeviceTier): kotlin.ByteArray",
-              "doc": "Mint the **master-key escrow blob** under `recovery_secret`, as opaque canonical CBOR —\nthe bytes [`FfiSession::escrow_put`](crate::ffi::FfiSession::escrow_put) stores.\n\nThe master key never crosses this boundary: it is wrapped inside `capsule-core` and only\nthe wrapped blob comes out. `recovery_secret` is the ≥128-bit secret shown to the user\nexactly once at first-device enrollment.",
+              "signature": "fun escrowBlob(recoverySecret: kotlin.ByteArray, tier: FfiDeviceTier, generation: kotlin.ULong, replaces: FfiReplacedEscrow?): kotlin.ByteArray",
+              "doc": "Mint the account's **signed escrow** under `recovery_secret`, as opaque canonical CBOR —\nthe bytes [`FfiSession::escrow_put`](crate::ffi::FfiSession::escrow_put) stores.\n\n`generation` is one above the one in force\n([`FfiSession::escrow_standing`](crate::ffi::FfiSession::escrow_standing)), or 1. `replaces`\nis the escrow in force with its secret. With it the new one takes effect at once; without\nit the server makes a replacement wait.\n\nThe master key never crosses this boundary: it is wrapped inside `capsule-core` and only\nthe wrapped blob comes out. `recovery_secret` is the ≥128-bit secret shown to the user\nexactly once at first-device enrollment.",
               "members": []
             },
             {
@@ -4803,6 +4910,49 @@
         },
         {
           "kind": "data class",
+          "name": "FfiEscrowStanding",
+          "signature": "data class FfiEscrowStanding",
+          "doc": "How the account's escrow stands: what a device compares with what it last saw, and a change\nthat waits.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "generation",
+              "signature": "var generation: kotlin.ULong",
+              "doc": "The generation in force.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "digest",
+              "signature": "var digest: kotlin.String",
+              "doc": "The hash of the escrow in force, lowercase hex.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "storedAt",
+              "signature": "var storedAt: kotlin.String",
+              "doc": "When the server accepted it, RFC 3339.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "signedBy",
+              "signature": "var signedBy: kotlin.String",
+              "doc": "Which key authorized it: `recovery`, `identity` or `none`.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "changeEffectiveIn",
+              "signature": "var changeEffectiveIn: kotlin.ULong?",
+              "doc": "The seconds until a waiting change takes effect, when there is one. Show it to the person.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
           "name": "FfiEscrowStored",
           "signature": "data class FfiEscrowStored",
           "doc": "FFI mirror of [`EscrowStored`] — what [`FfiSession::escrow_put`] did.",
@@ -4819,6 +4969,20 @@
               "name": "replaced",
               "signature": "var replaced: kotlin.Boolean",
               "doc": "Whether this displaced an earlier escrow: `false` is a first enrollment (recovery set\nup), `true` a replacement (the previous recovery secret has stopped working).",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "generation",
+              "signature": "var generation: kotlin.ULong",
+              "doc": "The generation stored.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "effectiveIn",
+              "signature": "var effectiveIn: kotlin.ULong?",
+              "doc": "The seconds until it takes effect, when it does not at once. The earlier secret works\nuntil then, and the person who has it can stop the change.",
               "members": []
             }
           ]
@@ -5557,6 +5721,28 @@
               "name": "source",
               "signature": "var source: FfiRungSource",
               "doc": "What fills it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiReplacedEscrow",
+          "signature": "data class FfiReplacedEscrow",
+          "doc": "An escrow about to be replaced, with the secret that opens it.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "escrow",
+              "signature": "var escrow: kotlin.ByteArray",
+              "doc": "The bytes [`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returned.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "recoverySecret",
+              "signature": "var recoverySecret: kotlin.ByteArray",
+              "doc": "Its recovery secret.",
               "members": []
             }
           ]

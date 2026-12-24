@@ -21,7 +21,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory};
+use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory, Succession};
 use crate::store::{StoreError, UserId};
 
 /// The store under test.
@@ -63,9 +63,25 @@ fn directory(case: &str, version: u64, key: u8) -> PublishedDirectory {
 }
 
 /// Publish `record`.
+/// Publish `record` over whatever `store` holds, as a caller that read it a moment ago does.
+///
+/// # Errors
+///
+/// The store's own.
+pub async fn publish_next(
+    store: &dyn DeviceDirectoryStore,
+    record: PublishedDirectory,
+) -> Result<PublishOutcome, StoreError> {
+    let after = store.fetch(&record.user_id).await?.map(|held| Succession {
+        version: held.directory_version,
+        rotated_from: None,
+    });
+    store.publish(record, after).await
+}
+
 async fn publish(h: &dyn Harness, record: PublishedDirectory) -> PublishOutcome {
     ok(
-        h.directories().publish(record).await,
+        publish_next(h.directories(), record).await,
         "publish a device directory",
     )
 }
@@ -198,6 +214,71 @@ pub async fn a_directory_is_scoped_to_its_account(h: &dyn Harness) {
     );
 }
 
+/// The anchor moves to a new key only from the one the caller judged the rotation from, and stays
+/// moved: the old key publishes no more.
+pub async fn a_rotation_moves_the_anchor_for_good(h: &dyn Harness) {
+    let case = "rotated";
+    let publish_after = async |record: PublishedDirectory, version, from: u8| {
+        let after = Succession {
+            version,
+            rotated_from: Some(vec![from; 32]),
+        };
+        ok(
+            h.directories().publish(record, Some(after)).await,
+            "publish a rotation",
+        )
+    };
+    publish(h, directory(case, 1, 1)).await;
+    assert_eq!(
+        publish_after(directory(case, 2, 3), 1, 2).await,
+        PublishOutcome::IdentityMismatch,
+        "judged against a key that is not the anchor"
+    );
+    assert_eq!(
+        publish_after(directory(case, 2, 2), 1, 1).await,
+        PublishOutcome::Published {
+            directory_version: 2
+        }
+    );
+    assert_eq!(
+        fetched(h, case).await.expect("published").identity_key,
+        vec![2; 32]
+    );
+    assert_eq!(
+        publish(h, directory(case, 3, 1)).await,
+        PublishOutcome::IdentityMismatch
+    );
+    assert_eq!(
+        publish(h, directory(case, 3, 2)).await,
+        PublishOutcome::Published {
+            directory_version: 3
+        }
+    );
+}
+
+/// A document judged against a version that is no longer in force is stale, however far it
+/// advances: what it would drop was never looked at.
+pub async fn a_publish_judged_against_an_older_version_is_stale(h: &dyn Harness) {
+    let case = "judged";
+    publish(h, directory(case, 1, 1)).await;
+    publish(h, directory(case, 2, 1)).await;
+    for after in [
+        None,
+        Some(Succession {
+            version: 1,
+            rotated_from: None,
+        }),
+    ] {
+        assert_eq!(
+            ok(
+                h.directories().publish(directory(case, 9, 1), after).await,
+                "publish"
+            ),
+            PublishOutcome::Stale { stored: 2 }
+        );
+    }
+}
+
 /// The publication instant reads back to the microsecond, and reads back the same every time.
 pub async fn the_publication_instant_reads_back_to_the_microsecond(h: &dyn Harness) {
     let case = "precise";
@@ -223,6 +304,8 @@ pub async fn run_all(h: &dyn Harness) {
     a_wrong_key_with_a_stale_version_is_refused_as_a_mismatch(h).await;
     the_anchor_is_the_first_publishes_key_for_good(h).await;
     a_directory_is_scoped_to_its_account(h).await;
+    a_rotation_moves_the_anchor_for_good(h).await;
+    a_publish_judged_against_an_older_version_is_stale(h).await;
     the_publication_instant_reads_back_to_the_microsecond(h).await;
 }
 

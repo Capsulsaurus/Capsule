@@ -69,6 +69,8 @@
 //! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped.
 //! - `000047` (#1441): `accounts.identity_key`, the key an account registered with.
 //! - `000048` (#1720): `used_account_ids`, the ids an account left or was deleted under.
+//! - `000049` (#1361, #1444): `escrows` holds the wrapped master key and the sealed identity as one
+//!   signed, numbered record, with the change that waits to replace it.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -219,6 +221,7 @@ migrations![
     m20260902_000046_let_go_addresses,
     m20260902_000047_identity_anchor,
     m20260902_000048_used_account_ids,
+    m20260902_000049_signed_escrows,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

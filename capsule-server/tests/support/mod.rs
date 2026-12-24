@@ -62,7 +62,7 @@ use capsule_server::blob::{
 use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
     DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
-    PublishedDirectory,
+    PublishedDirectory, Succession,
 };
 use capsule_server::discovery::revocation::{
     PublishedRevocations, RevocationList, RevokeFuture, RevokedToken,
@@ -74,8 +74,8 @@ use capsule_server::drop::{
 };
 use capsule_server::enrollment::EnrollmentContext;
 use capsule_server::escrow::{
-    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, EscrowStore, InMemoryEscrow,
-    Replaced,
+    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowStore, InMemoryEscrow, RootRecord,
+    RootSlot, RootStored,
 };
 use capsule_server::federation::pull::JobKey;
 use capsule_server::federation::{
@@ -125,6 +125,7 @@ use capsule_server::store::{
 };
 
 pub(crate) mod idp;
+pub(crate) mod owner_keys;
 use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
@@ -209,6 +210,7 @@ pub(crate) fn signed_directory_by(ik: &HybridSigningKey, version: u64) -> Vec<u8
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);
@@ -2391,32 +2393,27 @@ impl SwitchableEscrow {
 }
 
 impl EscrowStore for SwitchableEscrow {
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
+    fn store_root(
+        &self,
+        record: RootRecord,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.store(record)
+        self.inner.store_root(record, now, effective_at)
     }
 
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.fetch(user)
-    }
-
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.store_identity(record)
-    }
-
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.fetch_identity(user)
+        self.inner.fetch_root(user, now)
     }
 
     fn store_album_keys(&self, record: AlbumKeyRecord) -> StoreFuture<'_, AlbumKeysStored> {
@@ -3685,6 +3682,7 @@ impl WriteAuthority for TestAuthority {
                     directory_version: 1,
                     updated_at: "2026-01-01T00:00:00Z".to_owned(),
                     devices,
+                    recovery: None,
                     unknown: Default::default(),
                 }
                 .sign(&HybridSigningKey::from_seed_bytes(&[0x1D; 32], &[0x1D; 32])),
@@ -4508,11 +4506,15 @@ impl SwitchableDirectories {
 }
 
 impl DeviceDirectoryStore for SwitchableDirectories {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.publish(record)
+        self.inner.publish(record, after)
     }
 
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>> {
@@ -6361,6 +6363,7 @@ fn signed_directory_with_entry(
             revoked_at,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);

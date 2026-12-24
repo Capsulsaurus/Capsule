@@ -140,7 +140,7 @@ R1. The server never holds the master key in the clear. A device stores it wrapp
 
 R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow. Enrollment does not transfer it yet, so the escrow is the only way today.
 
-R3. The sealed identity holds the identity key and the default album's id, and is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
+R3. The sealed identity holds the identity key and the default album's id, and is stored in one record with the escrow. The two are replaced together, so no crash leaves a wrapped master key beside an identity it does not open.
 
 R4. Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)).
 
@@ -220,40 +220,47 @@ seed         = HKDF-SHA512(ikm = Argon2id(recovery_secret, recovery_salt), salt 
 recovery_key = hybrid Ed25519 + ML-DSA-65 signing key from seed
 ```
 
-The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. :adr[0028] has the alternatives.
+The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. :adr[0028] and :adr[0053] have the alternatives.
 
-```mermaid title="Replacing an identity or recovery key (planned)"
+```mermaid title="Replacing an identity or recovery key"
 stateDiagram-v2
     state "Keys in force" as Force
     state "Change announced, locked 7 days" as Locked
-    [*] --> Force: first directory publish pins IK and recovery key
+    [*] --> Force: first escrow, after the secret is typed back
     Force --> Force: signed by the recovery key, at once
     Force --> Locked: recovery key change signed by the IK alone
     Locked --> Force: cancelled by the current recovery key
     Locked --> Force: lock expires, change takes effect
 ```
 
-:::rules[Identity rotation]{complete planned="#1361"}
+:::rules[Identity rotation]{complete}
 
-Z1. The anchor stores `recovery_salt` and the Argon2id parameters, within the bounds of [](/design/cryptography/primitives/#password-based-kdf). The salt differs from the escrow's, so the escrow key and the recovery key never share an Argon2id output.
+Z1. The anchor is the recovery public key with its salt and Argon2id parameters, within the bounds of [](/design/cryptography/primitives/#password-based-kdf). The salt differs from the escrow's, so the escrow key and the recovery key never share an Argon2id output.
 
 Z2. The recovery private key exists only while the user enters the secret.
 
-Z3. An identity rotation names the user, the old and new IK and the directory version, and is signed by the recovery key. The server replaces the account's anchor on nothing else. A peer that pinned the recovery key accepts the new IK and shows the change.
+Z3. An identity change names the user, the old and new key and the directory version, and is signed by the recovery key. The directory carries every change, newest last. The server replaces the account's anchor on nothing else, and ends every other session when it does. A peer that pinned the recovery key follows the change and shows it.
 
-Z4. A new recovery key signed by the current one takes effect at once. One signed by the IK alone takes effect after a 7-day lock, announced on every device, and the current recovery key can cancel it.
+Z4. A new recovery key signed by the current one takes effect at once. One signed by the identity key alone takes effect 7 days after it was stored. Every device announces it while it waits, storing another starts the 7 days again, and the current recovery key cancels it by storing the escrow again.
 
-Z5. The escrow is wrapped again under the rule of :rule[Z4], so a thief with only a device can start a change but cannot finish one the user sees.
+Z5. The recovery key and the escrow change in one write ([](/design/backup-recovery/#master-key-escrow)), so they never name two secrets. A thief with only a device can start a change but cannot finish one the user sees.
 
-Z6. Until the user has typed the secret back once, a resumed setup replaces the recovery key and the escrow under the IK at once ([](/design/device-enrollment/#unconfirmed-setup)). Confirmation is one-way.
+Z6. An account with no recovery key takes its first one under the identity key alone, at once. A client stores it only after the user typed the secret back, so an account never names a secret nobody is known to hold.
 
-Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the IK alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change.
+Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the identity key alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change.
 
-Z8. The first directory publish pins the recovery key, and the directory's signed core carries it, so a peer can follow a later rotation without trusting anew.
+Z8. The directory's signed core carries the recovery key in force, so a peer can follow a later rotation without trusting anew. A publish may keep the key the last one named or take the one in force, and may neither drop it nor name another. A device names a key only after it checked that the account's own keys signed the escrow it comes from, never on the server's word.
 
 :::
 
 The recovery public key lets its holder test a guess at the recovery secret offline, for one Argon2id evaluation each, and every peer has it. The server can already do so with the escrow. Against a secret of at least 128 random bits this is infeasible. The recovery key is therefore no second root ([](/design/backup-recovery/#single-root-invariant)): it is a public commitment to the same secret.
+
+What this does not stop:
+
+- **A thief before setup.** The identity key alone sets the first recovery key. Until the owner sets up recovery, whoever copies a device can do it first.
+- **A thief after the secret is lost.** An owner without the recovery secret waits 7 days for a new one, and a thief with the identity key can store another change each time and restart the wait. Neither wins. What remains is a new account.
+- **A server that sides with the thief.** It can skip the lock, and keep serving a peer the old directory. A peer that saw the rotation is not turned back, and one that did not sees nothing.
+- **A crash between the escrow and the directory.** Another device then names the new key, without the old one's signature. Peers get the warning of :rule[Z7] though the owner did nothing wrong.
 
 ### Taking the Root Off the Devices
 
@@ -331,11 +338,13 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - Recovery adopts albums first: `capsule-library/src/lifecycle/album/tests.rs::a_recovered_library_adopts_every_escrowed_album_before_ensure_album`.
 - An everyday write verifies only under the device it names: `capsule-core/src/crypto/keys/directory/tests.rs::an_authored_object_verifies_only_under_the_device_it_names`, `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`.
 
-Not tested, because unbuilt: master-key rotation, and identity rotation and its lock.
+- The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
+- A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
+
+Not tested, because unbuilt: master-key rotation.
 
 ## Gaps
 
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
-- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
-- [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
+- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): no command rotates an identity key yet. The server and peers follow one.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

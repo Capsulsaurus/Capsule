@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">This device list is signed by a different account key.</string>
     <string name="error_directory_malformed">The device list could not be read.</string>
     <string name="error_directory_not_published">This account hasn\'t published a device list yet.</string>
+    <string name="error_directory_recovery_mismatch">This device doesn\'t have your account\'s current recovery key. Sync it and try again.</string>
     <string name="error_directory_unavailable">Capsule couldn\'t reach the device list. Please try again.</string>
     <string name="error_directory_unsupported_media_type">That device list couldn\'t be read.</string>
     <string name="error_directory_untrusted_signature">This account\'s device list isn\'t signed by the account key this device trusts.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Too many device-add attempts. Please wait and try again.</string>
     <string name="error_enrollment_relay_malformed">The device-add request could not be read.</string>
     <string name="error_escrow_album_keys_full">This account\'s recovery backup has no room for another album\'s keys.</string>
+    <string name="error_escrow_generation_conflict">Your recovery backup was changed on another device. Refresh and try again.</string>
     <string name="error_escrow_identity_not_stored">This account\'s recovery backup does not include its identity key, so this device cannot be recovered as the same account. Set recovery up again from a device where this account\'s library still opens, then recover with the new recovery secret.</string>
     <string name="error_escrow_malformed">The recovery backup could not be saved.</string>
     <string name="error_escrow_not_stored">No recovery backup is saved for this account.</string>
+    <string name="error_escrow_proof_invalid">This device could not prove that it may change your recovery backup.</string>
     <string name="error_escrow_unavailable">Capsule couldn\'t reach the recovery backup. Please try again.</string>
     <string name="error_federation_album_not_found">That album couldn\'t be found.</string>
     <string name="error_federation_audience_mismatch">This access grant is for a different album.</string>

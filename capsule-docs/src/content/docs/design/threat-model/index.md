@@ -35,15 +35,16 @@ reviewer should start, and where a claim made anywhere else has to fit.
 | Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)) |
 | History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                             |
 | No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))         |
-| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A stolen session can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444))                     |
+| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A server can lose the escrow, and there is no other copy ([#1710](https://github.com/Capsulsaurus/Capsule/issues/1710))    |
 
 :::rules[The containment invariant]{complete}
 
 G1. A faulty, malicious or version-mismatched client never causes irreparable damage: lost original bytes, a lost audit
 trail, or an undetected overwrite of what a user meant. It can cause only transient damage: a quarantined asset, a
 write rejected with a clear error, or a divergence that is detected and reconciled. A compromised device of the account is
-the exception, because it holds the account's keys: it can delete and wait out the retention, and it can replace the
-escrow. The first leaves a signed record. The second leaves none until :rule[design/backup-recovery#E4] is built.
+the exception, because it holds the account's keys: it can delete and wait out the retention, and it can spoil the
+album escrows until another device stores them again. The first leaves a signed record, the second a signed slot. It
+cannot replace the recovery secret unseen (:rule[design/backup-recovery#E5]).
 
 :::
 
@@ -94,7 +95,7 @@ truth notices.
 | Network attacker                  | No                                                                                                   | No                                                                                                                                                         | No                                                                                    | Can delay and drop                                   | Sizes, timing, endpoints                               |
 | Hostile server                    | Not from native clients; from a browser, through the code it serves                                  | No                                                                                                                                                         | Its own copy; provable from receipts ([](/design/transfer/durability/#proof-of-loss)) | Yes, and detected, except by a device on first sight | Everything it stores in the clear, and access patterns |
 | Hostile peer server               | What was shared with its members                                                                     | No                                                                                                                                                         | No                                                                                    | Its own feed, and detected                           | What the grant covers                                  |
-| Stolen session token              | Escrow blobs, to attack offline                                                                      | No manifest; within minutes of a sign-in, can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)) and enroll a second factor | Cannot sign a delete                                                                  | No                                                   | What the session reads                                 |
+| Stolen session token              | Escrow blobs, to attack offline                                                                      | No manifest; within minutes of a sign-in, can enroll a second factor | Cannot sign a delete                                                                  | No                                                   | What the session reads                                 |
 | Album member, reader              | That album                                                                                           | Not as a writer                                                                                                                                            | No                                                                                    | No                                                   | That album                                             |
 | Compromised enrolled device       | Everything the account can                                                                           | Yes, signed and therefore attributable                                                                                                                     | Soft deletes, and purges once retention ends                                          | Can stop reporting                                   | Everything                                             |
 | Delegation courier                | Everything: it is a device of the account                                                            | Not the origin's signed bytes                                                                                                                              | No: the origin releases only on custody it fetched itself                             | Can delay a hand-off                                 | Everything                                             |
@@ -265,5 +266,4 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 
 ## Gaps
 
-- Escrow writes need a fresh sign-in and no proof from the account's keys ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 - A server clock that is ahead is not detected: :rule[design/threat-model/risks#R9].

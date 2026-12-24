@@ -34,6 +34,8 @@ conformance_cases! {
     a_wrong_key_with_a_stale_version_is_refused_as_a_mismatch,
     the_anchor_is_the_first_publishes_key_for_good,
     a_directory_is_scoped_to_its_account,
+    a_rotation_moves_the_anchor_for_good,
+    a_publish_judged_against_an_older_version_is_stale,
     the_publication_instant_reads_back_to_the_microsecond,
 }
 

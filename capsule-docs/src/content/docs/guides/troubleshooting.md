@@ -112,9 +112,11 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
   reports its asset verified, or use `import --move --push`, which deletes each source only after
   its asset is verified.
 - **Every upload fails with `error.upload.device_not_authorized`.** The library was never tied to your
-  account. `capsule auth escrow` does that, and only before the first import. If the library already
-  holds photos, create a new one, run `capsule auth escrow` on it, and import again
-  ([](/guides/user-guide/#set-up)).
+  account. `capsule auth escrow` does that ([](/guides/user-guide/#set-up)). A library that already holds
+  photos needs an account that holds nothing yet.
+- **A sync says that the recovery secret is about to change.** If you did not ask for that, someone has
+  a copy of one of your devices. Run `capsule auth recovery --library PATH --cancel` with your
+  current recovery secret, and set up a new account if you no longer have it.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
   downloaded and extracted, and read what the importer cannot guarantee
   ([](/guides/google-photos-migration/#what-the-importer-cannot-guarantee)).

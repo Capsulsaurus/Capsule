@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.</string>
     <string name="error_directory_malformed">Die Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_not_published">Dieses Konto hat noch keine Geräteliste veröffentlicht.</string>
+    <string name="error_directory_recovery_mismatch">Dieses Gerät hat nicht den aktuellen Wiederherstellungsschlüssel deines Kontos. Synchronisiere es und versuche es erneut.</string>
     <string name="error_directory_unavailable">Capsule konnte die Geräteliste nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_directory_unsupported_media_type">Diese Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_untrusted_signature">Die Geräteliste dieses Kontos ist nicht mit dem Kontoschlüssel signiert, dem dieses Gerät vertraut.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Zu viele Versuche, ein Gerät hinzuzufügen. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_enrollment_relay_malformed">Die Anfrage zum Hinzufügen eines Geräts konnte nicht gelesen werden.</string>
     <string name="error_escrow_album_keys_full">Im Wiederherstellungs-Backup dieses Kontos ist kein Platz für die Schlüssel eines weiteren Albums.</string>
+    <string name="error_escrow_generation_conflict">Deine Wiederherstellungssicherung wurde auf einem anderen Gerät geändert. Aktualisiere und versuche es erneut.</string>
     <string name="error_escrow_identity_not_stored">Das Wiederherstellungs-Backup dieses Kontos enthält nicht dessen Identitätsschlüssel, daher kann dieses Gerät nicht als dasselbe Konto wiederhergestellt werden. Richte die Wiederherstellung auf einem Gerät neu ein, auf dem sich die Mediathek dieses Kontos noch öffnen lässt, und stelle dann mit dem neuen Wiederherstellungsgeheimnis wieder her.</string>
     <string name="error_escrow_malformed">Das Wiederherstellungs-Backup konnte nicht gespeichert werden.</string>
     <string name="error_escrow_not_stored">Für dieses Konto ist kein Wiederherstellungs-Backup gespeichert.</string>
+    <string name="error_escrow_proof_invalid">Dieses Gerät konnte nicht nachweisen, dass es deine Wiederherstellungssicherung ändern darf.</string>
     <string name="error_escrow_unavailable">Capsule konnte das Wiederherstellungs-Backup nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_federation_album_not_found">Dieses Album wurde nicht gefunden.</string>
     <string name="error_federation_audience_mismatch">Diese Zugriffsberechtigung gilt für ein anderes Album.</string>

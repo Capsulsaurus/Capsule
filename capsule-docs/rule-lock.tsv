@@ -1,5 +1,5 @@
 # page	label	digest of its text, or "retired"	why it was retired
-design/activity-log	E1	eba25fe2eac217cb
+design/activity-log	E1	eb8cd9cebe223ce7
 design/activity-log	E2	7dc612b7b61eccd2
 design/activity-log	E3	1ae9a792e39bcb22
 design/activity-log	E4	9d60e65799d698a4
@@ -142,7 +142,7 @@ design/authentication	I1	4b02693bcf00dfc7
 design/authentication	I2	7175d0a90bde5956
 design/authentication	I3	47d528bcfcba376d
 design/authentication	I4	2b740d2a937a4977
-design/authentication	I5	bf3d9a9e71170a5e
+design/authentication	I5	1232a4aedc9f652e
 design/authentication	I6	8f5cb8460165b38c
 design/authentication	I7	3d11333ecf5a0a61
 design/authentication	L1	aa5a495fbcd91b5e
@@ -185,7 +185,7 @@ design/authorization	D3	e988049bf7035631
 design/authorization	D4	df0a83b047154f40
 design/authorization	F1	5b416175a81fbc7b
 design/authorization	F2	6df44e7c18dfd263
-design/authorization	F3	3088fcb54d092008
+design/authorization	F3	4e66907e5acbe038
 design/authorization	F4	7d360fd829f90036
 design/authorization	F5	a3df430f2a9dfe9e
 design/authorization	F6	9b62f8b0ac38505b
@@ -236,11 +236,11 @@ design/backup-recovery	C11	8985f41254eddb73
 design/backup-recovery	E1	f3fa8aa922e6e239
 design/backup-recovery	E2	0d3d82ed1552c86b
 design/backup-recovery	E3	d5d6cf8461f3ff9e
-design/backup-recovery	E4	24cbab52fd16b839
-design/backup-recovery	E5	1585f3c54a03dbba
-design/backup-recovery	E6	0d0e736040807bcf
-design/backup-recovery	E7	3ca1b6a9acc4a22b
-design/backup-recovery	E8	21dee2c49a778480
+design/backup-recovery	E4	2c3288f49363a5cd
+design/backup-recovery	E5	85d7694928099c84
+design/backup-recovery	E6	7aca17621da8c7c9
+design/backup-recovery	E7	49b272f494a0230c
+design/backup-recovery	E8	6e2efeebc43b9c1f
 design/backup-recovery	E9	07cc48e028e6c9c4
 design/backup-recovery	I1	f99c6d259e3358cc
 design/backup-recovery	I2	6334d9cd923a6e12
@@ -250,7 +250,7 @@ design/backup-recovery	I5	811582548717fac5
 design/backup-recovery	K1	0f89bf8fc6de44c4
 design/backup-recovery	K2	4042d4074cdb6ec4
 design/backup-recovery	K3	60acdac8f6a039e7
-design/backup-recovery	K4	c1fe56c725ebe0f5
+design/backup-recovery	K4	078ccda0b6b26a9d
 design/backup-recovery	K5	1df1033268783622
 design/backup-recovery	K6	39c77d6adaf6fac0
 design/backup-recovery	K7	ddca161a8d085240
@@ -258,7 +258,7 @@ design/backup-recovery	K8	d16a1a0466d5200d
 design/backup-recovery	L1	ff3fb1d311a0e30d
 design/backup-recovery	O1	7bac413ccde098ce
 design/backup-recovery	O2	3c474722c1ebbcb9
-design/backup-recovery	O3	2a61ddf871ceb36f
+design/backup-recovery	O3	2befb9a534ab25fc
 design/backup-recovery	Q1	1ac48f98afb614b9
 design/backup-recovery	Q2	21b906fed78b3c5f
 design/backup-recovery	R1	9b6e833d856a2af6
@@ -565,7 +565,7 @@ design/cryptography/keys	O2	b52d7dd29a109e4b
 design/cryptography/keys	O3	12d090ca17911423
 design/cryptography/keys	R1	f6389ebeb5f8e971
 design/cryptography/keys	R2	327409ca2d909071
-design/cryptography/keys	R3	fb576ef2705ab2a7
+design/cryptography/keys	R3	867d77cc6006d05a
 design/cryptography/keys	R4	4c171f0f571ba233
 design/cryptography/keys	R5	fddc845d9e199068
 design/cryptography/keys	R6	ef082f9ce1a2a3b5
@@ -574,14 +574,14 @@ design/cryptography/keys	T1	9091fe10e28f4df6
 design/cryptography/keys	V1	e0238f87fc246174
 design/cryptography/keys	V2	07243396a40c4295
 design/cryptography/keys	V3	9df603208789b51c
-design/cryptography/keys	Z1	3fa48e05ef0d6bcc
+design/cryptography/keys	Z1	2341693238394759
 design/cryptography/keys	Z2	ff4b30dae36d11fd
-design/cryptography/keys	Z3	5edb5b06dff936fe
-design/cryptography/keys	Z4	d0841932d00d1630
-design/cryptography/keys	Z5	00469968fc22839d
-design/cryptography/keys	Z6	18614c49f802cd88
-design/cryptography/keys	Z7	d2bb8f29e59e2de8
-design/cryptography/keys	Z8	13feef5c2b2cdf32
+design/cryptography/keys	Z3	4155e3324490767f
+design/cryptography/keys	Z4	77783736344669e3
+design/cryptography/keys	Z5	b4e24e0857ec4a08
+design/cryptography/keys	Z6	e65bbf90665a4b37
+design/cryptography/keys	Z7	9b49c649b2b4fc01
+design/cryptography/keys	Z8	13210505219bc383
 design/cryptography/mls	B1	f8554ec54c17a9c9
 design/cryptography/mls	B2	91bd0d1ea78b4744
 design/cryptography/mls	B3	f25faf848195057c
@@ -729,14 +729,14 @@ design/device-enrollment	F1	5f272e56674f35a7
 design/device-enrollment	F2	d38c59dcfe65daa9
 design/device-enrollment	F3	6c29467e5bea73f1
 design/device-enrollment	F4	73c9363267b371c1
-design/device-enrollment	F5	559e2fa3d46dfcf7
-design/device-enrollment	F6	22862da1551bb880
+design/device-enrollment	F5	bf857de3b8c87b22
+design/device-enrollment	F6	40ba73c677f56b60
 design/device-enrollment	F7	91fdfaeab6ae5d36
-design/device-enrollment	F8	fcca9fe5625bd080
-design/device-enrollment	U1	b4d7989b1c39c601
-design/device-enrollment	U2	6f73f8b029246903
-design/device-enrollment	U3	0ea26a881d680885
-design/device-enrollment	U4	bad20e103a27b4c4
+design/device-enrollment	F8	e4c8b0738aacd791
+design/device-enrollment	U1	469e0a92d9f857a0
+design/device-enrollment	U2	8a93b978d4446473
+design/device-enrollment	U3	retired	ADR-0053: the first escrow pins the recovery key, so nothing is unconfirmed on the server
+design/device-enrollment	U4	retired	ADR-0053: the first escrow pins the recovery key, so nothing is unconfirmed on the server
 design/export	A1	8807a3dba08a91fc
 design/export	A2	77ec7efca1bbec32
 design/export	A3	94957eda197b261a
@@ -1753,7 +1753,7 @@ design/rate-limits	B2	cb5a50a8f100ec75
 design/rate-limits	B3	79ba1017866d066b
 design/rate-limits	B4	24bf9978c8f50471
 design/rate-limits	B5	1e793df2e93e65a2
-design/rate-limits	B6	846966f69cf28580
+design/rate-limits	B6	9f3fe0661f93e768
 design/rate-limits	B7	669a89d58dc84be3
 design/rate-limits	B8	5b222bc0b0161772
 design/rate-limits	B9	50a32d35a284edf9
@@ -1930,7 +1930,7 @@ design/threat-model	A15	b78339a7ea95ba6f
 design/threat-model	A16	26c8fd434ed07d57
 design/threat-model	C1	9c5bd2740675f585
 design/threat-model	C2	3db5d42736486b21
-design/threat-model	G1	c1afd52d6f97d614
+design/threat-model	G1	52a8a6613f431c71
 design/threat-model	L1	18418a33f2ae8c7c
 design/threat-model	N1	954c54c6eeaeab94
 design/threat-model	N2	f190ce0629d299fc

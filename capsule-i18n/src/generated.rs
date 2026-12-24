@@ -215,6 +215,9 @@ pub mod error_codes {
     /// `error.directory.not_published`
     pub const DIRECTORY_NOT_PUBLISHED: &str = "error.directory.not_published";
 
+    /// `error.directory.recovery_mismatch`
+    pub const DIRECTORY_RECOVERY_MISMATCH: &str = "error.directory.recovery_mismatch";
+
     /// `error.directory.unavailable`
     pub const DIRECTORY_UNAVAILABLE: &str = "error.directory.unavailable";
 
@@ -293,6 +296,9 @@ pub mod error_codes {
     /// `error.escrow.album_keys_full`
     pub const ESCROW_ALBUM_KEYS_FULL: &str = "error.escrow.album_keys_full";
 
+    /// `error.escrow.generation_conflict`
+    pub const ESCROW_GENERATION_CONFLICT: &str = "error.escrow.generation_conflict";
+
     /// `error.escrow.identity_not_stored`
     pub const ESCROW_IDENTITY_NOT_STORED: &str = "error.escrow.identity_not_stored";
 
@@ -301,6 +307,9 @@ pub mod error_codes {
 
     /// `error.escrow.not_stored`
     pub const ESCROW_NOT_STORED: &str = "error.escrow.not_stored";
+
+    /// `error.escrow.proof_invalid`
+    pub const ESCROW_PROOF_INVALID: &str = "error.escrow.proof_invalid";
 
     /// `error.escrow.unavailable`
     pub const ESCROW_UNAVAILABLE: &str = "error.escrow.unavailable";

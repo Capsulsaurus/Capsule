@@ -24,16 +24,15 @@ Signing in says who owns the account and gives no access to data. Data authority
 What is missing today matters more than what is there:
 
 - **The master key is never transferred.** The channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)). A device added now is listed in the directory and cannot decrypt the library.
-- There is no recovery key, no confirmation of the recovery secret and no unconfirmed-setup state ([#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)).
 - No client has a command or a screen for adding a device. The ceremony runs only in tests.
 
 A server cannot check a fingerprint or a passcode. What it checks is that the account holder proved a credential within a few minutes. The local prompt is the client's own and the server takes it on trust.
 
 ## First-Device Enrollment
 
-Keys are made before anything is sent, and each server step needs the one before it. Registration pins the identity key. The first publish verifies under it and pins the recovery key. The escrow stores are signed by keys those two steps pinned.
+Keys are made before anything is sent, and each server step needs the one before it. Registration pins the identity key. The first publish verifies under it. The first escrow is signed under it and pins the recovery key, which the next publish names.
 
-```mermaid title="First device (target)"
+```mermaid title="First device"
 sequenceDiagram
     participant D as Device
     participant S as Server
@@ -41,12 +40,12 @@ sequenceDiagram
     D->>D: master key, recovery secret, identity key, device keys
     D->>D: persist everything except the recovery secret
     D->>S: register(address, password, identity key, proof)
-    D->>S: publish directory (identity key signs, pins recovery key)
-    D->>S: master-key escrow and sealed identity
+    D->>S: publish directory (identity key signs)
     D->>D: default album, this device the sole writer
     D->>U: show the recovery secret
     U->>D: type it back
-    D->>S: confirmation signed by the recovery key
+    D->>S: escrow, signed by the identity and recovery keys
+    D->>S: publish directory (names the recovery key)
 ```
 
 :::rules[Bootstrap]{complete}
@@ -59,29 +58,25 @@ F3. The classical half of a device key is non-exportable in the secure element w
 
 F4. The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
 
-F5 (planned #1361). The directory carries the recovery verification key, derived from the recovery secret, and the first publish pins it.
+F5. The recovery key, derived from the recovery secret, is pinned by the first escrow and then named in the directory (:rule[design/cryptography/keys#Z8]).
 
-F6 (planned #1444). The master-key escrow is stored under a signature by the recovery key, and the sealed identity under one by the device ([](/design/backup-recovery/#master-key-escrow)). Both use the session that registration opened, which is fresh.
+F6. The first escrow is signed by the identity key and by the new recovery key ([](/design/backup-recovery/#master-key-escrow)). It needs a fresh session, which registration opens.
 
 F7. The default album's id is derived once from the first master key and stored in the sealed identity, so rotating the master key keeps the album. A failure to create it leaves the account valid, and the album is created before the first import.
 
-F8 (planned #1361). The recovery secret is shown behind a gate the user passes only by typing it back. The typed secret derives the recovery key, which signs a confirmation the server records.
+F8. The recovery secret is shown behind a gate the user passes only by typing it back. Nothing is stored before.
 
 :::
 
 ### Unconfirmed Setup
 
-The recovery secret is never persisted. Until the user types it back, nobody is known to hold it, so a time lock keyed on it would protect nothing. Between the first publish and the confirmation the account is in **unconfirmed setup**.
+The recovery secret is never persisted. Until the user types it back, nobody is known to hold it, so a time lock keyed on it would protect nothing. Between the first publish and the first escrow the account is in **unconfirmed setup**. A thief with a copy of the device can set the first secret in that time, so a client asks for it early.
 
-:::rules[Unconfirmed setup]{complete planned="#1361"}
+:::rules[Unconfirmed setup]{complete}
 
-U1. While unconfirmed, a resumed setup generates a new recovery secret and key, republishes the directory under the identity key and stores a new escrow. The server accepts that at once, without the 7-day lock.
+U1. An account without a recovery key takes its first escrow under the identity key at once. Setup that stopped before the secret was typed back starts again with a new secret, and nothing on the server has to be undone.
 
-U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the rule of :rule[design/cryptography/keys#Z4]: at once when the current recovery key signs it, after the time lock otherwise.
-
-U3. Lock-free replacement ends 7 days after the first publish. After that the server applies the lock anyway and the client keeps prompting, so an abandoned setup does not stay open.
-
-U4. While unconfirmed, the device neither invites, shares nor accepts an invitation, so no peer has pinned a recovery key that may still change.
+U2. This happens once. From then on every change of recovery key or escrow follows :rule[design/cryptography/keys#Z4].
 
 :::
 
@@ -163,10 +158,10 @@ Recovery from another device reuses the channel and the key transfer, but replac
 | Counter store unreachable at redemption          | Refused; B retries later                                                 |
 | Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                   |
 | Directory cannot be persisted after a cross-sign | The directory is unchanged                                               |
-| Crash between registering and publishing         | Planned: the persisted keys resume setup under the same anchor           |
-| Crash before the recovery secret is typed back   | Planned: a new secret replaces the pinned key and any escrow (:rule[U1]) |
+| Crash between registering and publishing         | The persisted keys resume setup under the same anchor                    |
+| Crash before the recovery secret is typed back   | Nothing was stored; setup shows a new secret (:rule[U1])                 |
 | Server unreachable at publish                    | The device keys stay valid locally and the publish is retried            |
-| Never published                                  | Planned: the account is swept (:rule[design/authentication#I6])          |
+| Never published                                  | The account is swept (:rule[design/authentication#I6])                   |
 
 ## Validation
 
@@ -176,4 +171,4 @@ Nothing tests crash recovery during the bootstrap, the recovery secret or the ma
 
 ## Gaps
 
-[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).
+[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).

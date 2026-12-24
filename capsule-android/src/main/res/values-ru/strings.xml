@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">Этот список устройств подписан ключом другой учётной записи.</string>
     <string name="error_directory_malformed">Не удалось прочитать список устройств.</string>
     <string name="error_directory_not_published">Эта учётная запись ещё не опубликовала список устройств.</string>
+    <string name="error_directory_recovery_mismatch">На этом устройстве нет текущего ключа восстановления вашей учётной записи. Синхронизируйте его и повторите попытку.</string>
     <string name="error_directory_unavailable">Capsule не удалось получить список устройств. Повторите попытку.</string>
     <string name="error_directory_unsupported_media_type">Не удалось прочитать этот список устройств.</string>
     <string name="error_directory_untrusted_signature">Список устройств этой учётной записи не подписан ключом учётной записи, которому доверяет это устройство.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Слишком много попыток добавить устройство. Подождите и повторите попытку.</string>
     <string name="error_enrollment_relay_malformed">Не удалось прочитать запрос на добавление устройства.</string>
     <string name="error_escrow_album_keys_full">В резервной копии для восстановления этой учётной записи нет места для ключей ещё одного альбома.</string>
+    <string name="error_escrow_generation_conflict">Резервная копия для восстановления изменена на другом устройстве. Обновите данные и повторите попытку.</string>
     <string name="error_escrow_identity_not_stored">Резервная копия для восстановления этой учётной записи не содержит её ключа идентификации, поэтому это устройство нельзя восстановить как ту же учётную запись. Настройте восстановление заново на устройстве, где медиатека этой учётной записи ещё открывается, а затем выполните восстановление с новым секретом восстановления.</string>
     <string name="error_escrow_malformed">Не удалось сохранить резервную копию для восстановления.</string>
     <string name="error_escrow_not_stored">Для этой учётной записи не сохранена резервная копия для восстановления.</string>
+    <string name="error_escrow_proof_invalid">Устройству не удалось подтвердить право изменять резервную копию для восстановления.</string>
     <string name="error_escrow_unavailable">Capsule не удалось получить резервную копию для восстановления. Повторите попытку.</string>
     <string name="error_federation_album_not_found">Не удалось найти этот альбом.</string>
     <string name="error_federation_audience_mismatch">Это разрешение на доступ выдано для другого альбома.</string>

@@ -86,7 +86,7 @@ The number, the window and the argument for each are in the code, which is the o
 | `ENROLLMENT_REDEMPTION`           | device-add codes presented in one spelling, in one bucket      |
 | `ENROLLMENT_REDEMPTION_MALFORMED` | presented codes of neither spelling, in one bucket             |
 | `ENROLLMENT_RELAY`                | relay operations on one channel                                |
-| `RECOVERY_FETCH`                  | fetches of one account's escrow and sealed identity            |
+| `RECOVERY_FETCH`                  | fetches of one account's escrow                                |
 | `SHARE_SOURCE`                    | share-link requests from one source                            |
 | `SHARE_LINK`                      | requests to one share link                                     |
 | `SHARE_SOURCE_KIBIBYTES`          | share-link bytes served to one source                          |
@@ -138,7 +138,7 @@ B4. Beginning a provider sign-in is 10 a minute per source, charged before the s
 
 B5. Issuing an enrollment code is 10 an hour per account. Redeeming one is 10 a minute per source, charged before the shared bucket. The relay is 120 posts and drains a minute per channel, with at most 16 payloads in a mailbox.
 
-B6. Fetching the escrow or the sealed identity is 10 an hour per account.
+B6. Fetching the escrow is 10 an hour per account. Its status holds nothing to guess at and has no budget of its own.
 
 B7. Deep verification is charged by bytes, blob by blob: 16 GiB re-read an hour, at most 100 assets a request, and 64 MiB for a signed attestation. Releasing an original needs one deep verdict each, so a request count would throttle honest use and not cost. An original larger than the window is admitted alone, so none is ever unreleasable.
 

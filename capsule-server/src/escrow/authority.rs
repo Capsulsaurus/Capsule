@@ -1,0 +1,80 @@
+//! Who may store what in an account's escrow slots (SSoT: [Backup — Master-Key Escrow]).
+//!
+//! A session is not enough: a stolen one could then destroy the account's recovery path. The
+//! server cannot open the blobs, but it holds the public keys their owner signs with. A new
+//! recovery secret is accepted at once only from whoever knows the old one. The identity key
+//! alone, which every device and therefore a thief of one holds, starts a change that waits, so
+//! the owner sees it and can stop it.
+//!
+//! [Backup — Master-Key Escrow]: https://docs/design/backup-recovery/#master-key-escrow
+
+use capsule_core::crypto::escrow_write::{RootAuthority, RootEscrow};
+use capsule_core::crypto::keys::HybridVerifyingKey;
+use capsule_core::crypto::recovery_key::RecoveryAnchor;
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+use super::{RootRecord, RootSlot};
+
+/// How long a change the identity key alone signed waits before it takes effect.
+pub const ESCROW_LOCK: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Why a store of the root slot was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RootReject {
+    /// The slot is at `at`, and the statement does not name the generation after it.
+    #[error("the escrow is at generation {at}")]
+    Conflict {
+        /// The generation in force.
+        at: u64,
+    },
+    /// The statement is missing, or is not signed by the keys it needs.
+    #[error("the store is not signed by the account's keys")]
+    Unproven,
+}
+
+/// The recovery key an escrow in force names, or `None` for one stored before stores were signed.
+#[must_use]
+pub fn anchor_of(record: &RootRecord) -> Option<RecoveryAnchor> {
+    RootEscrow::from_bytes(&record.escrow)
+        .ok()?
+        .write
+        .map(|write| write.recovery)
+}
+
+/// Judge a store of `escrow` for `user` over the settled `slot`, where `identity` is the key the
+/// account's published directory verifies under. `Ok` holds the instant the store takes effect,
+/// `None` meaning at once.
+///
+/// # Errors
+///
+/// [`RootReject`], the generation first: a client that is behind learns that before anything else.
+pub fn judge_root(
+    escrow: &RootEscrow,
+    user: Uuid,
+    slot: Option<&RootSlot>,
+    identity: Option<&HybridVerifyingKey>,
+    now: Timestamp,
+) -> Result<Option<Timestamp>, RootReject> {
+    let write = escrow.write.as_ref().ok_or(RootReject::Unproven)?;
+    let at = slot.map_or(0, |slot| slot.current.generation);
+    if write.generation != at + 1 {
+        return Err(RootReject::Conflict { at });
+    }
+    let in_force = slot.and_then(|slot| anchor_of(&slot.current));
+    let authorizer = match write.authority {
+        RootAuthority::Recovery => in_force.as_ref().map(|anchor| &anchor.key),
+        RootAuthority::Identity => identity,
+    };
+    if !authorizer.is_some_and(|key| escrow.verify(user, key)) {
+        return Err(RootReject::Unproven);
+    }
+    Ok(match (write.authority, in_force) {
+        (RootAuthority::Identity, Some(_)) => Some(now + ESCROW_LOCK),
+        // Nobody is known to hold a secret that a wait would protect.
+        (RootAuthority::Identity, None) | (RootAuthority::Recovery, _) => None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

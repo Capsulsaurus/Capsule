@@ -18,7 +18,7 @@ An envelope seals a key, or a record of keys, inside another record. Photos are 
 
 ## Threat
 
-A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. One question none of them answers today: no envelope says that it is the newest, so an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
+A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. One question none of them answers: no envelope says that it is the newest, so an older escrow opens. The generation a store is signed for (:rule[design/backup-recovery#E4]) stops a client that would put one back, and not a server that serves one.
 
 ## Inventory
 
@@ -129,9 +129,8 @@ B2. Every export draws a fresh salt and every ledger seal a fresh nonce. An entr
 - Share scope: `capsule-core/src/sharing/tests.rs::link_only_round_trip_is_bound_to_opaque_id`. The browser opens the same vectors (`cargo xtask share-kat`).
 - Password wrap: `pwkdf/tests.rs::wrong_passphrase_is_rejected`, `tampered_ciphertext_is_rejected`, `a_wrap_opens_only_for_its_own_purpose`, `a_cost_out_of_bounds_is_refused_before_it_is_paid`.
 
-Not tested: an old escrow served as the newest, which nothing detects.
+Not tested: an old album escrow served as the newest, which only a device that holds the album detects.
 
 ## Gaps
 
-- [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes carry no signature, generation or time lock.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel.

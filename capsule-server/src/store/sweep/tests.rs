@@ -122,7 +122,7 @@ mod postgres_conformance {
                 &format!(
                     "INSERT INTO albums (album_id, owner_id, protocol_version, created_at) \
                      VALUES ('album-{user}', '{user}', 'p', {created}); \
-                     INSERT INTO escrows (user_id, blob, stored_at) \
+                     INSERT INTO escrows (user_id, escrow, stored_at) \
                      VALUES ('{user}', 'b', {created})"
                 ),
             )

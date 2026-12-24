@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">Questo elenco di dispositivi è firmato con la chiave di un altro account.</string>
     <string name="error_directory_malformed">Impossibile leggere l\'elenco dei dispositivi.</string>
     <string name="error_directory_not_published">Questo account non ha ancora pubblicato un elenco di dispositivi.</string>
+    <string name="error_directory_recovery_mismatch">Questo dispositivo non ha la chiave di recupero attuale del tuo account. Sincronizzalo e riprova.</string>
     <string name="error_directory_unavailable">Capsule non è riuscito a raggiungere l\'elenco dei dispositivi. Riprova.</string>
     <string name="error_directory_unsupported_media_type">Non è stato possibile leggere quell\'elenco di dispositivi.</string>
     <string name="error_directory_untrusted_signature">L\'elenco dei dispositivi di questo account non è firmato con la chiave dell\'account considerata attendibile da questo dispositivo.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Troppi tentativi di aggiungere un dispositivo. Attendi e riprova.</string>
     <string name="error_enrollment_relay_malformed">Impossibile leggere la richiesta di aggiunta del dispositivo.</string>
     <string name="error_escrow_album_keys_full">Il backup di ripristino di questo account non ha spazio per le chiavi di un altro album.</string>
+    <string name="error_escrow_generation_conflict">Il backup di recupero è stato modificato su un altro dispositivo. Aggiorna e riprova.</string>
     <string name="error_escrow_identity_not_stored">Il backup di ripristino di questo account non include la sua chiave di identità, quindi questo dispositivo non può essere ripristinato come lo stesso account. Configura di nuovo il ripristino da un dispositivo su cui la libreria di questo account si apre ancora, quindi esegui il ripristino con il nuovo segreto di ripristino.</string>
     <string name="error_escrow_malformed">Impossibile salvare il backup di ripristino.</string>
     <string name="error_escrow_not_stored">Nessun backup di ripristino salvato per questo account.</string>
+    <string name="error_escrow_proof_invalid">Questo dispositivo non è riuscito a dimostrare di poter modificare il backup di recupero.</string>
     <string name="error_escrow_unavailable">Capsule non è riuscito a raggiungere il backup di ripristino. Riprova.</string>
     <string name="error_federation_album_not_found">Impossibile trovare questo album.</string>
     <string name="error_federation_audience_mismatch">Questa autorizzazione di accesso è per un altro album.</string>

@@ -203,7 +203,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::devices::revoke_session,
                     routes::directory::publish_device_directory,
                     routes::escrow::store_escrow,
-                    routes::escrow::store_sealed_identity,
                     routes::escrow::store_album_keys,
                 ])
                 // What an account changes about itself, its second factor, and the other way
@@ -341,7 +340,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .mount(kynos::routes![
                     routes::directory::fetch_device_directory,
                     routes::escrow::fetch_escrow,
-                    routes::escrow::fetch_sealed_identity,
+                    routes::escrow::escrow_status,
                     routes::profile::get_profile,
                     routes::enroll::drain_enrollment_channel,
                     routes::upgrade::album_upgrade_phase,

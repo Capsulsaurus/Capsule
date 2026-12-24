@@ -329,6 +329,68 @@ mod postgres_conformance {
         server_migration::Migrator::down(connection, Some(steps)).await
     }
 
+    /// `000049` turns the two recovery blobs of an account into the one unsigned record a client
+    /// reads as generation 0, whatever their lengths, and rolls back only while none is stored.
+    #[tokio::test]
+    async fn the_signed_escrow_migration_keeps_every_recovery_blob() {
+        use capsule_core::crypto::escrow_write::RootEscrow;
+
+        let Some(database) = testing::start("the signed escrow migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        roll_back_to_before(connection, "m20260902_000049_signed_escrows")
+            .await
+            .expect("nothing is stored");
+        let lengths = [1_usize, 23, 24, 255, 256, 65_535];
+        for length in lengths {
+            execute(
+                connection,
+                &format!(
+                    "INSERT INTO escrows (user_id, blob, stored_at) \
+                       VALUES ('u{length}', convert_to(repeat('w', {length}), 'UTF8'), 1); \
+                     INSERT INTO sealed_identities (user_id, blob, stored_at) \
+                       VALUES ('u{length}', convert_to(repeat('s', {length}), 'UTF8'), 2)"
+                ),
+            )
+            .await;
+        }
+        execute(
+            connection,
+            "INSERT INTO escrows (user_id, blob, stored_at) VALUES ('alone', 'w', 1)",
+        )
+        .await;
+        server_migration::Migrator::up(connection, None)
+            .await
+            .expect("applies");
+
+        let store = crate::escrow::PostgresEscrow::new(connection.clone());
+        let read = async |user: String| {
+            let slot = crate::escrow::EscrowStore::fetch_root(
+                &store,
+                &crate::store::UserId::new(user),
+                jiff::Timestamp::UNIX_EPOCH,
+            )
+            .await
+            .expect("answers")
+            .expect("held");
+            assert_eq!(slot.current.generation, 0);
+            RootEscrow::from_bytes(&slot.current.escrow).expect("a record")
+        };
+        for length in lengths {
+            let escrow = read(format!("u{length}")).await;
+            assert_eq!(escrow.blobs.wrapped_master, vec![b'w'; length]);
+            assert_eq!(escrow.blobs.sealed_identity, vec![b's'; length]);
+            assert_eq!(escrow.write, None);
+        }
+        let alone = read("alone".to_owned()).await;
+        assert_eq!(alone.blobs.sealed_identity, Vec::<u8>::new());
+
+        roll_back_to_before(connection, "m20260902_000049_signed_escrows")
+            .await
+            .expect_err("a record cannot be split again");
+    }
+
     /// `000038` keeps every receipt of the server-wide chain, byte for byte, and gives it its
     /// owner (#1242). It rolls back until a receipt exists that the old table cannot hold.
     #[tokio::test]

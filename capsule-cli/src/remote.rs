@@ -15,12 +15,17 @@ use std::path::PathBuf;
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::encryption::blob_ciphertext_hash;
-use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey, MasterKey};
+use capsule_core::crypto::escrow_write::RootEscrow;
+use capsule_core::crypto::keys::{
+    DeviceDirectory, HybridSigningKey, HybridVerifyingKey, MasterKey,
+};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_library::import::UploadPolicy;
 use capsule_library::library::{KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier};
-use capsule_library::lifecycle::{LifecycleError, ReadBackSource, ResealRefusal, Workspace};
+use capsule_library::lifecycle::{
+    EscrowChange, LifecycleError, ReadBackSource, ResealRefusal, SeenEscrow, Workspace,
+};
 use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
 use capsule_sdk::client::AuthenticatedClient;
@@ -33,7 +38,9 @@ use capsule_sdk::push::custody::{
     self, AlbumKeyEscrows, SealedEscrows, ServerKeysError, server_origin,
 };
 use capsule_sdk::push::{self, PushError};
-use capsule_sdk::recovery::{MintedSecret, RecoveryClient, RecoveryError};
+use capsule_sdk::recovery::{
+    EscrowStanding, EscrowStored, MintedSecret, RecoveryClient, RecoveryError,
+};
 use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
 use capsule_sdk::sync::{
     Continuity, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState, continuity,
@@ -239,6 +246,9 @@ pub enum RemoteError {
     /// storing another would retire the recovery secret that opens it.
     #[error("this account already has a recovery escrow stored")]
     EscrowAlreadyStored,
+    /// `capsule auth recovery --cancel` found no change that waits.
+    #[error("no change to the account's recovery backup is waiting")]
+    NoRecoveryChange,
     /// The user did not type the minted recovery secret back, so nothing was stored.
     #[error("the recovery secret was not confirmed")]
     RecoverySecretNotConfirmed,
@@ -660,9 +670,8 @@ pub(crate) async fn checkpoint(store: &SessionStore, session: &Session) {
 /// 1. resume the stored session and read the account's server id (`GET /v1/auth/profile`) —
 ///    the id the new library must carry, because the server refuses a directory or a manifest
 ///    that names any other;
-/// 2. fetch the escrow, the sealed identity and the album key escrows (`GET /v1/auth/escrow`,
-///    `GET /v1/auth/escrow/identity`, `GET /v1/auth/escrow/albums`) — all before any key
-///    derivation, so an account that never stored its identity fails at once rather than after
+/// 2. fetch the escrow, which holds the sealed identity, and the album key escrows
+///    (`GET /v1/auth/escrow`, `GET /v1/auth/escrow/albums`) — both before any key derivation, so an account that never stored its identity fails at once rather than after
 ///    an Argon2id pass;
 /// 3. unwrap the master key with the recovery secret ([`recovery_secret_candidates`] says how
 ///    the typed secret is read);
@@ -752,7 +761,7 @@ async fn recover_with(
     let user_id = account_id(api_root, session.clone()).await?;
     let recovery = RecoveryClient::new(session.clone(), api_root)?;
     let escrow = recovery.fetch_escrow().await?;
-    let sealed = recovery.fetch_sealed_identity().await?;
+    let sealed = escrow.sealed_identity()?;
     let album_keys: Vec<(Uuid, Vec<u8>)> = recovery
         .list_album_keys()
         .await?
@@ -776,7 +785,7 @@ async fn recover_with(
         params,
         MasterKey::from_bytes(*master),
         user_id,
-        &sealed,
+        sealed,
     )?;
     tracing::info!(
         %user_id,
@@ -806,6 +815,14 @@ async fn recover_with(
                 directory_version = version,
                 "recover: the new device is listed in the account's directory"
             );
+            // An account whose directory named no recovery key, or an older one, is brought level.
+            // The recovery stands without it: every sync tries again.
+            if let Err(error) =
+                name_recovery_key(&directory, &mut workspace, escrow.escrow(), None).await
+            {
+                tracing::warn!(%error, "recover: the directory does not name the recovery key yet");
+            }
+            workspace.remember_escrow(&seen_escrow(escrow.escrow()))?;
             Ok(workspace)
         }
         Err(error) => {
@@ -956,6 +973,117 @@ pub struct EscrowSetup {
     /// Whether the escrow displaced an earlier one, so the previous recovery secret has
     /// stopped working and backups made under it need re-exporting or destroying.
     pub replaced: bool,
+    /// The seconds until the new backup takes effect, when it waits: the previous recovery secret
+    /// was not given, so it keeps working until then.
+    pub effective_in: Option<u64>,
+}
+
+/// How the account's recovery backup stands, as `capsule auth recovery` and `capsule sync` report
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecoveryReport {
+    /// The backup in force, or `null` when the account has none.
+    pub backup: Option<StoredBackup>,
+    /// How it differs from the one this library last saw. Absent when it does not, or when no
+    /// library was given.
+    pub change: Option<RecoveryChange>,
+    /// The seconds until a change that waits takes effect.
+    pub change_effective_in: Option<u64>,
+}
+
+/// The recovery backup in force.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoredBackup {
+    /// Its generation: each store is one above the last.
+    pub generation: u64,
+    /// When the server accepted it, RFC 3339.
+    pub stored_at: String,
+    /// Which key authorized it: `recovery`, `identity`, or `none` for one stored before stores
+    /// were signed.
+    pub signed_by: String,
+}
+
+/// A difference a person should hear of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryChange {
+    /// Another device, or somebody with the account's keys, stored a new one.
+    Replaced,
+    /// The server serves an older one than this library saw.
+    RolledBack,
+    /// The server has none any more.
+    Removed,
+}
+
+impl RecoveryReport {
+    fn of(standing: &EscrowStanding, change: Option<EscrowChange>) -> Self {
+        Self {
+            backup: Some(StoredBackup {
+                generation: standing.current.seen.generation,
+                stored_at: standing.current.stored_at.to_string(),
+                signed_by: standing.current.signed_by.clone(),
+            }),
+            change: match change {
+                Some(EscrowChange::Replaced) => Some(RecoveryChange::Replaced),
+                Some(EscrowChange::RolledBack) => Some(RecoveryChange::RolledBack),
+                Some(EscrowChange::First | EscrowChange::Unchanged) | None => None,
+            },
+            change_effective_in: standing.pending.as_ref().map(|(_, seconds)| *seconds),
+        }
+    }
+
+    /// No backup: `removed` when this library saw one before.
+    fn none(removed: bool) -> Self {
+        Self {
+            backup: None,
+            change: removed.then_some(RecoveryChange::Removed),
+            change_effective_in: None,
+        }
+    }
+
+    /// What the person should be told, one sentence each. Empty when nothing changed.
+    #[must_use]
+    pub fn warnings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        match self.change {
+            Some(RecoveryChange::Replaced) => lines.push(
+                "The account's recovery backup was replaced since this device last looked. If you \
+                 did not do that, someone has your account's keys."
+                    .to_owned(),
+            ),
+            Some(RecoveryChange::RolledBack) => lines.push(
+                "The server went back to an older recovery backup. Your current recovery secret \
+                 may not open it: set recovery up again."
+                    .to_owned(),
+            ),
+            Some(RecoveryChange::Removed) => lines.push(
+                "The server no longer has the account's recovery backup. Set recovery up again: \
+                 until then your recovery secret opens nothing."
+                    .to_owned(),
+            ),
+            None => {}
+        }
+        if let Some(seconds) = self.change_effective_in {
+            lines.push(format!(
+                "A new recovery secret takes effect in {}. If you did not ask for it, stop it \
+                 with 'capsule auth recovery --cancel' and your current recovery secret.",
+                approximate_wait(seconds)
+            ));
+        }
+        lines
+    }
+}
+
+/// `seconds` in the largest whole unit a person plans by, rounded up.
+#[must_use]
+pub fn approximate_wait(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..=5_400 => (seconds.div_ceil(60), "minute"),
+        5_401..=172_800 => (seconds.div_ceil(3_600), "hour"),
+        _ => (seconds.div_ceil(86_400), "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
 }
 
 /// `capsule auth escrow`: set up recovery for `workspace` **as the signed-in account**, so
@@ -986,10 +1114,14 @@ pub struct EscrowSetup {
 ///    which is why this comes before a secret is shown;
 /// 5. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
-/// 6. wrap the master key under the secret at `tier` and store it (`PUT /v1/auth/escrow`),
-///    then store the sealed identity beside it (`PUT /v1/auth/escrow/identity`) and each
-///    album's key escrow the server does not hold current (`PUT /v1/auth/escrow/albums/{id}`,
-///    #741), so a recovery from this escrow opens the library's albums.
+/// 6. wrap the master key under the secret at `tier`, sign it with the sealed identity and store
+///    the two as one (`PUT /v1/auth/escrow`), then each album's key escrow the server does not
+///    hold current (`PUT /v1/auth/escrow/albums/{id}`, #741), so a recovery from this escrow opens
+///    the library's albums. An escrow that takes effect at once has its recovery key named in the
+///    account's directory.
+///
+/// `current` is the recovery secret in force, for a replacement that takes effect at once. Without
+/// it the server makes the replacement wait ([`EscrowSetup::effective_in`]).
 ///
 /// Every refusal before step 3 writes nothing, locally or on the server. A failure after it
 /// leaves the library bound, which a rerun treats as already done. The directory is joined
@@ -1004,12 +1136,12 @@ pub struct EscrowSetup {
 /// `error.directory.untrusted_signature`), cannot be fetched, or its publish is refused;
 /// [`RemoteError::Lifecycle`] for the bind, the directory extend or the wrap;
 /// [`RemoteError::Recovery`] for an escrow or sealed-identity call.
-#[instrument(skip_all, fields(library_user = %workspace.user_id(), replace = replace))]
+#[instrument(skip_all, fields(library_user = %workspace.user_id(), ?replace))]
 pub async fn auth_escrow(
     remote: &RemoteConfig,
     store: &SessionStore,
     workspace: &mut Workspace,
-    replace: bool,
+    replace: Replace<'_>,
     tier: DeviceTier,
     confirm: impl FnOnce(&MintedSecret) -> bool,
 ) -> Result<EscrowSetup, RemoteError> {
@@ -1024,7 +1156,7 @@ async fn escrow_with(
     remote: &RemoteConfig,
     session: Session,
     workspace: &mut Workspace,
-    replace: bool,
+    replace: Replace<'_>,
     tier: DeviceTier,
     confirm: impl FnOnce(&MintedSecret) -> bool,
 ) -> Result<EscrowSetup, RemoteError> {
@@ -1033,17 +1165,10 @@ async fn escrow_with(
     let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
     ensure_identity_anchors_account(&directory, user_id, workspace).await?;
     let recovery = RecoveryClient::new(session.clone(), api_root)?;
-    if !replace {
-        match recovery.fetch_escrow().await {
-            Ok(_) => {
-                tracing::warn!(%user_id, "escrow: refused, an escrow is already stored");
-                return Err(RemoteError::EscrowAlreadyStored);
-            }
-            Err(RecoveryError::NotEnrolled) => {
-                tracing::debug!(%user_id, "escrow: no escrow stored yet");
-            }
-            Err(error) => return Err(error.into()),
-        }
+    let standing = recovery.standing().await?;
+    if standing.is_some() && matches!(replace, Replace::No) {
+        tracing::warn!(%user_id, "escrow: refused, an escrow is already stored");
+        return Err(RemoteError::EscrowAlreadyStored);
     }
 
     // Before anything is written, and so that no secret is shown and typed back only to be
@@ -1058,6 +1183,14 @@ async fn escrow_with(
         directory_version,
         "escrow: this device is listed in the account's directory"
     );
+    // Before the new secret is shown, so that a wrong old one costs nothing.
+    let current = match (&standing, replace) {
+        (Some(_), Replace::AtOnce { current }) => {
+            let held = recovery.fetch_escrow().await?;
+            open_recovery_key(workspace, held.escrow(), current)?.map(|(_, key)| key)
+        }
+        _ => None,
+    };
 
     let secret = MintedSecret::generate();
     if !confirm(&secret) {
@@ -1065,24 +1198,244 @@ async fn escrow_with(
         return Err(RemoteError::RecoverySecretNotConfirmed);
     }
 
-    let blob = workspace.escrow_master_key(secret.as_bytes(), tier)?;
-    let stored = recovery.store_escrow(&blob).await?;
-    let identity = recovery
-        .store_sealed_identity(&workspace.sealed_identity())
-        .await?;
+    let generation = standing.map_or(0, |standing| standing.current.seen.generation) + 1;
+    let escrow = workspace.sign_root_escrow(
+        secret.as_bytes(),
+        tier.params(),
+        generation,
+        current.as_ref(),
+    )?;
+    let stored = recovery.store_escrow(&escrow).await?;
+    settle_stored(&directory, workspace, &escrow, &stored, current.as_ref()).await?;
     let albums = escrow_album_keys(&recovery, workspace).await?;
     tracing::info!(
         %user_id,
         escrow_replaced = stored.replaced,
-        identity_replaced = identity.replaced,
         albums = albums.stored,
         uncovered = albums.uncovered.len(),
-        "escrow: the escrow, the sealed identity and the album keys are stored"
+        "escrow: the escrow and the album keys are stored"
     );
     Ok(EscrowSetup {
         user_id,
         replaced: stored.replaced,
+        effective_in: stored.effective_in,
     })
+}
+
+/// Whether `capsule auth escrow` may replace a recovery backup the account already has.
+#[derive(Clone, Copy)]
+pub enum Replace<'a> {
+    /// No: it is refused.
+    No,
+    /// Yes, with the account's identity key alone, which the server makes wait.
+    AfterWait,
+    /// Yes, with the recovery secret in force, which takes effect at once.
+    AtOnce {
+        /// That secret, as the person typed it.
+        current: &'a str,
+    },
+}
+
+impl std::fmt::Debug for Replace<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::No => "No",
+            Self::AfterWait => "AfterWait",
+            Self::AtOnce { .. } => "AtOnce",
+        })
+    }
+}
+
+/// What this device did about an escrow it stored: name its recovery key and remember it, unless
+/// it waits. One that waits is named by whichever device syncs first once it is in force.
+async fn settle_stored(
+    directory: &DirectoryClient,
+    workspace: &mut Workspace,
+    escrow: &RootEscrow,
+    stored: &EscrowStored,
+    current: Option<&HybridSigningKey>,
+) -> Result<(), RemoteError> {
+    if let Some(seconds) = stored.effective_in {
+        tracing::warn!(seconds, "escrow: the new recovery backup waits");
+        return Ok(());
+    }
+    workspace.remember_escrow(&seen_escrow(escrow))?;
+    name_recovery_key(directory, workspace, escrow, current).await
+}
+
+/// Put the recovery key of `escrow`, which is in force, in the account's published directory.
+/// Nothing is published when it is there.
+async fn name_recovery_key(
+    directory: &DirectoryClient,
+    workspace: &mut Workspace,
+    escrow: &RootEscrow,
+    current: Option<&HybridSigningKey>,
+) -> Result<(), RemoteError> {
+    if let Some(named) = workspace.adopt_recovery_key(escrow, current)? {
+        let version = directory
+            .publish(&named, &workspace.user_ik_public())
+            .await?;
+        tracing::info!(
+            directory_version = version,
+            "the directory names the recovery key"
+        );
+    }
+    Ok(())
+}
+
+fn seen_escrow(escrow: &RootEscrow) -> SeenEscrow {
+    SeenEscrow {
+        generation: escrow.generation(),
+        digest: hex::encode(escrow.blobs.digest()),
+    }
+}
+
+/// A recovery secret in the reading that opened a backup, and the recovery key it derives.
+type OpenedSecret = (Zeroizing<Vec<u8>>, HybridSigningKey);
+
+/// The recovery key of `escrow` under each reading of the typed secret, with the reading that
+/// opened it. `None` for an escrow stored before stores were signed, which names no key.
+fn open_recovery_key(
+    workspace: &Workspace,
+    escrow: &RootEscrow,
+    typed: &str,
+) -> Result<Option<OpenedSecret>, RemoteError> {
+    for candidate in recovery_secret_candidates(typed) {
+        let candidate = Zeroizing::new(candidate);
+        match workspace.open_recovery_key(escrow, &candidate) {
+            Ok(key) => return Ok(key.map(|key| (candidate, key))),
+            Err(error @ LifecycleError::Crypto(CryptoError::PasswordCost { .. })) => {
+                return Err(error.into());
+            }
+            Err(_) => {}
+        }
+    }
+    tracing::warn!("the recovery secret does not open the escrow in force");
+    Err(RemoteError::WrongRecoverySecret)
+}
+
+/// `capsule auth recovery`: how the account's recovery backup stands.
+/// With `library`, also how it differs from what that library last saw, which is then remembered.
+///
+/// # Errors
+///
+/// [`RemoteError::NotAuthenticated`] with no stored session, [`RemoteError::Recovery`] when the
+/// server does not answer, and [`RemoteError::Lifecycle`] when what the library remembers does not
+/// read.
+#[instrument(skip_all)]
+pub async fn auth_recovery(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    library: Option<&mut Workspace>,
+) -> Result<RecoveryReport, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = match library {
+        Some(library) => watch_recovery(remote, session.clone(), library, false).await,
+        None => {
+            async {
+                let standing = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?
+                    .standing()
+                    .await?;
+                Ok(standing.map_or_else(
+                    || RecoveryReport::none(false),
+                    |standing| RecoveryReport::of(&standing, None),
+                ))
+            }
+            .await
+        }
+    };
+    checkpoint(store, &session).await;
+    outcome
+}
+
+/// `capsule auth recovery --cancel`: stop a change that waits by storing the backup again under the
+/// recovery secret in force, which only the person who has it can do.
+///
+/// # Errors
+///
+/// [`RemoteError::NoRecoveryChange`] when none waits, [`RemoteError::WrongRecoverySecret`], and
+/// those of [`auth_escrow`].
+#[instrument(skip_all)]
+pub async fn auth_recovery_cancel(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &mut Workspace,
+    current: &str,
+    tier: DeviceTier,
+) -> Result<RecoveryReport, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = cancel_with(remote, session.clone(), workspace, current, tier).await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+async fn cancel_with(
+    remote: &RemoteConfig,
+    session: Session,
+    workspace: &mut Workspace,
+    current: &str,
+    tier: DeviceTier,
+) -> Result<RecoveryReport, RemoteError> {
+    let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
+    let standing = recovery
+        .standing()
+        .await?
+        .filter(|standing| standing.pending.is_some())
+        .ok_or(RemoteError::NoRecoveryChange)?;
+    recovery.ensure_fresh().await?;
+    let held = recovery.fetch_escrow().await?;
+    let (secret, key) = open_recovery_key(workspace, held.escrow(), current)?
+        .ok_or(RemoteError::WrongRecoverySecret)?;
+    let generation = standing.current.seen.generation + 1;
+    let escrow = workspace.sign_root_escrow(&secret, tier.params(), generation, Some(&key))?;
+    let stored = recovery.store_escrow(&escrow).await?;
+    let directory = DirectoryClient::new(session, &remote.auth_endpoint);
+    settle_stored(&directory, workspace, &escrow, &stored, Some(&key)).await?;
+    tracing::info!(generation, "recovery: the change that waited is stopped");
+    let standing = recovery.standing().await?;
+    let standing = standing.ok_or(RecoveryError::NotEnrolled)?;
+    Ok(RecoveryReport::of(&standing, None))
+}
+
+/// Compare the account's recovery backup with what `library` last saw, and name its key in the
+/// account's directory when another store changed it. A `dry_run` writes nothing.
+async fn watch_recovery(
+    remote: &RemoteConfig,
+    session: Session,
+    library: &mut Workspace,
+    dry_run: bool,
+) -> Result<RecoveryReport, RemoteError> {
+    let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
+    let Some(standing) = recovery.standing().await? else {
+        let report = RecoveryReport::none(library.seen_escrow()?.is_some());
+        for warning in report.warnings() {
+            tracing::warn!("{warning}");
+        }
+        return Ok(report);
+    };
+    let change = library.compare_escrow(&standing.current.seen)?;
+    let report = RecoveryReport::of(&standing, Some(change));
+    for warning in report.warnings() {
+        tracing::warn!(generation = standing.current.seen.generation, "{warning}");
+    }
+    if dry_run {
+        return Ok(report);
+    }
+    let named = library
+        .device_directory()
+        .core
+        .recovery
+        .as_ref()
+        .map(|held| &held.anchor);
+    // An escrow brought back from before says nothing of which key is in force.
+    let level = named == standing.recovery.as_ref() || change == EscrowChange::RolledBack;
+    if !level && standing.recovery.is_some() {
+        let held = recovery.fetch_escrow().await?;
+        let directory = DirectoryClient::new(session, &remote.auth_endpoint);
+        name_recovery_key(&directory, library, held.escrow(), None).await?;
+    }
+    library.remember_escrow(&standing.current.seen)?;
+    Ok(report)
 }
 
 /// Make the library and the signed-in account name each other, and answer with the id they share.
@@ -1181,6 +1534,9 @@ pub struct SyncSummary {
     /// Assets the feed names that are not listed, because their records did not verify or no
     /// library was open to verify them. A dry run reports only the entries it drained.
     pub unverified: Vec<Unverified>,
+    /// How the account's recovery backup stands. `null` when no library was open, or the server
+    /// did not say.
+    pub recovery: Option<RecoveryReport>,
 }
 
 /// Drain the sync feed into the local store.
@@ -1214,8 +1570,16 @@ pub async fn sync(
     let session = resume_session(remote, store).await?;
     let mut library = library;
     let mut replaced = None;
+    let mut backup = None;
     if let Some(library) = library.as_deref_mut() {
         replaced = refresh_directory(remote, session.clone(), library, dry_run).await?;
+        // The feed is still worth having when this cannot be read; the next sync asks again.
+        backup = watch_recovery(remote, session.clone(), library, dry_run)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, "sync: the account's recovery backup could not be checked");
+            })
+            .ok();
         if !dry_run {
             take_newer_epochs(remote, session.clone(), library).await;
         }
@@ -1236,7 +1600,10 @@ pub async fn sync(
     if let (Some(library), Some(directory)) = (library, replaced) {
         library.use_account_directory(directory)?;
     }
-    outcome
+    outcome.map(|summary| SyncSummary {
+        recovery: backup,
+        ..summary
+    })
 }
 
 /// The drain itself, over a session somebody else is responsible for persisting.
@@ -2516,7 +2883,11 @@ async fn escrow_album_keys(
     workspace: &mut Workspace,
 ) -> Result<AlbumKeyEscrows, RemoteError> {
     custody::escrow_album_keys(recovery, |held| {
-        workspace.take_newer_epochs(held)?;
+        let sealed = held
+            .iter()
+            .map(|(album_id, escrowed)| (*album_id, escrowed.blob.clone()))
+            .collect();
+        workspace.take_newer_epochs(&sealed)?;
         SealedEscrows::plan(workspace, held).map_err(RemoteError::from)
     })
     .await

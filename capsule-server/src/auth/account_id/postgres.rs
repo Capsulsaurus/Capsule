@@ -26,7 +26,6 @@ const HOLDS_SOMETHING: &str = "SELECT \
     OR EXISTS (SELECT 1 FROM shares WHERE owner_id = $1) \
     OR EXISTS (SELECT 1 FROM drop_links WHERE owner_id = $1) \
     OR EXISTS (SELECT 1 FROM escrows WHERE user_id = $1) \
-    OR EXISTS (SELECT 1 FROM sealed_identities WHERE user_id = $1) \
     OR EXISTS (SELECT 1 FROM album_key_escrows WHERE user_id = $1) \
     OR EXISTS (SELECT 1 FROM albums WHERE owner_id = $1) \
     OR EXISTS (SELECT 1 FROM album_members WHERE user_id = $1) \

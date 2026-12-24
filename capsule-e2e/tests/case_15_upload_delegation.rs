@@ -113,25 +113,17 @@ fn remote_for(server: &Server) -> RemoteConfig {
 async fn second_device(server: &Server, a: &Device) -> (TempDir, Workspace, Session) {
     let escrow = a
         .workspace
-        .escrow_master_key(RECOVERY_SECRET, DeviceTier::LowRam)
+        .sign_root_escrow(RECOVERY_SECRET, DeviceTier::LowRam.params(), 1, None)
         .expect("the master key wraps");
     let recovery_a = RecoveryClient::new(a.session.clone(), server.base_url()).expect("a client");
     recovery_a.store_escrow(&escrow).await.expect("stores");
-    recovery_a
-        .store_sealed_identity(&a.workspace.sealed_identity())
-        .await
-        .expect("stores");
 
     let session_b = a.login_again(server).await;
     let recovery_b = RecoveryClient::new(session_b.clone(), server.base_url()).expect("a client");
-    let wire = recovery_b
-        .fetch_escrow()
-        .await
-        .expect("fetches")
-        .blob()
-        .clone();
-    let sealed = recovery_b.fetch_sealed_identity().await.expect("fetches");
-    let master = capsule_core::backup::recover_master_key(&wire, RECOVERY_SECRET).expect("opens");
+    let wire = recovery_b.fetch_escrow().await.expect("fetches");
+    let sealed = wire.sealed_identity().expect("the escrow holds it");
+    let master =
+        capsule_core::backup::recover_master_key(wire.blob(), RECOVERY_SECRET).expect("opens");
     let root = tempfile::tempdir().expect("B's library root");
     let mut b = Workspace::create_from_master(
         root.path(),
@@ -139,7 +131,7 @@ async fn second_device(server: &Server, a: &Device) -> (TempDir, Workspace, Sess
         FAST_KDF,
         MasterKey::from_bytes(*master),
         a.user_id,
-        &sealed,
+        sealed,
     )
     .expect("B opens as A's account");
     let directory = DirectoryClient::new(session_b.clone(), &server.auth_base());

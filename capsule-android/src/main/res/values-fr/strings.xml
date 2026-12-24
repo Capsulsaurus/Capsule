@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">Cette liste d\'appareils est signée par une autre clé de compte.</string>
     <string name="error_directory_malformed">La liste des appareils n\'a pas pu être lue.</string>
     <string name="error_directory_not_published">Ce compte n\'a pas encore publié de liste d\'appareils.</string>
+    <string name="error_directory_recovery_mismatch">Cet appareil n\'a pas la clé de récupération actuelle de votre compte. Synchronisez-le et réessayez.</string>
     <string name="error_directory_unavailable">Capsule n\'a pas pu accéder à la liste d\'appareils. Veuillez réessayer.</string>
     <string name="error_directory_unsupported_media_type">Cette liste d\'appareils n\'a pas pu être lue.</string>
     <string name="error_directory_untrusted_signature">La liste d\'appareils de ce compte n\'est pas signée par la clé de compte à laquelle cet appareil fait confiance.</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">Trop de tentatives d\'ajout d\'appareil. Veuillez patienter et réessayer.</string>
     <string name="error_enrollment_relay_malformed">La demande d\'ajout d\'appareil n\'a pas pu être lue.</string>
     <string name="error_escrow_album_keys_full">La sauvegarde de récupération de ce compte n\'a plus de place pour les clés d\'un autre album.</string>
+    <string name="error_escrow_generation_conflict">Votre sauvegarde de récupération a été modifiée sur un autre appareil. Actualisez et réessayez.</string>
     <string name="error_escrow_identity_not_stored">La sauvegarde de récupération de ce compte ne contient pas sa clé d\'identité : cet appareil ne peut donc pas être récupéré en tant que même compte. Configurez à nouveau la récupération depuis un appareil où la bibliothèque de ce compte s\'ouvre encore, puis effectuez la récupération avec le nouveau secret de récupération.</string>
     <string name="error_escrow_malformed">La sauvegarde de récupération n\'a pas pu être enregistrée.</string>
     <string name="error_escrow_not_stored">Aucune sauvegarde de récupération n\'est enregistrée pour ce compte.</string>
+    <string name="error_escrow_proof_invalid">Cet appareil n\'a pas pu prouver qu\'il peut modifier votre sauvegarde de récupération.</string>
     <string name="error_escrow_unavailable">Capsule n\'a pas pu accéder à la sauvegarde de récupération. Veuillez réessayer.</string>
     <string name="error_federation_album_not_found">Cet album est introuvable.</string>
     <string name="error_federation_audience_mismatch">Cette autorisation d\'accès concerne un autre album.</string>

@@ -60,9 +60,27 @@
               "takes_value": false
             },
             {
-              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working",
+              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working seven days later, or at once with --current-secret",
               "id": "replace",
               "long": "replace",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --replace, prompt for the current recovery secret, so that the new one takes effect at once",
+              "id": "current_secret",
+              "long": "current-secret",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the current recovery secret from the next line of stdin instead of prompting",
+              "id": "current_secret_stdin",
+              "long": "current-secret-stdin",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -227,6 +245,61 @@
             }
           ],
           "name": "recover"
+        },
+        {
+          "about": "Show how the account's recovery backup stands, or stop a change to it",
+          "args": [
+            {
+              "help": "Path to the Capsule library, to compare the backup with the one it last saw",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Stop the change that waits, and keep the current recovery secret",
+              "id": "cancel",
+              "long": "cancel",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --cancel, read the current recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: the backup in force, how it differs from the one this library last saw, and the seconds until a change takes effect",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show how the account's recovery backup stands, or stop a change to it\n\nA new recovery secret stored without the current one waits seven days. Every sync says so, and --cancel stops it with the current secret.",
+          "name": "recovery"
         },
         {
           "about": "Create a Capsule account for a library and sign in",

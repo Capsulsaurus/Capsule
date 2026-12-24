@@ -1977,6 +1977,7 @@
     <string name="error_directory_identity_mismatch">此裝置清單是由另一個帳號金鑰簽署的。</string>
     <string name="error_directory_malformed">無法讀取裝置清單。</string>
     <string name="error_directory_not_published">該帳戶尚未發布裝置清單。</string>
+    <string name="error_directory_recovery_mismatch">此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。</string>
     <string name="error_directory_unavailable">Capsule 無法存取裝置清單，請重試。</string>
     <string name="error_directory_unsupported_media_type">無法讀取該裝置清單。</string>
     <string name="error_directory_untrusted_signature">此帳號的裝置清單並非由此裝置信任的帳號金鑰所簽署。</string>
@@ -2003,9 +2004,11 @@
     <string name="error_enrollment_rate_limited">新增裝置的嘗試次數過多。請稍候再試。</string>
     <string name="error_enrollment_relay_malformed">無法讀取新增裝置的請求。</string>
     <string name="error_escrow_album_keys_full">此帳號的復原備份已沒有空間容納另一本相簿的金鑰。</string>
+    <string name="error_escrow_generation_conflict">你的復原備份已在另一部裝置上變更。請重新整理後再試一次。</string>
     <string name="error_escrow_identity_not_stored">此帳號的復原備份不包含其身分金鑰，因此無法將此裝置復原為同一個帳號。請在仍能開啟此帳號圖庫的裝置上重新設定復原，然後使用新的復原密鑰進行復原。</string>
     <string name="error_escrow_malformed">無法儲存復原備份。</string>
     <string name="error_escrow_not_stored">此帳號沒有儲存任何復原備份。</string>
+    <string name="error_escrow_proof_invalid">此裝置無法證明它有權變更你的復原備份。</string>
     <string name="error_escrow_unavailable">Capsule 無法存取復原備份，請再試一次。</string>
     <string name="error_federation_album_not_found">找不到該相簿。</string>
     <string name="error_federation_audience_mismatch">此存取授權是針對另一個相簿的。</string>

@@ -9974,6 +9974,11 @@
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
   },
+  "error.directory.recovery_mismatch": {
+    "message": "このデバイスにはアカウントの現在の復元キーがありません。同期してからもう一度お試しください。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
+  },
   "error.directory.unavailable": {
     "message": "Capsule はデバイス一覧にアクセスできませんでした。もう一度お試しください。",
     "origin": "machine",
@@ -10104,6 +10109,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "復元用バックアップが別のデバイスで変更されました。更新してもう一度お試しください。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "このアカウントのリカバリーバックアップには ID キーが含まれていないため、このデバイスを同じアカウントとして復元できません。このアカウントのライブラリをまだ開けるデバイスでリカバリーを再設定し、新しいリカバリーシークレットで復元してください。",
     "origin": "machine",
@@ -10118,6 +10128,11 @@
     "message": "このアカウントにはリカバリーバックアップが保存されていません。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "このデバイスが復元用バックアップを変更できることを証明できませんでした。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule はリカバリーバックアップにアクセスできませんでした。もう一度お試しください。",

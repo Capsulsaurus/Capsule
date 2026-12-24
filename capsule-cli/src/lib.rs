@@ -289,7 +289,23 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 passphrase_stdin,
                 replace,
-            } => auth_escrow(&library, passphrase_stdin, replace).await?,
+                current_secret,
+                current_secret_stdin,
+            } => {
+                let current = CurrentSecret::of(current_secret, current_secret_stdin);
+                auth_escrow(&library, passphrase_stdin, replace, current).await?;
+            }
+            AuthCommands::Recovery {
+                library,
+                passphrase_stdin,
+                cancel,
+                recovery_secret_stdin,
+                json,
+            } => {
+                let library = library.as_deref();
+                let cancel = cancel.then_some(recovery_secret_stdin);
+                auth_recovery(library, passphrase_stdin, cancel, json).await?;
+            }
             AuthCommands::Recover {
                 library,
                 recovery_secret_stdin,
@@ -2034,7 +2050,12 @@ pub(crate) fn describe_oidc_error(error: &oidc::OidcLoginError) -> String {
 /// `capsule auth escrow`: set recovery up for the library at `library`, as the signed-in
 /// account (#624). [`remote::auth_escrow`] owns the flow; this is its terminal: the library
 /// passphrase, the one showing of the minted secret, and the type-back gate.
-async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> Result<()> {
+async fn auth_escrow(
+    library: &Path,
+    passphrase_stdin: bool,
+    replace: bool,
+    current: CurrentSecret,
+) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
@@ -2046,6 +2067,19 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| eyre!("{}", escrow_failed(&e.to_string())))?,
     );
+
+    let current = match current {
+        CurrentSecret::NotGiven => None,
+        given => Some(zeroize::Zeroizing::new(read_password(
+            (given == CurrentSecret::Stdin).then_some("--current-secret-stdin"),
+            "Current recovery secret".to_owned(),
+        )?)),
+    };
+    let replace = match &current {
+        Some(current) => remote::Replace::AtOnce { current },
+        None if replace => remote::Replace::AfterWait,
+        None => remote::Replace::No,
+    };
 
     let path = library.display().to_string();
     println!(
@@ -2079,6 +2113,13 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
     )
     .await
     {
+        Ok(remote::EscrowSetup {
+            effective_in: Some(seconds),
+            ..
+        }) => {
+            println!("{}", escrow_waits(seconds).yellow());
+            Ok(())
+        }
         Ok(setup) => {
             println!(
                 "{}",
@@ -2099,6 +2140,91 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
     }
 }
 
+/// Where `capsule auth escrow --replace` reads the current recovery secret, if it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurrentSecret {
+    NotGiven,
+    Prompt,
+    Stdin,
+}
+
+impl CurrentSecret {
+    fn of(prompt: bool, stdin: bool) -> Self {
+        match (prompt, stdin) {
+            (_, true) => Self::Stdin,
+            (true, false) => Self::Prompt,
+            (false, false) => Self::NotGiven,
+        }
+    }
+}
+
+/// What `capsule auth escrow --replace` prints when the new backup waits.
+fn escrow_waits(seconds: u64) -> String {
+    format!(
+        "The new recovery secret takes effect in {}. Until then the current one keeps working, \
+         and 'capsule auth recovery --cancel' with it stops the change. Keep both. If you still \
+         have the current one, run this again with --current-secret to change it at once.",
+        remote::approximate_wait(seconds)
+    )
+}
+
+/// `capsule auth recovery`: how the account's recovery backup stands, or, with `cancel` (whether
+/// its secret comes from stdin), stop a change that waits.
+async fn auth_recovery(
+    library: Option<&Path>,
+    passphrase_stdin: bool,
+    cancel: Option<bool>,
+    json: bool,
+) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let mut workspace = library
+        .map(|library| open_workspace(library, passphrase_stdin))
+        .transpose()?;
+    let outcome = match (cancel, workspace.as_mut()) {
+        (Some(stdin), Some(workspace)) => {
+            let current = zeroize::Zeroizing::new(read_password(
+                stdin.then_some("--recovery-secret-stdin"),
+                "Current recovery secret".to_owned(),
+            )?);
+            remote::auth_recovery_cancel(&remote, &store, workspace, &current, DeviceTier::Normal)
+                .await
+        }
+        (_, library) => remote::auth_recovery(&remote, &store, library).await,
+    };
+    let report = outcome.map_err(|error| match error {
+        remote::RemoteError::NotAuthenticated => eyre!(NOT_AUTHENTICATED),
+        remote::RemoteError::NoRecoveryChange => {
+            eyre!("No change to the recovery backup is waiting; there is nothing to stop.")
+        }
+        other => eyre!("{}", describe_remote_error(&other)),
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if cancel.is_some() {
+        println!(
+            "{}",
+            "The change is stopped. Your current recovery secret still works.".green()
+        );
+    }
+    match &report.backup {
+        Some(backup) => println!(
+            "Recovery is set up: backup {} was stored at {}.",
+            backup.generation, backup.stored_at
+        ),
+        None => println!(
+            "{}",
+            "Recovery is not set up. Run 'capsule auth escrow' to set it up.".yellow()
+        ),
+    }
+    for warning in report.warnings() {
+        println!("{}", warning.yellow());
+    }
+    Ok(())
+}
+
 /// The warning `capsule auth escrow --replace` prints once it has replaced an earlier backup.
 const ESCROW_REPLACED: &str = "This replaced the account's earlier recovery backup: the previous \
                                recovery secret no longer works. Re-export or destroy any backup \
@@ -2115,7 +2241,8 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
             "This account already has recovery set up. Run the command again with --replace to \
-             store a new recovery secret; the old one will stop working."
+             store a new recovery secret; the old one stops working seven days later, or at once \
+             with --current-secret."
                 .to_owned()
         }
         remote::RemoteError::RecoverySecretNotConfirmed => {
@@ -2351,6 +2478,13 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                     )
                     .green()
                 );
+            }
+            for warning in summary
+                .recovery
+                .iter()
+                .flat_map(remote::RecoveryReport::warnings)
+            {
+                println!("{}", warning.yellow());
             }
             print_unverified(&summary.unverified, library.is_some());
             if !summary.resynced && summary.held.is_empty() {

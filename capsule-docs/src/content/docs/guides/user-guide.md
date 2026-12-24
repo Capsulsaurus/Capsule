@@ -137,3 +137,6 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   entry's signatures; `capsule list` shows what verified and says how many entries did not. Without
   `--library` nothing can be verified, so new entries wait for a sync that has it.
 - `capsule auth recover` brings the account onto a new machine from the recovery secret.
+- `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
+  Without it the new secret works after 7 days, and the old one can stop it until then.
+- `capsule auth recovery` shows how recovery stands and whether a change is waiting.

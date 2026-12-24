@@ -107,8 +107,10 @@ impl InMemoryAccountIds {
     async fn holds_something(&self, user: &UserId) -> Result<bool, StoreError> {
         let escrows = &self.stores.escrows;
         Ok(self.stores.directories.fetch(user).await?.is_some()
-            || escrows.fetch(user).await?.is_some()
-            || escrows.fetch_identity(user).await?.is_some()
+            || escrows
+                .fetch_root(user, jiff::Timestamp::MIN)
+                .await?
+                .is_some()
             || !escrows.list_album_keys(user).await?.is_empty())
     }
 

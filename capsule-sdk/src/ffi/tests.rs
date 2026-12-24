@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use capsule_core::crypto::keys::HardwareSignerError;
 
+use super::workspace::FfiReplacedEscrow;
 use super::*;
 // One mock server for the whole crate, not one per module: `testmock` replays the real
 // wire — statuses, headers, and the `ApiError` JSON with its stable `error.*` codes — and is
@@ -473,6 +474,7 @@ async fn flow_server() -> MockServer {
                     serde_json::json!({
                         "stored_at": "2026-01-01T00:00:00Z",
                         "replaced": replaced,
+                        "generation": 1,
                     })
                     .to_string(),
                 )
@@ -2204,7 +2206,7 @@ async fn ffi_escrow_and_device_directory_round_trip() {
 
     // The escrow blob is minted inside core; what comes out is the wrapped document.
     let blob = workspace
-        .escrow_blob(recovery_secret.clone(), FfiDeviceTier::LowRam)
+        .escrow_blob(recovery_secret.clone(), FfiDeviceTier::LowRam, 1, None)
         .unwrap();
     assert!(!blob.is_empty());
     // It opens under the secret it was minted with, and under nothing else.
@@ -2251,6 +2253,8 @@ async fn ffi_escrow_and_device_directory_round_trip() {
         FfiEscrowStored {
             stored_at: "2026-01-01T00:00:00Z".to_owned(),
             replaced: false,
+            generation: 1,
+            effective_in: None,
         },
         "a first escrow is recovery set up, with the server's stored_at as RFC 3339"
     );
@@ -2267,6 +2271,26 @@ async fn ffi_escrow_and_device_directory_round_trip() {
             .verify_escrow_blob(fetched, recovery_secret)
             .unwrap()
     );
+
+    // The directory names its recovery key once, and a replacement is signed by the old one.
+    let named = workspace.adopt_recovery_key(blob.clone(), None).unwrap();
+    assert_eq!(
+        named.expect("a directory to publish"),
+        workspace.signed_device_directory().unwrap()
+    );
+    assert_eq!(
+        workspace.adopt_recovery_key(blob.clone(), None).unwrap(),
+        None
+    );
+    let held = |recovery_secret: &[u8]| FfiReplacedEscrow {
+        escrow: blob.clone(),
+        recovery_secret: recovery_secret.to_vec(),
+    };
+    let replace = |held| workspace.escrow_blob(vec![7; 32], FfiDeviceTier::LowRam, 2, Some(held));
+    assert!(replace(held(b"the wrong secret")).is_err());
+    let next = replace(held(&[0x5A; 32])).unwrap();
+    let named = workspace.adopt_recovery_key(next, Some(held(&[0x5A; 32])));
+    assert!(named.unwrap().is_some());
 
     // The identity key crosses the boundary as the workspace's public bytes; anything that is
     // not a hybrid verifying key is refused before a request is made.

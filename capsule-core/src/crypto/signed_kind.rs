@@ -82,6 +82,12 @@ signed_kinds! {
         Registration = "capsule/registration/v1",
         /// The move of an account that holds nothing to the id of a library that began offline.
         AccountId = "capsule/account-id/v1",
+        /// The replacement of an account's identity key, by its recovery key.
+        IdentityRotation = "capsule/identity-rotation/v1",
+        /// The replacement of an account's recovery key, by the one in force.
+        RecoveryKeyChange = "capsule/recovery-key-change/v1",
+        /// A store of the wrapped master key, or of one album's sealed keys.
+        EscrowWrite = "capsule/escrow-write/v1",
         /// An album's roster of members.
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.

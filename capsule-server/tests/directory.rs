@@ -15,6 +15,7 @@ use capsule_server::membership::{MemberRole, MembershipStore as _, RosterOutcome
 use capsule_server::store::{AlbumId, Clock as _, OwnerId, UserId};
 use kynos::http::StatusCode;
 use serde_json::Value;
+use support::owner_keys::Owner;
 use support::{Fixture, album, owner, user};
 use uuid::Uuid;
 
@@ -39,6 +40,7 @@ fn signed_by(ik: &HybridSigningKey, user: Uuid, version: u64) -> Vec<u8> {
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);
@@ -469,6 +471,96 @@ async fn a_second_identity_key_cannot_take_over_an_anchored_account() {
         StatusCode::OK,
     )
     .await;
+}
+
+/// The one way the account's identity key moves: the recovery key in force signs the next one
+/// into its place. Everybody else signed in is signed out by it.
+#[tokio::test]
+async fn the_recovery_key_in_force_replaces_the_identity_key_and_ends_every_other_session() {
+    let fixture = Fixture::working();
+    let mut keys = Owner::seeded();
+    let recovery = keys.secret("the owner's");
+    let bearer = bearer(&fixture).await;
+    let thief = format!("Bearer {}", fixture.login().await.access_token);
+
+    // The account's recovery key, pinned by its first escrow and named by its directory.
+    let first = keys.directory(1, false, None, Vec::new());
+    publish(&fixture, &bearer, &keys.identity, first, StatusCode::OK).await;
+    let early = keys.directory(2, false, Some(&recovery), Vec::new());
+    let refused: Value = publish(
+        &fixture,
+        &bearer,
+        &keys.identity,
+        early.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.recovery_mismatch");
+    fixture
+        .client
+        .put("/v1/auth/escrow")
+        .header("authorization", &bearer)
+        .body("application/octet-stream", keys.root(1, 1, &recovery, None))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    publish(&fixture, &bearer, &keys.identity, early, StatusCode::OK).await;
+
+    // The thief has the identity key: it cannot drop the recovery key, nor rotate.
+    let dropped = keys.directory(3, false, None, Vec::new());
+    let refused: Value = publish(
+        &fixture,
+        &thief,
+        &keys.identity,
+        dropped,
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.recovery_mismatch");
+    let next = ik();
+    let forged = keys.rotation(&keys.secret("the thief's"), &next, 3);
+    let signed = keys.rotation(&recovery, &next, 3);
+    let old = std::mem::replace(&mut keys.identity, next);
+    let forged = keys.directory(3, false, Some(&recovery), vec![forged]);
+    let refused: Value = publish(
+        &fixture,
+        &thief,
+        &keys.identity,
+        forged,
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.identity_mismatch");
+
+    let rotated = keys.directory(3, false, Some(&recovery), vec![signed]);
+    publish(&fixture, &bearer, &keys.identity, rotated, StatusCode::OK).await;
+    let profile = async |bearer: &str, expect| {
+        fixture
+            .client
+            .get("/v1/auth/profile")
+            .header("authorization", bearer)
+            .send()
+            .await
+            .assert_status(expect);
+    };
+    profile(&bearer, StatusCode::OK).await;
+    profile(&thief, StatusCode::UNAUTHORIZED).await;
+
+    // The key it replaced publishes no more.
+    let current = std::mem::replace(&mut keys.identity, old);
+    let back = keys.directory(4, false, Some(&recovery), Vec::new());
+    publish(
+        &fixture,
+        &bearer,
+        &keys.identity,
+        back,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    drop(current);
 }
 
 /// A document that does not verify under the key it was published with is refused.

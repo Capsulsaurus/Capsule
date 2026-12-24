@@ -51,11 +51,12 @@ I5 (planned #1445). An export takes only the recovery secret in force, and prove
 
 ## Threat
 
-A server that keeps the escrow and attacks it offline. A stolen session that overwrites it. A thief with a backup file. A revoked device that forges an old backup. A contact, or a server, that tries to recover an account whose owner is alive.
+A server that keeps the escrow and attacks it offline. A stolen session, or a stolen device, that overwrites it. A thief with a backup file. A revoked device that forges an old backup. A contact, or a server, that tries to recover an account whose owner is alive.
 
 What is not defended today, first:
 
-- **Any session can overwrite the escrow.** Writes are gated by an access token alone (:rule[E4]), so a stolen token can destroy recoverability. It cannot read the keys.
+- **The server can still lose or withhold the escrow**, or serve an old one. No signature stops that. A device that saw a newer one reports it (:rule[E7]); a new machine that recovers cannot tell.
+- **Album slots are as strong as the weakest device.** A stolen device that is not revoked can store an album escrow that opens nothing. Another device that holds the album stores it again at its next push, and until then a recovery misses that album.
 - **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
 - **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
 
@@ -71,15 +72,15 @@ E2. An account has one escrow. Replacing it deletes the old blob, and setup refu
 
 E3. Setup makes the library and the signed-in account name one id before it stores anything ([](/design/authentication/#adopting-a-librarys-id)), and makes its device a member of the account's published directory first. A refusal writes nothing.
 
-E4 (planned #1444). Every store carries a signature over the account, the slot, the blob's hash and a generation one above the stored one. The server checks it against keys it already holds and refuses a stale generation, so neither a stolen session nor a captured request can change a slot.
+E4. A session cannot change a slot. Every store carries a signature over the account, the slot, the hash of what it holds and a generation one above the stored one. The server checks it against keys it already holds, and refuses one that is unsigned, signed by another key or stale. A captured request therefore stores nothing twice.
 
-E5 (planned #1444, #1361). Replacing the master-key escrow follows the recovery key's change rule: at once when the current recovery key signs, and otherwise after an announced, cancellable delay ([](/design/cryptography/keys/#identity-rotation)). Until setup is confirmed, a resumed setup replaces both at once.
+E5. The escrow holds the wrapped master key, the sealed identity and the recovery key's public half, and is replaced as one record. It follows the recovery key's change rule (:rule[design/cryptography/keys#Z4]): at once when the current recovery key signs, and otherwise after 7 days, in which it is announced and can be cancelled. The new recovery key signs too, so an escrow never names a secret its maker did not have.
 
-E6 (planned #1444). Sealed-identity and album slots are signed by an unrevoked device of the published directory. They cannot wait on the recovery secret, because every push writes them.
+E6. An album slot is signed by an unrevoked device of the published directory. It cannot wait on the recovery secret, because every push writes it.
 
-E7 (planned #1444). Each device remembers the generation and hash it last saw, and an unexpected change raises an alert naming the key that signed it. The server records every replacement in the [](/design/activity-log/).
+E7. Each device remembers the generation and hash it last saw. A sync and `capsule auth recovery` report a change this device did not make, a change that waits, an older escrow brought back and one that is gone. The server records every replacement, and every change that starts to wait or is cancelled, in the [](/design/activity-log/).
 
-E8. Storing the escrow or the sealed identity also needs a fresh credential (:rule[design/authorization#F3]).
+E8. Storing the escrow also needs a fresh credential (:rule[design/authorization#F3]).
 
 E9. Every fetch of the escrow is recorded in the activity log.
 
@@ -99,7 +100,7 @@ K2. Every push first lists the escrows and stores each album the server lacks or
 
 K3. An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
 
-K4 (planned #1444). An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted. Today only the pushing client enforces it.
+K4. An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted. The pushing client enforces both, because the server cannot see inside. The server takes only the generation after the one it holds, so of two devices that push at once the second reads again before it stores.
 
 K5. An account's slots are bounded in size, number and total. A store past a bound is refused and writes nothing.
 
@@ -292,7 +293,7 @@ O1. The check is local: it unwraps a cached copy of the escrow and compares a de
 
 O2. A stale cache is refreshed before a failure is recorded, once, and before comparing when a newer one is known to exist.
 
-O3 (planned #1444). Online, the same check also compares the server's generation and hash with the device's record. A mismatch is an alert, never a failed check.
+O3. Online, the same device also compares the server's generation and hash with its record (:rule[E7]). A mismatch is an alert, never a failed check.
 
 :::
 
@@ -312,7 +313,7 @@ Q2 (planned #1760). A client runs this schedule, re-arms it on a new device, a r
 
 R1. After three failures across at least two sessions, or an explicit "I lost it", a fresh secret wraps the same master key. No photo is re-encrypted and no address changes.
 
-R2 (planned #1444). Without the old secret the replacement waits out the time lock, and the old escrow stays in force until it takes effect.
+R2. Without the old secret the replacement waits out the time lock, and the old escrow stays in force until it takes effect.
 
 R3. The user types the new secret back, shares are re-issued if enrolled, and the guidance on old artifacts is shown. Rotating the master key itself is the compromise procedure ([](/design/cryptography/keys/)).
 
@@ -325,15 +326,15 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 | Every device lost                           | The user                                                                             | Path 1                                                          |
 | Recovery secret lost                        | The verification check                                                               | [](#on-repeated-failure-guided-re-wrap), while a device remains |
 | Artifact missing an album key               | Refused at export (:rule[B2]); a restore names the assets it cannot open (:rule[B5]) | Export again                                                    |
-| Escrow overwritten through a stolen session | Nothing today; :rule[E4] refuses it                                                  | Set up again from a device that holds the keys                  |
-| Escrow replaced by a compromised device     | Nothing today; :rule[E5] delays and announces it                                     | Cancel with the recovery key                                    |
-| Album slot replaced by a compromised device | Nothing today; :rule[E7] raises the alert                                            | Escrow again from a device holding the album                    |
+| Escrow overwritten through a stolen session | :rule[E4] refuses it                                                                 | None needed                                                     |
+| Escrow replaced by a compromised device     | :rule[E5] delays and announces it                                                    | Cancel with the recovery secret                                   |
+| Album slot replaced by a compromised device | Nothing at the store; the next push finds it short (:rule[K2])                        | Escrow again from a device holding the album                    |
 | Only backup made by a since-revoked device  | :rule[B5], per asset                                                                 | Restores                                                        |
 | A contact claims while the owner is fine    | Unbuilt; :rule[T2]                                                                   | Block the claim                                                 |
 
 ## Validation
 
-- Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
+- Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_session_without_the_accounts_keys_stores_nothing`, `capsule-server/tests/escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-core/src/crypto/escrow_write/tests.rs`.
 - Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-library/src/lifecycle/backup/tests.rs::an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::an_unknown_crypto_suite_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
@@ -344,4 +345,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

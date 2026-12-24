@@ -140,6 +140,7 @@ fn become_device(
                 directory_version: 1,
                 updated_at: now_rfc3339(),
                 devices: vec![entry],
+                recovery: None,
                 unknown: Default::default(),
             }
             .sign(ik);

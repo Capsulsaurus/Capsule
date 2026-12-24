@@ -118,6 +118,7 @@ impl Fx {
                 self.entry(self.id_a, &self.dev_a, false),
                 self.entry(self.id_b, &self.dev_b, revoke_b),
             ],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(signer)
@@ -1435,6 +1436,7 @@ async fn peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantine
                 fx.entry(fx.id_a, &fx.dev_a, true),
                 fx.entry(fx.id_b, &fx.dev_b, false),
             ],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&fx.ik),
@@ -1480,6 +1482,7 @@ async fn unknown_or_unparseable_revocation_quarantines_everything() {
             directory_version: 3,
             updated_at: "2026-05-16T00:00:00Z".into(),
             devices: entry.into_iter().collect(),
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&fx.ik),

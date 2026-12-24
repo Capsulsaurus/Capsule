@@ -55,7 +55,8 @@
 //! | publish `400 error.directory.malformed` | kept, and now also covers a document signed for another account and one past the size ceiling |
 //! | publish `415 error.directory.unsupported_media_type` | **new, and it replaces a phantom.** Kynos's own `Binary` rejection declares `400`, `415` *and* a `422` a raw-bytes body cannot produce, and carries no `error.*` code; [`DirectoryBody`] delegates the enforcement and replaces only the rejection — see [`crate::body`] |
 //! | publish `409 error.directory.version_conflict` | kept — invariant 23's first clause, and the one status the whole surface exists for |
-//! | publish `403 error.directory.identity_mismatch` | **enforced here** — invariant 23's *second* clause, which nothing enforced on either side |
+//! | publish `403 error.directory.identity_mismatch` | invariant 23's *second* clause: another identity key than the account's, with no rotation the recovery key signed |
+//! | publish `403 error.directory.recovery_mismatch` | the document drops the account's recovery key or names one the server does not know |
 //! | fetch `200` (`application/cbor`, verbatim) | kept, and now names the identity key in `X-Capsule-Identity-Key` |
 //! | fetch `404` | kept, and now carries `error.directory.not_published`; also the answer to a caller who shares no album with the account |
 //! | `401` | kept, and now the framework's |
@@ -71,6 +72,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::keys::DeviceDirectory;
 use capsule_i18n::error_codes;
 use kynos::extract::body::binary::Binary;
 use kynos::http::media::MediaType;
@@ -78,19 +80,23 @@ use kynos::prelude::*;
 use kynos::response::headers::WithHeaders;
 use serde::{Deserialize, Serialize};
 
+use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::AlbumContext;
 use crate::attestation::AttestationContext;
 use crate::auth::{AccessToken, AuthContext};
 use crate::body::{CodedMedia, OpaqueBody};
+use crate::directory::succession::{NotASuccessor, judge};
 use crate::directory::{
-    DeviceDirectoryContext, MalformedDirectory, PublishOutcome, PublishedDirectory,
+    DeviceDirectoryContext, MalformedDirectory, PublishOutcome, PublishedDirectory, Succession,
 };
+use crate::escrow::EscrowContext;
+use crate::escrow::authority::anchor_of;
 use crate::ledger::LedgerEvent;
 use crate::ledger::directory::DirectoryCopy;
 use crate::membership::MembershipContext;
 use crate::problem::RetryAfterHeader;
 use crate::routes::devices::SessionsTag;
-use crate::store::{OwnerId, StoreError, UserId};
+use crate::store::{OwnerId, SessionId, StoreError, UserId};
 
 /// `application/cbor` — the encoding the directory is *signed* in.
 ///
@@ -187,6 +193,16 @@ pub enum PublishRejection {
         code: crate::problem::Code,
     },
 
+    /// The document does not carry the account's recovery key, or carries one the server does not
+    /// know.
+    #[error("this directory does not carry the account's recovery key")]
+    #[problem(status = 403, title = "Recovery key mismatch")]
+    RecoveryMismatch {
+        /// The stable client-dispatch key.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// Invariant 23: the version does not strictly advance.
     ///
     /// Carries both numbers. That is not a disclosure — the caller may fetch their own
@@ -255,10 +271,16 @@ pub enum FetchRejection {
     operation_id = "publish_device_directory",
     tag = SessionsTag
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one thing the framework extracts"
+)]
 pub async fn publish_device_directory(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
     Inject(directories): Inject<DeviceDirectoryContext>,
+    Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
     Inject(attestation): Inject<AttestationContext>,
     Headers(headers): Headers<IdentityHeader>,
     body: DirectoryBody,
@@ -281,13 +303,25 @@ pub async fn publish_device_directory(
         }
     })?;
 
-    let directory_version = crate::directory::project_version(&document, &user, &identity_key)
-        .map_err(|error| {
+    let directory =
+        crate::directory::read_directory(&document, &user, &identity_key).map_err(|error| {
             tracing::info!(%user, %error, "a device directory publish was refused as malformed");
             PublishRejection::malformed(&error)
         })?;
+    let directory_version = directory.core.directory_version;
 
-    refuse_another_registered_key(&auth, &directories, &user, &identity_key).await?;
+    let after = succession(
+        &auth,
+        &directories,
+        &escrow,
+        &user,
+        &directory,
+        &identity_key,
+    )
+    .await?;
+    let rotated = after
+        .as_ref()
+        .is_some_and(|after| after.rotated_from.is_some());
 
     // The owner ledger, before the store commits (#753): a rebuild verifies each manifest
     // against the directory as it stood when the manifest was accepted, so a version the ledger
@@ -337,13 +371,16 @@ pub async fn publish_device_directory(
 
     let outcome = directories
         .store()
-        .publish(PublishedDirectory {
-            user_id: user.clone(),
-            directory_version,
-            document,
-            identity_key,
-            published_at: now,
-        })
+        .publish(
+            PublishedDirectory {
+                user_id: user.clone(),
+                directory_version,
+                document,
+                identity_key,
+                published_at: now,
+            },
+            after,
+        )
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the device directory store could not publish");
@@ -352,6 +389,9 @@ pub async fn publish_device_directory(
 
     match outcome {
         PublishOutcome::Published { directory_version } => {
+            if rotated {
+                close_other_sessions(&auth, &activity, &user, &credential.session).await;
+            }
             Ok(Json(PublishDirectoryResponse { directory_version }))
         }
         PublishOutcome::Stale { stored } => {
@@ -377,44 +417,91 @@ pub async fn publish_device_directory(
     }
 }
 
-/// Refuse an account's first directory unless it is under the key the account registered with.
-///
-/// The registered key never changes, and every first publish passes here, so reading it before
-/// the store's critical section leaves no window. Once a directory is stored, the key it is
-/// stored under is the anchor, and [`DeviceDirectoryStore::publish`] compares it.
-///
-/// [`DeviceDirectoryStore::publish`]: crate::directory::DeviceDirectoryStore::publish
-async fn refuse_another_registered_key(
+/// Judge the document against the directory in force, or a first one against the key the account
+/// registered.
+async fn succession(
     auth: &AuthContext,
     directories: &DeviceDirectoryContext,
+    escrow: &EscrowContext,
     user: &UserId,
+    directory: &DeviceDirectory,
     identity_key: &[u8],
-) -> Result<(), PublishRejection> {
-    let stored = directories.store().fetch(user).await.map_err(|error| {
-        tracing::error!(%error, %user, "the device directory in force could not be read");
+) -> Result<Option<Succession>, PublishRejection> {
+    let unread = |error: StoreError| {
+        tracing::error!(%error, %user, "what a device directory is judged against could not be read");
         PublishRejection::unavailable()
-    })?;
-    if stored.is_some() {
-        return Ok(());
+    };
+    let stored = directories.store().fetch(user).await.map_err(unread)?;
+    if stored.is_none() {
+        let registered = auth
+            .registry()
+            .registered_key(user)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, %user, "the account's identity anchor could not be read");
+                PublishRejection::unavailable()
+            })?;
+        if registered.is_some_and(|registered| registered != identity_key) {
+            tracing::warn!(
+                %user,
+                "a first device directory was refused: it is not under the key the account registered"
+            );
+            return Err(PublishRejection::IdentityMismatch {
+                code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+            });
+        }
     }
-    let registered = auth
-        .registry()
-        .registered_key(user)
+    let in_force = escrow
+        .escrows()
+        .fetch_root(user, directories.clock().now())
         .await
-        .map_err(|error| {
-            tracing::error!(%error, %user, "the account's identity anchor could not be read");
-            PublishRejection::unavailable()
-        })?;
-    if registered.is_some_and(|registered| registered != identity_key) {
-        tracing::warn!(
-            %user,
-            "a first device directory was refused: it is not under the key the account registered"
-        );
-        return Err(PublishRejection::IdentityMismatch {
-            code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
-        });
+        .map_err(unread)?
+        .and_then(|slot| anchor_of(&slot.current));
+    judge(stored.as_ref(), in_force.as_ref(), directory, identity_key).map_err(|refused| {
+        tracing::warn!(%user, version = directory.core.directory_version, %refused, "a device directory was refused");
+        match refused {
+            NotASuccessor::Recovery => PublishRejection::RecoveryMismatch {
+                code: error_codes::DIRECTORY_RECOVERY_MISMATCH.into(),
+            },
+            NotASuccessor::Identity => PublishRejection::IdentityMismatch {
+                code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+            },
+        }
+    })
+}
+
+/// End every session but the one that replaced the identity key. Whoever made the owner do that may
+/// hold one. The rotation stands whether or not this succeeds.
+async fn close_other_sessions(
+    auth: &AuthContext,
+    activity: &ActivityContext,
+    user: &UserId,
+    current: &SessionId,
+) {
+    let held = match auth.sessions().sessions_for_user(user).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::error!(%error, %user, "the sessions of an account whose identity key was replaced could not be listed; they stay open");
+            return;
+        }
+    };
+    for session in held {
+        if session.session_id == *current {
+            continue;
+        }
+        if let Err(error) = auth.sessions().close_session(&session.session_id).await {
+            tracing::error!(%error, %user, session_id = %session.session_id, "a session outlives the identity key it was opened under");
+            continue;
+        }
+        activity
+            .record(
+                user,
+                ActivityKind::SessionRevoked,
+                Some(current),
+                Some(session.session_id.as_str()),
+            )
+            .await;
     }
-    Ok(())
 }
 
 /// Fetch a user's signed device directory, verbatim.

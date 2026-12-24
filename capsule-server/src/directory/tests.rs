@@ -7,6 +7,7 @@
 use capsule_core::crypto::keys::{DeviceDirectory, DirectoryCore, HybridSigningKey};
 use uuid::Uuid;
 
+use super::conformance::publish_next;
 use super::*;
 
 /// The account every case here publishes under.
@@ -32,6 +33,7 @@ fn signed_by(ik: &HybridSigningKey, user: Uuid, version: u64) -> Vec<u8> {
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     };
     let directory: DeviceDirectory = core.sign(ik);
@@ -61,8 +63,7 @@ async fn a_first_publish_is_accepted_and_served_back_verbatim() {
     let ik = ik();
     let document = signed_by(&ik, uuid, 1);
 
-    let outcome = store
-        .publish(record(&user, 1, document.clone(), &ik))
+    let outcome = publish_next(&store, record(&user, 1, document.clone(), &ik))
         .await
         .expect("the store accepts");
     assert_eq!(
@@ -89,18 +90,19 @@ async fn a_version_that_does_not_advance_is_refused() {
     let (uuid, user) = account();
     let store = InMemoryDeviceDirectory::new();
     let ik = ik();
-    store
-        .publish(record(&user, 7, signed_by(&ik, uuid, 7), &ik))
+    publish_next(&store, record(&user, 7, signed_by(&ik, uuid, 7), &ik))
         .await
         .expect("the store accepts");
 
     // Invariant 23 is *strictly* greater, so equal is a refusal too — a re-published version
     // could carry different devices under the same number, which is the rollback in disguise.
     for version in [7_u64, 6, 1] {
-        let outcome = store
-            .publish(record(&user, version, signed_by(&ik, uuid, version), &ik))
-            .await
-            .expect("the store answers");
+        let outcome = publish_next(
+            &store,
+            record(&user, version, signed_by(&ik, uuid, version), &ik),
+        )
+        .await
+        .expect("the store answers");
         assert_eq!(
             outcome,
             PublishOutcome::Stale { stored: 7 },
@@ -124,8 +126,7 @@ async fn a_directory_is_scoped_to_its_account() {
     let (uuid, user) = account();
     let store = InMemoryDeviceDirectory::new();
     let ik = ik();
-    store
-        .publish(record(&user, 3, signed_by(&ik, uuid, 3), &ik))
+    publish_next(&store, record(&user, 3, signed_by(&ik, uuid, 3), &ik))
         .await
         .expect("the store accepts");
 
@@ -145,7 +146,10 @@ fn the_projected_version_comes_from_the_signed_core() {
     let ik = ik();
     let document = signed_by(&ik, uuid, 42);
     assert_eq!(
-        project_version(&document, &user, &anchor(&ik)).expect("a well-formed directory"),
+        read_directory(&document, &user, &anchor(&ik))
+            .expect("a well-formed directory")
+            .core
+            .directory_version,
         42
     );
 }
@@ -159,7 +163,7 @@ fn a_document_signed_for_another_account_is_refused() {
 
     assert!(
         matches!(
-            project_version(&document, &somebody_else, &anchor(&ik)),
+            read_directory(&document, &somebody_else, &anchor(&ik)),
             Err(MalformedDirectory::WrongAccount)
         ),
         "the account is taken from the signed core, so a caller cannot publish somebody \
@@ -171,7 +175,7 @@ fn a_document_signed_for_another_account_is_refused() {
 fn bytes_that_are_not_a_directory_are_refused_before_anything_is_stored() {
     let (_, user) = account();
     assert!(matches!(
-        project_version(b"not cbor at all", &user, &anchor(&ik())),
+        read_directory(b"not cbor at all", &user, &anchor(&ik())),
         Err(MalformedDirectory::Undecodable(_))
     ));
 }
@@ -182,7 +186,7 @@ fn an_implausibly_large_document_is_refused_without_decoding_it() {
     let huge = vec![0_u8; MAX_DIRECTORY_BYTES + 1];
     assert!(
         matches!(
-            project_version(&huge, &user, &anchor(&ik())),
+            read_directory(&huge, &user, &anchor(&ik())),
             Err(MalformedDirectory::TooLarge { size }) if size == MAX_DIRECTORY_BYTES + 1
         ),
         "the size check runs first, so a decoder is never handed an unbounded document"
@@ -202,13 +206,16 @@ fn a_document_that_does_not_verify_under_the_submitted_key_is_refused() {
 
     assert!(
         matches!(
-            project_version(&document, &user, &anchor(&mine)),
+            read_directory(&document, &user, &anchor(&mine)),
             Err(MalformedDirectory::SignatureInvalid)
         ),
         "a document signed by one key must not verify under another"
     );
     assert_eq!(
-        project_version(&document, &user, &anchor(&theirs)).expect("its own key verifies it"),
+        read_directory(&document, &user, &anchor(&theirs))
+            .expect("its own key verifies it")
+            .core
+            .directory_version,
         1
     );
 }
@@ -220,7 +227,7 @@ fn an_unreadable_identity_key_is_its_own_refusal() {
     let (uuid, user) = account();
     let document = signed_by(&ik(), uuid, 1);
     assert!(matches!(
-        project_version(&document, &user, b"not a key"),
+        read_directory(&document, &user, b"not a key"),
         Err(MalformedDirectory::UnreadableIdentityKey(_))
     ));
 }
@@ -235,16 +242,20 @@ async fn the_first_publish_anchors_the_account_and_later_keys_are_refused() {
     let anchored = ik();
     let attacker = ik();
 
-    store
-        .publish(record(&user, 1, signed_by(&anchored, uuid, 1), &anchored))
-        .await
-        .expect("the store accepts");
+    publish_next(
+        &store,
+        record(&user, 1, signed_by(&anchored, uuid, 1), &anchored),
+    )
+    .await
+    .expect("the store accepts");
 
     assert_eq!(
-        store
-            .publish(record(&user, 2, signed_by(&attacker, uuid, 2), &attacker))
-            .await
-            .expect("the store answers"),
+        publish_next(
+            &store,
+            record(&user, 2, signed_by(&attacker, uuid, 2), &attacker)
+        )
+        .await
+        .expect("the store answers"),
         PublishOutcome::IdentityMismatch,
         "a second key must not be able to take over an anchored account"
     );
@@ -260,10 +271,12 @@ async fn the_first_publish_anchors_the_account_and_later_keys_are_refused() {
     );
 
     assert_eq!(
-        store
-            .publish(record(&user, 2, signed_by(&anchored, uuid, 2), &anchored))
-            .await
-            .expect("the store answers"),
+        publish_next(
+            &store,
+            record(&user, 2, signed_by(&anchored, uuid, 2), &anchored)
+        )
+        .await
+        .expect("the store answers"),
         PublishOutcome::Published {
             directory_version: 2
         },
@@ -280,16 +293,20 @@ async fn a_wrong_key_is_refused_as_a_mismatch_even_when_its_version_is_stale() {
     let store = InMemoryDeviceDirectory::new();
     let anchored = ik();
     let attacker = ik();
-    store
-        .publish(record(&user, 9, signed_by(&anchored, uuid, 9), &anchored))
-        .await
-        .expect("the store accepts");
+    publish_next(
+        &store,
+        record(&user, 9, signed_by(&anchored, uuid, 9), &anchored),
+    )
+    .await
+    .expect("the store accepts");
 
     assert_eq!(
-        store
-            .publish(record(&user, 1, signed_by(&attacker, uuid, 1), &attacker))
-            .await
-            .expect("the store answers"),
+        publish_next(
+            &store,
+            record(&user, 1, signed_by(&attacker, uuid, 1), &attacker)
+        )
+        .await
+        .expect("the store answers"),
         PublishOutcome::IdentityMismatch
     );
 }
