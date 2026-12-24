@@ -118,7 +118,7 @@ zeroize = { workspace = true }
 # `libmdns` (responder only). No default features: `logging` pulls the `log` facade and `async`
 # the flume async channel, neither of which the blocking browse needs. Peer discovery
 # (`capsule-sdk::peering::MdnsDiscovery`) uses this crate too.
-mdns-sd = { version = "0.21.7", default-features = false }
+mdns-sd = { version = "0.23.0", default-features = false }
 
 [dev-dependencies]
 # `tests/takeout_import.rs` packs its synthesized export into the ZIP parts Google sends. Already in
