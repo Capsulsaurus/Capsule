@@ -60,7 +60,7 @@ An import must always have somewhere to land, so every owner has one nameless an
 
 D1. Every owner has a default album from first-device enrollment onward ([](/design/device-enrollment/#first-device-enrollment)).
 
-D2 (planned #1477). Its id is derived once, at account creation, and then stored sealed beside the identity key, and never derived again. Today every device derives it from the master key, so after a key rotation it would name a different, empty album.
+D2. Its id is derived once, at account creation, and then stored sealed with the identity key, and never derived again (:rule[design/cryptography/keys#K7]). A device that derived it from a later master key would name a different, empty album.
 
 D3 (planned #1620). The current default is a pointer on the server's owner record, which starts at the stored id. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. Today no server stores it.
 
@@ -262,4 +262,4 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 
 ## Gaps
 
-album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), stored default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).
+album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).

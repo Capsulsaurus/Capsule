@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
 use super::hybrid_sig::HybridSigningKey;
@@ -36,6 +36,7 @@ use super::kem::DekKeypair;
 use super::kem_p256::P256HybridDek;
 use super::master::{MasterKey, SealPurpose};
 use crate::ambient::IdSource;
+use crate::cbor;
 use crate::crypto::primitives::{Argon2Params, DeviceTier};
 use crate::crypto::{CryptoError, pwkdf};
 
@@ -144,6 +145,69 @@ pub struct DeviceKeys {
     pub dek: DeviceDek,
 }
 
+/// What an account keeps sealed under its master key beside the key itself: its identity key, and
+/// the ids that were derived once and are never derived again.
+///
+/// Sealed twice, for two places: in the [`AccountFile`] and, for a recovered device, beside the
+/// master-key escrow.
+pub struct AccountIdentity {
+    /// The user identity key.
+    pub key: HybridSigningKey,
+    /// The default album's id. Derived from the account's **first** master key, so an account
+    /// whose master key is replaced finds its album only here.
+    pub default_album: Uuid,
+}
+
+/// The sealed form of an [`AccountIdentity`], as canonical CBOR.
+#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
+struct AccountIdentityFile {
+    #[zeroize(skip)]
+    default_album: Uuid,
+    #[serde(with = "serde_bytes")]
+    identity_key: Vec<u8>,
+}
+
+impl AccountIdentity {
+    /// The identity of a new account under `master`.
+    fn generate(master: &MasterKey) -> Self {
+        Self {
+            key: HybridSigningKey::generate(),
+            default_album: master.derive_default_album_id(),
+        }
+    }
+
+    fn seal(&self, master: &MasterKey, purpose: SealPurpose) -> Vec<u8> {
+        let plain = Zeroizing::new(
+            cbor::to_canonical_vec(&AccountIdentityFile {
+                default_album: self.default_album,
+                identity_key: self.key.to_seed_bytes().to_vec(),
+            })
+            .expect("an account identity serializes"),
+        );
+        master.seal(purpose, &plain)
+    }
+
+    /// Open what [`seal`](Self::seal) made, or the bare 64-byte seed an earlier build sealed.
+    /// That build derived the album's id from the master key and never replaced one, so deriving
+    /// it here gives the same id.
+    fn open(master: &MasterKey, purpose: SealPurpose, sealed: &[u8]) -> Result<Self, CryptoError> {
+        let plain = master.open(purpose, sealed)?;
+        if plain.len() == 64 {
+            tracing::debug!("a sealed identity without a stored default album; deriving its id");
+            return Ok(Self {
+                key: HybridSigningKey::from_seed64(&*seed64(plain.as_slice())?),
+                default_album: master.derive_default_album_id(),
+            });
+        }
+        let file: AccountIdentityFile = cbor::from_slice(&plain)
+            .map_err(|_| CryptoError::Malformed("sealed identity is not a known form"))?;
+        Ok(Self {
+            key: HybridSigningKey::from_seed64(&*seed64(file.identity_key.as_slice())?),
+            default_album: file.default_album,
+        })
+    }
+}
+
 /// A fully unlocked account in memory.
 pub struct Account {
     /// The account owner's user id (UUIDv7).
@@ -152,6 +216,8 @@ pub struct Account {
     pub master: MasterKey,
     /// The user identity key (root of signing trust). Signs the device directory.
     pub user_ik: HybridSigningKey,
+    /// The default album's id, derived once and kept ([`AccountIdentity::default_album`]).
+    pub default_album: Uuid,
     /// This device's keys.
     pub device: DeviceKeys,
 }
@@ -166,7 +232,7 @@ pub struct AccountFile {
     pub device_id: Uuid,
     /// Master key wrapped under the passphrase (Argon2id + AES-256-GCM).
     pub wrapped_master: pwkdf::WrappedSecret,
-    /// User IK seeds (64 bytes) sealed under the master key.
+    /// The [`AccountIdentity`] sealed under the master key.
     #[serde(with = "serde_bytes")]
     pub sealed_ik: Vec<u8>,
     /// Device DSK seeds (64 bytes) sealed under the master key.
@@ -214,18 +280,14 @@ impl Account {
     }
 
     fn generate(ids: IdSource<'_>, dek: DeviceDek) -> Self {
-        Self::from_parts(
-            ids,
-            ids.uuid_v7(),
-            MasterKey::generate(),
-            HybridSigningKey::generate(),
-            dek,
-        )
+        let master = MasterKey::generate();
+        let identity = AccountIdentity::generate(&master);
+        Self::from_parts(ids, ids.uuid_v7(), master, identity, dek)
     }
 
     /// Assemble an account from **existing** account-level material on a **new** device: the
     /// account's `user_id`, its `master` key (e.g. recovered from the server escrow with
-    /// [`recover_master_key`](crate::backup::recover_master_key)), and its user identity key
+    /// [`recover_master_key`](crate::backup::recover_master_key)), and its identity
     /// (e.g. opened from a [sealed identity](Self::sealed_identity) with
     /// [`open_sealed_identity`](Self::open_sealed_identity)).
     ///
@@ -237,13 +299,14 @@ impl Account {
         ids: IdSource<'_>,
         user_id: Uuid,
         master: MasterKey,
-        user_ik: HybridSigningKey,
+        identity: AccountIdentity,
         dek: DeviceDek,
     ) -> Self {
         Self {
             user_id,
             master,
-            user_ik,
+            user_ik: identity.key,
+            default_album: identity.default_album,
             device: DeviceKeys {
                 device_id: ids.uuid_v7(),
                 dsk: HybridSigningKey::generate(),
@@ -252,7 +315,7 @@ impl Account {
         }
     }
 
-    /// The user identity key's private seeds sealed under the master key for this
+    /// The account's [`AccountIdentity`] sealed under the master key for this
     /// account's id, in the form a client may store off-device (e.g. beside the master-key escrow).
     ///
     /// The user IK is drawn at random at account creation, not derived from the master key —
@@ -262,12 +325,19 @@ impl Account {
     /// account it has already anchored. This blob is a wrap *reachable from* the master key, not
     /// a second root: whoever recovers the master key opens it, nobody else can.
     pub fn sealed_identity(&self) -> Vec<u8> {
-        self.master.seal(
+        self.identity().seal(
+            &self.master,
             SealPurpose::IdentityEscrow {
                 user_id: self.user_id,
             },
-            self.user_ik.to_seed_bytes().as_slice(),
         )
+    }
+
+    fn identity(&self) -> AccountIdentity {
+        AccountIdentity {
+            key: self.user_ik.clone(),
+            default_album: self.default_album,
+        }
     }
 
     /// Open the [`sealed_identity`](Self::sealed_identity) blob of the account `user_id` under
@@ -280,17 +350,14 @@ impl Account {
         master: &MasterKey,
         user_id: Uuid,
         sealed: &[u8],
-    ) -> Result<HybridSigningKey, CryptoError> {
-        let seed = master.open(SealPurpose::IdentityEscrow { user_id }, sealed)?;
-        Ok(HybridSigningKey::from_seed64(&*seed64(&seed)?))
+    ) -> Result<AccountIdentity, CryptoError> {
+        AccountIdentity::open(master, SealPurpose::IdentityEscrow { user_id }, sealed)
     }
 
-    /// The user IK seeds as the account file of `user_id` stores them.
+    /// The [`AccountIdentity`] as the account file of `user_id` stores it.
     fn sealed_account_identity(&self, user_id: Uuid) -> Vec<u8> {
-        self.master.seal(
-            SealPurpose::AccountIdentity { user_id },
-            self.user_ik.to_seed_bytes().as_slice(),
-        )
+        self.identity()
+            .seal(&self.master, SealPurpose::AccountIdentity { user_id })
     }
 
     /// Encrypt the account for persistence: master under `passphrase` (cost = `tier`),
@@ -330,9 +397,8 @@ impl Account {
     }
 }
 
-fn seed64(bytes: &Zeroizing<Vec<u8>>) -> Result<Zeroizing<[u8; 64]>, CryptoError> {
+fn seed64(bytes: &[u8]) -> Result<Zeroizing<[u8; 64]>, CryptoError> {
     bytes
-        .as_slice()
         .try_into()
         .map(Zeroizing::new)
         .map_err(|_| CryptoError::Malformed("sealed key seed wrong length"))
@@ -388,9 +454,11 @@ impl AccountFile {
         let master = MasterKey::from_bytes(master);
 
         let (user_id, device_id) = (self.user_id, self.device_id);
-        let user_ik = HybridSigningKey::from_seed64(&*seed64(
-            &master.open(SealPurpose::AccountIdentity { user_id }, &self.sealed_ik)?,
-        )?);
+        let identity = AccountIdentity::open(
+            &master,
+            SealPurpose::AccountIdentity { user_id },
+            &self.sealed_ik,
+        )?;
         let dsk = HybridSigningKey::from_seed64(&*seed64(
             &master.open(SealPurpose::DeviceSigning { device_id }, &self.sealed_dsk)?,
         )?);
@@ -420,7 +488,8 @@ impl AccountFile {
         Ok(Account {
             user_id: self.user_id,
             master,
-            user_ik,
+            user_ik: identity.key,
+            default_album: identity.default_album,
             device: DeviceKeys {
                 device_id: self.device_id,
                 dsk,

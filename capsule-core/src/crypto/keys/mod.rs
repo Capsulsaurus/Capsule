@@ -57,7 +57,7 @@ pub use kem_p256::MockP256KeyAgreement;
 pub use kem_p256::{
     DEK_P256_CIPHERTEXT_LEN, DEK_P256_PUBLIC_LEN, P256HybridDek, encapsulate_to_p256_public,
 };
-pub use keystore::{Account, AccountFile, DekBinding, DeviceDek, DeviceKeys};
+pub use keystore::{Account, AccountFile, AccountIdentity, DekBinding, DeviceDek, DeviceKeys};
 pub use master::{MasterKey, SealPurpose};
 pub use p256::P256HybridSigningKey;
 pub use safety_code::{

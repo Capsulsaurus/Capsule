@@ -797,9 +797,10 @@ impl Workspace {
         &self.directory
     }
 
-    /// The account's default album id (derived from the master key).
+    /// The account's default album id, derived once from its first master key and kept with its
+    /// identity.
     pub fn default_album_id(&self) -> Uuid {
-        self.account.master.derive_default_album_id()
+        self.account.default_album
     }
 
     /// The library root directory this workspace writes through. The streaming executor probes

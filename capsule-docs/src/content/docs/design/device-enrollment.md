@@ -63,7 +63,7 @@ F5 (planned #1361). The directory carries the recovery verification key, derived
 
 F6 (planned #1444). The master-key escrow is stored under a signature by the recovery key, and the sealed identity under one by the device ([](/design/backup-recovery/#master-key-escrow)). Both use the session that registration opened, which is fresh.
 
-F7 (planned #1477). The default album's id is derived once from the first master key and stored in the sealed identity, so rotating the master key keeps the album. A failure to create it leaves the account valid, and the album is created before the first import.
+F7. The default album's id is derived once from the first master key and stored in the sealed identity, so rotating the master key keeps the album. A failure to create it leaves the account valid, and the album is created before the first import.
 
 F8 (planned #1361). The recovery secret is shown behind a gate the user passes only by typing it back. The typed secret derives the recovery key, which signs a confirmation the server records.
 
@@ -176,4 +176,4 @@ Nothing tests crash recovery during the bootstrap, the recovery secret or the ma
 
 ## Gaps
 
-[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).
+[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).

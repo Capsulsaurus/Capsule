@@ -363,14 +363,14 @@ impl Workspace {
         user_id: Uuid,
         sealed_identity: &[u8],
     ) -> Result<Self> {
-        let user_ik = Account::open_sealed_identity(&master, user_id, sealed_identity).inspect_err(|e| {
+        let identity = Account::open_sealed_identity(&master, user_id, sealed_identity).inspect_err(|e| {
             tracing::warn!(error = %e, "workspace create from master: the sealed identity did not open");
         })?;
         let account = Account::from_parts(
             crate::ambient::system_ids(),
             user_id,
             master,
-            user_ik,
+            identity,
             capsule_core::crypto::keys::DeviceDek::Software(
                 capsule_core::crypto::keys::DekKeypair::generate(),
             ),

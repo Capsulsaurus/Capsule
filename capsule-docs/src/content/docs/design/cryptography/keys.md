@@ -104,7 +104,7 @@ K5. Every key is generated on a client from the operating system's generator.
 
 K6. Every asymmetric key a user or device holds is hybrid, and both halves must verify, except the MLS leaf key ([](/design/cryptography/devices/#the-mls-leaf-key)).
 
-K7 (planned #1477). The default album's id is derived from the account's first master key and then stored, sealed beside the identity key. Nothing re-derives it. Today it is derived on demand, so rotating the master key would change it.
+K7. The default album's id is derived from the account's first master key and then stored, sealed with the identity key. Nothing derives it again, so another master key keeps the album. A seal made before the id was stored holds the key alone, and opening it derives the id that build used.
 
 :::
 
@@ -140,7 +140,7 @@ R1. The server never holds the master key in the clear. A device stores it wrapp
 
 R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow. Enrollment does not transfer it yet, so the escrow is the only way today.
 
-R3. The sealed identity is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
+R3. The sealed identity holds the identity key and the default album's id, and is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
 
 R4. Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)).
 
@@ -326,16 +326,16 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 ## Validation
 
 - A wrong passphrase, a swapped seal or another account's id never unlocks: `capsule-core/src/crypto/keys/keystore/tests.rs::wrong_passphrase_fails_to_unlock`, `exchanged_identity_and_device_seals_do_not_unlock`, `an_account_file_naming_other_ids_does_not_unlock`, `a_sealed_identity_refuses_another_account_id`.
+- The default album outlives its master key: `capsule-core/src/crypto/keys/keystore/tests.rs::another_master_key_keeps_the_default_album`, `a_seal_without_a_stored_album_derives_its_id`.
 - The escrow keeps what it must: `capsule-core/src/crypto/keys/albumstore/tests.rs::a_read_only_album_never_supersedes_an_escrow_that_carries_its_seeds`.
 - Recovery adopts albums first: `capsule-library/src/lifecycle/album/tests.rs::a_recovered_library_adopts_every_escrowed_album_before_ensure_album`.
 - An everyday write verifies only under the device it names: `capsule-core/src/crypto/keys/directory/tests.rs::an_authored_object_verifies_only_under_the_device_it_names`, `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`.
 
-Not tested, because unbuilt: master-key rotation, identity rotation and its lock, and the stored default album id.
+Not tested, because unbuilt: master-key rotation, and identity rotation and its lock.
 
 ## Gaps
 
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
-- [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

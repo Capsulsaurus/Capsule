@@ -21,7 +21,7 @@ fn account_create_save_unlock_round_trip() {
     let acct = Account::create(TestIds::new(101).ids());
     let ik_vk = acct.user_ik.verifying_key();
     let dsk_vk = acct.device.dsk.verifying_key();
-    let default_album = acct.master.derive_default_album_id();
+    let default_album = acct.default_album;
 
     let file = acct.to_file_with(b"passphrase", fast()).unwrap();
     let restored = file.unlock(b"passphrase").unwrap();
@@ -31,8 +31,7 @@ fn account_create_save_unlock_round_trip() {
     // Identity and device verifying keys survive the round trip.
     assert_eq!(restored.user_ik.verifying_key(), ik_vk);
     assert_eq!(restored.device.dsk.verifying_key(), dsk_vk);
-    // The master key still derives the same default album id.
-    assert_eq!(restored.master.derive_default_album_id(), default_album);
+    assert_eq!(restored.default_album, default_album);
 }
 
 /// **#467.** An account assembled from recovered parts keeps every account-level key —
@@ -42,21 +41,18 @@ fn account_create_save_unlock_round_trip() {
 fn from_parts_keeps_the_account_and_mints_a_new_device() {
     let original = Account::create(TestIds::new(102).ids());
     let sealed = original.sealed_identity();
-    let user_ik =
+    let identity =
         Account::open_sealed_identity(&original.master, original.user_id, &sealed).unwrap();
 
     let recovered = Account::from_parts(
         TestIds::new(103).ids(),
         original.user_id,
         MasterKey::from_bytes(*original.master.as_bytes()),
-        user_ik,
+        identity,
         DeviceDek::Software(DekKeypair::generate()),
     );
     assert_eq!(recovered.user_id, original.user_id);
-    assert_eq!(
-        recovered.master.derive_default_album_id(),
-        original.master.derive_default_album_id()
-    );
+    assert_eq!(recovered.default_album, original.default_album);
     assert_eq!(
         recovered.user_ik.verifying_key(),
         original.user_ik.verifying_key()
@@ -74,6 +70,37 @@ fn from_parts_keeps_the_account_and_mints_a_new_device() {
         reopened.user_ik.verifying_key(),
         original.user_ik.verifying_key()
     );
+}
+
+/// **#1477.** The default album's id is stored, not derived: an account under another master key
+/// keeps it, in the account file and for a recovered device.
+#[test]
+fn another_master_key_keeps_the_default_album() {
+    let mut acct = Account::create(TestIds::new(114).ids());
+    let first = acct.default_album;
+    acct.master = MasterKey::generate();
+    assert_ne!(acct.master.derive_default_album_id(), first);
+
+    let file = acct.to_file_with(b"pw", fast()).unwrap();
+    assert_eq!(file.unlock(b"pw").unwrap().default_album, first);
+    let opened =
+        Account::open_sealed_identity(&acct.master, acct.user_id, &acct.sealed_identity()).unwrap();
+    assert_eq!(opened.default_album, first);
+}
+
+/// A seal of the seed alone, as earlier builds made, opens with the id those builds derived.
+#[test]
+fn a_seal_without_a_stored_album_derives_its_id() {
+    let acct = Account::create(TestIds::new(115).ids());
+    let user_id = acct.user_id;
+    let seed = acct.user_ik.to_seed_bytes();
+    let mut file = acct.to_file_with(b"pw", fast()).unwrap();
+    file.sealed_ik = acct
+        .master
+        .seal(SealPurpose::AccountIdentity { user_id }, seed.as_slice());
+    let back = file.unlock(b"pw").unwrap();
+    assert_eq!(back.default_album, acct.default_album);
+    assert_eq!(back.user_ik.verifying_key(), acct.user_ik.verifying_key());
 }
 
 /// A sealed identity opens only under the master key that sealed it.

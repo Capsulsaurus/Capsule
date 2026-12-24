@@ -1177,7 +1177,8 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
         b.user_id(),
         &b.sealed_identity(),
     )
-    .expect("the identity key");
+    .expect("the identity key")
+    .key;
     let mut core = b.device_directory().core.clone();
     core.directory_version += 1;
     for device in &mut core.devices {
