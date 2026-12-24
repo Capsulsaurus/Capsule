@@ -16,7 +16,8 @@
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
 //! `places fetch`, `places credits`, `search query`, `search suggest`, `search explain`,
-//! `search recent`, `search clear`, `library list`, `library check`, `library quarantine`,
+//! `search recent`, `search clear`, `export run`, `export resume`, `export list`, `export cancel`,
+//! `library list`, `library check`, `library quarantine`,
 //! `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
@@ -152,6 +153,10 @@
 //!   the SDK's own tests' to cover, over a loopback mirror.
 //! - `search_json_finds_suggests_explains_and_remembers` — every `search` verb on one library,
 //!   the hidden photo in its view alone.
+//! - `export_json_plans_writes_and_exits_by_what_is_left_out` — a dry run writes nothing, a run
+//!   prints its report, and a refused photo makes the exit status 1.
+//! - `export_json_lists_resumes_and_cancels_a_cut_off_run` — the jobs of runs that stopped.
+//! - `export_json_of_an_impossible_option_is_a_usage_error` — the parser's exit status 2.
 //! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
 //!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
@@ -2156,4 +2161,126 @@ fn search_json_finds_suggests_explains_and_remembers() {
         run_json(&scratch, &["search", "recent"]),
         json!({"recent": []})
     );
+}
+
+#[test]
+fn export_json_plans_writes_and_exits_by_what_is_left_out() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.set_hidden(&ids[1], true).expect("hide it");
+        ids
+    };
+    let out = scratch.0.join("export");
+    let archive = ["--preset", "archive", "--out", path(&out)];
+
+    let dry = run_json(
+        &scratch,
+        &[&["export", "run", "--dry-run"], &archive[..]].concat(),
+    );
+    assert_eq!(dry["parts"][0]["name"], "capsule-export.zip");
+    assert_eq!(dry["files"], 3);
+    assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
+    assert!(!out.exists(), "a dry run writes nothing");
+
+    let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
+    assert_eq!(
+        (&report["finished"], &report["files"]),
+        (&json!(true), &json!(3))
+    );
+    assert!(out.join("capsule-export.zip").is_file());
+
+    // One file needs no archive.
+    let single = scratch.0.join("single");
+    run_json(&scratch, &["export", "run", "--out", path(&single)]);
+    assert!(single.join("SHA256SUMS").is_file());
+
+    let library = scratch.library();
+    let hidden = ids[1].to_string();
+    let refused = scratch.0.join("refused");
+    let args = [
+        "export",
+        "run",
+        "--asset",
+        &hidden,
+        "--asset",
+        &ids[0].to_string(),
+        "--out",
+        path(&refused),
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&done.stdout).expect("one JSON document");
+    assert_eq!(
+        report["refused"],
+        json!([{"asset": hidden, "reason": "hidden"}])
+    );
+    assert_eq!(report["files"], 1);
+}
+
+#[test]
+fn export_json_lists_resumes_and_cancels_a_cut_off_run() {
+    use std::ops::ControlFlow;
+
+    use capsule_library::export::{ExportOptions, OriginalsHere, Selection};
+
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let cut_off = |name: &str| {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let languages = capsule_library::places::Languages::new(["en"]).expect("a language");
+        let places = capsule_library::lifecycle::Places {
+            finder: &(),
+            languages: &languages,
+        };
+        let options = ExportOptions::share(Selection::Library);
+        let plan = ws
+            .plan_export(options, scratch.0.join(name), places)
+            .expect("plan it");
+        let report = ws.export(&plan, &mut OriginalsHere, &mut |_| ControlFlow::Break(()));
+        assert!(!report.expect("stop it").finished);
+        plan.id.to_string()
+    };
+    let (first, second) = (cut_off("first"), cut_off("second"));
+    let list = |scratch: &Scratch| run_json(scratch, &["export", "list"])["jobs"].clone();
+    let jobs = list(&scratch);
+    assert_eq!(jobs[0]["id"], first.as_str());
+    assert_eq!(
+        (&jobs[1]["files"], &jobs[1]["finished"]),
+        (&json!(2), &json!(0))
+    );
+    let report = run_json(&scratch, &["export", "resume", &first]);
+    assert_eq!(report["finished"], true);
+    assert!(scratch.0.join("first/capsule-export.zip").is_file());
+    let cancelled = run_json(&scratch, &["export", "cancel", &second]);
+    assert_eq!(cancelled, json!({ "cancelled": second }));
+    assert_eq!(list(&scratch), json!([]));
+}
+
+#[test]
+fn export_json_of_an_impossible_option_is_a_usage_error() {
+    let scratch = Scratch::new();
+    for extra in [
+        &["--long-edge", "640"][..],
+        &["--split", "0GB"],
+        &["--search", "a", "--from", "2024-01-01"],
+        &["--as", "heic"],
+    ] {
+        let args = [
+            &["export", "run", "--library", "lib", "--out", "o", "--json"],
+            extra,
+        ]
+        .concat();
+        let done = spawn(&scratch, &args, "off");
+        assert_eq!(done.status.code(), Some(2), "{extra:?}");
+        assert!(done.stdout.is_empty());
+    }
 }

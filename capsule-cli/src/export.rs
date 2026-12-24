@@ -1,0 +1,313 @@
+//! `capsule export`: photos and their metadata as ordinary files (design/export).
+//!
+//! The library plans, names, writes and resumes. This module says what an export would do and has
+//! done, and brings the originals that are not on this device.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::ops::ControlFlow;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use capsule_library::export::{
+    Event, ExportReport, JobSummary, Original, Originals, OriginalsHere, Plan, Refusal,
+};
+use capsule_library::lifecycle::Workspace;
+use capsule_sdk::fetch::BlobSource;
+use capsule_sdk::sync::FeedEntry;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::human_bytes;
+use crate::restore::{self, RestoreOptions};
+
+/// How often plain progress says a line.
+const EVERY: Duration = Duration::from_secs(5);
+
+/// The originals this device holds, and the others from a server.
+pub struct FromServer<'a, B> {
+    source: &'a B,
+    entries: HashMap<Uuid, FeedEntry>,
+    options: RestoreOptions,
+}
+
+impl<'a, B: BlobSource + Sync> FromServer<'a, B> {
+    /// `entries` is a drain of the sync feed, of which the `wanted` assets are kept.
+    pub fn new(
+        source: &'a B,
+        entries: Vec<FeedEntry>,
+        wanted: &[Uuid],
+        options: RestoreOptions,
+    ) -> Self {
+        let id = |entry: &FeedEntry| std::str::from_utf8(&entry.asset_id).ok()?.parse().ok();
+        let wanted: std::collections::HashSet<&Uuid> = wanted.iter().collect();
+        Self {
+            source,
+            entries: entries
+                .into_iter()
+                .filter_map(|entry| Some((id(&entry)?, entry)))
+                .filter(|(id, _)| wanted.contains(id))
+                .collect(),
+            options,
+        }
+    }
+}
+
+impl<B: BlobSource + Sync> Originals for FromServer<'_, B> {
+    fn original(&mut self, workspace: &Workspace, asset: &Uuid) -> Result<Original, String> {
+        if let Ok(here) = OriginalsHere.original(workspace, asset) {
+            return Ok(here);
+        }
+        let entry = self
+            .entries
+            .remove(asset)
+            .ok_or("its original is not on this device, and the server does not list it")?;
+        let fetch = restore::restore_entries(workspace, self.source, vec![entry], &self.options);
+        let summary =
+            tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(fetch))
+                .map_err(|error| error.to_string())?;
+        let outcome = summary.outcomes.into_iter().next();
+        let outcome = outcome.ok_or("the server does not list it")?;
+        match (outcome.path, outcome.error) {
+            (Some(path), None) => Ok(Original::Fetched(path.into())),
+            (_, error) => Err(error.map_or("it was not fetched".to_owned(), |e| e.message)),
+        }
+    }
+}
+
+/// One archive of a plan, as a dry run prints it.
+#[derive(Serialize)]
+struct PlannedPart<'a> {
+    name: Option<&'a str>,
+    bytes: u64,
+    entries: &'a [capsule_library::export::Entry],
+}
+
+/// What a dry run prints.
+#[derive(Serialize)]
+pub struct DryRun<'a> {
+    destination: &'a Path,
+    files: usize,
+    bytes: u64,
+    parts: Vec<PlannedPart<'a>>,
+    refused: &'a [Refusal],
+    warnings: &'a [String],
+}
+
+impl<'a> DryRun<'a> {
+    /// What `plan` would write.
+    #[must_use]
+    pub fn new(plan: &'a Plan, warnings: &'a [String]) -> Self {
+        let part = |part: &'a capsule_library::export::Part| PlannedPart {
+            name: part.name.as_deref(),
+            bytes: part.bytes(),
+            entries: &part.entries,
+        };
+        Self {
+            destination: &plan.destination,
+            files: plan.entries().count(),
+            bytes: plan.parts.iter().map(|part| part.bytes()).sum(),
+            parts: plan.parts.iter().map(part).collect(),
+            refused: &plan.refused,
+            warnings,
+        }
+    }
+
+    /// The same as lines.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for part in &self.parts {
+            if let Some(name) = part.name {
+                let _ = writeln!(out, "{name}, about {}", human_bytes(part.bytes));
+            }
+            for entry in part.entries {
+                let _ = writeln!(out, "  {}  {}", human_bytes(entry.size), entry.path);
+            }
+        }
+        for refusal in self.refused {
+            let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
+        }
+        let _ = writeln!(
+            out,
+            "{} files, about {}, to {}. Nothing was written.",
+            self.files,
+            human_bytes(self.bytes),
+            self.destination.display()
+        );
+        out
+    }
+}
+
+/// What the user should know before an export starts. `free` is what the destination has left.
+#[must_use]
+pub fn warnings(plan: &Plan, free: Option<u64>) -> Vec<String> {
+    let mut said = Vec::new();
+    if plan.with_embedded_location > 0 {
+        said.push(format!(
+            "{} originals hold the place the camera wrote into the file, which this export does not \
+             remove. --as jpeg writes copies without it.",
+            plan.with_embedded_location
+        ));
+    }
+    let (assets, bytes) = plan.remote();
+    if !assets.is_empty() {
+        said.push(format!(
+            "{} originals are not on this device; fetching them takes about {}.",
+            assets.len(),
+            human_bytes(bytes)
+        ));
+    }
+    for name in &plan.oversized {
+        said.push(format!(
+            "{name} is larger than the split size, because its files belong together."
+        ));
+    }
+    let bytes = plan.parts.iter().map(|part| part.bytes()).sum::<u64>();
+    if let Some(free) = free.filter(|free| *free < bytes) {
+        said.push(format!(
+            "The destination has {} left, and the export takes about {}.",
+            human_bytes(free),
+            human_bytes(bytes)
+        ));
+    }
+    said
+}
+
+/// How a run tells of itself on standard error.
+#[derive(Debug)]
+pub struct Reporter {
+    as_json: bool,
+    files: usize,
+    done: usize,
+    written: u64,
+    said: Instant,
+}
+
+impl Reporter {
+    /// One event per line, or a sentence every few seconds.
+    #[must_use]
+    pub fn new(as_json: bool) -> Self {
+        Self {
+            as_json,
+            files: 0,
+            done: 0,
+            written: 0,
+            said: Instant::now(),
+        }
+    }
+
+    /// The line `event` calls for, if any.
+    pub fn line(&mut self, event: &Event<'_>) -> Option<String> {
+        if self.as_json {
+            return serde_json::to_string(event).ok();
+        }
+        match event {
+            Event::Planned { files, bytes, .. } => {
+                self.files = *files;
+                return Some(format!(
+                    "Exporting {files} files, about {}",
+                    human_bytes(*bytes)
+                ));
+            }
+            Event::EntryFinished { .. } => self.done += 1,
+            Event::Bytes { written } => self.written = *written,
+            _ => {}
+        }
+        if self.said.elapsed() < EVERY {
+            return None;
+        }
+        self.said = Instant::now();
+        Some(format!(
+            "{} of {} files, {} written",
+            self.done,
+            self.files,
+            human_bytes(self.written)
+        ))
+    }
+
+    /// Print it, and go on unless `stop` says otherwise.
+    pub fn hear(&mut self, event: &Event<'_>, stop: bool) -> ControlFlow<()> {
+        if let Some(line) = self.line(event) {
+            eprintln!("{line}");
+        }
+        if stop {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+}
+
+/// The report as lines.
+#[must_use]
+pub fn render(report: &ExportReport) -> String {
+    let mut out = String::new();
+    for part in &report.parts {
+        let _ = writeln!(out, "{}  {}", part.sha256, part.name);
+    }
+    for refusal in &report.refused {
+        let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
+    }
+    for failure in &report.failed {
+        let _ = writeln!(out, "Failed: {}: {}.", failure.asset, failure.reason);
+    }
+    for (what, files) in &report.stripped {
+        let what = serde_json::to_value(what).unwrap_or_default();
+        let what = what.as_str().unwrap_or_default().replace('_', " ");
+        let _ = writeln!(out, "Without its {what}: {files} files");
+    }
+    let _ = writeln!(
+        out,
+        "{} files in {}.",
+        report.files,
+        report.destination.display()
+    );
+    out
+}
+
+/// Why a run that ended is not a success, if it is not.
+#[must_use]
+pub fn failed_run_reason(report: &ExportReport, library: &Path) -> Option<String> {
+    if !report.finished {
+        return Some(format!(
+            "it was stopped; {}",
+            resume_hint(&report.job, library)
+        ));
+    }
+    let missing = report.refused.len() + report.failed.len();
+    (missing > 0).then(|| format!("{missing} photos are not in it"))
+}
+
+/// How to go on with a job.
+#[must_use]
+pub fn resume_hint(job: &Uuid, library: &Path) -> String {
+    format!(
+        "'capsule export resume {job} --library {}' goes on where it stopped",
+        library.display()
+    )
+}
+
+/// The jobs as lines.
+#[must_use]
+pub fn render_jobs(jobs: &[JobSummary]) -> String {
+    if jobs.is_empty() {
+        return "No export was cut off.\n".to_owned();
+    }
+    let mut out = String::new();
+    for job in jobs {
+        let _ = writeln!(
+            out,
+            "{}  {}  {} of {} files  {}",
+            job.id,
+            job.created.strftime("%Y-%m-%d %H:%M"),
+            job.finished,
+            job.files,
+            job.destination.display()
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -24,7 +24,7 @@ The library on the device is plaintext, protected by the operating system alone 
 
 FR1. Browsing, viewing locally held assets and organizing need no connectivity and have no server dependency.
 
-FR2 (planned #1382). Never signing in is a valid mode, with import, organizing, search and export. All but export work today, search in the CLI only.
+FR2. Never signing in is a valid mode, with import, organizing, search and export. Search and export work in the CLI only.
 
 FR3. Import is local ([](/design/import/pipeline/)). Streaming import is the one exception, because it releases originals on a server's custody.
 
@@ -55,7 +55,7 @@ SR1. Recently Deleted and Hidden need fresh local authentication, biometric or e
 
 SR2. At rest, mobile relies on the app sandbox and file-based encryption, and desktop on user permissions and full-disk encryption only.
 
-SR3. Decoded previews, caches and temporary files stay inside the app's private library root ([](/design/filesystem/client/#mobile-clients)), and an export, once built ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)), applies the privacy strip ([](/design/metadata/#privacy-on-export)).
+SR3. Decoded previews, caches and temporary files stay inside the app's private library root ([](/design/filesystem/client/#mobile-clients)), and an export applies the privacy strip ([](/design/metadata/#privacy-on-export)).
 
 :::
 
@@ -82,4 +82,4 @@ NFR4 (planned #1487). Every input responds within one frame and a local edit app
 
 ## Gaps
 
-Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Export in the apps [#1810](https://github.com/Capsulsaurus/Capsule/issues/1810), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

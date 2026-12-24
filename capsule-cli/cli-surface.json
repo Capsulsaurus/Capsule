@@ -1116,6 +1116,993 @@
       ]
     },
     {
+      "about": "Leave with your photos: write them and their metadata as ordinary files or archives",
+      "name": "export",
+      "subcommands": [
+        {
+          "about": "Give up an export that was cut off. The files it finished stay",
+          "args": [
+            {
+              "help": "The job, as `capsule export list` prints it",
+              "id": "job",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "JOB_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "cancel"
+        },
+        {
+          "about": "List the exports that were cut off",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Go on with an export that was cut off",
+          "args": [
+            {
+              "help": "The job, as `capsule export list` prints it",
+              "id": "job",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "JOB_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
+              "help": "Fetch nothing: an original that is not on this device is left out and reported",
+              "id": "no_fetch",
+              "long": "no-fetch",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Fetch over a metered or data-saving connection without being asked",
+              "id": "spend_data",
+              "long": "spend-data",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+              "id": "path_cost",
+              "long": "path-cost",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Bulk transfer is acceptable",
+                  "name": "unmetered"
+                },
+                {
+                  "help": "A byte-counted link: the preview and original tiers wait",
+                  "name": "metered"
+                },
+                {
+                  "help": "The OS data saver is on: the preview and original tiers wait",
+                  "name": "constrained"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "The interface the path runs over",
+              "id": "path_interface",
+              "long": "path-interface",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Ethernet or another wired link",
+                  "name": "wired"
+                },
+                {
+                  "help": "Wi-Fi",
+                  "name": "wifi"
+                },
+                {
+                  "help": "A cellular radio",
+                  "name": "cellular"
+                },
+                {
+                  "help": "Anything else, or unknown",
+                  "name": "other"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "INTERFACE"
+              ]
+            },
+            {
+              "help": "The power source; `low-power` holds the preview and original tiers back",
+              "id": "power",
+              "long": "power",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "On external power",
+                  "name": "external"
+                },
+                {
+                  "help": "On battery",
+                  "name": "battery"
+                },
+                {
+                  "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+                  "name": "low-power"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "POWER"
+              ]
+            },
+            {
+              "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+              "id": "thermal",
+              "long": "thermal",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No thermal pressure",
+                  "name": "nominal"
+                },
+                {
+                  "help": "Slightly elevated",
+                  "name": "fair"
+                },
+                {
+                  "help": "High: the bulk tiers wait, on one session",
+                  "name": "serious"
+                },
+                {
+                  "help": "Critical: nothing is sent",
+                  "name": "critical"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "STATE"
+              ]
+            },
+            {
+              "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+              "id": "background_deadline",
+              "long": "background-deadline",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            }
+          ],
+          "name": "resume"
+        },
+        {
+          "about": "Write photos and their metadata as ordinary files. A run that is cut off can be resumed",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "The folder the export is written to, which is made when it is missing. Nothing in it is ever written over",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DIR"
+              ]
+            },
+            {
+              "default_values": [
+                "share"
+              ],
+              "help": "What the options below start from",
+              "id": "preset",
+              "long": "preset",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "For somebody else: no imported file name, no labelled region, and a place to about a kilometre",
+                  "name": "share"
+                },
+                {
+                  "help": "For yourself: everything, with both kinds of sidecar, in one folder per album",
+                  "name": "archive"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PRESET"
+              ]
+            },
+            {
+              "help": "Export this asset (repeatable). The whole library when nothing is chosen",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Export the assets of this album (repeatable)",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Export what this search finds",
+              "id": "search",
+              "long": "search",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "Export what was taken from this day on, as the clock there showed it",
+              "id": "from",
+              "long": "from",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DATE"
+              ]
+            },
+            {
+              "help": "Export what was taken up to and on this day",
+              "id": "to",
+              "long": "to",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DATE"
+              ]
+            },
+            {
+              "help": "Hidden photos too. Photos in the trash are never exported",
+              "id": "include_hidden",
+              "long": "include-hidden",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Use the time and the place as imported, without your corrections",
+              "id": "as_imported",
+              "long": "as-imported",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What photos are written as. Videos always leave as the original",
+              "id": "kind",
+              "long": "as",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The imported file, byte for byte, with everything the camera wrote into it",
+                  "name": "original"
+                },
+                {
+                  "help": "A JPEG that carries nothing but its colour profile",
+                  "name": "jpeg"
+                },
+                {
+                  "help": "The same as a PNG",
+                  "name": "png"
+                },
+                {
+                  "help": "The same as JPEG XL",
+                  "name": "jxl"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "KIND"
+              ]
+            },
+            {
+              "help": "The quality of a JPEG or JPEG XL [default: high]",
+              "id": "quality",
+              "long": "quality",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Small files",
+                  "name": "low"
+                },
+                {
+                  "help": "Good enough for a screen",
+                  "name": "medium"
+                },
+                {
+                  "help": "Hard to tell from the original",
+                  "name": "high"
+                },
+                {
+                  "help": "As good as the format gets",
+                  "name": "maximum"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "QUALITY"
+              ]
+            },
+            {
+              "help": "Make photos at most this long on the longer edge, in pixels",
+              "id": "long_edge",
+              "long": "long-edge",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Make photos at most this wide",
+              "id": "width",
+              "long": "width",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Make photos at most this high",
+              "id": "height",
+              "long": "height",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Leave out the clip of a Live Photo",
+              "id": "still_only",
+              "long": "still-only",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Export one photo of each stack, the one that stands for it",
+              "id": "primary_only",
+              "long": "primary-only",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "How files are named [default: original]",
+              "id": "names",
+              "long": "names",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The imported name, or the time the photo was taken where that name may not leave",
+                  "name": "original"
+                },
+                {
+                  "help": "The first line of the caption",
+                  "name": "title"
+                },
+                {
+                  "help": "`--prefix` and a number, oldest first",
+                  "name": "sequential"
+                },
+                {
+                  "help": "The asset id",
+                  "name": "id"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SCHEME"
+              ]
+            },
+            {
+              "default_values": [
+                "Photo-"
+              ],
+              "help": "What sequential names start with",
+              "id": "prefix",
+              "long": "prefix",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "Let the imported file names leave, whatever the preset",
+              "id": "keep_file_names",
+              "long": "keep-file-names",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "The folders files are put in",
+              "id": "folders",
+              "long": "folders",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Everything in one folder",
+                  "name": "none"
+                },
+                {
+                  "help": "One per album",
+                  "name": "album"
+                },
+                {
+                  "help": "`2024/06`",
+                  "name": "month"
+                },
+                {
+                  "help": "`2024-06-01`",
+                  "name": "day"
+                },
+                {
+                  "help": "The album, then `2024/06`",
+                  "name": "album-month"
+                },
+                {
+                  "help": "The album, then `2024-06-01`",
+                  "name": "album-day"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FOLDERS"
+              ]
+            },
+            {
+              "help": "The metadata files written beside each photo",
+              "id": "sidecars",
+              "long": "sidecars",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "None",
+                  "name": "none"
+                },
+                {
+                  "help": "XMP, which photo software reads",
+                  "name": "xmp"
+                },
+                {
+                  "help": "JSON",
+                  "name": "json"
+                },
+                {
+                  "help": "Both",
+                  "name": "both"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SIDECARS"
+              ]
+            },
+            {
+              "help": "Leave this out of the sidecars (repeatable)",
+              "id": "without",
+              "long": "without",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The caption",
+                  "name": "caption"
+                },
+                {
+                  "help": "The labels",
+                  "name": "labels"
+                },
+                {
+                  "help": "The rating",
+                  "name": "rating"
+                }
+              ],
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FIELD"
+              ]
+            },
+            {
+              "help": "Let labelled regions leave, whatever the preset. They are what names a face",
+              "id": "with_regions",
+              "long": "with-regions",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "How much of the place leaves in sidecars. An original keeps what its camera wrote",
+              "id": "location",
+              "long": "location",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No place",
+                  "name": "strip"
+                },
+                {
+                  "help": "The place to about a kilometre",
+                  "name": "coarse"
+                },
+                {
+                  "help": "The place as recorded",
+                  "name": "full"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DETAIL"
+              ]
+            },
+            {
+              "help": "What the files are put in [default: zip, or folder for a single file]",
+              "id": "container",
+              "long": "container",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A folder, which must be empty",
+                  "name": "folder"
+                },
+                {
+                  "help": "ZIP archives",
+                  "name": "zip"
+                },
+                {
+                  "help": "Tar archives",
+                  "name": "tar"
+                },
+                {
+                  "help": "Tar archives compressed with gzip",
+                  "name": "tgz"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "CONTAINER"
+              ]
+            },
+            {
+              "default_values": [
+                "4GB"
+              ],
+              "help": "The most one archive holds, such as `2GB`, or `none`",
+              "id": "split",
+              "long": "split",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SIZE"
+              ]
+            },
+            {
+              "default_values": [
+                "capsule-export"
+              ],
+              "help": "What archives are called, before their number and extension",
+              "id": "archive_name",
+              "long": "archive-name",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "Say what would be written and write nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
+              "help": "Fetch nothing: an original that is not on this device is left out and reported",
+              "id": "no_fetch",
+              "long": "no-fetch",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Fetch over a metered or data-saving connection without being asked",
+              "id": "spend_data",
+              "long": "spend-data",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+              "id": "path_cost",
+              "long": "path-cost",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Bulk transfer is acceptable",
+                  "name": "unmetered"
+                },
+                {
+                  "help": "A byte-counted link: the preview and original tiers wait",
+                  "name": "metered"
+                },
+                {
+                  "help": "The OS data saver is on: the preview and original tiers wait",
+                  "name": "constrained"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "The interface the path runs over",
+              "id": "path_interface",
+              "long": "path-interface",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Ethernet or another wired link",
+                  "name": "wired"
+                },
+                {
+                  "help": "Wi-Fi",
+                  "name": "wifi"
+                },
+                {
+                  "help": "A cellular radio",
+                  "name": "cellular"
+                },
+                {
+                  "help": "Anything else, or unknown",
+                  "name": "other"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "INTERFACE"
+              ]
+            },
+            {
+              "help": "The power source; `low-power` holds the preview and original tiers back",
+              "id": "power",
+              "long": "power",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "On external power",
+                  "name": "external"
+                },
+                {
+                  "help": "On battery",
+                  "name": "battery"
+                },
+                {
+                  "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+                  "name": "low-power"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "POWER"
+              ]
+            },
+            {
+              "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+              "id": "thermal",
+              "long": "thermal",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No thermal pressure",
+                  "name": "nominal"
+                },
+                {
+                  "help": "Slightly elevated",
+                  "name": "fair"
+                },
+                {
+                  "help": "High: the bulk tiers wait, on one session",
+                  "name": "serious"
+                },
+                {
+                  "help": "Critical: nothing is sent",
+                  "name": "critical"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "STATE"
+              ]
+            },
+            {
+              "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+              "id": "background_deadline",
+              "long": "background-deadline",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            }
+          ],
+          "name": "run"
+        }
+      ]
+    },
+    {
       "about": "Follow albums whose home is another server: subscribe with the capability a share invite carried, list what this account follows, and unsubscribe",
       "name": "federation",
       "subcommands": [

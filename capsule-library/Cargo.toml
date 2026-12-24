@@ -73,6 +73,12 @@ walkdir = "2"
 # one of its advisories sits, is never called. Defaults off: they bring C codecs, AES and `time`.
 # Refused: `rc-zip`, which needs `chrono`, and `async_zip` (0.0.x, one maintainer).
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+# The export's tar archives (`export::archive`). Already in the lock file through capsule-core's
+# backup container; its `xattr` default is off, since entries are made from bytes and never read
+# from a file system.
+tar = { version = "0.4", default-features = false }
+# Export file names in one form, whichever keyboard typed them. As capsule-core's pin.
+unicode-normalization = "0.1.26"
 # Raw deflate for those entries, on its default pure-Rust backend. Already in the lock file.
 flate2 = "1.1.10"
 

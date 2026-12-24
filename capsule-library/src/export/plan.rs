@@ -1,0 +1,493 @@
+//! Deciding a whole export before a byte is written (rules A1, A3, O1, O2 and Z4).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use capsule_core::content_type::{VIDEO_TYPES, extension_for};
+use capsule_core::domain::StackType;
+use capsule_core::media::StillFormat;
+use capsule_core::sidecar::{GpsSource, SidecarV1, StackRole};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::archive::ENTRY_OVERHEAD;
+use super::document;
+use super::names::{self, Taken};
+use super::options::{ExportOptions, Selection, Stacks};
+use crate::lifecycle::{AssetState, LifecycleError, Places, SearchScope, Workspace};
+
+/// The most entries one archive holds, which bounds what its directory takes in memory.
+const MOST_ENTRIES: usize = 250_000;
+/// What an entry adds to the manifest and the checksums, beside its path twice.
+const LISTED_BYTES: u64 = 800;
+
+/// What a file of the export is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// The imported file.
+    Original,
+    /// The photo in another format or size.
+    Rendition,
+    /// Its metadata as XMP.
+    Xmp,
+    /// Its metadata as JSON.
+    Json,
+}
+
+/// One file of the export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Where, with `/` between folders.
+    pub path: String,
+    /// The asset it is made of.
+    pub asset: Uuid,
+    /// What it is.
+    pub role: Role,
+    /// Its size in bytes: exact for an original, and the most to expect for anything else.
+    pub size: u64,
+    /// Whether the original must be fetched first.
+    pub remote: bool,
+}
+
+/// One archive, or the whole folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Part {
+    /// The archive's file name; `None` for a folder.
+    pub name: Option<String>,
+    /// Its files, in the order they are written.
+    pub entries: Vec<Entry>,
+}
+
+impl Part {
+    /// The sum of its files.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.entries.iter().map(|entry| entry.size).sum()
+    }
+}
+
+/// Why an asset the user asked for is not in the export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalReason {
+    /// No such asset.
+    Unknown,
+    /// It is hidden, and hidden assets were not asked for.
+    Hidden,
+    /// It is in the trash.
+    Trashed,
+    /// This build cannot decode it, so it can only leave as the original.
+    NotRenderable,
+}
+
+impl std::fmt::Display for RefusalReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unknown => "no such asset",
+            Self::Hidden => "it is hidden",
+            Self::Trashed => "it is in the trash",
+            Self::NotRenderable => "this build cannot decode it",
+        })
+    }
+}
+
+/// An asset that is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// The asset.
+    pub asset: Uuid,
+    /// Why.
+    pub reason: RefusalReason,
+}
+
+/// Everything about one export, decided.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The job.
+    pub id: Uuid,
+    /// When it was planned, which is the time the manifest states.
+    pub created: Timestamp,
+    /// What was asked for.
+    pub options: ExportOptions,
+    /// The folder it is written to.
+    pub destination: PathBuf,
+    /// What is written.
+    pub parts: Vec<Part>,
+    /// What was asked for and is left out.
+    pub refused: Vec<Refusal>,
+    /// How many originals leave with the place their camera wrote into the file, which no option
+    /// takes out of an original.
+    pub with_embedded_location: usize,
+    /// The archives larger than the split size, each one group of files that belong together.
+    pub oversized: Vec<String>,
+}
+
+impl Plan {
+    /// Every file, in the order it is written.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.parts.iter().flat_map(|part| &part.entries)
+    }
+
+    /// The assets whose original must be fetched, and how many bytes that is.
+    #[must_use]
+    pub fn remote(&self) -> (Vec<Uuid>, u64) {
+        // An asset's files are neighbours.
+        let mut assets: Vec<Uuid> = Vec::new();
+        let mut bytes = 0;
+        for entry in self.entries().filter(|entry| entry.remote) {
+            if assets.last() != Some(&entry.asset) {
+                assets.push(entry.asset);
+                bytes += entry.size;
+            }
+        }
+        (assets, bytes)
+    }
+}
+
+/// Why nothing can be planned.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanError {
+    /// This build has no encoder for the kind asked for.
+    #[error("this build cannot write {0}")]
+    UnavailableKind(&'static str),
+    /// A size or a split of nothing.
+    #[error("a size of zero")]
+    ZeroSize,
+    /// An original keeps its size.
+    #[error("only a rendition can be made smaller; choose a kind")]
+    SizeOfOriginal,
+    /// The library could not be read.
+    #[error(transparent)]
+    Library(#[from] LifecycleError),
+}
+
+/// One photo on its way into the plan.
+struct Item<'a> {
+    asset: &'a AssetState,
+    copy: SidecarV1,
+    /// The files made of it: its extension, and what it is.
+    media: (String, Role),
+}
+
+/// Whether the two files of such a stack are one photo.
+fn is_pair(kind: StackType) -> bool {
+    matches!(kind, StackType::LivePhoto | StackType::RawJpeg)
+}
+
+fn is_video(asset: &AssetState) -> bool {
+    VIDEO_TYPES.contains(&asset.sidecar.content_type.as_str())
+        || asset.sidecar.content_type.starts_with("video/")
+}
+
+/// The extension of the bytes and never of the imported name. The library's own suffix stands in
+/// for a type the table has no word for.
+fn extension(asset: &AssetState) -> String {
+    let known = extension_for(&asset.sidecar.content_type);
+    let own = &asset.ext;
+    let is_plain = (1..=8).contains(&own.len()) && own.bytes().all(|b| b.is_ascii_alphanumeric());
+    if known == "bin" && is_plain {
+        own.to_lowercase()
+    } else {
+        known.to_owned()
+    }
+}
+
+fn stack_of(sidecar: &SidecarV1) -> Option<(Uuid, StackType, StackRole)> {
+    let stack = sidecar.stack_membership.get()?.as_ref()?;
+    Some((stack.stack_id, stack.stack_type, stack.role))
+}
+
+impl Workspace {
+    /// Decide an export of `options` into `destination`, writing nothing. `places` answers for a
+    /// place word in a search.
+    ///
+    /// # Errors
+    ///
+    /// [`PlanError`].
+    #[tracing::instrument(skip_all, fields(container = ?options.container, kind = ?options.kind))]
+    pub fn plan_export(
+        &self,
+        options: ExportOptions,
+        destination: PathBuf,
+        places: Places<'_>,
+    ) -> Result<Plan, PlanError> {
+        let format = options.kind.format(options.quality);
+        if let Some(format) = format.filter(|format| !format.is_available()) {
+            return Err(PlanError::UnavailableKind(format.extension()));
+        }
+        let limit = match options.size {
+            super::Size::Full => None,
+            super::Size::LongEdge(n) | super::Size::Width(n) | super::Size::Height(n) => Some(n),
+        };
+        if limit == Some(0) || options.split == Some(0) {
+            return Err(PlanError::ZeroSize);
+        }
+        if limit.is_some() && format.is_none() {
+            return Err(PlanError::SizeOfOriginal);
+        }
+
+        let (wanted, mut refused) = self.select(&options, places)?;
+        let mut items: Vec<Item<'_>> = Vec::with_capacity(wanted.len());
+        for asset in wanted {
+            let stack = stack_of(&asset.sidecar);
+            let clip = is_video(asset);
+            let left_out = match stack {
+                Some((_, StackType::LivePhoto, _)) if options.still_only && clip => true,
+                Some((_, _, role)) => {
+                    options.stacks == Stacks::PrimaryOnly && role != StackRole::Primary
+                }
+                None => false,
+            };
+            if left_out {
+                continue;
+            }
+            let media = match format {
+                Some(format) if !clip => {
+                    let still = StillFormat::from_extension(&extension(asset));
+                    if !still.is_some_and(StillFormat::is_decodable) {
+                        refused.push(Refusal {
+                            asset: asset.asset_id,
+                            reason: RefusalReason::NotRenderable,
+                        });
+                        continue;
+                    }
+                    (format.extension().to_owned(), Role::Rendition)
+                }
+                // Video leaves as it came in.
+                _ => (extension(asset), Role::Original),
+            };
+            let (copy, _) = document::strip(&asset.sidecar, &options);
+            items.push(Item { asset, copy, media });
+        }
+        let with_embedded_location = items
+            .iter()
+            .filter(|item| {
+                let recorded = item.asset.sidecar.gps.as_ref();
+                item.media.1 == Role::Original
+                    && recorded.is_some_and(|gps| gps.source == GpsSource::Exif)
+            })
+            .count();
+
+        let groups = self.lay_out(items, &options);
+        let (parts, oversized) = split(groups, &options);
+        refused.sort_by_key(|refusal| refusal.asset);
+        let plan = Plan {
+            id: Uuid::now_v7(),
+            created: Timestamp::now(),
+            options,
+            destination,
+            parts,
+            refused,
+            with_embedded_location,
+            oversized,
+        };
+        tracing::info!(
+            job = %plan.id,
+            files = plan.entries().count(),
+            parts = plan.parts.len(),
+            refused = plan.refused.len(),
+            "export: planned"
+        );
+        Ok(plan)
+    }
+
+    /// The assets asked for, oldest first, and those that may not leave. An asset the user named
+    /// is refused aloud; one a wider selection takes in is simply not part of it.
+    fn select(
+        &self,
+        options: &ExportOptions,
+        places: Places<'_>,
+    ) -> Result<(Vec<&AssetState>, Vec<Refusal>), PlanError> {
+        let mut refused = Vec::new();
+        let every = || self.asset_ids();
+        let ids = match &options.selection {
+            Selection::Library => every(),
+            Selection::Assets(ids) => ids.clone(),
+            Selection::Albums(albums) => {
+                let mut ids = every();
+                ids.retain(|id| {
+                    self.asset(id)
+                        .is_some_and(|asset| albums.contains(&asset.album_id))
+                });
+                ids
+            }
+            Selection::Search(text) => {
+                let (_, compiled) = self.explain_search(text, SearchScope::Library, places)?;
+                self.members(&compiled.predicate, SearchScope::Library)?
+            }
+            Selection::Dates(from, to) => {
+                let mut ids = every();
+                ids.retain(|id| {
+                    let taken = self
+                        .asset(id)
+                        .and_then(|asset| names::local_time(&asset.sidecar));
+                    taken.is_some_and(|taken| (*from..=*to).contains(&taken.date()))
+                });
+                ids
+            }
+        };
+        let named = matches!(options.selection, Selection::Assets(_));
+        let mut found = BTreeMap::new();
+        for id in ids {
+            let (reason, asset) = match self.asset(&id) {
+                None => (Some(RefusalReason::Unknown), None),
+                Some(_) if self.is_trashed(&id) => (Some(RefusalReason::Trashed), None),
+                Some(asset)
+                    if !options.include_hidden
+                        && asset.sidecar.hidden.get().copied().unwrap_or(false) =>
+                {
+                    (Some(RefusalReason::Hidden), None)
+                }
+                asset => (None, asset),
+            };
+            if let Some(asset) = asset {
+                let taken = asset.sidecar.effective_capture_time().map(|t| t.order());
+                found.insert((taken, id), asset);
+            } else if let Some(reason) = reason.filter(|_| named) {
+                refused.push(Refusal { asset: id, reason });
+            }
+        }
+        Ok((found.into_values().collect(), refused))
+    }
+
+    /// Name every file. The files of one photo are one group, which is never split.
+    fn lay_out(&self, items: Vec<Item<'_>>, options: &ExportOptions) -> Vec<Vec<Entry>> {
+        let mut groups: Vec<Vec<Item<'_>>> = Vec::with_capacity(items.len());
+        let mut pairs: BTreeMap<Uuid, usize> = BTreeMap::new();
+        for item in items {
+            let pair = stack_of(&item.asset.sidecar)
+                .filter(|(_, kind, _)| is_pair(*kind))
+                .map(|(id, ..)| id);
+            match pair.and_then(|id| pairs.get(&id).copied()) {
+                // Two files of one name would not be told apart.
+                Some(at) if groups[at].iter().all(|of| of.media.0 != item.media.0) => {
+                    groups[at].push(item);
+                }
+                _ => {
+                    if let Some(id) = pair {
+                        pairs.insert(id, groups.len());
+                    }
+                    groups.push(vec![item]);
+                }
+            }
+        }
+        let width = groups.len().to_string().len();
+        let mut taken = Taken::default();
+        let mut out = Vec::with_capacity(groups.len());
+        for (at, group) in groups.iter_mut().enumerate() {
+            // The still or the RAW names the pair.
+            group.sort_by_key(|item| {
+                let role = stack_of(&item.asset.sidecar).map(|(_, _, role)| role);
+                role != Some(StackRole::Primary)
+            });
+            let first = &group[0];
+            let album = self.album_name(&first.asset.album_id);
+            let folder = taken.folder(&names::folder(&first.copy, album, options.folders));
+            let wanted = names::stem(&first.copy, &options.names, at + 1, width);
+            let stem = format!("{folder}{}", taken.stem(&folder, &wanted));
+            out.push(
+                group
+                    .iter()
+                    .flat_map(|item| self.entries_of(item, &stem, group.len() == 1, options))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    fn entries_of(
+        &self,
+        item: &Item<'_>,
+        stem: &str,
+        alone: bool,
+        options: &ExportOptions,
+    ) -> Vec<Entry> {
+        let id = item.asset.asset_id;
+        let (extension, role) = &item.media;
+        let recorded = item.asset.chain.records().first();
+        let original = recorded.map_or(0, |record| record.manifest.core.plaintext_size);
+        let size = match role {
+            // Nothing says how well a photo will compress. Its pixels are the most it takes.
+            Role::Rendition => {
+                let pixels = item.copy.dimensions.as_ref();
+                let raw = pixels.map(|d| u64::from(d.width) * u64::from(d.height) * 3);
+                raw.unwrap_or(original).max(original)
+            }
+            _ => original,
+        };
+        let entry = |path: String, role, size, remote| Entry {
+            path,
+            asset: id,
+            role,
+            size,
+            remote,
+        };
+        let media = format!("{stem}.{extension}");
+        let mut entries = vec![entry(media.clone(), *role, size, !self.has_original(&id))];
+        let album = self.album_name(&item.asset.album_id);
+        if options.sidecars.xmp {
+            let path = if alone { stem } else { &media };
+            let bytes = document::xmp(&item.copy, options.location).len() as u64;
+            entries.push(entry(format!("{path}.xmp"), Role::Xmp, bytes, false));
+        }
+        if options.sidecars.json {
+            let bytes = document::json(&item.copy, album, options.location).len() as u64;
+            entries.push(entry(format!("{media}.json"), Role::Json, bytes, false));
+        }
+        entries
+    }
+}
+
+/// Fill parts in order. A group that does not fit in what is left of one starts the next.
+fn split(groups: Vec<Vec<Entry>>, options: &ExportOptions) -> (Vec<Part>, Vec<String>) {
+    let Some(extension) = options.container.extension() else {
+        let entries = groups.into_iter().flatten().collect();
+        return (
+            vec![Part {
+                name: None,
+                entries,
+            }],
+            Vec::new(),
+        );
+    };
+    let limit = options.split.unwrap_or(u64::MAX);
+    let cost =
+        |entry: &Entry| entry.size + ENTRY_OVERHEAD + LISTED_BYTES + 5 * entry.path.len() as u64;
+    let mut parts: Vec<Part> = Vec::new();
+    let mut filled = 0;
+    let mut oversized = Vec::new();
+    for group in groups {
+        let bytes: u64 = group.iter().map(cost).sum();
+        let fits = parts.last().is_some_and(|part| {
+            filled + bytes <= limit && part.entries.len() + group.len() + 2 <= MOST_ENTRIES
+        });
+        if !fits {
+            parts.push(Part::default());
+            filled = 0;
+            if bytes > limit {
+                oversized.push(parts.len() - 1);
+            }
+        }
+        filled += bytes;
+        if let Some(part) = parts.last_mut() {
+            part.entries.extend(group);
+        }
+    }
+    let name = names::component(&options.archive_name).unwrap_or_else(|| "export".to_owned());
+    let digits = parts.len().to_string().len().max(3);
+    let count = parts.len();
+    for (at, part) in parts.iter_mut().enumerate() {
+        part.name = Some(if count == 1 {
+            format!("{name}.{extension}")
+        } else {
+            format!("{name}-{:0digits$}.{extension}", at + 1)
+        });
+    }
+    let oversized = oversized
+        .into_iter()
+        .filter_map(|at| parts[at].name.clone())
+        .collect();
+    (parts, oversized)
+}

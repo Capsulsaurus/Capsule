@@ -256,6 +256,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: SearchCommands,
     },
+    /// Leave with your photos: write them and their metadata as ordinary files or archives
+    Export {
+        #[command(subcommand)]
+        command: super::ExportCommands,
+    },
     /// Name the places a library's photos were taken, offline
     Places {
         #[command(subcommand)]

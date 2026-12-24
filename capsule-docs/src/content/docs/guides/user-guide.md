@@ -53,6 +53,13 @@ CLI reference ([](/reference/cli/)) lists them all.
   later `import --move --push` over the same files releases them.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
+- `capsule export run --library ./photos --out ./leaving` writes photos as ordinary files in a ZIP, for
+  somebody else: named by date, with no metadata files beside them. **The photos themselves still hold what
+  the camera wrote, the place included**; `--as jpeg` writes copies without it. `--preset archive` is for
+  taking your own library elsewhere: the imported names, a folder per album, and the metadata as XMP and
+  JSON. Choose photos with `--asset`, `--album`, `--search` or `--from` and `--to`, and look first
+  with `--dry-run`. A run that was cut off goes on with `capsule export resume`. It is not a backup:
+  Capsule cannot restore from it.
 - `capsule library check --content` re-reads every photo in the library and reports files that were
   damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
   record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists

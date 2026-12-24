@@ -20,7 +20,9 @@ use capsule_library::import::{
     ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata,
     plan, scan_paths as scan_files,
 };
-use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
+use capsule_library::library::{
+    Library, LibraryError, available_bytes, init_library, open_library, rebuild_index,
+};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
 use capsule_library::lifecycle::{
     DerivativeStatus, LocationQuery, Places, Workspace, unanchored_sidecars,
@@ -32,9 +34,10 @@ use capsule_sdk::net::admission::{
 };
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
-    EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
-    LibraryCommands, MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs,
-    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
+    EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs, ExportRunArgs,
+    FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands,
+    MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs, PeerCommands,
+    PlacesCommands, ProgressArg, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
     ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
 };
 use colored::*;
@@ -57,6 +60,7 @@ pub mod demo;
 mod docs;
 pub mod drop_links;
 pub mod edit;
+pub mod export;
 pub mod federation;
 pub mod i18n;
 pub mod import_report;
@@ -895,6 +899,9 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Search ────────────────────────────────────────────────────────
         Commands::Search { command } => search_command(command)?,
+
+        // ── Export ────────────────────────────────────────────────────────
+        Commands::Export { command } => export_command(command).await?,
 
         // ── Places ────────────────────────────────────────────────────────
         Commands::Places { command } => match command {
@@ -2516,6 +2523,158 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
         eprintln!("{}", notice.yellow());
     }
     Ok(ws)
+}
+
+/// Run `capsule export`.
+async fn export_command(command: ExportCommands) -> Result<()> {
+    match command {
+        ExportCommands::Run {
+            library,
+            what,
+            dry_run,
+            run,
+        } => {
+            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let finder = dataset_store()?.geocoder()?;
+            let languages = Languages::new::<&str>([])?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let mut options = what.options();
+            let mut plan = ws.plan_export(options.clone(), what.out.clone(), places)?;
+            if what.container.is_none() && plan.entries().count() == 1 {
+                options.container = capsule_library::export::Container::Folder;
+                plan = ws.plan_export(options, what.out.clone(), places)?;
+            }
+            let existing = what.out.ancestors().find(|path| path.is_dir());
+            let free = existing.and_then(|path| available_bytes(path).ok());
+            let warnings = export::warnings(&plan, free);
+            for warning in &warnings {
+                eprintln!("{}", warning.yellow());
+            }
+            if dry_run {
+                let dry = export::DryRun::new(&plan, &warnings);
+                if library.json {
+                    println!("{}", serde_json::to_string_pretty(&dry)?);
+                } else {
+                    print!("{}", dry.render());
+                }
+                return match plan.refused.len() {
+                    0 => Ok(()),
+                    refused => Err(eyre!("export: {refused} photos would not be in it")),
+                };
+            }
+            run_export(&ws, &plan, &library, run).await
+        }
+        ExportCommands::Resume { job, library, run } => {
+            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let plan = ws.export_plan(&job)?;
+            run_export(&ws, &plan, &library, run).await
+        }
+        ExportCommands::List { library } => {
+            let jobs = open_workspace(&library.library, library.passphrase_stdin)?.export_jobs()?;
+            if library.json {
+                let document = serde_json::json!({ "jobs": jobs });
+                println!("{}", serde_json::to_string_pretty(&document)?);
+            } else {
+                print!("{}", export::render_jobs(&jobs));
+            }
+            Ok(())
+        }
+        ExportCommands::Cancel { job, library } => {
+            open_workspace(&library.library, library.passphrase_stdin)?.cancel_export(&job)?;
+            if library.json {
+                println!("{}", serde_json::json!({ "cancelled": job }));
+            } else {
+                println!("Cancelled. The files it finished are where it wrote them.");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Execute `plan`, fetching what is not on this device, and print the report. Ctrl-C stops it
+/// where it can be resumed.
+async fn run_export(
+    ws: &Workspace,
+    plan: &capsule_library::export::Plan,
+    library: &ExportLibraryArgs,
+    run: ExportRunArgs,
+) -> Result<()> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    report_path(run.path)?;
+    let (remote, bytes) = plan.remote();
+    let missing: Vec<uuid::Uuid> = remote
+        .into_iter()
+        .filter(|id| !ws.has_original(id))
+        .collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = stop.clone();
+    let listening = tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if asked.swap(true, Ordering::Relaxed) {
+                std::process::exit(130);
+            }
+        }
+    });
+    let mut reporter = export::Reporter::new(run.progress == ProgressArg::Json);
+    let mut hear = |event: capsule_library::export::Event<'_>| {
+        reporter.hear(&event, stop.load(Ordering::Relaxed))
+    };
+    let outcome = if missing.is_empty() || run.no_fetch {
+        tokio::task::block_in_place(|| {
+            ws.export(plan, &mut capsule_library::export::OriginalsHere, &mut hear)
+        })
+    } else {
+        let batch = Batch {
+            key: "export".to_owned(),
+            class: RequestClass::Original,
+            count: missing.len() as u64,
+            estimated_bytes: bytes,
+        };
+        let permit = approve_spending(batch, run.spend_data, library.json)
+            .await
+            .map_err(|reason| eyre!("export failed: {reason}"))?;
+        let options = restore_options(restore::RestoreScope::Library, ws.fetch_dir());
+        let config = remote::RemoteConfig::from_env();
+        let store = session_store()?;
+        let exported = permit
+            .run(remote::export(
+                &config, &store, ws, plan, &missing, options, &mut hear,
+            ))
+            .await;
+        exported.map_err(|error| {
+            let why = match error {
+                remote::RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),
+                error => describe_remote_error(&error),
+            };
+            eyre!(
+                "export failed: {} originals are not on this device: {why}. --no-fetch exports \
+                 the rest",
+                missing.len()
+            )
+        })?
+    };
+    listening.abort();
+    let report = outcome.map_err(|error| match ws.export_plan(&plan.id) {
+        Ok(_) => {
+            let hint = export::resume_hint(&plan.id, &library.library);
+            eyre!("export failed: {error}; {hint}")
+        }
+        Err(_) => eyre!("export failed: {error}"),
+    })?;
+    if library.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", export::render(&report));
+    }
+    match export::failed_run_reason(&report, &library.library) {
+        Some(reason) => Err(eyre!("export: {reason}")),
+        None => Ok(()),
+    }
 }
 
 /// Run `capsule search`. The query is never logged.

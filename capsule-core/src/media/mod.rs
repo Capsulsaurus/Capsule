@@ -67,6 +67,7 @@ mod decode;
 mod derivative;
 mod detect;
 mod error;
+mod rendition;
 mod resize;
 mod tiff_bounds;
 
@@ -85,6 +86,7 @@ pub use self::derivative::{
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
+pub use self::rendition::{RenditionFormat, RenditionSize, render_still};
 pub use self::resize::{capped_dimensions, downscale_rgba8};
 // `DerivativeFormat` and `verify_still_format` are deliberately *not* re-exported here: they are
 // owned by the unconditional `crate::derivative_format`, because the crates that receive a

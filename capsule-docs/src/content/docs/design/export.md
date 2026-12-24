@@ -1,16 +1,21 @@
 ---
 title: Export
-description: The planned plaintext export of assets and albums to a folder or archives any tool can read
+description: The plaintext export of assets and albums to a folder or archives any tool can read
 audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:c24381e8ea406a9fdea57d15ba838f3edaf5a4efb01da2014bace1af7c20e6cf
   basis: sha256:d5695e1691911bb5087ff186b84f02816620d8526182be116495da17c6ccfef2
 governs:
+  - capsule-library/src/export.rs
+  - capsule-library/src/export/**
+  - capsule-core/src/media/rendition.rs
+  - capsule-cli/src/export.rs
+  - capsule-cli/src/cli/export.rs
   - capsule-library/src/import/archive.rs
 ---
 
-**Of this page only [](#reading-archives) is built** ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)). Today `capsule restore` writes decrypted originals, named by asset id, into a directory, and the only archive is the backup artifact. A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Re-importing one makes new assets.
+A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. `capsule export` does it today; the apps and the web client do not yet ([#1810](https://github.com/Capsulsaurus/Capsule/issues/1810)). It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Re-importing one makes new assets.
 
 ## Threat
 
@@ -18,7 +23,7 @@ Export crosses the boundary of everything else here: what leaves is plaintext. I
 
 ## Trust Boundary
 
-:::rules[What may leave]{complete planned="#1382"}
+:::rules[What may leave]{complete}
 
 T1. The strip follows [](/design/metadata/privacy/), strict by default. Every opt-in is chosen for one export and never stored. Two presets exist: share, the strict default, and archive, which keeps every row for a user moving their own library. The report says what was stripped.
 
@@ -28,15 +33,15 @@ T3. A remote original is verified against its content address before its plainte
 
 T4. Names are generated and never taken verbatim from metadata, so nothing is written outside the destination.
 
-T5. Renditions of bytes that came from elsewhere decode only where [](/design/clients/#sandboxed-decoder) allows.
+T5 (planned #1614). Renditions of bytes that came from elsewhere decode only where [](/design/clients/#sandboxed-decoder) allows.
 
-T6. Hidden assets are left out unless included for this one export. Trashed assets are never exported.
+T6. Hidden assets are left out unless included for this one export. Trashed assets are never exported. One the user named is refused aloud, and one a wider choice would take in is not part of it.
 
 :::
 
 ## Design
 
-One Rust implementation plans, renders, names, writes and resumes, behind the native apps, the web client and the CLI alike. Native code supplies only a **sink**: it creates an entry, writes its bytes in order, finishes or aborts it, and says whether a finished file can be reopened at an offset. A sink is a directory, a place the user picked in the system's document picker, or a browser download.
+One Rust implementation in `capsule-library` plans, renders, names, writes and resumes. It writes to a folder on a file system, and the CLI drives it. An app or a browser would supply another place to write and nothing else.
 
 ```mermaid title="Export"
 flowchart LR
@@ -47,11 +52,11 @@ flowchart LR
     journal -->|last| sums["Checksums and manifest"]:::accent
 ```
 
-:::rules[Planning]{complete planned="#1382"}
+:::rules[Planning]{complete}
 
 A1. Planning is pure over the library and the options. It fixes every entry, name, part and total, and reports refusals and warnings, before a byte is written. A run executes a plan, and a dry run is a plan alone.
 
-A2. No client re-implements any of it. The read-only web client exports too, since an export is a read.
+A2 (planned #1810). The apps and the web client export through the same implementation. No client re-implements any of it. The read-only web client exports too, since an export is a read.
 
 A3. A kind or size the build cannot produce is refused at planning and never replaced by another.
 
@@ -59,35 +64,36 @@ A3. A kind or size the build cannot produce is refused at planning and never rep
 
 ## Options
 
-The table is closed. `original` writes the imported bytes unchanged. `current` applies the user's corrections, to the sidecars and to any rendition.
+The table is closed. `original` writes the imported time and place, `current` the user's corrections of them. The bytes of an original are the imported ones either way. The table's defaults are the share preset's. The archive preset keeps file names, regions and the full location, writes both sidecars, and makes a folder per album.
+
+A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB are not offered yet ([#1811](https://github.com/Capsulsaurus/Capsule/issues/1811)), and JPEG XL refuses a photo with another profile than sRGB.
 
 | Option                | Values                                                                          | Default                      |
 | --------------------- | ------------------------------------------------------------------------------- | ---------------------------- |
 | Scope                 | assets, albums, a smart album or search result, a date range, the whole library | the selection                |
 | Version               | `original`, `current`                                                           | `current`                    |
-| Kind (`current`)      | `original`, `jpeg`, `png`, `tiff`, `jxl`                                        | `original`                   |
-| Quality (JPEG)        | low, medium, high, maximum                                                      | high                         |
-| Size (`current`)      | full; 640, 1280 or 2048 px long edge; a custom width, height or long edge       | full                         |
-| Colour profile        | keep, sRGB                                                                      | keep                         |
+| Kind                  | `original`, `jpeg`, `png`, `jxl`                                                | `original`                   |
+| Quality (JPEG, JXL)   | low, medium, high, maximum                                                      | high                         |
+| Size (renditions)     | full; at most a width, a height or a long edge, in pixels       | full                         |
 | Video                 | `original`                                                                      | `original`                   |
 | Paired files          | together, still only                                                            | together                     |
 | Stacks                | all members, primary only                                                       | all members                  |
 | Hidden assets         | excluded, included                                                              | excluded                     |
 | File names            | `original`, `title`, `sequential` with a prefix, `id`                           | `original`                   |
-| Subfolders            | `none`, `album`, `date` (`YYYY/MM` or `YYYY-MM-DD`), `album/date`               | `none`                       |
+| Subfolders            | `none`, `album`, `month` (`YYYY/MM`), `day` (`YYYY-MM-DD`), or an album and a date | `none`                       |
 | Sidecars              | none, XMP, JSON, both                                                           | none                         |
 | Metadata fields       | title and caption, labels, rating, people (regions)                             | all but people               |
 | Location              | strip, coarse (1,000 metres), full                                              | coarse                       |
 | Container             | folder, `zip`, `tar` (POSIX pax), `tgz`                                         | `zip` for more than one file |
-| Split size (archives) | none, 2, 4, 10, 50 GB                                                           | 4 GB                         |
+| Split size (archives) | none, or any size in MB or GB                                                           | 4 GB                         |
 
-:::rules[Options]{complete planned="#1382"}
+:::rules[Options]{complete}
 
-O1. The plan counts the originals that embed location, and the run warns before it starts. Removing what a file embeds needs `current` with a rendition kind, whose output carries only metadata the export wrote.
+O1. The plan counts the originals whose place came from the file itself, and the run warns before it starts. Removing what a file embeds needs a rendition kind, whose output carries its colour profile and no other metadata.
 
 O2. A Live Photo's still and clip, and a RAW and its JPEG, form one file group: one name stem, one folder, one archive part, never split. "Still only" drops the clip, and "primary only" keeps each stack's primary.
 
-O3. Coarse location is the grid of [](/design/metadata/privacy/#coarse-location). Strip removes location from the sidecars and, for a rendition, from the file.
+O3. Coarse location is the grid of [](/design/metadata/privacy/#coarse-location). Strip removes location from the sidecars. A rendition never holds one.
 
 O4 (planned #991). The user's exclusion zones apply to an export as to a share.
 
@@ -101,19 +107,19 @@ O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a stati
 
 ## File and Folder Names
 
-:::rules[Names]{complete planned="#1382"}
+:::rules[Names]{complete}
 
-N1. One plan always gives the same names. The extension comes from the content type written and never from the source name.
+N1. One plan always gives the same names. The extension of a rendition is its kind's. An original's is the one the library keeps it under, never the text of the imported name.
 
-N2. `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHMMSS` when none is recorded. The share preset always uses the capture time.
+N2. `original` is the imported file name, or the capture time as `YYYY-MM-DD_HHMMSS` when none is recorded or the name may not leave. The share preset uses the capture time unless this export keeps the names.
 
-N3. `title` is the first line of the caption, or else `original`. `sequential` is the prefix with a zero-padded counter in timeline order. `id` is the asset id.
+N3. `title` is the first line of the caption, or else `original`. `sequential` is the prefix with a zero-padded counter, oldest first. `id` is the asset id.
 
-N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped, and a component is cut to 255 bytes at a character boundary, keeping the extension. No name is absolute, contains `..` or is a link.
+N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped, and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
 
-N5. Collisions are resolved case-insensitively in plan order: later names gain `(2)` after a space, `(3)` before the extension, shared by a file group.
+N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains ` (2)`, then ` (3)`, shared by a file group.
 
-N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset in several albums is written once in each, and the manifest records the copies.
+N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset has one album, so it is written once.
 
 N7. A file's modification time is its effective capture time, in a ZIP as the UTC extended timestamp and the DOS field.
 
@@ -121,13 +127,13 @@ N7. A file's modification time is its effective capture time, in a ZIP as the UT
 
 ## Sidecars
 
-:::rules[Sidecars]{complete planned="#1382"}
+:::rules[Sidecars]{complete}
 
 S1. A sidecar is made from the stripped copy and never from the library's own.
 
 S2. XMP is `{stem}.xmp`, or `{name}.{ext}.xmp` where two files share a stem. It carries caption, title, labels, rating, effective capture time, location and, when kept, regions as Metadata Working Group regions.
 
-S3. JSON is `{name}.{ext}.json`, a documented `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest.
+S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id, imported and effective capture times, caption, labels, rating, location with its precision in metres, albums, stack, kept regions and the plaintext digest.
 
 :::
 
@@ -135,27 +141,27 @@ S3. JSON is `{name}.{ext}.json`, a documented `capsule-export-sidecar/v1` object
 
 Archives are written with `zip`, and its directory parser reads them (:adr[0052]).
 
-:::rules[Archives]{complete planned="#1382"}
+:::rules[Archives]{complete}
 
 Z1. A ZIP follows PKWARE APPNOTE 6.3.10 and is written front to back with no seek. Media is stored, sidecars and the manifest may be deflated, and every entry has a data descriptor. Entries are regular files, with no encryption, symlink or executable mode.
 
 Z2. ZIP64 is used from the all-ones value of each field and not past it: an entry of `0xFFFFFFFF` bytes or more, a part with 65,535 entries or more, or any offset of `0xFFFFFFFF` or more.
 
-Z3. Each part is a complete archive with its own directory, named `{name}-001.zip` and so on, and never a spanned ZIP. Sizes are decimal, so a 4 GB part fits FAT32.
+Z3. Each part is a complete archive with its own directory, named `{name}-001.zip` and so on, and never a spanned ZIP. A single one is `{name}.zip`. Sizes are decimal, so a 4 GB part fits FAT32.
 
-Z4. A part closes before an entry or file group that would pass its size, and at 250,000 entries in any case, which bounds memory. A file group larger than the size gets its own part, which the plan reports.
+Z4. A part closes before an entry or file group that would pass its size, and at 250,000 entries in any case, which bounds memory. A file group larger than the size gets its own part, which the plan reports. Nothing foretells how well a rendition compresses, so planning counts its raw pixels.
 
-Z5. One plan writes the same order, names and bytes. Only the export time in the manifest differs.
+Z5. One plan writes the same order, names and bytes, however often it is stopped. The export time in the manifest is the plan's.
 
 :::
 
 ## Manifest and Checksums
 
-:::rules[Integrity record]{complete planned="#1382"}
+:::rules[Integrity record]{complete}
 
 M1. Every export carries `SHA256SUMS` in GNU coreutils format, so it can be checked without Capsule.
 
-M2. `capsule-export.json` holds the format version, the options, the time, the part index and count and, for each entry, its path, asset id, role in its group, size, SHA-256, the provenance head it was written from and what was stripped.
+M2. `capsule-export.json` holds the format version, the options but for what was chosen and whether hidden photos were included, the time, the part index and count and, for each entry, its path, asset id, role in its group, size, SHA-256, the provenance head it was written from and what was stripped.
 
 M3. Both are the last entries of each part. In a folder they are written last, through a rename, so their presence means the export is complete.
 
@@ -163,13 +169,13 @@ M3. Both are the last entries of each part. In a folder they are written last, t
 
 ## Resumable Export
 
-:::rules[Jobs]{complete planned="#1382"}
+:::rules[Jobs]{complete}
 
 R1. A run is a job with a UUIDv7, kept in the library with its plan, options and a journal of finished entries. It can be listed, resumed and cancelled, and is deleted when finished or cancelled.
 
-R2. A folder sink writes through a temporary name. Resume skips each journaled file whose size still matches, and removes stray temporaries.
+R2. A folder export writes through a temporary name. Resume skips each journaled file whose size still matches, and removes stray temporaries.
 
-R3. An archive sink resumes by part. A finished part is never rewritten. An unfinished one is truncated after its last finished entry where the sink allows it, and rewritten otherwise, so at most one part is lost.
+R3. An archive resumes by part. A finished part whose size still matches is never rewritten. An unfinished one is written again from its start, so at most one part is lost.
 
 R4. An entry that fails midway cannot be taken back from a streamed archive, so the part is rewritten without that asset and the asset is reported. A folder deletes the temporary.
 
@@ -177,13 +183,13 @@ R5. An asset that changed since planning is written as it is, with that head in 
 
 R6. A remote original is verified in a staging file before its entry starts. The cost is one asset of disk, and a failed fetch touches no archive.
 
-R7. Memory is bounded by one chunk, one decode and one part's directory, whatever the size of an asset or of the export.
+R7. No original is held in memory unless it is decoded for a rendition. Beside that, memory holds the plan, which grows with the number of files, and one part's directory.
 
 R8. Progress is one set of typed events for every client: planned, entry started, bytes written (at most ten a second), entry finished with its outcome, part finished with its digest, and finished.
 
 R9. Fetches run as user-requested originals, so a metered path asks first ([](/design/networking-admission/)).
 
-R10. Cancelling stops at the next entry boundary for an archive, at once for a folder, and the job stays resumable.
+R10. Stopping, by an interrupt or by the caller, leaves the job resumable. Cancelling a job forgets it and leaves its finished files where they are.
 
 R11. A full destination stops the run in a resumable state.
 
@@ -191,7 +197,7 @@ R11. A full destination stops the run in a resumable state.
 
 ## Command Line
 
-:::rules[The export command]{complete planned="#1382"}
+:::rules[The export command]{complete}
 
 L1. `capsule export` reaches every option, and `resume`, `list` and `cancel` act on jobs. A dry run prints entries, bytes, parts, refusals and warnings, and writes nothing. The backup artifact is another command.
 
@@ -215,8 +221,18 @@ D1. A reader treats every archive as hostile. Names are cleaned, are only compar
 
 - Reading: `capsule-library/src/import/archive/tests.rs::an_entry_that_is_not_what_it_declares_is_refused`, `capsule-library/src/import/archive/tests.rs::names_never_leave_the_archive_and_never_merge`, `capsule-library/src/import/archive/tests.rs::arbitrary_bytes_never_panic`.
 
-The export itself is not tested. The tests to write: names and parts from a plan; each preset reaching exactly its rows; a wrong digest never finished; `sha256sum -c`; ZIP64 archives read back through the reader, fuzzed, and opened by Info-ZIP, 7-Zip, bsdtar, Python, Java, Windows Explorer and macOS Archive Utility; a kill at every stage resuming to identical bytes; more bytes and more entries than memory or one part holds; and snapshots of every report.
+- Names: `capsule-library/src/export/names/tests.rs::a_component_is_a_name_every_file_system_takes`, `no_text_leaves_its_folder` and `names_that_differ_in_case_alone_are_the_same_name` in the same file, and `capsule-library/src/export/tests.rs::every_selection_and_scheme_has_its_names`.
+- What leaves: `capsule-library/src/export/tests.rs::the_share_preset_takes_away_what_the_archive_preset_keeps`, `capsule-library/src/export/tests.rs::hidden_and_trashed_photos_stay_unless_the_hidden_ones_are_asked_for`, `capsule-library/src/export/tests.rs::a_rendition_is_smaller_and_what_cannot_be_rendered_is_refused`.
+- Groups and parts: `capsule-library/src/export/tests.rs::a_pair_shares_one_name_and_one_archive`.
+- Formats: `capsule-library/src/export/archive/tests.rs::a_zip_streams_its_entries_and_keeps_both_times`, `a_zip_of_more_entries_than_the_old_field_holds_is_read_back` and `a_tar_keeps_long_names_and_old_dates` in the same file. `archives_past_four_gigabytes_open_in_other_tools` there writes 8 GiB and is run by hand: Info-ZIP, 7-Zip and Python read the result.
+- Damage and interruption: `capsule-library/src/export/tests.rs::a_damaged_original_is_in_no_archive_and_the_rest_is`, `capsule-library/src/export/tests.rs::a_run_stopped_anywhere_resumes_to_the_same_bytes`, `capsule-library/src/export/tests.rs::a_journal_cut_off_in_a_line_and_a_file_cut_short_are_written_again`, `capsule-library/src/export/tests.rs::nothing_in_the_destination_is_written_over`.
+- Remote originals: `capsule-library/src/export/tests.rs::an_original_that_is_elsewhere_is_fetched_checked_and_not_kept`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`.
+- The command: `capsule-cli/tests/json_contract.rs::export_json_plans_writes_and_exits_by_what_is_left_out`, `capsule-cli/tests/json_contract.rs::export_json_lists_resumes_and_cancels_a_cut_off_run`.
+
+**Windows Explorer and macOS Archive Utility are untested**, and so are bsdtar and Java. Also untested: a full disk, and a process killed rather than stopped.
 
 ## Gaps
 
-Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).
+- The apps and the web client [#1810](https://github.com/Capsulsaurus/Capsule/issues/1810), TIFF and sRGB [#1811](https://github.com/Capsulsaurus/Capsule/issues/1811).
+- Archives proven in other tools, and read back before a run is finished [#1812](https://github.com/Capsulsaurus/Capsule/issues/1812).
+- Exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991), edits [#1291](https://github.com/Capsulsaurus/Capsule/issues/1291), video renditions [#907](https://github.com/Capsulsaurus/Capsule/issues/907), the sandboxed decoder [#1614](https://github.com/Capsulsaurus/Capsule/issues/1614).

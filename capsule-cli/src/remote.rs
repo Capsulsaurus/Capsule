@@ -1997,6 +1997,36 @@ pub async fn fetch_originals(
     outcome
 }
 
+/// Run the export `plan`, fetching each of the `missing` originals just before it is written
+/// ([`crate::export::FromServer`]). The inner result is the export's own.
+///
+/// # Errors
+///
+/// As [`restore()`], before anything is written.
+#[instrument(skip_all, fields(missing = missing.len()))]
+pub async fn export(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+    plan: &capsule_library::export::Plan,
+    missing: &[Uuid],
+    options: RestoreOptions,
+    on_event: &mut dyn FnMut(capsule_library::export::Event<'_>) -> std::ops::ControlFlow<()>,
+) -> Result<
+    Result<capsule_library::export::ExportReport, capsule_library::export::RunError>,
+    RemoteError,
+> {
+    let session = resume_session(remote, store).await?;
+    let drained = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await;
+    let outcome = drained.map(|entries| {
+        let source = blob_source(remote, session.clone());
+        let mut originals = crate::export::FromServer::new(&source, entries, missing, options);
+        tokio::task::block_in_place(|| workspace.export(plan, &mut originals, on_event))
+    });
+    checkpoint(store, &session).await;
+    outcome
+}
+
 fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
     // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
     HttpBlobSource::new(

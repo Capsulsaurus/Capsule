@@ -385,10 +385,10 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed
-off), the fields the privacy table lists are stripped from its sidecar unless the user opts in for that one export. A
-member of the album is inside the boundary on whatever server (:rule[design/metadata/privacy#E7]). A share link does this
-today, and plaintext export is not built.
+X1. When an asset crosses a trust boundary (a share link or a plaintext export), the fields the privacy table lists are
+stripped from its sidecar unless the user opts in for that one export. A member of the album is inside the boundary on
+whatever server (:rule[design/metadata/privacy#E7]), and so is the encrypted backup artifact, which only the owner's
+secret opens.
 
 X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
 is not a crossing.

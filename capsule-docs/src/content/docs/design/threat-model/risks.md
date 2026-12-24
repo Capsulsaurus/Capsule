@@ -337,11 +337,11 @@ R16. The suggestion map is read whole and its checksum verified before use, rebu
 
 :::rules[Mitigation]{complete}
 
-R17 (planned #1382). The matrix runs in CI, and every finished part is read back by a different library and checked against its checksums before it is reported finished.
+R17 (planned #1812). The matrix runs in CI, and every finished part is read back by a different library and checked against its checksums before it is reported finished.
 
 :::
 
-**Status.** Not built. **Owner:** [](/design/export/).
+**Status.** Partly: Info-ZIP, 7-Zip and Python read an archive with ZIP64 fields when run by hand. The CI matrix and the read-back are not built ([#1812](https://github.com/Capsulsaurus/Capsule/issues/1812)), and Windows Explorer and macOS Archive Utility are untested. **Owner:** [](/design/export/).
 
 ### Hand-off judged on device clocks
 

@@ -1414,3 +1414,57 @@ async fn a_cache_fetch_brings_a_trashed_original_back() {
     assert_eq!(fx.workspace.read_plaintext(&asset).unwrap(), sound);
     assert_eq!(fx.workspace.assets_without_original(), vec![purged]);
 }
+
+/// `export` over the same server: an original that is not on this device is fetched for the
+/// export alone, and one the server does not list is left out and named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_fetches_what_this_device_does_not_hold() {
+    use capsule_library::export::{Container, ExportOptions, Selection};
+
+    let fx = fixture("export", 3);
+    let sound = fx.workspace.read_plaintext(&fx.assets[0]).unwrap();
+    for id in &fx.assets[..2] {
+        std::fs::remove_file(fx.workspace.original_path(id).unwrap()).unwrap();
+    }
+    let languages = capsule_library::places::Languages::new(["en"]).unwrap();
+    let places = capsule_library::lifecycle::Places {
+        finder: &(),
+        languages: &languages,
+    };
+    let out = Scratch::new("export-out");
+    let staging = Scratch::new("export-staging");
+    let mut export = ExportOptions::share(Selection::Library);
+    export.container = Container::Folder;
+    let destination = out.path().join("photos");
+    let plan = fx
+        .workspace
+        .plan_export(export, destination, places)
+        .unwrap();
+    let source = MockSource::new(fx.blobs.clone());
+    let (missing, _) = plan.remote();
+    assert_eq!(missing.len(), 2);
+    let mut originals = crate::export::FromServer::new(
+        &source,
+        vec![fx.entries[0].clone(), fx.entries[2].clone()],
+        &missing,
+        options(staging.path(), RestoreScope::Library),
+    );
+    let report = tokio::task::block_in_place(|| {
+        fx.workspace.export(&plan, &mut originals, &mut |_| {
+            std::ops::ControlFlow::Continue(())
+        })
+    })
+    .unwrap();
+    assert_eq!((report.files, report.failed.len()), (2, 1), "{report:#?}");
+    assert_eq!(report.failed[0].asset, fx.assets[1]);
+    assert!(report.failed[0].reason.contains("does not list it"));
+    let entry = plan.entries().find(|entry| entry.asset == fx.assets[0]);
+    let written = plan.destination.join(&entry.unwrap().path);
+    assert_eq!(std::fs::read(written).unwrap(), sound);
+    assert!(!fx.workspace.has_original(&fx.assets[0]), "not kept");
+    assert!(
+        crate::restore::present_stems(staging.path())
+            .unwrap()
+            .is_empty()
+    );
+}
