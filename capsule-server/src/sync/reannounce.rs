@@ -199,6 +199,16 @@ struct Walked {
     address: ContentAddress,
 }
 
+impl Walked {
+    /// Whether the record puts the asset in the trash or takes it out.
+    fn trashes(&self) -> bool {
+        matches!(
+            self.manifest.core.action,
+            Action::Delete | Action::TrashRestore
+        )
+    }
+}
+
 /// A refusal, logged with the reason the wire does not carry.
 fn refuse(asset: Option<&AssetId>, refusal: Refusal, reason: &'static str) -> Answer {
     tracing::info!(asset = ?asset.map(AssetId::as_str), ?refusal, reason, "a re-announced manifest was refused");
@@ -426,9 +436,15 @@ impl Chain {
         self.walked[self.base..].iter().rev()
     }
 
-    /// The manifests after the base, oldest first: what the restore ledgers as lifecycle ops.
-    fn after_base(&self) -> impl Iterator<Item = &Walked> {
-        self.walked[..self.base].iter().rev()
+    /// The manifests the restore ledgers as lifecycle ops, oldest first: every one after the base,
+    /// and every delete and restore, which decide whether the asset is in the trash wherever in the
+    /// chain they are.
+    fn ops(&self) -> impl Iterator<Item = &Walked> {
+        let after_base = |at: usize| at < self.base;
+        let walked = self.walked.iter().enumerate().rev();
+        walked
+            .filter(move |(at, walked)| after_base(*at) || walked.trashes())
+            .map(|(_, walked)| walked)
     }
 }
 
@@ -675,8 +691,8 @@ fn asked_until(delete: &ManifestCore, now: Timestamp) -> Option<Timestamp> {
     Some(crate::store::deadline(now, asked))
 }
 
-/// The deadline the records after the base leave on the asset, all received at `now`: `None` when it
-/// ends live, as a rebuild of what [`commit`] ledgers finds it.
+/// The deadline the deletes and restores of the chain leave on the asset, all received at `now`:
+/// `None` when it ends live, as a rebuild of what [`commit`] ledgers finds it.
 fn deadline_after(
     chain: &Chain,
     authority: &WritePrecondition,
@@ -685,7 +701,7 @@ fn deadline_after(
     now: Timestamp,
 ) -> Option<Option<Timestamp>> {
     let mut running = None;
-    for walked in chain.after_base() {
+    for walked in chain.ops() {
         let core = &walked.manifest.core;
         match core.action {
             Action::Delete => {
@@ -903,14 +919,13 @@ async fn advance(
     })
 }
 
-/// The lifecycle token a manifest after the metadata-bearing one is ledgered under, as the ops
-/// route ledgers it.
+/// The lifecycle token a manifest replayed as an op is ledgered under, as the ops route ledgers it.
 fn op_token(action: Action) -> Option<&'static str> {
     match action {
         Action::DerivativeAdd | Action::DerivativeReplace => Some(OpAction::Derivative.as_str()),
         Action::Delete => Some(OpAction::Delete.as_str()),
         Action::TrashRestore => Some(OpAction::TrashRestore.as_str()),
-        // These name a metadata blob, so the walk stopped at them.
+        // These name a metadata blob, so none is after the base.
         Action::Create | Action::Replace | Action::MetadataUpdate => None,
     }
 }
@@ -933,11 +948,27 @@ async fn commit(
     let reannounce_id = Uuid::now_v7().to_string();
     let received_at = clock.now().to_string();
     let base = chain.base();
+    let append = async |event: LedgerEvent, at: Timestamp| {
+        let kind = event.kind();
+        let appended = ledger.append(owner, event, at, signer).await;
+        appended
+            .map(|_| ())
+            .map_err(|error| Unavailable(format!("ledger a {kind} entry: {error}")))
+    };
 
     // Before the index is touched: a row never exists without the entries a rebuild needs. The
     // provenance entries run from the `create` to the base, oldest first, so a replay supersedes
-    // each with the next as the live index did.
+    // each with the next as the live index did. A delete or restore among them is ledgered as the op it is, at its place, and every op at the
+    // instant the row was judged at, which is what a rebuild counts a window from.
+    let judged_at = restore.row.updated_at;
+    let mut ops = lifecycle_events(chain, authority, album_retention_secs, None).into_iter();
+    let mut through_base = chain.through_base();
     for blob in &restore.custody {
+        if through_base.next().is_some_and(Walked::trashes) {
+            let event = ops.next().expect("a delete or restore is an op");
+            append(event, judged_at).await?;
+            continue;
+        }
         let content_hash = Hash32::from_hex(blob.address.as_str())
             .map_err(|_| Unavailable("a content address is not a digest".to_owned()))?;
         let event = LedgerEvent::Custody {
@@ -952,18 +983,10 @@ async fn commit(
             received_at: received_at.clone(),
             reannounced: true,
         };
-        ledger
-            .append(owner, event, clock.now(), signer)
-            .await
-            .map_err(|error| Unavailable(format!("ledger custody: {error}")))?;
+        append(event, clock.now()).await?;
     }
-    // At the instant the row was judged at, which is what a rebuild counts a window from.
-    let judged_at = restore.row.updated_at;
-    for event in lifecycle_events(chain, authority, album_retention_secs, None) {
-        ledger
-            .append(owner, event, judged_at, signer)
-            .await
-            .map_err(|error| Unavailable(format!("ledger a lifecycle op: {error}")))?;
+    for event in ops {
+        append(event, judged_at).await?;
     }
 
     let outcome = context
@@ -1033,8 +1056,8 @@ async fn commit(
     })
 }
 
-/// One lifecycle entry per manifest after the metadata-bearing one, oldest first, carrying
-/// `position` once the restore has minted one.
+/// One lifecycle entry per manifest that is replayed as an op ([`Chain::ops`]), oldest first,
+/// carrying `position` once the restore has minted one.
 ///
 /// A manifest's hash is the next one's `prior_provenance_hash`, which is how the walk read it;
 /// the head's is the hash of the bytes the client sent.
@@ -1045,7 +1068,7 @@ fn lifecycle_events(
     position: Option<FeedPosition>,
 ) -> Vec<LedgerEvent> {
     chain
-        .after_base()
+        .ops()
         .filter_map(|walked| {
             let core = &walked.manifest.core;
             op_token(core.action).map(|action| LedgerEvent::Lifecycle {

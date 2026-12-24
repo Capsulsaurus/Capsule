@@ -1151,6 +1151,200 @@ async fn a_retried_delete_is_never_due_earlier_than_the_index_has_it() {
     }
 }
 
+/// A purge is of what is in the trash, so an unrecorded restore before a confirmed one was refused.
+#[tokio::test]
+async fn a_confirmed_purge_undoes_a_restore_that_was_refused() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "kept out", false).await;
+    server.delete(&alice, &id, false, None).await;
+    let late = retention() + jiff::SignedDuration::from_hours(1);
+    refused_restore(&server, &alice, &id, late).await;
+    let purge_seq = server.append(&alice, purge_entry(&id)).await;
+    let purged = server.index.purge(&id, retention()).await;
+    purged.expect("the index purges");
+    server.append(&alice, purged_entry(&id, purge_seq)).await;
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+    report.expect("a pass");
+    assert_eq!(rows(&index).await, rows(&server.index).await);
+}
+
+/// A metadata update nothing recorded, and then a recorded delete onto the head before it: the row
+/// names the metadata it had, and the delete's window is its own.
+#[tokio::test]
+async fn a_refused_metadata_update_leaves_the_metadata_that_was_there() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "edited", false).await;
+    let row = server.index.read(&id).await.expect("read").expect("a row");
+    let head = row.chain_head.expect("a head");
+
+    let metadata = server.store(b"metadata of a refused update").await;
+    let create: capsule_core::crypto::provenance::ProvenanceRecord =
+        capsule_core::cbor::from_slice(&manifest(&id, &metadata)).expect("decodes");
+    let mut core = create.manifest.core;
+    core.action = Action::MetadataUpdate;
+    core.prior_provenance_hash = Some(head);
+    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
+    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let uuid = uuid::Uuid::parse_str(id.as_str()).expect("a uuid");
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(uuid, signed, Some(head));
+    let bytes = capsule_core::cbor::to_canonical_vec(&record).expect("encodes");
+    server.store(&bytes).await;
+    let update = LedgerEvent::Lifecycle {
+        terms: None,
+        asset_id: id.as_str().to_owned(),
+        action: OpAction::MetadataUpdate.as_str().to_owned(),
+        manifest_hash: Some(hash_bytes(&bytes)),
+        sync_seq: None,
+        album_seq: None,
+    };
+    server.append(&alice, update).await;
+    server.delete(&alice, &id, false, None).await;
+    server.sign(&alice).await;
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+    report.expect("a pass");
+    assert_eq!(rows(&index).await, rows(&server.index).await);
+}
+
+/// Ops of one asset in the order they were ledgered, some of which the index never applied. The
+/// next recorded one says which: it is judged over the state it chains onto, so the row is the live
+/// one. Where nothing says, the window ends no earlier than either would have it.
+#[tokio::test]
+async fn an_op_that_was_never_applied_moves_no_deadline() {
+    use Action::{Delete, TrashRestore};
+    let hour = jiff::SignedDuration::from_hours(1);
+    let ends = |hours: i32| Some(retention() + hour * hours);
+    let tombstoned = AssetState::Tombstoned;
+    // Each op: its action, the op it chains onto (0 is the create), and whether it was recorded. An
+    // op is received an hour after the one before it.
+    type Op = (Action, usize, bool);
+    let cases: [(&str, Vec<Op>, usize, Option<Timestamp>); 7] = [
+        (
+            "a refused delete, then one that was applied",
+            vec![(Delete, 0, false), (Delete, 0, true)],
+            2,
+            ends(1),
+        ),
+        (
+            "an unrecorded delete that the next record follows was applied",
+            vec![(Delete, 0, false), (Delete, 1, true)],
+            2,
+            ends(0),
+        ),
+        (
+            "a refused restore moves no window that runs",
+            vec![
+                (Delete, 0, true),
+                (TrashRestore, 1, false),
+                (Delete, 1, true),
+            ],
+            3,
+            ends(0),
+        ),
+        (
+            "two refused ones in a row",
+            vec![
+                (Delete, 0, false),
+                (TrashRestore, 1, false),
+                (Delete, 0, true),
+            ],
+            3,
+            ends(2),
+        ),
+        (
+            "the first of two unrecorded ones was applied",
+            vec![
+                (Delete, 0, false),
+                (TrashRestore, 1, false),
+                (Delete, 1, true),
+            ],
+            3,
+            ends(0),
+        ),
+        (
+            "nothing says which delete was applied",
+            vec![(Delete, 0, false), (Delete, 0, false)],
+            1,
+            ends(1),
+        ),
+        (
+            "nothing says whether the delete or the restore was, and a restored photo has no end",
+            vec![
+                (Delete, 0, true),
+                (Delete, 1, false),
+                (TrashRestore, 1, false),
+            ],
+            2,
+            None,
+        ),
+    ];
+    for (what, ops, head, until) in cases {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "raced", false).await;
+        let created = server.index.read(&id).await.expect("read");
+        let mut hashes = vec![created.and_then(|row| row.chain_head).expect("a head")];
+        for (at_hour, (action, prior, recorded)) in ops.into_iter().enumerate() {
+            let received = at() + hour * i32::try_from(at_hour).expect("a few");
+            let bytes = raced_record(&id, hashes[prior], action, at_hour);
+            server.store(&bytes).await;
+            hashes.push(hash_bytes(&bytes));
+            let op = match action {
+                Delete => OpAction::Delete,
+                _ => OpAction::TrashRestore,
+            };
+            for seq in [None, Some(3 + at_hour as u64)] {
+                if seq.is_some() && !recorded {
+                    continue;
+                }
+                let event = LedgerEvent::Lifecycle {
+                    terms: (action == Delete).then(|| crate::index::DeleteTerms::by_owner(&alice)),
+                    asset_id: id.as_str().to_owned(),
+                    action: op.as_str().to_owned(),
+                    manifest_hash: Some(hash_bytes(&bytes)),
+                    sync_seq: seq,
+                    album_seq: seq,
+                };
+                crate::ledger::AnchoredLedger::new(server.ledger.clone(), server.index.clone())
+                    .append(&alice, event, received, &server.signer)
+                    .await
+                    .expect("an append lands");
+            }
+        }
+        server.sign(&alice).await;
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+        report.expect("a pass");
+        let row = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(row.state, tombstoned, "{what}");
+        assert_eq!(row.retention_until, until, "{what}");
+        assert_eq!(row.chain_head, Some(hashes[head]), "{what}");
+        assert!(
+            row.superseded.len() < hashes.len(),
+            "{what}: what was refused is not of the chain"
+        );
+    }
+}
+
+/// [`op_record`], told apart from another by its client version.
+fn raced_record(asset: &AssetId, prior: Hash32, action: Action, nth: usize) -> Vec<u8> {
+    let record: capsule_core::crypto::provenance::ProvenanceRecord =
+        capsule_core::cbor::from_slice(&op_record(asset, prior, action)).expect("decodes");
+    let mut core = record.manifest.core;
+    core.client_version = format!("raced-{nth}");
+    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
+    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let id = uuid::Uuid::parse_str(asset.as_str()).expect("a uuid");
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(id, signed, Some(prior));
+    capsule_core::cbor::to_canonical_vec(&record).expect("a record encodes")
+}
+
 /// A rebuilt row is under the hold its owner's moderation record still shows, and the report names
 /// it. One that an earlier restore already serves again is a fault the operator is told of.
 #[tokio::test]

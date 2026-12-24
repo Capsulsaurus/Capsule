@@ -409,6 +409,32 @@ async fn directory_history(
     Ok(history)
 }
 
+/// What an unrecorded op was replayed over, to go back to when it turns out not to have been applied.
+#[derive(Debug, Clone)]
+struct Before {
+    head: Option<(ContentAddress, Option<Hash32>, ManifestCore)>,
+    state: Option<AssetState>,
+    retention_until: Option<Option<Timestamp>>,
+    superseded: Vec<ContentAddress>,
+    named: NamedBlobs,
+    /// The provenance and metadata blobs, which an op re-points.
+    blobs: Vec<BlobRef>,
+    dangling: Vec<ContentAddress>,
+    updated_at: Option<Timestamp>,
+    unresolved: bool,
+}
+
+impl Before {
+    /// The deadline of the delete the asset was in the trash by, if it was there.
+    fn running(&self) -> Option<Option<Timestamp>> {
+        (self.state == Some(AssetState::Tombstoned)).then(|| self.retention_until.flatten())
+    }
+
+    fn head_hash(&self) -> Option<Hash32> {
+        self.head.as_ref().and_then(|(_, hash, _)| *hash)
+    }
+}
+
 /// One asset's facts, accumulated over its ledger entries in ledger order.
 #[derive(Debug, Default)]
 struct Accumulated {
@@ -429,9 +455,9 @@ struct Accumulated {
     state: Option<AssetState>,
     /// A lifecycle op's retention floor, when one applied.
     retention_until: Option<Option<Timestamp>>,
-    /// The deadline that was running before the `delete` at the head, while nothing says that the
-    /// index applied that one: a retry of it may be the one the index applied.
-    unproven_delete: Option<Option<Option<Timestamp>>>,
+    /// The state before each op at the head that nothing says the index applied, oldest first. The
+    /// next recorded op tells: it chains onto the last of them that was, and the others go.
+    unproven: Vec<Before>,
     /// Addresses the replay named that the store does not hold. Reported when the replay ends,
     /// unless a purge retired the reference first.
     dangling: Vec<ContentAddress>,
@@ -471,6 +497,7 @@ impl Accumulated {
             Some(UserId::new(custody.upload_user_id.as_str()))
         };
         if custody.reannounced {
+            self.unproven.clear();
             self.state = None;
             self.retention_until = None;
         }
@@ -480,6 +507,68 @@ impl Accumulated {
     /// The deadline of the delete the asset is in the trash by, if it is there.
     fn running(&self) -> Option<Option<Timestamp>> {
         (self.state == Some(AssetState::Tombstoned)).then(|| self.retention_until.flatten())
+    }
+
+    /// Remember the state before an op that nothing says the index applied. `unresolved` is whether
+    /// the asset was before it.
+    fn doubt(&mut self, unresolved: bool) {
+        let repointed =
+            |blob: &&BlobRef| matches!(blob.role, BlobRole::Provenance | BlobRole::Metadata);
+        self.unproven.push(Before {
+            head: self.head.clone(),
+            state: self.state,
+            retention_until: self.retention_until,
+            superseded: self.superseded.clone(),
+            named: self.named.clone(),
+            blobs: self.blobs.values().filter(repointed).cloned().collect(),
+            dangling: self.dangling.clone(),
+            updated_at: self.updated_at,
+            unresolved,
+        });
+    }
+
+    /// Go back to before the unrecorded op at `at` and the ones that followed it: a record the
+    /// index applied shows that it did not apply them.
+    fn undo(&mut self, at: usize) {
+        let before = self.unproven.swap_remove(at);
+        self.unproven.clear();
+        self.head = before.head;
+        self.state = before.state;
+        self.retention_until = before.retention_until;
+        self.superseded = before.superseded;
+        self.named = before.named;
+        self.blobs
+            .retain(|(role, _), _| *role != BlobRole::Provenance);
+        self.blobs.extend(
+            before
+                .blobs
+                .into_iter()
+                .map(|blob| ((blob.role, blob.address.as_str().to_owned()), blob)),
+        );
+        self.dangling = before.dangling;
+        self.updated_at = before.updated_at;
+        self.unresolved = before.unresolved;
+    }
+
+    /// Settle what was in doubt by a record the index applied onto the head `prior`.
+    fn settle(&mut self, prior: Option<Hash32>) {
+        let head = self.head.as_ref().and_then(|(_, hash, _)| *hash);
+        if head != prior
+            && let Some(at) = self.doubted_over(prior)
+        {
+            tracing::debug!(
+                "a recorded op chains onto the head before an unrecorded one, which was not applied"
+            );
+            self.undo(at);
+        }
+        self.unproven.clear();
+    }
+
+    /// The op before which the head was `prior`, the latest of them.
+    fn doubted_over(&self, prior: Option<Hash32>) -> Option<usize> {
+        self.unproven
+            .iter()
+            .rposition(|before| before.head_hash() == prior)
     }
 
     /// Take the names `core` carries, as the index does when its manifest is applied.
@@ -891,6 +980,9 @@ async fn accumulate(
                 if !replay.device_check(asset, &signed, facts, report) {
                     return Ok(());
                 }
+                if matches!(record.resolution, Resolution::Indexed { .. }) {
+                    facts.settle(parsed.core.prior_provenance_hash);
+                }
                 supersede(facts, &address);
                 facts.renamed(&parsed.core);
                 facts.made(replay.owner, record, &parsed.core);
@@ -990,7 +1082,17 @@ async fn apply_lifecycle(
             tracing::debug!(%asset, ledger_seq = op.ledger_seq, "an unconfirmed purge keeps the asset's references");
             return Ok(());
         }
+        // The index purges only what is in its trash. A restore nothing recorded was refused, then.
+        if facts.state != Some(AssetState::Tombstoned)
+            && let Some(at) = facts
+                .unproven
+                .iter()
+                .rposition(|before| before.running().is_some())
+        {
+            facts.undo(at);
+        }
         if facts.state == Some(AssetState::Tombstoned) || facts.head.is_none() {
+            facts.unproven.clear();
             facts.blobs.clear();
             facts.superseded.clear();
             facts.dangling.clear();
@@ -1014,16 +1116,17 @@ async fn apply_lifecycle(
     if *head_address == address {
         // Unless nothing says that the first try was applied: then this one may be, and it was
         // received later. The later end of the two is never before the one the index holds.
-        if let Some(running) = facts.unproven_delete {
+        if let Some(before) = facts.unproven.last()
+            && op.action == OpAction::Delete.as_str()
+        {
+            let running = before.running();
             let (_, _, core) = facts.head.as_ref().expect("read above");
             let retried = deadline_of(replay.owner, op, facts, running, core);
             let held = facts.retention_until.flatten();
-            facts.retention_until = Some(held.zip(retried).map(|(held, again)| held.max(again)));
-            if op.sync_seq.is_some() {
-                facts.unproven_delete = None;
-            }
+            facts.retention_until = Some(later(held, retried));
         }
         if let Some(seq) = op.sync_seq {
+            facts.unproven.clear();
             facts.prove(seq, op.album_seq);
         }
         return Ok(());
@@ -1048,10 +1151,30 @@ async fn apply_lifecycle(
         report.foreign_manifests.push((asset.clone(), address));
         return Ok(());
     }
+    let prior = parsed.core.prior_provenance_hash;
+    let unresolved = facts.unresolved;
     if let Some(seq) = op.sync_seq {
+        // The index applied this one, so what it chains onto was the head: the unrecorded ops
+        // replayed since were refused, and those before it were not.
+        facts.settle(prior);
         facts.prove(seq, op.album_seq);
     } else {
-        if parsed.core.prior_provenance_hash != head_hash {
+        if prior != head_hash {
+            // Either this one was applied or the one replayed in its place, and nothing says
+            // which. If a delete is among them, it must not end earlier than the live row's may.
+            if let Some(at) = facts.doubted_over(prior)
+                && let Some(held) = facts.running()
+            {
+                let running = facts.unproven[at].running();
+                let other = if op.action == OpAction::Delete.as_str() {
+                    deadline_of(replay.owner, op, facts, running, &parsed.core)
+                } else if op.action == OpAction::TrashRestore.as_str() {
+                    None
+                } else {
+                    running.flatten()
+                };
+                facts.retention_until = Some(later(held, other));
+            }
             tracing::debug!(%asset, action = %op.action, "an unrecorded op does not chain; the index refused it");
             return Ok(());
         }
@@ -1080,6 +1203,9 @@ async fn apply_lifecycle(
         return Ok(());
     }
 
+    if op.sync_seq.is_none() {
+        facts.doubt(unresolved);
+    }
     supersede(facts, &address);
     // Read as a manifest above, so the store holds it; a blob gone between the two reads is
     // dangling all the same.
@@ -1099,10 +1225,8 @@ async fn apply_lifecycle(
             facts.dangling.push(metadata);
         }
     }
-    facts.unproven_delete = None;
     if op.action == OpAction::Delete.as_str() {
         let running = facts.running();
-        facts.unproven_delete = op.sync_seq.is_none().then_some(running);
         facts.retention_until = Some(deadline_of(replay.owner, op, facts, running, &parsed.core));
         facts.state = Some(AssetState::Tombstoned);
     } else if op.action == OpAction::TrashRestore.as_str() {
@@ -1111,6 +1235,11 @@ async fn apply_lifecycle(
     }
     facts.head = Some((address, Some(manifest_hash), parsed.core));
     Ok(())
+}
+
+/// The later of two ends of a window, `None` being never.
+fn later(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
+    a.zip(b).map(|(a, b)| a.max(b))
 }
 
 /// The deadline a replayed `delete` leaves on its asset, by the rule the index applied it under

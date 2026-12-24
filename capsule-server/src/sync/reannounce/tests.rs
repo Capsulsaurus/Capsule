@@ -1107,6 +1107,58 @@ async fn a_held_delete_restores_its_row_as_a_tombstone() {
     }
 }
 
+/// A photo in the trash whose metadata was written since, as an edit of one that was moved is: the
+/// row comes back in the trash, under a deadline, and so does the rebuilt one. A restore in the
+/// middle of the chain takes it out again, and a delete there still counts after an update.
+#[tokio::test]
+async fn an_update_over_a_delete_restores_a_tombstone() {
+    use Action::{Delete, MetadataUpdate, TrashRestore};
+    for (actions, trashed) in [
+        (vec![Delete, MetadataUpdate], true),
+        (vec![Delete, MetadataUpdate, MetadataUpdate], true),
+        (vec![Delete, TrashRestore, MetadataUpdate], false),
+        (vec![Delete, MetadataUpdate, TrashRestore], false),
+        (vec![Delete, TrashRestore, Delete, MetadataUpdate], true),
+    ] {
+        let server = Server::new();
+        let asset = Asset::new("moved");
+        asset.hold(&server).await;
+        let mut head = asset.create();
+        for action in &actions {
+            server.store(&head).await;
+            head = if *action == MetadataUpdate {
+                server.store(b"a caption").await;
+                asset.update(&head, b"a caption")
+            } else {
+                asset.after(&head, *action)
+            };
+        }
+        server.store(&head).await;
+        let answer = server.reannounce(alice(), &head).await;
+        assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+        let row = server.index.read(&asset.asset_id()).await.expect("read");
+        let row = row.expect("a row");
+        let state = if trashed {
+            AssetState::Tombstoned
+        } else {
+            AssetState::Visible
+        };
+        assert_eq!(row.state, state, "{actions:?}");
+        assert_eq!(row.retention_until.is_some(), trashed, "{actions:?}");
+        assert_eq!(row.chain_head, Some(hash_bytes(&head)));
+        assert_eq!(row.superseded.len(), actions.len());
+
+        let rebuilt = server.rebuilt().await.read(&asset.asset_id()).await;
+        let rebuilt = rebuilt.expect("read").expect("a row");
+        assert_eq!(rebuilt.state, row.state, "{actions:?}");
+        assert_eq!(rebuilt.retention_until, row.retention_until, "{actions:?}");
+        assert_eq!(rebuilt.chain_head, row.chain_head, "{actions:?}");
+        assert_eq!(rebuilt.superseded, row.superseded, "{actions:?}");
+        assert_eq!(rebuilt.position(), row.position(), "{actions:?}");
+        assert_eq!(roles(&rebuilt), roles(&row), "{actions:?}");
+    }
+}
+
 fn carol() -> Uuid {
     Uuid::from_u128(11)
 }
