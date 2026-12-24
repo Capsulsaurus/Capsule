@@ -7,6 +7,7 @@
 //! not, so the window runs on a blocking section of a multi-thread runtime.
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use capsule_core::crypto::hash::Hash32;
@@ -15,8 +16,8 @@ use capsule_library::import::{
     SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,
 };
-use capsule_library::library::{StorageVerdict, StorageVerifier, VerifierError};
-use capsule_library::lifecycle::{StreamedImport, Workspace};
+use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
+use capsule_library::lifecycle::{LifecycleError, StreamedImport, Workspace};
 use capsule_sdk::auth::Session;
 use capsule_sdk::verify::{CustodyVerifier, HeldRelease, ReleaseCoordinator};
 use serde::Serialize;
@@ -34,8 +35,9 @@ use crate::session::SessionStore;
 /// metadata and the catalog's journal are written beside it.
 pub const HEADROOM_MARGIN: u64 = 256 * 1024 * 1024;
 
-/// Why a streaming import did not run. Nothing has been imported when one is returned, except
-/// under [`Window`](Self::Window)'s index failures.
+/// Why a streaming import has no report. Under [`Remote`](Self::Remote) nothing was imported.
+/// Under [`Window`](Self::Window) the files before the one the library failed at may have been:
+/// they are in the library, and the next run goes on from them.
 #[derive(Debug, Error)]
 pub enum StreamImportError {
     /// The server could not be used: no session, or its keys cannot be fetched.
@@ -101,6 +103,10 @@ impl From<&StreamHalt> for StreamPause {
 /// What a `capsule import --stream` run did: the document `--json` prints.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct StreamImportReport {
+    /// Originals an earlier run had to keep, released by this one before its first file.
+    pub released_earlier: usize,
+    /// Originals an earlier run had to keep that the server still does not confirm.
+    pub kept_earlier: usize,
     /// Files imported, uploaded, confirmed and released.
     pub released: usize,
     /// Files imported whose local original stays: not confirmed yet, or the upload paused.
@@ -117,6 +123,8 @@ pub struct StreamImportReport {
     pub outcomes: Vec<StreamFileOutcome>,
     /// With `--move`, what became of the sources the library already held before this run.
     pub moved_duplicates: Option<MoveReleaseSummary>,
+    /// Why those sources were not looked at. They are kept, and the next run tries again.
+    pub moved_duplicates_error: Option<String>,
 }
 
 impl StreamImportReport {
@@ -177,6 +185,8 @@ impl StreamImportReport {
         let count =
             |wanted: StreamFileStatus| outcomes.iter().filter(|o| o.status == wanted).count();
         Self {
+            released_earlier: 0,
+            kept_earlier: 0,
             released: count(StreamFileStatus::Released),
             retained: count(StreamFileStatus::Retained) + count(StreamFileStatus::UploadPaused),
             duplicates: count(StreamFileStatus::Duplicate),
@@ -185,11 +195,24 @@ impl StreamImportReport {
             paused: run.halted.as_ref().map(StreamPause::from),
             outcomes,
             moved_duplicates: None,
+            moved_duplicates_error: None,
         }
     }
 
-    /// Why the command exits non-zero: the run paused, or a file failed. A file merely kept is
-    /// neither, because the next run releases it.
+    /// Add what became of the Move sources the library already held.
+    fn note_held_sources(&mut self, released: Result<MoveReleaseSummary, RemoteError>) {
+        match released {
+            Ok(moved) => self.moved_duplicates = Some(moved),
+            Err(error) => {
+                tracing::warn!(%error, "stream import: the held sources were not released");
+                self.moved_duplicates_error = Some(error.to_string());
+            }
+        }
+    }
+
+    /// Why the command exits non-zero: the run paused, a file failed, or the sources already
+    /// held were not looked at. A file merely kept is none of them, because the next run
+    /// releases it.
     #[must_use]
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(pause) = &self.paused {
@@ -199,17 +222,30 @@ impl StreamImportReport {
                 pause.detail.as_deref().map_or_default(|d| format!(": {d}"))
             ));
         }
-        (self.errors > 0).then(|| format!("{} file(s) could not be imported", self.errors))
+        if self.errors > 0 {
+            return Some(format!("{} file(s) could not be imported", self.errors));
+        }
+        self.moved_duplicates_error
+            .as_ref()
+            .map(|error| format!("the sources the library already held were kept, because {error}"))
     }
 }
 
 /// The closing line a person reads.
 #[must_use]
 pub fn summary_line(report: &StreamImportReport) -> String {
-    format!(
+    let mut line = format!(
         "Done: {} imported and released, {} kept on this device, {} duplicate(s), {} error(s).",
         report.released, report.retained, report.duplicates, report.errors
-    )
+    );
+    if report.released_earlier + report.kept_earlier > 0 {
+        let _ = write!(
+            line,
+            " Of an earlier run's originals, {} released, {} still kept.",
+            report.released_earlier, report.kept_earlier
+        );
+    }
+    line
 }
 
 /// The server behind the window: pushes the file in flight, then answers the release gate from
@@ -264,17 +300,45 @@ impl AssetUploader for ServerLink<'_> {
                     )
                 });
             }
-            if let Some(asset) = workspace.asset(&imported.asset_id) {
-                let held = [HeldRelease::for_head(asset)];
-                self.custody
-                    .replace(Some(self.coordinator.resolve_custody(&held).await));
-            }
+            self.ask_custody(workspace, &imported.asset_id).await;
             Ok(())
         })
     }
 }
 
 impl ServerLink<'_> {
+    /// Ask the server what it holds of `asset_id`, for the gate to read.
+    async fn ask_custody(&self, workspace: &Workspace, asset_id: &Uuid) {
+        self.custody.replace(None);
+        if let Some(asset) = workspace.asset(asset_id) {
+            let held = [HeldRelease::for_head(asset)];
+            self.custody
+                .replace(Some(self.coordinator.resolve_custody(&held).await));
+        }
+    }
+
+    /// Put every original an earlier run had to keep to the gate again, one at a time, so that a
+    /// verdict is as fresh as in the window. How many were released and how many are still kept.
+    fn release_earlier(&self, workspace: &Workspace) -> Result<(usize, usize), StreamImportError> {
+        let failed = |error: LifecycleError| StreamingError::Import(error.to_string());
+        let (mut released, mut kept) = (0, 0);
+        for asset_id in workspace.unreleased_streamed().map_err(failed)? {
+            self.runtime
+                .block_on(self.ask_custody(workspace, &asset_id));
+            let decision = workspace
+                .release_streamed_original(self, asset_id)
+                .map_err(failed)?;
+            match decision {
+                ReleaseDecision::Release => released += 1,
+                ReleaseDecision::Retain(reason) => {
+                    tracing::info!(%asset_id, ?reason, "stream import: an earlier original is still kept");
+                    kept += 1;
+                }
+            }
+        }
+        Ok((released, kept))
+    }
+
     fn custody<T>(
         &self,
         ask: impl FnOnce(&CustodyVerifier) -> Result<T, VerifierError>,
@@ -318,7 +382,8 @@ pub struct StreamRun<'a> {
 ///
 /// The server is asked before anything is imported: with no session, or no attestation keys, the
 /// run ends with the library as it was. Assets an earlier run imported and could not upload are
-/// pushed first, which is how a paused run goes on.
+/// pushed first, and the originals it kept go through the release gate again, which is how a
+/// paused run goes on.
 ///
 /// Must run on a multi-thread runtime: the window blocks its thread while the network works.
 ///
@@ -373,6 +438,9 @@ async fn stream_with(
         coordinator: ReleaseCoordinator::new(verify, keys),
         custody: RefCell::new(None),
     };
+    // First, because they take up the room this run needs.
+    let (released_earlier, kept_earlier) =
+        tokio::task::block_in_place(|| link.release_earlier(workspace))?;
     let window = tokio::task::block_in_place(|| {
         execute_streaming(
             run.plan,
@@ -389,6 +457,8 @@ async fn stream_with(
         )
     })?;
     let mut report = StreamImportReport::new(run.plan, &window);
+    report.released_earlier = released_earlier;
+    report.kept_earlier = kept_earlier;
 
     // A Move source the library already held was never the window's to release.
     if run.config.import_mode == capsule_core::domain::ImportMode::Move {
@@ -398,11 +468,15 @@ async fn stream_with(
             .map(|(source, asset_id): (PathBuf, Uuid)| MovedSource { source, asset_id })
             .collect();
         if !held.is_empty() {
-            report.moved_duplicates =
-                Some(remote::release_moved_with(remote, workspace, session, &held).await?);
+            // The window is done, so its report stands whatever happens here.
+            report.note_held_sources(
+                remote::release_moved_with(remote, workspace, session, &held).await,
+            );
         }
     }
     tracing::info!(
+        released_earlier,
+        kept_earlier,
         released = report.released,
         retained = report.retained,
         paused = report.paused.is_some(),
@@ -410,3 +484,6 @@ async fn stream_with(
     );
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests;

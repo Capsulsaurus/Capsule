@@ -73,7 +73,7 @@ V8. A verdict is point-in-time. It releases nothing once 60 seconds have passed 
 
 W1. Deleting a Move-mode import source. The local commit never deletes it: source and library copy must both read back as the signed original, then the gate must pass. With no server to ask, every source is kept.
 
-W2. Each release of a streaming import's window ([](/design/import/pipeline/#import-upload-streaming-mode)). The command line streams; no app does.
+W2. Each release of a streaming import's window, and of what an earlier window had to keep ([](/design/import/pipeline/#import-upload-streaming-mode)). The command line streams; no app does.
 
 W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/design/filesystem/client/#space-recovery)). The gated release exists; no command or app calls it.
 

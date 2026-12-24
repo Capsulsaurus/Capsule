@@ -190,6 +190,11 @@ pub(crate) fn time_batches_dir(root: &Path) -> PathBuf {
     root.join(".library").join("time-batches")
 }
 
+/// Where a streaming import lists the originals it has not released yet, one empty file per asset.
+pub(crate) fn streaming_dir(root: &Path) -> PathBuf {
+    root.join(".library").join("streaming")
+}
+
 /// `.library/trash/{uuid}.{ext}`
 pub fn trash_path(root: &Path, uuid: &Uuid, ext: &str) -> PathBuf {
     root.join(".library")

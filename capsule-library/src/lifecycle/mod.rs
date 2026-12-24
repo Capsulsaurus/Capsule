@@ -58,6 +58,7 @@ mod reseal;
 mod rotation;
 mod search;
 mod sharing;
+mod streamed;
 mod superseded;
 mod sync_apply;
 pub mod time_batch;
@@ -583,9 +584,6 @@ pub struct SignedImport {
 pub struct StreamedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
-    /// The local library original's path — released (its file deleted and owned-original
-    /// representation row dropped) only on a `durable` verdict.
-    pub local_original: PathBuf,
     /// The external Move-mode source path, if any — deleted only on a `durable` verdict.
     pub move_source: Option<PathBuf>,
 }

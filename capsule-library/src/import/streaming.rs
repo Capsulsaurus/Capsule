@@ -9,7 +9,7 @@
 //! 1. Import the next file onto the signed path — with source release *deferred*
 //!    ([`Workspace::import_asset_streaming`](crate::lifecycle::Workspace::import_asset_streaming)).
 //! 2. Upload its bundle via the injected [`AssetUploader`] seam.
-//! 3. Confirm durability + custody through the [`ReleaseGate`] over the injected
+//! 3. Confirm durability + custody through the [`ReleaseGate`](crate::library::ReleaseGate) over the injected
 //!    [`StorageVerifier`] seam.
 //! 4. **Release** the local original (and delete the Move-mode source) *only* on the `durable`
 //!    verdict, so the device never drops the only copy of bytes the server has not confirmed.
@@ -23,7 +23,6 @@
 
 use std::path::PathBuf;
 
-use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
@@ -31,9 +30,7 @@ use uuid::Uuid;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
-use crate::library::{
-    ReleaseDecision, ReleaseGate, RetainReason, StorageVerifier, available_bytes,
-};
+use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{StreamedImport, Workspace};
 
 // ── The injected network seam ─────────────────────────────────────────────────
@@ -474,6 +471,10 @@ where
             source: path.clone(),
         });
         imported_members.push((imported.asset_id.to_string(), *role));
+        // Listed before anything can stop the run, so the next one releases what this one keeps.
+        workspace
+            .list_streamed(&imported.asset_id)
+            .map_err(|e| StreamingError::Import(e.to_string()))?;
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.
@@ -527,10 +528,10 @@ where
 }
 
 /// Run the release gate for a just-uploaded asset and act on it: on `Release`, delete the local
-/// original + drop its owned-original representation row (it becomes a server-only asset); on
-/// `Retain`, leave every local byte in place. A Move-mode source is released through
+/// original ([`Workspace::release_streamed_original`]), after which it is a server-only asset; on
+/// `Retain`, leave it in place and listed for the next run. A Move-mode source is released through
 /// [`Workspace::release_move_source`], which reads it and the local original back against the
-/// signed hash before the gate, so its decision is the one acted on here.
+/// signed hash before the gate; the local original then goes through the gate too.
 fn release_after_verify<V: StorageVerifier>(
     workspace: &mut Workspace,
     verifier: &V,
@@ -541,31 +542,21 @@ fn release_after_verify<V: StorageVerifier>(
     // touched: both copies are read back against the signed hash, then the gate decides, and
     // the source is deleted only on `Release`. A source that fails the read-back keeps the
     // local original too — it is then the one copy known to be intact.
-    let decision = if let Some(src) = &imported.move_source {
-        workspace
+    let source_decision = match &imported.move_source {
+        Some(src) => workspace
             .release_move_source(verifier, imported.asset_id, src)
-            .map_err(|e| StreamingError::Import(e.to_string()))?
-    } else {
-        // The crypto half of the gate: the asset self-verified on import, but re-check freshly.
-        let verify_asset_accepted = workspace
-            .verify(&imported.asset_id)
-            .is_ok_and(|o| o == VerifyOutcome::Accept);
-        ReleaseGate::new(verifier).may_release(
-            imported.asset_id,
-            &workspace.release_blob_hashes(&imported.asset_id),
-            verify_asset_accepted,
-        )
+            .map_err(|e| StreamingError::Import(e.to_string()))?,
+        None => ReleaseDecision::Release,
+    };
+    let decision = match source_decision {
+        ReleaseDecision::Release => workspace
+            .release_streamed_original(verifier, imported.asset_id)
+            .map_err(|e| StreamingError::Import(e.to_string()))?,
+        kept @ ReleaseDecision::Retain(_) => kept,
     };
 
     match decision {
         ReleaseDecision::Release => {
-            let _ = std::fs::remove_file(&imported.local_original);
-            // The owned-original representation row is keyed by the hyphenated UUID, matching
-            // `Workspace::index_original_representation` (the writer).
-            workspace
-                .db()
-                .remove_representation(&imported.asset_id.to_string(), "original")
-                .map_err(|e| StreamingError::Db(e.to_string()))?;
             on_event(StreamingEvent::Released {
                 asset_id: imported.asset_id,
             });

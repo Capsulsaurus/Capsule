@@ -1099,6 +1099,7 @@ design/import/pipeline	T2	43a02082d9e308ca
 design/import/pipeline	T3	7741a7923f1fdac5
 design/import/pipeline	T4	3962288775c6dc19
 design/import/pipeline	T5	fc1a14b85f19e0a3
+design/import/pipeline	T6	0109ef489e0773b3
 design/licensing	I1	15f0b14807c5ad8b
 design/licensing	I2	23e5cec55515383a
 design/licensing	I3	846e5aa061f1cd36
@@ -2234,7 +2235,7 @@ design/transfer/durability	V6	35f1a915764658ef
 design/transfer/durability	V7	36a9595a8ffbe5db
 design/transfer/durability	V8	eeed6ada90bd2786
 design/transfer/durability	W1	5cb9933728937e39
-design/transfer/durability	W2	208456421e4802ae
+design/transfer/durability	W2	02ba638c40f8f8d8
 design/transfer/durability	W3	c6d30c13df7e3da8
 design/transfer/durability	W4	d9cbb51a99128517
 design/transfer/durability	W5	761f1d163c4b77d1

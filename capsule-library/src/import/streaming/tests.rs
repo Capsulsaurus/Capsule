@@ -114,6 +114,74 @@ fn write_sources(dir: &Path, n: usize) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// What a run had to keep is released by the next one: an original whose upload paused the window
+/// and one the gate kept are both listed, go only through the gate, and leave the list with it.
+/// An original imported the ordinary way is never on it.
+#[test]
+fn what_a_run_kept_is_released_by_the_next_and_nothing_else_is() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 3);
+    let mut ws = signed_workspace(lib.path());
+    let ordinary = ws.import_asset(ws.default_album_id(), &sources[0]).unwrap();
+    let config = ImportConfig::default();
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let refusing = MockVerifier {
+        durable: false,
+        receipt: true,
+    };
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &DisconnectOnNth {
+                n: 2,
+                seen: Cell::new(0),
+            },
+            verifier: &refusing,
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+    assert_eq!(report.retained_count(), 2);
+    assert!(report.is_halted());
+
+    let left = ws.unreleased_streamed().unwrap();
+    assert_eq!(left.len(), 2);
+    assert!(!left.contains(&ordinary));
+    assert!(
+        !ws.release_streamed_original(&refusing, left[0])
+            .unwrap()
+            .is_release()
+    );
+    assert_eq!(ws.unreleased_streamed().unwrap(), left, "still listed");
+    assert!(ws.has_original(&left[0]));
+
+    let holding = MockVerifier {
+        durable: true,
+        receipt: true,
+    };
+    for id in &left {
+        assert!(
+            ws.release_streamed_original(&holding, *id)
+                .unwrap()
+                .is_release()
+        );
+        assert!(!ws.has_original(id));
+    }
+    assert!(ws.unreleased_streamed().unwrap().is_empty());
+    assert!(ws.has_original(&ordinary));
+}
+
 /// Streaming release gating (smoke): a `durable` verdict + verified receipt releases each
 /// local original (its owned-original row dropped, its file deleted) while the asset row
 /// survives; a non-`durable` verdict leaves every local copy in place.

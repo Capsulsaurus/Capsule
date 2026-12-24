@@ -1476,13 +1476,8 @@ impl Workspace {
             enrichment,
         };
         let asset_id = self.import_asset_with(album_id, src, &opts)?.asset_id;
-        let asset = self
-            .assets
-            .get(&asset_id)
-            .expect("asset just inserted by import_asset_with");
         Ok(StreamedImport {
             asset_id,
-            local_original: self.media_path(asset),
             move_source: move_source.then(|| src.to_path_buf()),
         })
     }

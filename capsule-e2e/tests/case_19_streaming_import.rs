@@ -134,3 +134,53 @@ async fn e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none()
     sent.sort();
     assert!(back == sent, "every original restores byte for byte");
 }
+
+/// A run that lost the server keeps the file it was at. The same command goes on: it uploads and
+/// releases that one, though its plan now calls the source a duplicate, and imports the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_case_19_a_paused_streaming_import_releases_what_it_kept() {
+    let server = Server::boot().await;
+    let mut device = Device::register(&server, "streaming-paused").await;
+    let source = device.staging.path().join("card");
+    std::fs::create_dir_all(&source).expect("the source directory");
+    for name in ["a.jpg", "b.jpg"] {
+        std::fs::write(source.join(name), name).expect("the source file writes");
+    }
+    let home = tempfile::tempdir().expect("a temp CLI home");
+    let store = SessionStore::new(home.path().join("session.json"));
+    let signed_in = device.login_again(&server).await;
+    store
+        .save(&signed_in.export().await.expect("a live session exports"))
+        .expect("the session persists");
+
+    // Nothing listens where the uploads go.
+    let cut = RemoteConfig {
+        upload_endpoint: "http://127.0.0.1:9/v1/upload".to_owned(),
+        ..remote_for(&server)
+    };
+    let paused = stream(&cut, &store, &mut device.workspace, &source)
+        .await
+        .expect("a pause is a report");
+    assert!(paused.paused.is_some(), "{paused:#?}");
+    assert_eq!((paused.released, paused.retained), (0, 1), "{paused:#?}");
+    let kept = device.workspace.asset_ids();
+    assert_eq!(kept.len(), 1);
+    assert!(device.workspace.has_original(&kept[0]));
+
+    let resumed = stream(&remote_for(&server), &store, &mut device.workspace, &source)
+        .await
+        .expect("the run goes on");
+    assert_eq!(resumed.released_earlier, 1, "{resumed:#?}");
+    assert_eq!(resumed.kept_earlier, 0, "{resumed:#?}");
+    assert_eq!(
+        (resumed.released, resumed.duplicates),
+        (1, 1),
+        "{resumed:#?}"
+    );
+    assert!(resumed.paused.is_none());
+    assert_eq!(
+        device.workspace.assets_without_original(),
+        device.workspace.asset_ids(),
+        "no original is left on the device"
+    );
+}
