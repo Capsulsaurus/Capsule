@@ -59,7 +59,7 @@ L5. Cached renditions are derived and never a source of truth.
 
 L6. The index is migrated forward in place, never dropped, because a rebuild cannot recover what was never written to a sidecar ([](/design/versioning/#client-catalog-migration)).
 
-L7. One process at a time opens a library, held by an operating-system lock on `.library/lock`. The file itself is never deleted and never decides anything: it only names the holder for the message a refused opener shows. A holder that is killed loses the lock with its process, so nobody has to judge a leftover file. A volume that has no file locks refuses the open.
+L7. One process at a time opens a library, held by an operating-system lock on `.library/lock`. The file itself is never deleted and never decides anything: it only names the holder for the message a refused opener shows. A holder that is killed loses the lock with its process, so nobody has to judge a leftover file. A volume that has no file locks refuses the open. Creating a library takes the same lock, and a failed creation removes a directory only while it holds it.
 
 L8. A label record is plaintext on disk like a sidecar and sealed under the album's key whenever it leaves the device.
 
@@ -131,7 +131,7 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 
 ## Validation
 
-- Layout: `capsule-library/src/library/init/tests.rs::test_init_creates_skeleton_dirs`, `capsule-library/src/library/open/tests.rs::test_open_refuses_a_catalog_newer_than_this_build_untouched`, `capsule-library/src/library/lock/tests.rs::test_double_acquire_fails`, `capsule-library/src/library/lock/tests.rs::racing_openers_never_both_hold_the_lock`.
+- Layout: `capsule-library/src/library/init/tests.rs::test_init_creates_skeleton_dirs`, `capsule-library/src/library/open/tests.rs::test_open_refuses_a_catalog_newer_than_this_build_untouched`, `capsule-library/src/library/lock/tests.rs::test_double_acquire_fails`, `capsule-library/src/library/lock/tests.rs::racing_openers_never_both_hold_the_lock`, `capsule-library/src/library/lock/tests.rs::another_process_holds_the_lock_until_it_ends`, `capsule-library/src/library/init/tests.rs::a_failure_before_the_lock_is_held_removes_nothing`.
 - Refused records: `capsule-library/src/lifecycle/album/tests.rs::a_refused_authority_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/album/tests.rs::an_undecodable_seed_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/open/tests.rs::a_refused_directory_is_set_aside_before_it_is_replaced`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::hidden_survives_index_loss_on_a_real_signed_library`.
 - Eviction: `capsule-library/src/library/cache/tests.rs::sweep_deletes_cache_files_and_rows_but_not_canonical_media`, `capsule-library/src/library/cache/tests.rs::a_copied_library_sweeps_its_own_files_and_no_other`, `capsule-library/src/lifecycle/integrity/tests.rs::a_repaired_import_is_never_the_sweeps_to_take`, `capsule-library/src/lifecycle/sync_apply/tests.rs::an_asset_this_device_made_is_its_own_when_adopted_again`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_evicted_originals_back`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_a_trashed_original_back`, `capsule-sdk/src/cache_budget/tests.rs::class_change_mid_session_replans_without_dropping_pinned_or_owned`.

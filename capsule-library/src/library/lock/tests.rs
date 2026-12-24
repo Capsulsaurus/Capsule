@@ -83,3 +83,56 @@ fn a_leftover_record_does_not_hold_the_lock() {
         LibraryLock::try_acquire(tmp.path()).expect("nobody holds it");
     }
 }
+
+/// The child half of [`another_process_holds_the_lock_until_it_ends`]: run only when that test
+/// re-executes this binary with `CAPSULE_TEST_LOCK_CHILD` naming the library.
+#[test]
+fn lock_child_holds_it_until_it_is_killed() {
+    let Ok(root) = std::env::var("CAPSULE_TEST_LOCK_CHILD") else {
+        return;
+    };
+    let _held = LibraryLock::try_acquire(Path::new(&root)).unwrap();
+    println!("CAPSULE-LOCK-HELD");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
+/// Another process is refused by the lock and named in the refusal, and one that is killed leaves
+/// a library the next opener can take, although nothing in it got to release anything.
+#[test]
+fn another_process_holds_the_lock_until_it_ends() {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Command, Stdio};
+
+    if std::env::var_os("CAPSULE_TEST_LOCK_CHILD").is_some() {
+        return;
+    }
+    let tmp = library_dir();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "library::lock::tests::lock_child_holds_it_until_it_is_killed",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("CAPSULE_TEST_LOCK_CHILD", tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let held = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.contains("CAPSULE-LOCK-HELD"));
+    assert!(held, "the child never took the lock");
+    let refused = LibraryLock::try_acquire(tmp.path());
+    let id = child.id();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    match refused {
+        Err(LibraryError::Locked { pid, .. }) => assert_eq!(pid, id),
+        other => panic!("expected Locked, got {other:?}"),
+    }
+    LibraryLock::try_acquire(tmp.path()).expect("a killed holder holds nothing");
+}

@@ -1236,3 +1236,51 @@ fn a_failing_step_rolls_back_and_leaves_the_previous_version() {
         "a failed step must roll back its own DDL"
     );
 }
+
+/// A step cut off after it did part of its work leaves nothing of it, and the next open does it
+/// again: the search index of v11, whose tables come before the statement that fails, and v12,
+/// which has replaced the embeddings by then.
+#[test]
+fn an_interrupted_search_or_generation_step_is_done_again_whole() {
+    let rows = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM embeddings", [], |r| r.get(0))
+            .unwrap()
+    };
+    for (poison, blocked, stamp) in [
+        // The name an index late in the step needs.
+        (
+            "CREATE TABLE idx_search_carriers_asset (x INTEGER);",
+            "idx_search_carriers_asset",
+            10,
+        ),
+        // The table the last statement fills, without its columns.
+        (
+            "CREATE TABLE embedding_generations (x INTEGER);",
+            "embedding_generations",
+            11,
+        ),
+    ] {
+        let conn = historical_conn(&FIXTURES[11]);
+        conn.execute_batch(
+            "INSERT INTO embeddings
+                 (asset_id, task, platform, model_id, model_version, vec_rowid, created_at)
+             VALUES ('a', 'semantic_search', 'p', 'm', '1', 1, 5);",
+        )
+        .unwrap();
+        conn.execute_batch(poison).unwrap();
+        match migrate(&conn).unwrap_err() {
+            MigrationError::Step { from, .. } => assert_eq!(from, stamp),
+            other => panic!("expected Step failure, got {other:?}"),
+        }
+        assert_eq!(read_user_version(&conn).unwrap(), stamp);
+        assert_eq!(table_exists(&conn, "search_assets"), stamp > 10);
+        assert!(!table_exists(&conn, "embeddings_v12"));
+        assert_eq!(rows(&conn), 1);
+
+        conn.execute_batch(&format!("DROP TABLE {blocked};"))
+            .unwrap();
+        assert_eq!(migrate(&conn).unwrap().from, stamp);
+        assert_eq!(rows(&conn), 1);
+        assert_eq!(schema_shape(&conn), current_shape());
+    }
+}

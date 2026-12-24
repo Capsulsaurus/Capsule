@@ -33,9 +33,26 @@ const SKELETON_DIRS: &[&str] = &[
 /// Create a new Capsule library at `root` with the given name.
 ///
 /// Fails if `root` is a non-empty directory. If `root` does not exist it is
-/// created. On any failure after the first directory is created, all created
-/// directories are removed before returning the error.
+/// created. On a failure once this call holds the library's lock, a root it
+/// created is removed again. Before that it removes nothing, because another
+/// process may be making its library there; a skeleton of empty directories
+/// can stay, which the next attempt has to be given as a new or empty root.
 pub fn init_library(root: &Path, name: &str) -> Result<Library, LibraryError> {
+    init_with(root, name, make_skeleton)
+}
+
+fn make_skeleton(root: &Path) -> Result<(), LibraryError> {
+    for dir in SKELETON_DIRS {
+        fs::create_dir_all(root.join(dir)).map_err(LibraryError::Io)?;
+    }
+    Ok(())
+}
+
+fn init_with(
+    root: &Path,
+    name: &str,
+    skeleton: impl FnOnce(&Path) -> Result<(), LibraryError>,
+) -> Result<Library, LibraryError> {
     let root_existed = root.exists();
     if root_existed {
         let has_entries = fs::read_dir(root)
@@ -47,31 +64,30 @@ pub fn init_library(root: &Path, name: &str) -> Result<Library, LibraryError> {
         }
     }
 
-    let result = init_inner(root, name);
-    // A library another process made here meanwhile is not this call's to remove.
-    let made_by_another = matches!(
-        result,
-        Err(LibraryError::Locked { .. } | LibraryError::AlreadyExists(_))
-    );
-    if result.is_err() && !root_existed && !made_by_another {
-        let _ = fs::remove_dir_all(root);
-    }
-    result
-}
-
-fn init_inner(root: &Path, name: &str) -> Result<Library, LibraryError> {
-    for dir in SKELETON_DIRS {
-        fs::create_dir_all(root.join(dir)).map_err(LibraryError::Io)?;
-    }
-
+    skeleton(root)?;
     // Before anything is written into the skeleton: two processes can create one library at once,
     // and only the holder may go on.
     let lock = LibraryLock::try_acquire(root)?;
-    let version_path = root.join(".library/version.cbor");
-    if version_path.exists() {
+    // The other one finished while this one waited for nothing: its library is not this call's.
+    if root.join(".library/version.cbor").exists() {
         return Err(LibraryError::AlreadyExists(root.to_path_buf()));
     }
+    match fill(root, name) {
+        Ok((db, config)) => Ok(Library::new(root.to_path_buf(), db, config, lock)),
+        Err(error) => {
+            // Still under the lock, so nobody else has begun in it.
+            if !root_existed && let Err(left) = fs::remove_dir_all(root) {
+                tracing::warn!(root = %root.display(), error = %left, "library init: the unfinished library was not removed");
+            }
+            drop(lock);
+            Err(error)
+        }
+    }
+}
 
+/// Write what makes the skeleton at `root` a library.
+fn fill(root: &Path, name: &str) -> Result<(DatabaseDriver, LibraryConfigCbor), LibraryError> {
+    let version_path = root.join(".library/version.cbor");
     let now = now_secs();
 
     // Initialise SQLite.
@@ -97,7 +113,7 @@ fn init_inner(root: &Path, name: &str) -> Result<Library, LibraryError> {
     let config_path = root.join(".library/config.cbor");
     write_library_config(&config_path, &config).map_err(|e| LibraryError::Cbor(e.to_string()))?;
 
-    Ok(Library::new(root.to_path_buf(), db, config, lock))
+    Ok((db, config))
 }
 
 fn now_secs() -> i64 {
