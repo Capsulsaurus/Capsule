@@ -3,8 +3,8 @@
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
 use capsule_core::crypto::provenance::{
-    ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, NewerVersion, PROVENANCE_RECORD_VERSION,
-    ProvenanceRecord,
+    ASSET_MANIFEST_VERSION, Action, DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeRole,
+    KeyMode, ManifestCore, NewerVersion, PROVENANCE_RECORD_VERSION, ProvenanceRecord,
 };
 
 use super::*;
@@ -170,8 +170,86 @@ fn every_truncation_and_bit_flip_of_a_manifest_is_answered_without_a_panic() {
     }
 }
 
+fn derivative(adjust: impl FnOnce(&mut DerivativeCore)) -> Vec<u8> {
+    let mut core = DerivativeCore {
+        version: DERIVATIVE_MANIFEST_VERSION.to_owned(),
+        crypto_suite_id: 1,
+        protocol_version: Some("2026-01-01".to_owned()),
+        amk_version: Some(AmkVersion(0)),
+        source_asset_id: uuid::Uuid::from_u128(1),
+        role: DerivativeRole::Thumbnail,
+        format: "image/avif".to_owned(),
+        ciphertext_hash: hash_bytes(b"thumbnail"),
+        nonce_prefix: [0; 7],
+        plaintext_size: 64,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
+        generated_by_device: uuid::Uuid::from_u128(8),
+        generated_by_client: "capsule-cli/0.1.0".to_owned(),
+        model_id: None,
+        model_version: None,
+        generated_at: "2026-01-01T00:00:00Z".to_owned(),
+        prior_provenance_hash: None,
+        unknown: Default::default(),
+    };
+    adjust(&mut core);
+    let key = HybridSigningKey::from_seed64(&[1; 64]);
+    let manifest = core.sign(&key, &key).expect("a manifest signs");
+    capsule_core::cbor::to_canonical_vec(&manifest).expect("a manifest encodes")
+}
+
+#[test]
+fn a_derivative_manifest_is_bounded_and_held_to_its_own_schema() {
+    let parsed = |bytes: &[u8]| parse_valid_derivative(bytes).map(|_| ());
+    assert_eq!(parsed(&derivative(|_| {})), Ok(()));
+    let over = usize::try_from(MAX_MANIFEST_BYTES).expect("fits") + 1;
+    assert_eq!(
+        parsed(&vec![0_u8; over]),
+        Err(ManifestFault::TooLarge { size: over as u64 })
+    );
+    assert_eq!(parsed(b"not cbor"), Err(ManifestFault::Undecodable));
+    assert_eq!(
+        parsed(&encode(core())),
+        Err(ManifestFault::Undecodable),
+        "an asset manifest is not a derivative's"
+    );
+    assert_eq!(
+        parsed(&derivative(
+            |core| core.version = "derivative-manifest/v2".into()
+        )),
+        Err(ManifestFault::NewerVersion(NewerVersion::Derivative(2)))
+    );
+    assert_eq!(
+        parsed(&derivative(
+            |core| core.version = ASSET_MANIFEST_VERSION.into()
+        )),
+        Err(ManifestFault::Structural)
+    );
+    assert_eq!(
+        parsed(&derivative(|core| core.protocol_version = None)),
+        Err(ManifestFault::Structural)
+    );
+    assert_eq!(
+        parsed(&derivative(|core| core.format = "image/jpeg".into())),
+        Err(ManifestFault::UnknownFormat)
+    );
+    // An embedding's format is a grammar of its own.
+    assert_eq!(
+        parsed(&derivative(|core| {
+            core.role = DerivativeRole::Embedding;
+            core.format = "embedding/model/task".into();
+        })),
+        Ok(())
+    );
+    let bytes = derivative(|_| {});
+    for len in 0..bytes.len() {
+        let _ = parse_valid_derivative(&bytes[..len]);
+    }
+}
+
 #[test]
 fn each_fault_has_a_stable_name() {
+    assert_eq!(ManifestFault::UnknownFormat.as_str(), "unknown_format");
     assert_eq!(ManifestFault::TooLarge { size: 1 }.as_str(), "too_large");
     assert_eq!(ManifestFault::Undecodable.as_str(), "undecodable");
     assert_eq!(ManifestFault::Structural.as_str(), "structural");

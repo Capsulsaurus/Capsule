@@ -74,8 +74,8 @@ const CLIENT: &[Row<5>] = &[
             "Generating device **and** epoch write key",
             "Core",
             "Both",
-            "None (:rule[C8])",
-            "Built on clients",
+            "Device signature, directory, revocation, and envelope agreement (:rule[C8])",
+            "Built",
         ],
     },
     Row {

@@ -13,8 +13,8 @@
 //!
 //! What was used is read from the asset's own signed chain, so there is no second record of it to
 //! keep, to rebuild or to disagree. A chain is as long as the asset's edits, and only an upload of
-//! a `create` or `replace` manifest walks it. Derivatives are not covered: the server stores their
-//! manifests unread.
+//! a `create` or `replace` manifest walks it. Derivatives are not covered:
+//! theirs are not in the chain.
 //!
 //! [Encryption — Re-keying on Rewrite]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/cryptography/encryption.md#re-keying-on-rewrite
 //! [Risk Register — Nonce prefix reuse]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/threat-model/risks.md#nonce-prefix-reuse

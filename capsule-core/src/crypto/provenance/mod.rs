@@ -19,8 +19,9 @@ mod record;
 
 pub use action::{Action, DerivativeRole};
 pub use manifest::{
-    ASSET_MANIFEST_SCHEMA, ASSET_MANIFEST_VERSION, AssetManifest, DERIVATIVE_MANIFEST_VERSION,
-    DerivativeCore, DerivativeManifest, KeyMode, ManifestCore, ManifestSchema, WrappedFileKey,
+    ASSET_MANIFEST_SCHEMA, ASSET_MANIFEST_VERSION, AssetManifest, DERIVATIVE_MANIFEST_SCHEMA,
+    DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, KeyMode, ManifestCore,
+    ManifestSchema, WrappedFileKey,
 };
 pub use newer::NewerVersion;
 pub use record::{

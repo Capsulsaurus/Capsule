@@ -365,3 +365,39 @@ fn an_absent_lineage_is_wire_absent_and_does_not_move_the_signature() {
         crate::cbor::from_slice(&present).expect("a core with a lineage decodes");
     assert_eq!(back.upgraded_from, forked.upgraded_from);
 }
+
+#[test]
+fn a_derivative_manifest_names_its_newer_version_before_anything_else() {
+    // A later schema may add a role this build has no name for; what it reports is the version.
+    let map = |entries: Vec<(&str, Value)>| {
+        Value::Map(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    };
+    let bytes = |version: &str, protocol: &str| {
+        let core = map(vec![
+            ("version", version.into()),
+            ("protocol_version", protocol.into()),
+            ("role", "hologram".into()),
+        ]);
+        cbor::to_canonical_vec(&map(vec![("core", core)])).expect("encodes")
+    };
+    assert_eq!(
+        DerivativeManifest::decode(&bytes("derivative-manifest/v2", "2026-05-31")).map(|_| ()),
+        Err(NewerVersion::Derivative(2).into())
+    );
+    assert_eq!(
+        DerivativeManifest::decode(&bytes(DERIVATIVE_MANIFEST_VERSION, "2999-01-01")).map(|_| ()),
+        Err(NewerVersion::Protocol(jiff::civil::date(2999, 1, 1)).into())
+    );
+    assert!(matches!(
+        DerivativeManifest::decode(&bytes(DERIVATIVE_MANIFEST_VERSION, "2026-05-31")),
+        Err(RecordDecodeError::Malformed(_))
+    ));
+    assert_eq!(
+        ManifestSchema::of_derivative(ASSET_MANIFEST_VERSION),
+        ManifestSchema::Unsupported
+    );
+    assert_eq!(
+        ManifestSchema::of(DERIVATIVE_MANIFEST_VERSION),
+        ManifestSchema::Unsupported
+    );
+}

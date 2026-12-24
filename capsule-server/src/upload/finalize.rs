@@ -11,8 +11,8 @@
 //!    `WaitingForProcessing`, so two racing finalizers cannot both proceed.
 //! 2. **Recompute the hash** over the staged bytes and compare it to the declared one.
 //! 3. **Re-run the envelope battery**, against the clock and the authority *now* — a device
-//!    revoked or an album closed since creation does not slip through. A provenance blob is
-//!    then admitted only as a manifest its signer signed, under the key the uploader's published
+//!    revoked or an album closed since creation does not slip through. A provenance blob or a
+//!    derivative manifest is then admitted only as a manifest its signer signed, under the key the uploader's published
 //!    directory holds for that device ([`super::signer`]): the uploader need not be the signer
 //!    ([delegation]), so the signature, not the uploader, decides. A blob and the manifest that
 //!    names it also agree on the blob's header (`super::header`).
@@ -659,15 +659,25 @@ async fn run_claimed(
     }
 
     // 3. Invariant 15, against the album, the directory and the clock as they are now.
-    let (envelope, authority) = revalidate(context, record).await?;
+    let (envelope, mut authority) = revalidate(context, record).await?;
 
     // 3a. A provenance blob is the signed manifest: admitted only under its signer's key.
-    //     What it names is carried to step 6, where the blobs it names are compared with it.
-    let named = if record.blob_role == crate::store::BlobRole::Provenance {
-        Some(verify_signer(context, record, &envelope, digest.kept.as_deref()).await?)
-    } else {
-        verify_header(context, record, &envelope, &address, source).await?;
-        None
+    //     What it names is carried to step 6, where the blobs it names are compared with it. A
+    //     derivative manifest is held to its own signer, whom step 6 judges again.
+    let named = match record.blob_role {
+        crate::store::BlobRole::Provenance => {
+            Some(verify_signer(context, record, &envelope, digest.kept.as_deref()).await?)
+        }
+        crate::store::BlobRole::DerivativeManifest => {
+            authority.device =
+                verify_derivative_signer(context, record, &envelope, digest.kept.as_deref())
+                    .await?;
+            None
+        }
+        _ => {
+            verify_header(context, record, &envelope, &address, source).await?;
+            None
+        }
     };
 
     // 4. The stage becomes a blob. `AlreadyPresent` is a success that wrote nothing: an
@@ -1304,7 +1314,7 @@ struct StagedDigest {
     address: String,
     /// SHA-256 over the same bytes.
     sha256: Hash32,
-    /// The bytes themselves, when the caller asked to keep them: a provenance blob's, for the
+    /// The bytes themselves, when the caller asked to keep them: a signed manifest's, for the
     /// signer check. Kept from the very windows that were hashed, so the manifest verified is
     /// the manifest committed, with no second read for the store to answer differently.
     kept: Option<Vec<u8>>,
@@ -1366,11 +1376,13 @@ async fn recompute_hash(
     })
 }
 
-/// Whether finalizing `record` keeps its bytes for the signer check: a provenance blob no
-/// larger than the manifest ceiling. A larger one is refused by the check unread.
+/// Whether finalizing `record` keeps its bytes for the signer check: a signed manifest no larger
+/// than the manifest ceiling. A larger one is refused by the check unread.
 fn keeps_manifest_bytes(record: &UploadSessionRecord) -> bool {
-    record.blob_role == crate::store::BlobRole::Provenance
-        && record.total_size <= crate::ledger::manifest::MAX_MANIFEST_BYTES
+    matches!(
+        record.blob_role,
+        crate::store::BlobRole::Provenance | crate::store::BlobRole::DerivativeManifest
+    ) && record.total_size <= crate::ledger::manifest::MAX_MANIFEST_BYTES
 }
 
 /// Step 3a, for a provenance blob: admit the manifest only as one its signer signed
@@ -1434,21 +1446,122 @@ async fn verify_signer(
             super::nonce::check(context, &record.asset_id, &manifest.core).await?;
             Ok(named)
         }
-        Err(reject) => {
-            tracing::warn!(
-                upload = %record.upload_id,
-                uploader = %record.upload_user_id,
-                reason = reject.as_str(),
-                %reject,
-                "a provenance blob was refused: its signer did not verify"
-            );
-            Err(FinalizeFailure::EnvelopeRejected(reject.gate()))
-        }
+        Err(reject) => Err(refuse_signer(record, reject)),
     }
 }
 
-/// Step 3a, for an original or a metadata blob: compare its header with what its asset's manifest
-/// says of it, when that manifest landed first ([`super::header`]).
+/// The refusal of a manifest its signer did not verify for, logged with the reason the wire does
+/// not carry.
+fn refuse_signer(
+    record: &UploadSessionRecord,
+    reject: super::signer::SignerReject,
+) -> FinalizeFailure {
+    tracing::warn!(
+        upload = %record.upload_id,
+        uploader = %record.upload_user_id,
+        role = record.blob_role.as_str(),
+        reason = reject.as_str(),
+        %reject,
+        "a signed manifest was refused: its signer did not verify"
+    );
+    FinalizeFailure::EnvelopeRejected(reject.gate())
+}
+
+/// Step 3a, for a derivative manifest: admit it only as one its generating device signed, for this
+/// asset, and compare it with the header of the derivative it names when that landed first. Answers
+/// with the device.
+async fn verify_derivative_signer(
+    context: &UploadContext,
+    record: &UploadSessionRecord,
+    envelope: &ManifestEnvelope,
+    bytes: Option<&[u8]>,
+) -> Result<uuid::Uuid, FinalizeFailure> {
+    let directory = context
+        .authority()
+        .device_directory(&record.upload_user_id)
+        .await
+        .map_err(|error| FinalizeFailure::Unavailable(error.to_string()))?;
+    let manifest = bytes
+        .ok_or(super::signer::SignerReject::NotAManifest(
+            crate::ledger::manifest::ManifestFault::TooLarge {
+                size: record.total_size,
+            },
+        ))
+        .and_then(|bytes| {
+            super::signer::check_signed_derivative(
+                bytes,
+                envelope,
+                &record.upload_user_id,
+                directory.as_ref(),
+            )
+        })
+        .map_err(|reject| refuse_signer(record, reject))?;
+    tracing::debug!(
+        upload = %record.upload_id,
+        uploader = %record.upload_user_id,
+        signer = %manifest.core.generated_by_device,
+        role = ?manifest.core.role,
+        "the derivative manifest verifies under its generating device's published key"
+    );
+    let derivative = ContentAddress::parse(&manifest.core.ciphertext_hash.to_hex())
+        .map_err(|error| FinalizeFailure::Unavailable(format!("not an address: {error}")))?;
+    if let Some(first) = super::header::read(context, &derivative)
+        .await
+        .map_err(blob_unavailable("read a named derivative's header"))?
+    {
+        super::header::check_derivative(&manifest.core, &derivative, &first)
+            .map_err(FinalizeFailure::EnvelopeRejected)?;
+    }
+    Ok(manifest.core.generated_by_device)
+}
+
+/// Step 3a, for a derivative: compare its header with the manifest that names it, when that landed
+/// first. The asset's row holds every derivative manifest it was sent, and which of them names this
+/// blob is in the manifests alone.
+async fn verify_derivative_header(
+    context: &UploadContext,
+    record: &UploadSessionRecord,
+    address: &ContentAddress,
+    source: Source<'_>,
+) -> Result<(), FinalizeFailure> {
+    let row = context
+        .index()
+        .read(&record.asset_id)
+        .await
+        .map_err(unavailable("read the asset a derivative finalizes against"))?;
+    let held = row.into_iter().flat_map(|row| row.blobs);
+    for blob in held.filter(|blob| blob.role == crate::store::BlobRole::DerivativeManifest) {
+        let manifest = crate::ledger::manifest::read_derivative(context.blobs(), &blob.address)
+            .await
+            .map_err(blob_unavailable("read a derivative manifest"))?;
+        let Some(Ok(manifest)) = manifest else {
+            tracing::error!(asset = %record.asset_id, manifest = %blob.address, "a derivative manifest cannot be read; its blob's header goes unchecked");
+            continue;
+        };
+        if manifest.core.ciphertext_hash.to_hex() == address.as_str() {
+            let first = first_bytes(context, source).await?;
+            super::header::check_derivative(&manifest.core, address, &first)
+                .map_err(FinalizeFailure::EnvelopeRejected)?;
+        }
+    }
+    Ok(())
+}
+
+/// The first bytes of what a session finalizes.
+async fn first_bytes(
+    context: &UploadContext,
+    source: Source<'_>,
+) -> Result<Vec<u8>, FinalizeFailure> {
+    Ok(match source {
+        Source::Stage(upload) => context.blobs().read_staged_at(upload, 0, HEADER_LEN).await,
+        Source::Committed(address) => super::header::read(context, address).await,
+    }
+    .map_err(blob_unavailable("read the blob's header"))?
+    .unwrap_or_default())
+}
+
+/// Step 3a, for an original, a metadata blob or a derivative: compare its header with what the
+/// manifest that names it says of it, when that manifest landed first ([`super::header`]).
 ///
 /// A `replace`'s blobs are compared when its manifest finalizes, which is always last: the
 /// manifest held until then describes the blobs being replaced.
@@ -1461,6 +1574,9 @@ async fn verify_header(
 ) -> Result<(), FinalizeFailure> {
     use crate::store::BlobRole;
 
+    if record.blob_role == BlobRole::Derivative {
+        return verify_derivative_header(context, record, address, source).await;
+    }
     if !matches!(record.blob_role, BlobRole::Original | BlobRole::Metadata)
         || envelope.action == "replace"
     {
@@ -1485,12 +1601,7 @@ async fn verify_header(
         tracing::error!(asset = %record.asset_id, manifest = %held.address, "the asset's manifest cannot be read; its blob's header goes unchecked");
         return Ok(());
     };
-    let first = match source {
-        Source::Stage(upload) => context.blobs().read_staged_at(upload, 0, HEADER_LEN).await,
-        Source::Committed(address) => super::header::read(context, address).await,
-    }
-    .map_err(blob_unavailable("read the blob's header"))?
-    .unwrap_or_default();
+    let first = first_bytes(context, source).await?;
     super::header::check(&manifest.core, address, &first).map_err(FinalizeFailure::EnvelopeRejected)
 }
 

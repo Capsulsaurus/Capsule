@@ -9,7 +9,7 @@
 use jiff::civil::Date;
 use thiserror::Error;
 
-use super::manifest::ASSET_MANIFEST_SCHEMA;
+use super::manifest::{ASSET_MANIFEST_SCHEMA, DERIVATIVE_MANIFEST_SCHEMA};
 use super::record::PROVENANCE_RECORD_VERSION;
 use crate::crypto::primitives::PROTOCOL_VERSION;
 
@@ -22,6 +22,11 @@ pub enum NewerVersion {
     /// The signed schema of the asset manifest.
     #[error("manifest schema {0} is newer than this build reads ({ASSET_MANIFEST_SCHEMA})")]
     Manifest(u64),
+    /// The signed schema of a derivative manifest.
+    #[error(
+        "derivative manifest schema {0} is newer than this build reads ({DERIVATIVE_MANIFEST_SCHEMA})"
+    )]
+    Derivative(u64),
     /// The signed protocol date of the asset manifest.
     #[error("protocol date {0} is newer than this build implements ({PROTOCOL_VERSION})")]
     Protocol(Date),

@@ -34,9 +34,9 @@
 //!   reference — reported by the collector and the scrub, never resolved by deletion — and
 //!   writing a second receipt for it would attest to custody the server does not have. The
 //!   caller opens an ordinary session instead, and the upload that follows puts the bytes back.
-//! - **A signed manifest.** A provenance blob names its own asset, so two assets cannot
-//!   legitimately share one, and recording it would need the chain position finalization
-//!   computes over bytes it has just read. The plain `409` stands.
+//! - **A signed manifest.** A provenance blob and a derivative manifest each name their own asset,
+//!   so two assets cannot legitimately share one, and recording either would skip the signer check
+//!   finalization makes over bytes it has just read. The plain `409` stands.
 //!
 //! Quota is not charged: no byte is stored, and the duplicate check is ahead of the charge so
 //! that a refused duplicate costs nothing.
@@ -82,7 +82,8 @@ pub enum Adopted {
     },
     /// The requesting asset already named the blob — a retried create. Nothing was written.
     AlreadyHeld,
-    /// The role is never adopted ([`BlobRole::Provenance`]). Nothing was written.
+    /// The role is never adopted ([`BlobRole::Provenance`], [`BlobRole::DerivativeManifest`]).
+    /// Nothing was written.
     Declined,
     /// The store does not hold the bytes, so there is nothing to take custody of. Nothing was
     /// written; the caller opens a session so the bytes can be uploaded again.
@@ -114,7 +115,10 @@ pub async fn adopt(
     attestation: &AttestationContext,
     adoption: Adoption<'_>,
 ) -> Result<Adopted, FinalizeFailure> {
-    if adoption.role == BlobRole::Provenance {
+    if matches!(
+        adoption.role,
+        BlobRole::Provenance | BlobRole::DerivativeManifest
+    ) {
         tracing::info!("a manifest is never adopted across assets; refusing without recording");
         return Ok(Adopted::Declined);
     }

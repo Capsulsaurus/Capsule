@@ -100,10 +100,10 @@ pub struct ManifestEnvelope {
     /// The derivative's role — `thumbnail`, `preview`, or `embedding` — copied from its signed
     /// `DerivativeManifest.role`. **Required on a `derivative` blob and refused on every other**.
     ///
-    /// The server cannot read the signed derivative manifest (it is key-free), so the closed
-    /// still-format check the tier table requires of every receiver runs over this declared
-    /// pair instead. A forged pair buys nothing: the client that verifies the signed manifest
-    /// runs the same check over the signed values.
+    /// The derivative and its signed manifest arrive in either order, so the closed still-format
+    /// check the tier table requires of every receiver runs over this declared pair when the
+    /// session opens. A forged pair buys nothing: the signed manifest is held to the same check
+    /// when it finalizes, and by every client that verifies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derivative_role: Option<String>,
     /// The derivative's format — `DerivativeManifest.format`, e.g. `image/jxl`. Required and
@@ -297,7 +297,7 @@ fn check_shared(
     check_derivative_manifest(declared)
 }
 
-/// The two shape rules a `derivative_manifest` blob owes (#556), both key-free.
+/// The two shape rules a `derivative_manifest` blob owes (#556) before a byte of it arrives.
 ///
 /// - It is signed CBOR with no media type of its own, so it declares the opaque type, exactly as
 ///   the asset's `provenance` blob does. A media type would claim the bytes are something a
@@ -306,9 +306,8 @@ fn check_shared(
 ///   manifest the feed would omit is one no receiver could open its derivative with, so it is
 ///   refused here with a `413` rather than accepted and silently dropped from every page.
 ///
-/// What it does **not** check is the manifest's content. The server holds no key, and every
-/// field a receiver relies on is under the manifest's own signatures, which the receiver
-/// verifies; a server-side parse would be a second, weaker reader of a signed document.
+/// Its content is checked where the bytes are: finalization admits it only under its signer's key
+/// ([`super::signer::check_signed_derivative`]).
 fn check_derivative_manifest(declared: &DeclaredBlob<'_>) -> Result<(), GateReject> {
     if declared.blob_role != BlobRole::DerivativeManifest {
         return Ok(());
@@ -329,8 +328,8 @@ const OPAQUE_CONTENT_TYPE: &str = "application/octet-stream";
 /// derivative whose declared format is outside the closed still set is a structural rejection.
 ///
 /// The check is [`capsule_core::derivative_format::verify_still_role_format`] — the same one
-/// the producer runs before shipping, through its key-free entry point, because the server
-/// holds the envelope's declared `(role, format)` pair and never the signed manifest.
+/// the producer runs before shipping, through its key-free entry point, because a session opens on
+/// the envelope's declared `(role, format)` pair, before the signed manifest need have arrived.
 ///
 /// The pair is **required on a derivative and refused on anything else**. Optional on a
 /// derivative would make the closed set bypassable by omission, and a pair on an original or a

@@ -85,7 +85,7 @@ _Failed_ means the session ends as `FailedProcessing`. One test is named per che
 | 33  | receipt with the finalization               | 409                | Built                                                                                | `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`                        |
 | 34  | attestation echoes the nonce                | —                  | Built                                                                                | `capsule-server/tests/storage.rs::a_signed_verdict_verifies_under_the_attestation_key_and_binds_the_nonce`          |
 | 35  | album roster                                | 400, 403, 404, 409 | Built                                                                                | `capsule-server/tests/roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`                           |
-| 36  | blobs are the manifest's, and headers agree | failed             | Partly: not derivatives [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363) | `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`               |
+| 36  | blobs are the manifest's, and headers agree | failed             | Built | `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`               |
 | 37  | identity key at registration                | 400                | Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)                 | —                                                                                                                   |
 
 ### On `POST /v1/upload` (session creation)
@@ -348,6 +348,4 @@ The index names one test for each server check. For the rest:
 
 ## Gaps
 
-- **36** covers the original and the metadata blob. Derivative manifests are stored unread ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **37** is not enforced: a password account's anchor is pinned by its first directory publish ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- Derivative manifests reach the index without their signer being checked ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).

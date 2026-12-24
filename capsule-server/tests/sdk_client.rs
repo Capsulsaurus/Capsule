@@ -1203,13 +1203,22 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
         .expect("an album");
     let asset_id = workspace.import_asset(album_id, &src).expect("an import");
     let mut bundle = workspace.upload_bundle(&asset_id).expect("a bundle");
-    // This fixture earns no derivative tier, so it carries a derivative manifest by hand (#556):
-    // the server stores the role's bytes without parsing them, so what is under test is the
-    // rung — the gate admitting the SDK's request, the feed handing the bytes back unchanged.
+    // This fixture earns no derivative tier, so it carries a derivative manifest by hand (#556),
+    // signed by the key its directory publishes for the device: what is under test is the rung,
+    // from the gate admitting the SDK's request to the feed handing the bytes back unchanged.
     assert!(bundle.derivative_manifests.is_empty());
+    let library_key = workspace.device_signer();
+    let signed_for = serde_json::json!({ "manifest_envelope": {
+        "protocol_version": bundle.protocol_version,
+        "file_id": asset_id.to_string(),
+        "created_by_device": bundle.created_by_device.to_string(),
+    }});
+    let derivative = support::derivative_core(&signed_for, &"44".repeat(32))
+        .sign(library_key, library_key)
+        .expect("a software key signs");
     bundle
         .derivative_manifests
-        .push(b"a signed derivative manifest, as canonical CBOR".to_vec());
+        .push(capsule_core::cbor::to_canonical_vec(&derivative).expect("a manifest encodes"));
 
     // ── A server that admits this library's album and device ──────────────────────────────
     let fixture = Fixture::working();

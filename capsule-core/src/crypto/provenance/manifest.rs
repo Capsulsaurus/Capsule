@@ -16,12 +16,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::action::{Action, DerivativeRole};
+use super::newer::NewerVersion;
+use super::record::{RecordDecodeError, text_at};
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{BlobKind, DescribedBlob, NO_EPOCH, StreamId};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
+use crate::crypto::primitives::ProtocolDate;
 use crate::crypto::signed_kind::SignedKind;
 
 /// Current asset-manifest schema string.
@@ -30,34 +33,43 @@ pub const ASSET_MANIFEST_VERSION: &str = "asset-manifest/v1";
 pub const ASSET_MANIFEST_SCHEMA: u16 = 1;
 /// Current derivative-manifest schema string.
 pub const DERIVATIVE_MANIFEST_VERSION: &str = "derivative-manifest/v1";
+/// The number [`DERIVATIVE_MANIFEST_VERSION`] ends in.
+pub const DERIVATIVE_MANIFEST_SCHEMA: u16 = 1;
 
 /// What a manifest's signed `version` is to this build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManifestSchema {
     /// The schema this build implements.
     Current,
-    /// An asset manifest of a later schema. It is held: kept verbatim and never applied, because
+    /// A manifest of the same kind and a later schema. It is held: kept verbatim and never applied, because
     /// its fields may mean what this build cannot know, until the user updates.
     Newer {
         /// The schema number it declares.
         found: u64,
     },
-    /// An older schema, or not an asset-manifest version at all. Refused.
+    /// An older schema, or not a version of this kind of manifest at all. Refused.
     Unsupported,
 }
 
 impl ManifestSchema {
-    /// Classify a signed `version` string.
+    /// Classify the signed `version` string of an asset manifest.
     pub fn of(version: &str) -> Self {
-        if version == ASSET_MANIFEST_VERSION {
-            return Self::Current;
-        }
+        Self::classify(version, "asset-manifest/v", ASSET_MANIFEST_SCHEMA)
+    }
+
+    /// Classify the signed `version` string of a derivative manifest.
+    pub fn of_derivative(version: &str) -> Self {
+        Self::classify(version, "derivative-manifest/v", DERIVATIVE_MANIFEST_SCHEMA)
+    }
+
+    fn classify(version: &str, prefix: &str, current: u16) -> Self {
         // Only the canonical spelling of a number counts, so one schema has one name.
         match version
-            .strip_prefix("asset-manifest/v")
+            .strip_prefix(prefix)
             .and_then(|n| n.parse::<u64>().ok().filter(|v| v.to_string() == n))
         {
-            Some(found) if found > u64::from(ASSET_MANIFEST_SCHEMA) => Self::Newer { found },
+            Some(found) if found == u64::from(current) => Self::Current,
+            Some(found) if found > u64::from(current) => Self::Newer { found },
             _ => Self::Unsupported,
         }
     }
@@ -630,6 +642,40 @@ impl DerivativeCore {
 }
 
 impl DerivativeManifest {
+    /// Decode one manifest, reading its signed version before anything else: a newer one may hold
+    /// fields, roles or formats this build could only misread.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordDecodeError::Newer`] for a manifest of a later schema, or of a later protocol date
+    /// that does not decode here, and [`RecordDecodeError::Malformed`] for anything else that does
+    /// not decode.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value: Value =
+            cbor::from_slice(bytes).map_err(|e| RecordDecodeError::Malformed(e.to_string()))?;
+        if let Some(ManifestSchema::Newer { found }) =
+            text_at(&value, &["core", "version"]).map(ManifestSchema::of_derivative)
+        {
+            tracing::warn!(found, "derivative manifest: newer than this build reads");
+            return Err(NewerVersion::Derivative(found).into());
+        }
+        cbor::from_slice(bytes).map_err(|error| {
+            match text_at(&value, &["core", "protocol_version"]).map(ProtocolDate::of) {
+                Some(ProtocolDate::Newer(found)) => NewerVersion::Protocol(found).into(),
+                _ => RecordDecodeError::Malformed(error.to_string()),
+            }
+        })
+    }
+
+    /// Whether the manifest is of the schema this build implements and carries the two fields that
+    /// are wire-optional only on fixtures older than them, neither of which needs a key to judge.
+    #[must_use]
+    pub fn structural_ok(&self) -> bool {
+        ManifestSchema::of_derivative(&self.core.version) == ManifestSchema::Current
+            && self.core.amk_version.is_some()
+            && self.core.protocol_version.is_some()
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         self.core.signing_bytes()

@@ -16,7 +16,7 @@ A **blob** is an encrypted byte string that the server stores under the hash of 
 
 The server holds every blob and may alter, swap, truncate or replace them. A member may craft a blob that opens to one photo for one reader and to another for the next. A client may crash, retry or restore a backup halfway through a write, which is how nonces repeat. Limits of what is built:
 
-- **The server compares headers only for the original and the metadata blob.** It stores derivative manifests without reading them. Two blobs of one bundle that finalize at the same instant can also miss each other. Every reader makes the comparison for itself, so what is lost is the early refusal.
+- **The server can miss a header that disagrees.** Two blobs of one bundle that finalize at the same instant do not see each other. Every reader makes the comparison for itself, so what is lost is the early refusal.
 - **Nonce reuse is prevented by drawing, and is detected only by the writer** that has the history. Two devices of one account do not see each other's draws. The bound on seals keeps the chance of a repeat between them negligible ([](/design/cryptography/primitives/#bulk-aead)).
 - **A length reveals a length.** Ciphertext is as long as the plaintext plus a constant per chunk.
 
@@ -181,7 +181,7 @@ R5. The states and :rule[R4] are typed outcomes in the SDK, over FFI and in `--j
 
 :::rules[Agreement]{complete}
 
-N1. A manifest holder compares each blob's header with its manifest without a key: the suite, the epoch as :rule[H5] says, the STREAM nonce prefix, and the mirrored commitment. The server does so at finalize for the original and the metadata blob, whichever of blob and manifest lands second.
+N1. A manifest holder compares each blob's header with its manifest without a key: the suite, the epoch as :rule[H5] says, the STREAM nonce prefix, and the mirrored commitment. The server does so at finalize for the original, the metadata blob and each derivative, whichever of blob and manifest lands second.
 
 N2. On disagreement the server refuses to finalize the later of the two, and a client classifies state 3.
 
@@ -319,7 +319,7 @@ Q2. A writer refuses to seal under a key and nonce of any version its id has had
 
 Q3. The history is the signed one: the key commitments in the asset's provenance chain and derivative manifests, each a function of key and nonce. Nothing is uploaded before its manifest is stored, so whatever left the device is in it, and a write that crashed before that has emitted nothing. Album and stack documents keep no history and rely on the draw.
 
-Q4. The server refuses at finalize an asset manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and answers `error.upload.nonce_reused`. The writer seals again under a fresh prefix. An identical hash passes. What was used is read from the asset's own chain of signed manifests, so there is no second record to keep or to rebuild. This detects reuse across devices and cannot contain it: the bytes have arrived. A derivative is not checked, because the server stores its manifest unread.
+Q4. The server refuses at finalize an asset manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and answers `error.upload.nonce_reused`. The writer seals again under a fresh prefix. An identical hash passes. What was used is read from the asset's own chain of signed manifests, so there is no second record to keep or to rebuild. This detects reuse across devices and cannot contain it: the bytes have arrived. A derivative is not checked, because its manifest is not in that chain.
 
 :::
 

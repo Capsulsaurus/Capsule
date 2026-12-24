@@ -174,7 +174,7 @@ D5. A receiver walks a role's chain from its start. A refused or forked link sto
 
 D6. The manifest travels as a blob of its own, served verbatim. Only it has the prefix and epoch that open the derivative.
 
-D7 (planned #1363). The server verifies a derivative manifest's device signature at finalize, as it does an asset's.
+D7. The server admits a derivative manifest at finalize only for the session's asset and under the device signature of an unrevoked device in the uploader's directory, as it does an asset's. Its epoch and time are its own, because a derivative may be made long after its photo.
 
 :::
 
@@ -185,14 +185,14 @@ D7 (planned #1363). The server verifies a derivative manifest's device signature
 | An old, valid manifest is served again      | The chain, at client and server                                             | Quarantine                               |
 | A suite is downgraded                       | Both signatures                                                             | Quarantine                               |
 | A derivative is poisoned                    | Its chain and signatures                                                    | Refused. The existing derivative is kept |
-| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement), planned | Refused at upload                        |
+| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement),          | Refused at upload                        |
 
 ## Validation
 
 - Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `a_replace_never_carries_a_wrapped_file_key`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
 - Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `only_the_create_introduces_a_wrapped_file_key`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`. A synced chain that changes its file key (:rule[M6]): `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_chain_that_changes_its_file_key_is_refused`. The epoch of the file key (:rule[M9]): `provenance/record/tests.rs::a_later_record_keeps_the_epoch_of_the_file_key`, `capsule-library/src/lifecycle/provenance/tests.rs::an_older_asset_is_still_changed_after_a_rotation`, `capsule-library/src/lifecycle/sharing/tests.rs::a_link_opens_a_file_whose_record_is_of_a_later_epoch`.
 - Unknown keys: `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
-- Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`.
+- Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`. The server's check (:rule[D7]): `capsule-server/tests/upload.rs::a_derivative_manifest_is_admitted_only_under_its_signers_key`, `a_derivative_manifest_of_a_device_revoked_since_creation_is_refused`, `a_derivative_manifest_is_never_adopted_across_assets`.
 - Legacy: `verify_asset/tests.rs::a_forged_device_sig_is_not_diagnosed_as_legacy`.
 - The server refuses another encoding: `capsule-server/src/upload/signer/tests.rs::a_re_encoding_that_decodes_to_the_same_manifest_is_refused`.
 
@@ -201,4 +201,3 @@ Not tested: a truncated history shown to a first-time reader, which cannot be de
 ## Gaps
 
 - [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
-- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.

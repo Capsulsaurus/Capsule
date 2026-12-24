@@ -72,11 +72,10 @@ fn known_record_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D
     Ok(version)
 }
 
-/// The text a signed `field` of the manifest inside an undecoded record holds, if it has one.
-fn manifest_text<'a>(record: &'a ciborium::Value, field: &str) -> Option<&'a str> {
-    ["manifest", "core", field]
-        .into_iter()
-        .try_fold(record, |value, key| {
+/// The text at `path`, a key per level, of a structure that is not decoded yet, if it has one.
+pub(super) fn text_at<'a>(value: &'a ciborium::Value, path: &[&str]) -> Option<&'a str> {
+    path.iter()
+        .try_fold(value, |value, key| {
             let map = value.as_map()?;
             map.iter()
                 .find(|(k, _)| k.as_text() == Some(key))
@@ -131,7 +130,7 @@ impl ProvenanceRecord {
             return Err(NewerVersion::Record(found).into());
         }
         if let Some(ManifestSchema::Newer { found }) =
-            manifest_text(&value, "version").map(ManifestSchema::of)
+            text_at(&value, &["manifest", "core", "version"]).map(ManifestSchema::of)
         {
             tracing::warn!(
                 found,
@@ -140,7 +139,7 @@ impl ProvenanceRecord {
             return Err(NewerVersion::Manifest(found).into());
         }
         cbor::from_slice(bytes).map_err(|error| {
-            let date = manifest_text(&value, "protocol_version").map(ProtocolDate::of);
+            let date = text_at(&value, &["manifest", "core", "protocol_version"]).map(ProtocolDate::of);
             if let Some(ProtocolDate::Newer(found)) = date {
                 tracing::warn!(%found, %error, "provenance record: of a later protocol date, and does not decode");
                 return NewerVersion::Protocol(found).into();

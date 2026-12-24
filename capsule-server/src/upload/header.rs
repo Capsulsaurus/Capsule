@@ -11,13 +11,13 @@
 //! Two that finalize at the same instant can both miss each other. Every reader makes the same
 //! comparison, so what is lost then is the early refusal and nothing else.
 //!
-//! Derivatives are not compared here. A derivative manifest is stored unread, and its reader
-//! checks it.
+//! A derivative and its own manifest are compared the same way. An asset has one such manifest per
+//! derivative, and a derivative's is the one that names its address.
 //!
 //! [Encryption — Header and Manifest Agreement]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/cryptography/encryption.md#header-and-manifest-agreement
 
-use capsule_core::crypto::encryption::{BlobHeader, HEADER_LEN, HeaderError};
-use capsule_core::crypto::provenance::ManifestCore;
+use capsule_core::crypto::encryption::{BlobHeader, DescribedBlob, HEADER_LEN, HeaderError};
+use capsule_core::crypto::provenance::{DerivativeCore, ManifestCore};
 
 use super::UploadContext;
 use super::envelope::GateReject;
@@ -38,6 +38,27 @@ pub(super) fn check(
     } else {
         return Ok(());
     };
+    agrees(described, address, first)
+}
+
+/// [`check`] for the blob at `address` and the derivative manifest `core`.
+pub(super) fn check_derivative(
+    core: &DerivativeCore,
+    address: &ContentAddress,
+    first: &[u8],
+) -> Result<(), GateReject> {
+    if core.ciphertext_hash.to_hex() != address.as_str() {
+        return Ok(());
+    }
+    agrees(Some(core.described_blob()), address, first)
+}
+
+/// Whether `first`, the first bytes of the blob at `address`, is the header `described` says.
+fn agrees(
+    described: Option<DescribedBlob>,
+    address: &ContentAddress,
+    first: &[u8],
+) -> Result<(), GateReject> {
     let agrees = described
         .ok_or(HeaderError::NotABlob)
         .and_then(|described| BlobHeader::parse(first)?.agrees(&described));

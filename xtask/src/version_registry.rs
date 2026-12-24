@@ -241,11 +241,17 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Derivative manifest",
-        declared: "{DERIVATIVE_MANIFEST_VERSION}",
-        constants: &[(
-            "DERIVATIVE_MANIFEST_VERSION",
-            "capsule-core/src/crypto/provenance/manifest.rs",
-        )],
+        declared: "{DERIVATIVE_MANIFEST_VERSION} and its number, {DERIVATIVE_MANIFEST_SCHEMA}",
+        constants: &[
+            (
+                "DERIVATIVE_MANIFEST_SCHEMA",
+                "capsule-core/src/crypto/provenance/manifest.rs",
+            ),
+            (
+                "DERIVATIVE_MANIFEST_VERSION",
+                "capsule-core/src/crypto/provenance/manifest.rs",
+            ),
+        ],
         bump: "Non-additive change",
         class: "R",
     },

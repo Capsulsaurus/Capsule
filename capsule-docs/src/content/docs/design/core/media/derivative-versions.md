@@ -106,7 +106,7 @@ N3. A failure keeps the current derivative and records the asset, role, format a
 
 :::rules[Publishing]{planned="#1429" complete}
 
-R1 (planned #1363). No client re-optimises, and no old blob is released, until the server verifies a manifest's signer and compares the role's chain head atomically before it accepts a link.
+R1. No client re-optimises, and no old blob is released, until the server, which verifies a manifest's signer (:rule[design/cryptography/provenance#D7]), also compares the role's chain head atomically before it accepts a link.
 
 R2. The order is: seal, upload the blob, upload the manifest, finalize. The old derivative serves until then, and a failed upload changes nothing. The local file is replaced atomically after the server's receipt.
 
@@ -130,4 +130,4 @@ Not tested, because unbuilt: the golden outputs; that nothing starts a run by it
 
 ## Gaps
 
-Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.
+Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.
