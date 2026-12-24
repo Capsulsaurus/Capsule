@@ -60,6 +60,7 @@ pub mod oidc;
 pub mod peer;
 pub mod peering_state;
 pub mod place;
+pub mod info;
 pub mod places;
 pub mod reannounce;
 pub mod remote;
@@ -866,13 +867,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 |error: &show::ShowError| eyre!("Show failed: {}", show::describe_error(error));
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
-            let mut view = show::collect(&ws, &id).ok_or_else(missing)?;
-            view.place = ws.place_of(&id, &languages)?.map(Into::into);
+            let place = ws.place_of(&id, &languages)?.map(Into::into);
+            let view = show::collect(&ws, &id, place).ok_or_else(missing)?;
             if json {
                 let report = show::report(&ws, &view).ok_or_else(missing)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                print!("{}", show::render(&view));
+                print!("{}", info::render(&view.info, &info::region()));
             }
         }
 

@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">ट्रैश में मौजूद आइटम 30 दिनों के बाद स्थायी रूप से हटा दिए जाएँगे।</string>
     <string name="library_trash_empty">ट्रैश ख़ाली है</string>
     <string name="library_trash_empty_button">ट्रैश ख़ाली करें</string>
+    <string name="measure_length_feet">%s फ़ीट</string>
+    <string name="measure_length_kilometres">%s किमी</string>
+    <string name="measure_length_metres">%s मी</string>
+    <string name="measure_length_miles">%s मील</string>
     <string name="mfa_totp_code_label">सत्यापन कोड</string>
     <string name="mfa_totp_confirm">पुष्टि करें</string>
     <string name="mfa_totp_invalid_code">अमान्य कोड। कृपया फिर से प्रयास करें।</string>

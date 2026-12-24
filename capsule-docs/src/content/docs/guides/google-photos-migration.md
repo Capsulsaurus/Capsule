@@ -136,7 +136,8 @@ capsule show --library ~/capsule-library 3b2f9c1e
 ```
 
 Check that the caption matches, a favorite reads `5/5`, each album is a user tag, and a
-JSON-sourced location says `manual`. Missing fields print `(unset)`. `capsule match <file>`
+JSON-sourced location says `manual`. A field you may still set prints `(not set)`, and one the file never
+recorded `(not recorded)`. `capsule match <file>`
 shows what Capsule reads from a source file.
 
 ## After you've verified

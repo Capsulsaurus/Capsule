@@ -11,7 +11,7 @@
 //! catalog's cache, and writes nothing of
 //! its own; the only write on its path is the default-album resolution every library verb
 //! shares when it opens the workspace. No other index is queried. The shape mirrors `cull.rs` — a
-//! selector → [`resolve`] → [`collect`] into a plain [`AssetView`] → [`render`] — so the
+//! selector → [`resolve`] → [`collect`] into a plain [`AssetView`] → [`crate::info::render`] — so the
 //! projection and the rendering are unit-testable without a `clap` round trip or a spawned
 //! binary.
 //!
@@ -24,8 +24,8 @@
 //! characters); a prefix matching several assets is refused with the count rather than
 //! guessed at. There is no source-filename arm because the sidecar stores no filename.
 //!
-//! Every absent field is printed as *unset* rather than omitted: an absent caption is a fact
-//! the user came to verify, not a row to hide. A fix is printed with its datum, because a
+//! Every absent field is printed, as *not set* or *not recorded*, rather than omitted: an absent
+//! caption is a fact the user came to verify, not a row to hide. A fix is printed with its datum, because a
 //! GCJ-02 coordinate is stored verbatim and would otherwise read as WGS-84.
 //!
 //! The capture time and fix printed are the **effective** ones — a user's correction when one
@@ -36,19 +36,17 @@
 //! `null`, together with the provenance chain record by record ([`history`]) where the text
 //! rows print only its length. The library browser's history pane lists the same entries.
 
-use std::fmt::Write as _;
-
 use capsule_core::crypto::provenance::Action as ProvenanceAction;
-use capsule_core::domain::{CaptureTime, CaptureTzSource, GpsDatum};
+use capsule_core::domain::{CaptureTzSource, GpsDatum};
 use capsule_core::sidecar::gps_capture::{
     AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
 };
+use capsule_core::sidecar::info::AssetInfo;
 use capsule_core::sidecar::{
     CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
     StackRole,
 };
 use capsule_library::lifecycle::{AssetState, Workspace};
-use colored::Colorize as _;
 use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
@@ -160,8 +158,7 @@ pub struct AssetView {
     /// What the camera recorded about the as-imported fix (altitude, accuracy, GPS time,
     /// direction, datum ambiguity), when it recorded any.
     pub gps_capture: Option<GpsCapture>,
-    /// The cached name of where it was taken. Not from the sidecar, so [`collect`] leaves it
-    /// unset: the caller chooses the languages.
+    /// The cached name of where it was taken, in the languages the caller of [`collect`] chose.
     pub place: Option<PlaceReport>,
     /// The culling flag (a never-written register reads as `Neutral`).
     pub cull: CullFlag,
@@ -176,9 +173,9 @@ pub struct AssetView {
     pub stack: Option<(Uuid, StackRole)>,
     /// Whether a display placeholder (LQIP) is stored.
     pub lqip: bool,
-    /// How many signed records the provenance chain holds — the `create` plus every
-    /// lifecycle write since (metadata edits, repairs, derivative writes, trash moves).
-    pub provenance_records: usize,
+    /// The facts of the info page, in its order: what the text of `capsule show` and the
+    /// library browser word.
+    pub info: AssetInfo,
 }
 
 /// Resolve `selector` — an asset id, or a hex prefix of an asset's content hash — to exactly
@@ -242,10 +239,12 @@ pub fn resolve_among(
 }
 
 /// Project a managed asset's in-memory state onto the view. Reads the signed sidecar and the
-/// provenance chain only; `None` for an id the workspace does not manage.
+/// provenance chain only; `place` is the cached name of its location, in the languages the caller
+/// chose. `None` for an id the workspace does not manage.
 #[must_use]
-pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
+pub fn collect(ws: &Workspace, asset_id: &Uuid, place: Option<PlaceReport>) -> Option<AssetView> {
     let asset: &AssetState = ws.asset(asset_id)?;
+    let info = ws.asset_info(asset_id, place.as_ref().map(|place| place.label.clone()))?;
     let sidecar = &asset.sidecar;
     let mut tags_user: Vec<String> = sidecar.tags_user.value().into_iter().collect();
     tags_user.sort();
@@ -283,7 +282,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
         location_edited: sidecar.gps_user.get().is_some(),
         gps_imported: sidecar.gps.as_ref().map(Fix::from),
         gps_capture: sidecar.gps_capture.clone(),
-        place: None,
+        place,
         cull: sidecar.cull.get().copied().unwrap_or_default(),
         hidden: sidecar.hidden.get().copied().unwrap_or(false),
         in_trash: ws.is_trashed(asset_id),
@@ -294,7 +293,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
             .and_then(Option::as_ref)
             .map(|m| (m.stack_id, m.role)),
         lqip: sidecar.lqip.is_some(),
-        provenance_records: asset.chain.records().len(),
+        info,
     })
 }
 
@@ -511,7 +510,7 @@ impl From<(Uuid, StackRole)> for StackReport {
 }
 
 /// What `capsule show --json` prints: every [`AssetView`] field, with an absent value as `null`
-/// rather than left out (the same reason [`render`] spells it unset), and the provenance chain
+/// rather than left out, and the provenance chain
 /// record by record.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ShowReport {
@@ -576,6 +575,9 @@ pub struct ShowReport {
     pub lqip: bool,
     /// The provenance chain, oldest record first: one entry per signed record.
     pub history: Vec<HistoryEntry>,
+    /// The info page every client shows: the facts above in its sections and order, in metric
+    /// units, with *not set* told apart from *not recorded*.
+    pub info: AssetInfo,
 }
 
 impl ShowReport {
@@ -617,6 +619,7 @@ impl ShowReport {
             stack: view.stack.map(StackReport::from),
             lqip: view.lqip,
             history,
+            info: view.info.clone(),
         }
     }
 }
@@ -679,225 +682,6 @@ const fn cull_name(flag: CullFlag) -> &'static str {
         CullFlag::Neutral => "neutral",
         CullFlag::Reject => "reject",
     }
-}
-
-/// How an absent value is spelled in a row.
-const UNSET: &str = "(unset)";
-
-/// A capture time for a reader, who is told when it names no moment.
-fn capture_text(recorded: &str) -> String {
-    match recorded.parse() {
-        Ok(CaptureTime::Floating(_)) => format!("{recorded} (local time, offset unknown)"),
-        _ => recorded.to_owned(),
-    }
-}
-
-/// A maker and a model as one name: makers often repeat themselves in the model.
-fn made_by(make: Option<&str>, model: &str) -> String {
-    match make {
-        Some(make) if !model.to_lowercase().starts_with(&make.to_lowercase()) => {
-            format!("{make} {model}")
-        }
-        _ => model.to_owned(),
-    }
-}
-
-/// The rows of what the original records about its camera: one per value, so an asset without any
-/// prints none.
-fn camera_rows(view: &AssetView) -> Vec<(&'static str, String)> {
-    let settings = view.capture_settings.as_ref();
-    let make = settings.and_then(|s| s.camera_make.as_deref());
-    let camera = match &view.camera {
-        Some(camera) => Some(made_by(make, &camera.model)),
-        None => make.map(str::to_owned),
-    };
-    let lens = settings.and_then(|s| {
-        s.lens_model
-            .as_deref()
-            .map(|model| made_by(s.lens_make.as_deref(), model))
-            .or_else(|| s.lens_make.clone())
-    });
-    let decimal = |[num, denom]: [u32; 2]| f64::from(num) / f64::from(denom);
-    let exposure: Vec<String> = settings.map_or_else(Vec::new, |s| {
-        let shutter = s.exposure_time.map(|time| match time {
-            [num, denom] if num > 0 && num < denom => {
-                format!("1/{:.0} s", f64::from(denom) / f64::from(num))
-            }
-            time => format!("{:.1} s", decimal(time)),
-        });
-        [
-            s.focal_length.map(|mm| format!("{:.1} mm", decimal(mm))),
-            s.f_number.map(|f| format!("f/{:.1}", decimal(f))),
-            shutter,
-            s.iso.map(|iso| format!("ISO {iso}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    });
-    let subtype = view.media_subtype.map(|kind| match kind {
-        MediaSubtype::Screenshot => "screenshot".to_owned(),
-        MediaSubtype::ScreenRecording => "screen recording".to_owned(),
-    });
-    [
-        ("Kind:", subtype),
-        ("Camera:", camera),
-        ("Lens:", lens),
-        (
-            "Exposure:",
-            (!exposure.is_empty()).then(|| exposure.join(", ")),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(label, value)| Some((label, value?)))
-    .collect()
-}
-
-/// Render the view as the lines `capsule show` prints, one labelled row per field, every
-/// absent value spelled out as unset.
-#[must_use]
-pub fn render(view: &AssetView) -> String {
-    let header = format!("Asset {}", view.asset_id).green();
-    let mut out = format!("{header}\n");
-    for (label, value) in rows(view) {
-        let _ = writeln!(out, "  {label:<17}{value}");
-    }
-    out
-}
-
-/// The labelled rows [`render`] prints, uncoloured, in order: one per field, every absent
-/// value spelled out as unset. The TUI's library browser draws its detail pane from these, so
-/// the two never word a field differently.
-#[must_use]
-pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
-    let yes_no = |flag: bool| if flag { "yes" } else { "no" }.to_owned();
-    let or_unset = |value: Option<String>| value.unwrap_or_else(|| UNSET.to_owned());
-    let list = |items: &[String]| {
-        if items.is_empty() {
-            UNSET.to_owned()
-        } else {
-            items.join(", ")
-        }
-    };
-
-    let dimensions = or_unset(
-        view.dimensions
-            .map(|(width, height)| format!("{width}×{height}")),
-    );
-    let rating = or_unset(view.rating.map(|stars| format!("{stars}/5")));
-    let fix = |fix: Option<Fix>| {
-        or_unset(fix.map(|fix| {
-            format!(
-                "{:.6}, {:.6} ({}, {})",
-                fix.lat,
-                fix.lon,
-                gps_datum_name(fix.datum),
-                gps_source_name(fix.source)
-            )
-        }))
-    };
-    let gps = fix(view.gps);
-    // A name is a cached lookup, not a fact of the sidecar: none is no "(unset)".
-    let place = view.place.clone().map(|place| ("Place:", place.label));
-    let stack = or_unset(
-        view.stack
-            .map(|(stack_id, role)| format!("{stack_id} ({})", stack_role_name(role))),
-    );
-    let lqip = if view.lqip { "present" } else { UNSET }.to_owned();
-
-    // The as-imported rows appear only beside a user edit, so an unedited asset prints exactly
-    // the rows it always did.
-    let original_capture = view
-        .capture_timestamp_imported
-        .clone()
-        .map(|imported| ("Orig. capture:", capture_text(&imported)));
-    let original_gps = view
-        .location_edited
-        .then(|| ("Orig. GPS:", fix(view.gps_imported)));
-    // What the camera recorded about the as-imported fix: one row per value it recorded, so an
-    // asset without any prints exactly the rows it always did. They follow the row of the fix they
-    // qualify, and beside a user edit that is "Orig. GPS:", so their labels say "Orig." too.
-    let report = view.gps_capture.as_ref().map(GpsCaptureReport::from);
-    let capture = report.as_ref();
-    let label = |current: &'static str, original: &'static str| {
-        if view.location_edited {
-            original
-        } else {
-            current
-        }
-    };
-    let altitude = capture.and_then(|c| {
-        Some((
-            label("GPS altitude:", "Orig. altitude:"),
-            format!("{:.1} m ({})", c.altitude_m?, c.altitude_ref?),
-        ))
-    });
-    let accuracy = capture.and_then(|c| {
-        Some((
-            label("GPS accuracy:", "Orig. accuracy:"),
-            format!("±{:.1} m ({})", c.accuracy_m?, c.accuracy_kind?),
-        ))
-    });
-    let gps_time =
-        capture.and_then(|c| Some((label("GPS time:", "Orig. GPS time:"), c.gps_time.clone()?)));
-    let direction = capture.and_then(|c| {
-        let degrees = c.direction_deg?;
-        Some((
-            label("GPS direction:", "Orig. direction:"),
-            match c.direction_ref {
-                Some(north) => format!("{degrees:.1}° ({north} north)"),
-                None => format!("{degrees:.1}°"),
-            },
-        ))
-    });
-    let approximate = capture.filter(|c| c.datum_approximate).map(|_| {
-        (
-            label("GPS datum:", "Orig. datum:"),
-            "possibly GCJ-02 (pin approximate)".to_owned(),
-        )
-    });
-    let file_name = view
-        .original_filename
-        .clone()
-        .map(|name| ("File name:", name));
-    [
-        Some(("Album:", view.album_id.to_string())),
-        file_name,
-        Some(("Content type:", view.content_type.clone())),
-        Some(("SHA-256:", view.hash.clone())),
-        Some(("Dimensions:", dimensions)),
-        Some(("Captured:", capture_text(&view.capture_timestamp))),
-        original_capture,
-        Some(("Imported:", view.import_timestamp.clone())),
-        Some(("Caption:", or_unset(view.caption.clone()))),
-        Some(("Rating:", rating)),
-        Some(("User tags:", list(&view.tags_user))),
-        Some(("AI tags:", list(&view.tags_ai))),
-        Some(("GPS:", gps)),
-        place,
-        original_gps,
-        altitude,
-        accuracy,
-        gps_time,
-        direction,
-        approximate,
-    ]
-    .into_iter()
-    .flatten()
-    .chain(camera_rows(view))
-    .chain([
-        ("Cull flag:", cull_name(view.cull).to_owned()),
-        ("Hidden:", yes_no(view.hidden)),
-        ("In trash:", yes_no(view.in_trash)),
-        ("On this device:", yes_no(view.original_here)),
-        ("Stack:", stack),
-        ("Placeholder:", lqip),
-        (
-            "Provenance:",
-            format!("{} signed record(s)", view.provenance_records),
-        ),
-    ])
-    .collect()
 }
 
 #[cfg(test)]

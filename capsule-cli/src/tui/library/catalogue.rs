@@ -5,7 +5,7 @@
 //! any I/O. The workspace is closed again as soon as the snapshot is taken: it holds the
 //! library's lock, which the import and push screens need to take while the browser is open.
 //!
-//! The per-asset rows come from [`crate::show::rows`], so the detail pane and `capsule show`
+//! The per-asset rows come from [`crate::info::rows`], so the detail pane and `capsule show`
 //! word every field the same way.
 //!
 //! `capsule library list` is the browser's scriptable twin: it takes the same snapshot and
@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use capsule_core::domain::GpsDatum;
 use capsule_core::sidecar::{GpsSource, RegionShape, StackRole};
 use capsule_library::lifecycle::Workspace;
+use capsule_library::places::Languages;
 use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
@@ -588,10 +589,11 @@ pub fn render_listing(listing: &Listing) -> String {
 /// the album and stack label records on disk; writes nothing.
 #[tracing::instrument(level = "debug", skip_all)]
 pub fn collect(ws: &Workspace) -> Catalogue {
+    let region = crate::info::region();
     let mut assets: Vec<AssetEntry> = ws
         .asset_ids()
         .into_iter()
-        .filter_map(|asset_id| entry(ws, asset_id))
+        .filter_map(|asset_id| entry(ws, asset_id, &region))
         .collect();
     // Newest first; an unparsable capture time sorts last; ties by id so the order is stable.
     assets.sort_by(|a, b| {
@@ -651,8 +653,12 @@ pub fn collect(ws: &Workspace) -> Catalogue {
 }
 
 /// One asset's entry, or `None` for an id the workspace does not manage.
-fn entry(ws: &Workspace, asset_id: Uuid) -> Option<AssetEntry> {
-    let view = crate::show::collect(ws, &asset_id)?;
+fn entry(ws: &Workspace, asset_id: Uuid, region: &str) -> Option<AssetEntry> {
+    // A name is a convenience of the pane: a catalog that cannot give one hides nothing else.
+    let place = Languages::new::<&str>([])
+        .ok()
+        .and_then(|english| ws.place_of(&asset_id, &english).ok().flatten());
+    let view = crate::show::collect(ws, &asset_id, place.map(Into::into))?;
     let asset = ws.asset(&asset_id)?;
     let history = crate::show::history(asset);
     let mut regions: Vec<RegionEntry> = ws
@@ -679,7 +685,7 @@ fn entry(ws: &Workspace, asset_id: Uuid) -> Option<AssetEntry> {
         hidden: view.hidden,
         in_trash: view.in_trash,
         stack: view.stack,
-        rows: crate::show::rows(&view),
+        rows: crate::info::rows(&view.info, region),
         history,
         labels: view.tags_user.clone(),
         regions,

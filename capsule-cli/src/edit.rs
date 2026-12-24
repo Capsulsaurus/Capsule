@@ -404,7 +404,7 @@ pub fn apply(ws: &mut Workspace, edit: &Edit) -> Result<EditReport, EditError> {
 }
 
 fn capture_report(ws: &Workspace, asset_id: Uuid, report: EditReport) -> EditReport {
-    let view = crate::show::collect(ws, &asset_id);
+    let view = crate::show::collect(ws, &asset_id, None);
     EditReport {
         asset_id: Some(asset_id),
         capture_timestamp: view.as_ref().map(|v| v.capture_timestamp.clone()),
@@ -414,7 +414,7 @@ fn capture_report(ws: &Workspace, asset_id: Uuid, report: EditReport) -> EditRep
 }
 
 fn location_report(ws: &Workspace, asset_id: Uuid, report: EditReport) -> EditReport {
-    let view = crate::show::collect(ws, &asset_id);
+    let view = crate::show::collect(ws, &asset_id, None);
     EditReport {
         asset_id: Some(asset_id),
         location: Some(view.as_ref().and_then(|v| v.gps).map(FixReport::from)),

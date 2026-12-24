@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">垃圾桶中的項目會在 30 天後永久刪除。</string>
     <string name="library_trash_empty">垃圾桶是空的</string>
     <string name="library_trash_empty_button">清空垃圾桶</string>
+    <string name="measure_length_feet">%s 英尺</string>
+    <string name="measure_length_kilometres">%s 公里</string>
+    <string name="measure_length_metres">%s 公尺</string>
+    <string name="measure_length_miles">%s 英里</string>
     <string name="mfa_totp_code_label">驗證碼</string>
     <string name="mfa_totp_confirm">確認</string>
     <string name="mfa_totp_invalid_code">驗證碼無效，請再試一次。</string>

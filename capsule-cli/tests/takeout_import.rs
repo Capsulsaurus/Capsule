@@ -679,8 +679,8 @@ fn the_guides_metadata_sampling_step_is_executable_with_show() {
     );
     assert!(plain.contains("Snowy morning"), "{plain}");
     assert!(
-        plain.contains("Rating:          (unset)"),
-        "an unstarred photo's rating is spelled out as unset:\n{plain}"
+        plain.contains("Rating:          (not set)"),
+        "an unstarred photo's rating is spelled out:\n{plain}"
     );
 }
 

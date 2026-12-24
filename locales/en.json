@@ -8647,6 +8647,22 @@
     "message": "Empty Trash",
     "context": "Trash page button to empty the trash."
   },
+  "measure.length.feet": {
+    "message": "{value} ft",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.miles": {
+    "message": "{value} mi",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
   "mfa.totp.code_label": {
     "message": "Verification Code",
     "context": "TOTP enrollment verification code input label."

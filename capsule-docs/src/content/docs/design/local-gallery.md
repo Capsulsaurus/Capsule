@@ -32,9 +32,9 @@ FR4. An unavailable remote representation degrades along the fetch ladder ([](/d
 
 FR5. A damaged index rebuilds from local sidecars with no network ([](/design/filesystem/maintenance/#repair)).
 
-FR6 (planned #1446). An asset's info page is complete with only its thumbnail on the device and no network: every row comes from the sidecar and the catalog ([](/design/clients/#asset-info-page)).
+FR6. An asset's info page is complete with only its thumbnail on the device and no network: every row comes from the sidecar and the catalog ([](/design/clients/#asset-info-page)).
 
-FR7 (planned #1458). Going offline or onto a metered path never blocks a local action. Work the path holds waits visibly and resumes by itself, and only work the user started can raise a prompt ([](/design/networking/#admission-and-priority)).
+FR7. Going offline or onto a metered path never blocks a local action. Work the path holds waits visibly and resumes by itself, and only work the user started can raise a prompt ([](/design/networking/#admission-and-priority)).
 
 :::
 
@@ -82,4 +82,4 @@ NFR4 (planned #1487). Every input responds within one frame and a local edit app
 
 ## Gaps
 
-Search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), admission [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

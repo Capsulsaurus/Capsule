@@ -110,7 +110,7 @@ lon'     = 0                                  if lat' = ±90 or lon_step >= 360
                                               one nearer 0 if |k * lon_step| > 180
 ```
 
-G2 (planned #1502). The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
+G2. The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
 user's region ([](/design/i18n/#language-and-region)).
 
 G3. The snap matches fixed vectors at the equator, 60°, 89.9°, both poles and the antimeridian. It moves no axis more

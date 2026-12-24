@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">Gli elementi nel cestino verranno eliminati definitivamente dopo 30 giorni.</string>
     <string name="library_trash_empty">Il cestino è vuoto</string>
     <string name="library_trash_empty_button">Svuota cestino</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Codice di verifica</string>
     <string name="mfa_totp_confirm">Conferma</string>
     <string name="mfa_totp_invalid_code">Codice non valido. Riprova.</string>

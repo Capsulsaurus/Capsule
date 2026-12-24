@@ -103,6 +103,16 @@ pub use culling::{FfiCullFlag, FfiStackCullState, FfiStackMember};
 mod events;
 
 mod import_events;
+
+/// What may spend the user's data: the policy, the questions and the waiting work.
+mod admission;
+mod info;
+
+pub use admission::{
+    FfiAdmissionRow, FfiAdmissionRule, FfiApprovalAnswer, FfiApprovalRequired,
+    FfiApprovalSubscription, FfiCostClass, FfiHeldReason, FfiOriginalFetch, FfiRequestClass,
+    FfiWaitingWork,
+};
 pub use events::{
     FfiRetryReason, FfiStampedTransferEvent, FfiTransferEvent, FfiTransferFeedItem,
     FfiTransferSubscription,

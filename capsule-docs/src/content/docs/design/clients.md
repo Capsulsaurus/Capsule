@@ -208,7 +208,7 @@ N3 (planned #1471). No client states the protocol date. It comes from the core (
 
 Four clients that each read EXIF show four answers about one photo, and only one of them was signed.
 
-:::rules[One projection]{complete planned="#1446"}
+:::rules[One projection]{complete}
 
 I1. The core computes one projection from the sidecar and the catalog, and every client renders it. No client parses EXIF or the sidecar itself.
 
@@ -285,4 +285,4 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 
 ## Gaps
 
-Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Info page in the apps [#1801](https://github.com/Capsulsaurus/Capsule/issues/1801) and [#1332](https://github.com/Capsulsaurus/Capsule/issues/1332), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt and path reports [#1799](https://github.com/Capsulsaurus/Capsule/issues/1799), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

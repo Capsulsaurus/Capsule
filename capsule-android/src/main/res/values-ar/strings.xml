@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">ستُحذف العناصر الموجودة في سلة المهملات نهائيًا بعد 30 يومًا.</string>
     <string name="library_trash_empty">سلة المهملات فارغة</string>
     <string name="library_trash_empty_button">إفراغ سلة المهملات</string>
+    <string name="measure_length_feet">%s قدم</string>
+    <string name="measure_length_kilometres">%s كم</string>
+    <string name="measure_length_metres">%s م</string>
+    <string name="measure_length_miles">%s ميل</string>
     <string name="mfa_totp_code_label">رمز التحقق</string>
     <string name="mfa_totp_confirm">تأكيد</string>
     <string name="mfa_totp_invalid_code">رمز غير صالح. يُرجى المحاولة مرة أخرى.</string>

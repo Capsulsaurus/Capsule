@@ -67,7 +67,9 @@ CLI reference ([](/reference/cli/)) lists them all.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
-  labels, location, capture time, camera, exposure and original file name.
+  labels, location, capture time, camera, exposure and original file name. A field you have not set reads
+  `(not set)`, and one the file never recorded `(not recorded)`. Heights and distances follow the region of your
+  terminal (`LC_MEASUREMENT` or `LANG`); `--json` is always metric.
 - `capsule places names --library ./photos` names the places your photos were taken, on this machine
   and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
   language, for both commands. The built-in data knows countries and their regions. For cities,

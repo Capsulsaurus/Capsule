@@ -380,7 +380,7 @@ fn asset(n: u128, captured: &str, album_id: Uuid, ext: &str, labels: &[&str]) ->
     let id = asset_id(n);
     let labels: Vec<String> = labels.iter().map(|&l| l.to_owned()).collect();
     let tags = if labels.is_empty() {
-        "(unset)".to_owned()
+        crate::info::NOT_SET.to_owned()
     } else {
         labels.join(", ")
     };
@@ -394,12 +394,13 @@ fn asset(n: u128, captured: &str, album_id: Uuid, ext: &str, labels: &[&str]) ->
         in_trash: false,
         stack: None,
         rows: vec![
-            ("Album:", album_id.to_string()),
+            ("Caption:", crate::info::NOT_SET.to_owned()),
+            ("Captured:", captured.to_owned()),
             ("Content type:", content_type(ext).to_owned()),
             ("Dimensions:", "4032×3024".to_owned()),
-            ("Captured:", captured.to_owned()),
-            ("Imported:", "2024-09-02T19:04:11Z".to_owned()),
+            ("Album:", album_id.to_string()),
             ("User tags:", tags),
+            ("Imported:", "2024-09-02T19:04:11Z".to_owned()),
             ("Provenance:", "2 signed record(s)".to_owned()),
         ],
         history: vec![

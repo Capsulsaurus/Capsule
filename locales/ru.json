@@ -10784,6 +10784,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} фт",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} км",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} м",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} мили",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "Код подтверждения",
     "origin": "machine",

@@ -41,6 +41,7 @@ mod drops;
 mod enrollment;
 mod groups;
 mod import;
+mod info;
 mod integrity;
 mod locate;
 mod metadata;

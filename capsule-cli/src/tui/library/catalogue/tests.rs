@@ -82,8 +82,11 @@ fn every_asset_is_listed_with_its_rows_history_and_original() {
         assert_eq!(asset.history.len(), 1);
         assert_eq!(asset.history[0].action, "create");
         assert!(asset.history[0].retention_until.is_none());
-        let view = crate::show::collect(&fx.ws, id).expect("managed");
-        assert_eq!(asset.rows, crate::show::rows(&view));
+        let view = crate::show::collect(&fx.ws, id, None).expect("managed");
+        assert_eq!(
+            asset.rows,
+            crate::info::rows(&view.info, &crate::info::region())
+        );
     }
     assert_eq!(catalogue.timeline().len(), 3);
 }

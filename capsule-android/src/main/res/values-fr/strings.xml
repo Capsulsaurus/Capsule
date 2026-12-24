@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">Les éléments de la corbeille seront définitivement supprimés au bout de 30 jours.</string>
     <string name="library_trash_empty">La corbeille est vide</string>
     <string name="library_trash_empty_button">Vider la corbeille</string>
+    <string name="measure_length_feet">%s pi</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Code de vérification</string>
     <string name="mfa_totp_confirm">Confirmer</string>
     <string name="mfa_totp_invalid_code">Code incorrect. Veuillez réessayer.</string>

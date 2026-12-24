@@ -79,6 +79,8 @@ use capsule_core::lqip::{RgbaImage, render as lqip_render};
 use capsule_core::sharing::{
     LinkFragment, OpenShare, ScopeKind, ShareReader, SharedAsset, SharingError,
 };
+use capsule_core::sidecar::info::{AssetInfo, CatalogFacts};
+use capsule_core::sidecar::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
@@ -288,6 +290,53 @@ impl SharedAssetView {
     pub fn size(&self) -> f64 {
         self.asset.size as f64
     }
+}
+
+// ─────────────────────────── Asset info ───────────────────────────────
+
+/// Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
+/// the core's one projection: the same sections and rows, in the same order, as every other
+/// client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
+/// `place`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+///
+/// Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
+/// for a sidecar of a newer schema.
+#[wasm_bindgen(js_name = assetInfo)]
+pub fn asset_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, JsError> {
+    project_info(sidecar_cbor, facts_json).map_err(JsError::new)
+}
+
+/// What the page's facts are called in JavaScript.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InfoFacts {
+    album_id: Uuid,
+    album_name: Option<String>,
+    place: Option<String>,
+    original_here: bool,
+    in_trash: bool,
+    signed_records: u64,
+}
+
+fn project_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, &'static str> {
+    let sidecar =
+        SidecarV1::from_canonical_slice(sidecar_cbor, u16::MAX).map_err(|_| err::MALFORMED)?;
+    if sidecar.sidecar_schema > SIDECAR_SCHEMA_V1 {
+        return Err(err::UNSUPPORTED);
+    }
+    let facts: InfoFacts = serde_json::from_str(facts_json).map_err(|_| err::MALFORMED)?;
+    let info = AssetInfo::project(
+        &sidecar,
+        &CatalogFacts {
+            album_id: facts.album_id,
+            album_name: facts.album_name,
+            place: facts.place,
+            original_here: facts.original_here,
+            in_trash: facts.in_trash,
+            signed_records: facts.signed_records,
+        },
+    );
+    serde_json::to_string(&info).map_err(|_| err::MALFORMED)
 }
 
 // ─────────────────────────── Guest drop sealing ────────────────────────────────

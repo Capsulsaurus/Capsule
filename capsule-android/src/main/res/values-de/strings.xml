@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">Objekte im Papierkorb werden nach 30 Tagen endgültig gelöscht.</string>
     <string name="library_trash_empty">Der Papierkorb ist leer</string>
     <string name="library_trash_empty_button">Papierkorb leeren</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Bestätigungscode</string>
     <string name="mfa_totp_confirm">Bestätigen</string>
     <string name="mfa_totp_invalid_code">Ungültiger Code. Bitte versuche es erneut.</string>

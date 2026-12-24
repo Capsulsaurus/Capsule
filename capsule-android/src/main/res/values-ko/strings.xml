@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">휴지통에 있는 항목은 30일 후 영구적으로 삭제됩니다.</string>
     <string name="library_trash_empty">휴지통이 비어 있습니다</string>
     <string name="library_trash_empty_button">휴지통 비우기</string>
+    <string name="measure_length_feet">%sft</string>
+    <string name="measure_length_kilometres">%skm</string>
+    <string name="measure_length_metres">%sm</string>
+    <string name="measure_length_miles">%smi</string>
     <string name="mfa_totp_code_label">인증 코드</string>
     <string name="mfa_totp_confirm">확인</string>
     <string name="mfa_totp_invalid_code">코드가 올바르지 않습니다. 다시 시도해 주세요.</string>

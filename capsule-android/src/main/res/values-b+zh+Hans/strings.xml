@@ -2139,6 +2139,10 @@
     <string name="library_trash_description">废纸篓中的项目将在 30 天后被永久删除。</string>
     <string name="library_trash_empty">废纸篓为空</string>
     <string name="library_trash_empty_button">清倒废纸篓</string>
+    <string name="measure_length_feet">%s 英尺</string>
+    <string name="measure_length_kilometres">%s 公里</string>
+    <string name="measure_length_metres">%s 米</string>
+    <string name="measure_length_miles">%s 英里</string>
     <string name="mfa_totp_code_label">验证码</string>
     <string name="mfa_totp_confirm">确认</string>
     <string name="mfa_totp_invalid_code">验证码无效，请重试。</string>

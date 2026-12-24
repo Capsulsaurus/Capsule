@@ -27,6 +27,12 @@ use std::sync::Arc;
 
 use capsule_core::crypto::keys::HardwareSignerError;
 
+use super::admission::{
+    FfiAdmissionRule, FfiApprovalAnswer, FfiCostClass, FfiOriginalFetch, FfiRequestClass,
+};
+use super::info::{
+    FfiInfoContent, FfiInfoField, FfiInfoSectionId, FfiInfoValue, FfiLengthUnit, length_in_region,
+};
 use super::*;
 // One mock server for the whole crate, not one per module: `testmock` replays the real
 // wire — statuses, headers, and the `ApiError` JSON with its stable `error.*` codes — and is
@@ -4356,4 +4362,125 @@ fn ffi_a_held_assets_album_page_tombstone_applies_without_a_fetch() {
             .collect::<Vec<_>>(),
         vec![asset.to_string()]
     );
+}
+
+/// An app sees each stage of an import, with a picture to show before the original is sealed, and
+/// the stream ends with the workspace.
+#[tokio::test]
+async fn ffi_import_stages_arrive_in_order_and_end_with_the_workspace() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace.create_album("Trip".into()).unwrap();
+    let file = lib.path().join("note.txt");
+    std::fs::write(&file, b"no pixels here").unwrap();
+
+    let events = workspace.import_events();
+    let asset = workspace
+        .with(|ws| Ok(ws.import_asset(uuid::Uuid::parse_str(&album).unwrap(), &file)?))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        workspace.provisional_thumbnail_path(asset.clone()).unwrap(),
+        None
+    );
+    drop(workspace);
+
+    let mut stages = Vec::new();
+    let mut last = 0;
+    while let Some(item) = events.next().await {
+        let FfiImportFeedItem::Stage {
+            asset_id,
+            at_us,
+            stage,
+        } = item
+        else {
+            panic!("nothing lagged");
+        };
+        assert_eq!(asset_id, asset);
+        assert!(at_us >= last, "stamped on a monotonic clock");
+        last = at_us;
+        stages.push(stage);
+    }
+    assert_eq!(
+        stages,
+        [
+            FfiImportStage::Queued,
+            FfiImportStage::Processing,
+            FfiImportStage::Encrypting,
+            FfiImportStage::Signing,
+            FfiImportStage::Done,
+        ],
+        "a file with no pixels has no early picture"
+    );
+}
+
+/// The Info page crosses typed and complete: every section, a row for every field, and the user's
+/// correction beside what the original said.
+#[test]
+fn ffi_asset_info_is_the_cores_projection() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace
+        .ensure_album(workspace.default_album_id().unwrap(), "Camera Roll".into())
+        .unwrap();
+    let asset_id = workspace
+        .seal_asset(album.clone(), "IMG_7.JPG".into(), original_plaintext(64))
+        .unwrap();
+    let info = workspace
+        .asset_info(asset_id.clone(), vec!["fr".into()])
+        .unwrap()
+        .expect("held");
+    let sections: Vec<_> = info.sections.iter().map(|section| section.id).collect();
+    assert_eq!(
+        sections,
+        [
+            FfiInfoSectionId::Caption,
+            FfiInfoSectionId::Capture,
+            FfiInfoSectionId::Camera,
+            FfiInfoSectionId::Location,
+            FfiInfoSectionId::Organization,
+            FfiInfoSectionId::Library,
+        ]
+    );
+    let content = |field| {
+        info.sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .find(|row| row.field == field)
+            .map(|row| row.content.clone())
+    };
+    assert_eq!(
+        content(FfiInfoField::Album),
+        Some(FfiInfoContent::Known {
+            value: FfiInfoValue::Named {
+                id: album,
+                name: Some("Camera Roll".into())
+            }
+        })
+    );
+    assert_eq!(content(FfiInfoField::Rating), Some(FfiInfoContent::NotSet));
+    assert_eq!(
+        content(FfiInfoField::CameraModel),
+        Some(FfiInfoContent::NotRecorded)
+    );
+    assert_eq!(
+        workspace
+            .asset_info(uuid::Uuid::now_v7().to_string(), vec![])
+            .unwrap(),
+        None
+    );
+    assert!(matches!(
+        workspace.asset_info(asset_id.clone(), vec!["not a tag".into()]),
+        Err(FfiError::InvalidArgument { .. })
+    ));
+}
+
+/// The region decides the unit, and the key names the message that words it.
+#[test]
+fn ffi_length_follows_the_region() {
+    let american = length_in_region(8848.86, "US".into());
+    assert_eq!(american.unit, FfiLengthUnit::Mile);
+    assert_eq!((american.value, american.decimals), (5.5, 1));
+    let canadian = length_in_region(8848.86, "en-CA".into());
+    assert_eq!(canadian.key, "measure.length.kilometres");
 }

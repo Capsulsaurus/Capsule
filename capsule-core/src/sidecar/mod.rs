@@ -2,6 +2,7 @@ pub(crate) mod album_doc;
 pub(crate) mod capture_facts;
 pub(crate) mod export;
 pub mod gps_capture;
+pub mod info;
 pub(crate) mod label;
 pub(crate) mod library_config;
 pub mod library_version;
