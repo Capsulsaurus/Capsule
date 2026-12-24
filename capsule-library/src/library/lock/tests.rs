@@ -1,74 +1,85 @@
+use std::fs;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use tempfile::TempDir;
 
 use super::*;
 
-fn make_library_dir(tmp: &TempDir) {
-    fs::create_dir_all(tmp.path().join(".library")).unwrap();
-}
-
-#[test]
-fn test_acquire_and_release() {
+fn library_dir() -> TempDir {
     let tmp = TempDir::new().unwrap();
-    make_library_dir(&tmp);
-    let root = tmp.path();
-
-    try_acquire(root).expect("first acquire should succeed");
-    assert!(root.join(".library/lock").exists());
-
-    release(root).expect("release should succeed");
-    assert!(!root.join(".library/lock").exists());
+    fs::create_dir_all(tmp.path().join(".library")).unwrap();
+    tmp
 }
 
 #[test]
 fn test_double_acquire_fails() {
-    let tmp = TempDir::new().unwrap();
-    make_library_dir(&tmp);
-    let root = tmp.path();
-
-    try_acquire(root).unwrap();
-    let result = try_acquire(root);
-    assert!(
-        matches!(result, Err(LibraryError::Locked { .. })),
-        "second acquire should fail with Locked, got: {result:?}"
-    );
-
-    release(root).unwrap();
+    let tmp = library_dir();
+    let held = LibraryLock::try_acquire(tmp.path()).unwrap();
+    match LibraryLock::try_acquire(tmp.path()) {
+        Err(LibraryError::Locked { pid, .. }) => assert_eq!(pid, std::process::id()),
+        other => panic!("expected Locked, got {other:?}"),
+    }
+    drop(held);
+    LibraryLock::try_acquire(tmp.path()).expect("released on drop");
 }
 
+/// **The race.** An opener that finds the lock file empty, because its holder has created it and
+/// not yet written it, must be refused; it must not take the file for a corrupt leftover.
 #[test]
-fn test_stale_lock_recovery() {
-    let tmp = TempDir::new().unwrap();
-    make_library_dir(&tmp);
-    let root = tmp.path();
+fn an_empty_lock_file_that_is_held_still_refuses() {
+    let tmp = library_dir();
+    let path = tmp.path().join(".library/lock");
+    let holder = File::create(&path).unwrap();
+    holder.try_lock().unwrap();
 
-    // Write a fake lock with PID 0 (never a real process on Linux)
-    let stale = LockRecord {
-        pid: 0,
-        hostname: current_hostname(),
-        locked_at: 0,
-    };
-    let lock_path = root.join(".library/lock");
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&lock_path)
-        .unwrap();
-    f.write_all(serde_json::to_string(&stale).unwrap().as_bytes())
-        .unwrap();
+    assert!(matches!(
+        LibraryLock::try_acquire(tmp.path()),
+        Err(LibraryError::Locked { .. })
+    ));
+    assert!(path.exists(), "a refused opener never deletes the file");
+    drop(holder);
+    LibraryLock::try_acquire(tmp.path()).unwrap();
+}
 
-    // On Linux and Android, PID 0 is not alive, so acquisition should succeed after cleanup.
-    // Elsewhere the conservative assumption keeps the lock — skip that case.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        try_acquire(root).expect("should recover from stale lock");
-        release(root).unwrap();
+/// Many openers at once, on a library whose lock file does not exist yet: one gets it.
+#[test]
+fn racing_openers_never_both_hold_the_lock() {
+    for _ in 0..50 {
+        let tmp = library_dir();
+        let (start, done) = (Barrier::new(8), Barrier::new(8));
+        let taken = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    let lock = LibraryLock::try_acquire(tmp.path());
+                    if lock.is_ok() {
+                        taken.fetch_add(1, Ordering::SeqCst);
+                    }
+                    // Hold it until every opener has tried.
+                    done.wait();
+                    drop(lock);
+                });
+            }
+        });
+        assert_eq!(taken.load(Ordering::SeqCst), 1);
     }
 }
 
+/// The record a killed process left behind says nothing about who holds the lock now, even when
+/// its PID has been given to a live process since.
 #[test]
-fn test_release_nonexistent_is_ok() {
-    let tmp = TempDir::new().unwrap();
-    make_library_dir(&tmp);
-    release(tmp.path()).expect("releasing a non-existent lock should be a no-op");
+fn a_leftover_record_does_not_hold_the_lock() {
+    let tmp = library_dir();
+    let leftover = LockRecord {
+        pid: std::process::id(),
+        hostname: current_hostname(),
+        locked_at: 0,
+    };
+    let path = tmp.path().join(".library/lock");
+    for contents in [serde_json::to_vec(&leftover).unwrap(), b"torn {".to_vec()] {
+        fs::write(&path, contents).unwrap();
+        LibraryLock::try_acquire(tmp.path()).expect("nobody holds it");
+    }
 }

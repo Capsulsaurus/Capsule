@@ -61,8 +61,24 @@ fn test_init_lock_released_on_drop() {
         let _lib = init_library(&root, "test").unwrap();
         assert!(root.join(".library/lock").exists());
     }
-    assert!(
-        !root.join(".library/lock").exists(),
-        "lock should be released on drop"
-    );
+    crate::library::lock::LibraryLock::try_acquire(&root).expect("released on drop");
+}
+
+/// Two processes creating one library: the one that finds it made, or being made, leaves it be.
+#[test]
+fn losing_the_race_to_create_a_library_leaves_the_winners_alone() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("lib");
+    let winner = init_library(&root, "winner").unwrap();
+    assert!(matches!(
+        init_inner(&root, "loser"),
+        Err(LibraryError::Locked { .. })
+    ));
+    winner.close().unwrap();
+    assert!(matches!(
+        init_inner(&root, "loser"),
+        Err(LibraryError::AlreadyExists(_))
+    ));
+    let library = crate::library::open_library(&root).unwrap();
+    assert_eq!(library.config().library_name, "winner");
 }

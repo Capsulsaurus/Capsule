@@ -1541,7 +1541,8 @@ fn open_surfaces_a_too_new_catalog_as_a_typed_library_error() {
         Err(other) => panic!("expected Library(CatalogTooNew), got {other:?}"),
     }
     assert_eq!(fs::read(&db_path).unwrap(), before, "nothing was written");
-    assert!(!lib.path().join(".library/lock").exists());
+    crate::library::lock::LibraryLock::try_acquire(lib.path())
+        .expect("the lock is released on a refused open");
 }
 
 // ── Open-time reconcile ─────────────────────────────────────────────────────
