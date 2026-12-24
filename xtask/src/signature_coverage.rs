@@ -243,6 +243,17 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
+        object: "Account id change",
+        kinds: &[SignedKind::AccountId],
+        cells: &[
+            "User IK",
+            "The account's present id, the id asked for and the server's published id",
+            "",
+            "Server, for an account that holds nothing, once",
+            "Built",
+        ],
+    },
+    Row {
         object: "Identity rotation, recovery-key change",
         kinds: &[],
         cells: &[

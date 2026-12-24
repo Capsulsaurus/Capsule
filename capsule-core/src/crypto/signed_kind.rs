@@ -80,6 +80,8 @@ signed_kinds! {
         /// The registration of an address at a server, by the identity key the account is
         /// anchored to.
         Registration = "capsule/registration/v1",
+        /// The move of an account that holds nothing to the id of a library that began offline.
+        AccountId = "capsule/account-id/v1",
         /// An album's roster of members.
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.

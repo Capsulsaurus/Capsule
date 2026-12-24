@@ -1525,7 +1525,8 @@ async fn auth_register(
 /// What `capsule auth register` adds for a library that already holds assets.
 const REGISTER_UNPUBLISHED: &str = "This library already holds photos under its own id, so \
                                     nothing can be backed up yet. Run 'capsule auth escrow' on \
-                                    it next, within 7 days: an account that publishes no device \
+                                    it next, and the server takes over that id. Do it within 7 \
+                                    days: an account that publishes no device \
                                     is deleted after that.";
 
 /// What `capsule auth register --json` prints once the account exists and its session is stored.
@@ -2108,9 +2109,8 @@ fn escrow_failed(reason: &str) -> String {
     format!("Recovery setup failed: {reason}")
 }
 
-/// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
-/// already stored, the type-back gate, a library that already holds assets), and the
-/// generic failure line wrapping any other reason.
+/// The line `capsule auth escrow` prints for a refusal: the two it names itself (an escrow
+/// already stored, the type-back gate), and the generic failure line wrapping any other reason.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
@@ -2123,12 +2123,6 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
              command again for a new secret."
                 .to_owned()
         }
-        remote::RemoteError::Lifecycle(
-            capsule_library::lifecycle::LifecycleError::AccountRebind(_),
-        ) => "This library already holds assets created under its own account id, so it \
-               cannot be bound to your server account. Run 'capsule auth escrow' on a fresh \
-               library instead."
-            .to_owned(),
         other => escrow_failed(&describe_remote_error(other)),
     }
 }

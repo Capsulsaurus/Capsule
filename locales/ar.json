@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.",
     "origin": "machine",

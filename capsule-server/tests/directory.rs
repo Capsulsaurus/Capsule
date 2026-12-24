@@ -769,3 +769,124 @@ async fn a_registered_accounts_first_directory_is_under_the_key_it_registered() 
     )
     .await;
 }
+
+/// Register `email`, and answer with its bearer and its id.
+async fn registered(fixture: &Fixture, email: &str) -> (String, Uuid) {
+    let tokens: Value = fixture
+        .client
+        .post("/v1/auth/register")
+        .header("accept", "application/json")
+        .json(&support::registration(email, "correct horse battery"))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    let id = account_of(fixture, &bearer).await;
+    (bearer, id)
+}
+
+async fn account_of(fixture: &Fixture, bearer: &str) -> Uuid {
+    let profile: Value = fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    Uuid::parse_str(profile["user_id"].as_str().expect("an id")).expect("a uuid")
+}
+
+async fn change_id(fixture: &Fixture, bearer: &str, body: &Value, expect: StatusCode) -> Value {
+    fixture
+        .client
+        .post("/v1/auth/account-id")
+        .header("accept", "application/json")
+        .header("authorization", bearer)
+        .json(body)
+        .send()
+        .await
+        .assert_status(expect)
+        .json()
+}
+
+/// An account that holds nothing takes its library's id once (#1720): the answer's tokens name
+/// the new id, the old ones are over, a directory for the new id publishes, and from then on the
+/// id stays.
+#[tokio::test]
+async fn an_account_that_holds_nothing_takes_its_librarys_id_once() {
+    let fixture = Fixture::working();
+    let (old_bearer, from) = registered(&fixture, "offline@example.test").await;
+    let library = Uuid::now_v7();
+    let body = support::account_id_change(from, library);
+    let tokens = change_id(&fixture, &old_bearer, &body, StatusCode::OK).await;
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    assert_eq!(account_of(&fixture, &bearer).await, library);
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &old_bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    let own = support::registration_key();
+    publish(
+        &fixture,
+        &bearer,
+        &own,
+        signed_by(&own, library, 1),
+        StatusCode::OK,
+    )
+    .await;
+    let again = support::account_id_change(library, Uuid::now_v7());
+    let problem = change_id(&fixture, &bearer, &again, StatusCode::CONFLICT).await;
+    assert_eq!(problem["code"], "error.auth.account_in_use");
+}
+
+/// The id is proven by the key the account is anchored to, and neither a live account's id nor
+/// one somebody left is given to another.
+#[tokio::test]
+async fn an_id_is_not_taken_from_another_account_or_under_another_key() {
+    let fixture = Fixture::working();
+    let (bearer, from) = registered(&fixture, "first@example.test").await;
+    let library = Uuid::now_v7();
+    let thief = capsule_core::crypto::account_id::AccountIdProof::sign(
+        &ik(),
+        support::SERVER_ORIGIN,
+        from,
+        library,
+    );
+    let mut stolen = support::account_id_change(from, library);
+    stolen["identity_key"] = BASE64.encode(thief.identity_key.to_bytes()).into();
+    stolen["identity_proof"] = BASE64.encode(thief.signature.to_bytes()).into();
+    let problem = change_id(&fixture, &bearer, &stolen, StatusCode::FORBIDDEN).await;
+    assert_eq!(problem["code"], "error.directory.identity_mismatch");
+
+    let good = support::account_id_change(from, library);
+    change_id(&fixture, &bearer, &good, StatusCode::OK).await;
+    let (other, other_id) = registered(&fixture, "second@example.test").await;
+    for taken in [library, from] {
+        let body = support::account_id_change(other_id, taken);
+        let problem = change_id(&fixture, &other, &body, StatusCode::CONFLICT).await;
+        assert_eq!(problem["code"], "error.auth.account_id_used");
+    }
+}
+
+/// A session whose credential is old cannot move the account.
+#[tokio::test]
+async fn a_stale_session_does_not_change_an_account_id() {
+    let fixture = Fixture::working();
+    let (bearer, from) = registered(&fixture, "stale@example.test").await;
+    fixture.clock.advance(jiff::SignedDuration::from_mins(11));
+    let body = support::account_id_change(from, Uuid::now_v7());
+    let problem = change_id(&fixture, &bearer, &body, StatusCode::FORBIDDEN).await;
+    assert_eq!(problem["code"], "error.auth.credential_stale");
+}

@@ -10,6 +10,7 @@ governs:
   - capsule-server/src/discovery
   - capsule-server/src/store/sweep.rs
   - capsule-core/src/crypto/registration.rs
+  - capsule-core/src/crypto/account_id.rs
   - capsule-server/src/routes/well_known.rs
   - capsule-sdk/src/auth
 ---
@@ -93,6 +94,26 @@ I6. An account that registered a key and publishes no directory is deleted 7 day
 I7. The client persists its master key and identity key before it registers, so a crash resumes setup instead of orphaning the anchor.
 
 :::
+
+### Adopting a Library's Id
+
+A library works without a server, and signs under an account id it minted itself. The server mints another at registration and admits nothing signed under any but its own. For a library that is still empty the client takes the server's id. One that already holds assets cannot, because every signature in it names the old id, so there the server takes the library's id (:adr[0052]).
+
+:::rules[Changing an account's id]{complete}
+
+N1. The request names the id the library signs under, and carries the identity key and its signature over the present id, the id asked for and this server's `server_id`. It needs a fresh credential. The key must be the one the account registered with; a provider-created account is anchored to it by this request.
+
+N2. Only an account that holds nothing changes its id, and only once. One with a device directory, an asset, an album, an album membership, a share or upload link, or any escrow is refused.
+
+N3. An id that is or ever was an account's on this server is refused, those of deleted accounts and the ids that accounts left included.
+
+N4. The change is one transaction, and excludes a publish for either id. The account's history, its second factor, its known devices, its quota limits and any suspension follow it. Every session of it ends, and the caller gets a new one.
+
+N5. The client asks for this only during `capsule auth escrow`, before it publishes. If the answer is lost, signing in again finds the account under either id, and the same command finishes.
+
+:::
+
+An id is not derived from a key, so the signature proves who asks and not that the id was theirs to begin with. Someone who learns the id of a library that is on no server yet can take it first, with a key of their own. That keeps the owner's library off this one server. It gives the thief nothing the owner signed, since none of it verifies under the thief's key.
 
 ## The Second Factor
 
@@ -221,6 +242,7 @@ A directory or session store that cannot answer is a server error, never a refus
 ## Validation
 
 - Registration proof: `capsule-core/src/crypto/registration/tests.rs::a_proof_names_its_server_and_its_address`, `auth.rs::a_registration_without_a_valid_proof_creates_nothing` and `directory.rs::a_registered_accounts_first_directory_is_under_the_key_it_registered`.
+- A library's id: `directory.rs::an_account_that_holds_nothing_takes_its_librarys_id_once`, `an_id_is_not_taken_from_another_account_or_under_another_key` and `a_stale_session_does_not_change_an_account_id`, `capsule-server/src/auth/account_id/conformance.rs` over both adapters, and `capsule-cli/tests/escrow_publishes_directory.rs::a_library_that_began_offline_is_backed_up_and_recovered` end to end.
 - Unpublished accounts: `capsule-server/src/store/sweep/tests.rs::only_an_account_that_registered_a_key_and_never_published_is_deleted` and `a_publish_under_way_keeps_its_account`.
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.

@@ -166,6 +166,8 @@ F2. Beginning TOTP enrolment requires one. Otherwise a thief binds an authentica
 
 F3. Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
 
+F6. Changing an account's id requires one (:rule[design/authentication#N1]). Otherwise a thief gives a new account an id of the thief's choice.
+
 F4. A refresh carries the credential instant forward and never resets it. Re-authentication resets it, by password or through a provider (:rule[design/oidc#O15]), and so does changing the password, which proves the current one. A provider sign-in is as fresh as the provider says it is (:rule[design/oidc#O14]).
 
 F5. A stale session is refused with a code that tells the client to prove a credential again.

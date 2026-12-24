@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Questo server ha già usato l'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Questo account è già in uso, quindi non può prendere l'ID della tua libreria. Crea un nuovo account per questa libreria.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.",
     "origin": "machine",

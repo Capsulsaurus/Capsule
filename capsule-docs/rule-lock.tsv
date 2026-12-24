@@ -156,6 +156,11 @@ design/authentication	L8	98f73749d6b57ae6
 design/authentication	M1	60d4fb6acc1d8c33
 design/authentication	M2	357ab5003f8bca4d
 design/authentication	M3	ecb720182a340f68
+design/authentication	N1	031891010c1ffd5f
+design/authentication	N2	f898943e13fda221
+design/authentication	N3	da437e3b2b686362
+design/authentication	N4	842f43148e5b0c73
+design/authentication	N5	3c7a39bd9f876b97
 design/authentication	P1	22d847b5b6637a3d
 design/authentication	P2	dc2d9f42636e2175
 design/authentication	P3	f63a7a0032155bd0
@@ -183,6 +188,7 @@ design/authorization	F2	6df44e7c18dfd263
 design/authorization	F3	3088fcb54d092008
 design/authorization	F4	7d360fd829f90036
 design/authorization	F5	a3df430f2a9dfe9e
+design/authorization	F6	9b62f8b0ac38505b
 design/authorization	O1	83d4d573f247422e
 design/authorization	O2	6cd2f13ac8262692
 design/authorization	O3	cafcf36b2081df72
@@ -229,7 +235,7 @@ design/backup-recovery	C10	ee11ce8e5e092ddd
 design/backup-recovery	C11	8985f41254eddb73
 design/backup-recovery	E1	f3fa8aa922e6e239
 design/backup-recovery	E2	0d3d82ed1552c86b
-design/backup-recovery	E3	8b4988d76fecd0c6
+design/backup-recovery	E3	d5d6cf8461f3ff9e
 design/backup-recovery	E4	24cbab52fd16b839
 design/backup-recovery	E5	1585f3c54a03dbba
 design/backup-recovery	E6	0d0e736040807bcf
@@ -542,7 +548,7 @@ design/cryptography/keys	I1	536196751f32913d
 design/cryptography/keys	I2	a0ed490386d72e3f
 design/cryptography/keys	I3	520cc791c1b49e90
 design/cryptography/keys	I4	df51112497badb24
-design/cryptography/keys	I5	fc6d5d1817228db4
+design/cryptography/keys	I5	b215edd7bf419edb
 design/cryptography/keys	K1	bf3570ccc7344708
 design/cryptography/keys	K2	d7e464f1d1f08e33
 design/cryptography/keys	K3	5b6875bb0440aa72

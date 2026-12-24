@@ -246,6 +246,18 @@ impl ExpirySweeper {
                 .await
                 .map_err(&failed)?;
         }
+        // The id stays used, so nobody can ask for it (`auth::account_id`).
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO used_account_ids (user_id, used_until) VALUES ($1, $2)",
+                [
+                    Value::from(user.to_owned()),
+                    Value::from(to_micros(self.clock.now())),
+                ],
+            ))
+            .await
+            .map_err(&failed)?;
         transaction.commit().await.map_err(&failed)?;
         tracing::info!(user, "deleted an account that never published a directory");
         Ok(true)

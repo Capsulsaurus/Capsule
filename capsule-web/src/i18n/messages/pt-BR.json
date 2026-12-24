@@ -1945,6 +1945,8 @@
   "error.album.upgrade_malformed": "O Capsule não conseguiu ler essa solicitação de atualização do álbum.",
   "error.album.upgrade_not_found": "Esse álbum não é seu ou não existe.",
   "error.album.upgrade_proposer": "Somente um dispositivo administrador desta conta pode atualizar um álbum.",
+  "error.auth.account_id_used": "Este servidor já usou o ID de conta dessa biblioteca, então não pode adotá-lo. Sua biblioteca não mudou.",
+  "error.auth.account_in_use": "Esta conta já está em uso, então não pode assumir o ID da sua biblioteca. Crie uma nova conta para esta biblioteca.",
   "error.auth.at_capacity": "Muitas pessoas estão usando isso agora. Tente novamente em instantes.",
   "error.auth.credential_stale": "Confirme que é você entrando novamente e tente outra vez.",
   "error.auth.current_password_invalid": "Essa não é a sua senha atual.",

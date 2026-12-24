@@ -67,6 +67,7 @@ use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
+use capsule_core::crypto::account_id::AccountIdProof;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
@@ -727,6 +728,14 @@ impl Workspace {
     pub fn registration_proof(&self, server_id: &str, address: &str) -> RegistrationProof {
         tracing::info!(server_id, "signing a registration with the identity key");
         RegistrationProof::sign(&self.account.user_ik, server_id, address)
+    }
+
+    /// The proof that asks the server that publishes itself as `server_id` to give account
+    /// `from` this library's own id.
+    pub fn account_id_proof(&self, server_id: &str, from: Uuid) -> AccountIdProof {
+        let to = self.account.user_id;
+        tracing::info!(server_id, %from, %to, "signing a change of account id with the identity key");
+        AccountIdProof::sign(&self.account.user_ik, server_id, from, to)
     }
 
     /// This device's stable id — the `created_by_device` every manifest this workspace

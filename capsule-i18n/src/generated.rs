@@ -68,6 +68,12 @@ pub mod error_codes {
     /// `error.album.upgrade_proposer`
     pub const ALBUM_UPGRADE_PROPOSER: &str = "error.album.upgrade_proposer";
 
+    /// `error.auth.account_id_used`
+    pub const AUTH_ACCOUNT_ID_USED: &str = "error.auth.account_id_used";
+
+    /// `error.auth.account_in_use`
+    pub const AUTH_ACCOUNT_IN_USE: &str = "error.auth.account_in_use";
+
     /// `error.auth.at_capacity`
     pub const AUTH_AT_CAPACITY: &str = "error.auth.at_capacity";
 

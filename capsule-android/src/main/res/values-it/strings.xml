@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule non è riuscito a leggere la richiesta di aggiornamento dell\'album.</string>
     <string name="error_album_upgrade_not_found">Questo album non è tuo o non esiste.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo amministratore di questo account può aggiornare un album.</string>
+    <string name="error_auth_account_id_used">Questo server ha già usato l\'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata.</string>
+    <string name="error_auth_account_in_use">Questo account è già in uso, quindi non può prendere l\'ID della tua libreria. Crea un nuovo account per questa libreria.</string>
     <string name="error_auth_at_capacity">Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.</string>
     <string name="error_auth_credential_stale">Conferma la tua identità accedendo di nuovo, poi riprova.</string>
     <string name="error_auth_current_password_invalid">Questa non è la tua password attuale.</string>

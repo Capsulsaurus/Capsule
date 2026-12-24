@@ -258,6 +258,22 @@ pub(crate) fn registration(email: &str, password: &str) -> serde_json::Value {
     })
 }
 
+/// The body that moves account `from` to the id `to`, signed by [`registration_key`].
+pub(crate) fn account_id_change(from: uuid::Uuid, to: uuid::Uuid) -> serde_json::Value {
+    let proof = capsule_core::crypto::account_id::AccountIdProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        from,
+        to,
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "account_id": to.to_string(),
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
+
 /// The account [`Fixture::working`] seeds.
 pub(crate) const EMAIL: &str = "somebody@example.test";
 
@@ -1116,6 +1132,53 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                 .and_then(|held| held.identity_key.clone()))
         })
     }
+}
+
+impl capsule_server::auth::RenameAccount for InMemoryAccounts {
+    fn rename(
+        &self,
+        from: &UserId,
+        to: &UserId,
+        identity_key: &[u8],
+    ) -> capsule_server::auth::AdoptOutcome {
+        use capsule_server::auth::AdoptOutcome;
+        let mut accounts = self.accounts();
+        if accounts.values().any(|held| held.user_id == *to) {
+            return AdoptOutcome::IdUsed;
+        }
+        let Some(account) = accounts.values_mut().find(|held| held.user_id == *from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        if account
+            .identity_key
+            .as_deref()
+            .is_some_and(|key| key != identity_key)
+        {
+            return AdoptOutcome::AnotherKey;
+        }
+        account.user_id = to.clone();
+        account.identity_key = Some(identity_key.to_vec());
+        AdoptOutcome::Adopted
+    }
+}
+
+/// The adapter that moves an account between ids, over a fixture's own stores.
+fn account_ids(
+    accounts: &Arc<InMemoryAccounts>,
+    sessions: &Arc<SwitchableSessions>,
+    totp: &Arc<InMemoryTotp>,
+    directories: &Arc<SwitchableDirectories>,
+    escrows: &Arc<SwitchableEscrow>,
+) -> Arc<capsule_server::auth::InMemoryAccountIds> {
+    Arc::new(capsule_server::auth::InMemoryAccountIds::new(
+        capsule_server::auth::InMemoryAccountStores {
+            accounts: accounts.clone(),
+            sessions: sessions.clone(),
+            totp: totp.clone(),
+            directories: directories.clone(),
+            escrows: escrows.clone(),
+        },
+    ))
 }
 
 impl AccountProfiles for InMemoryAccounts {
@@ -5201,6 +5264,7 @@ impl Fixture {
                 sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(&accounts, &sessions, &totp, &directories, &escrows),
                 profiles: accounts.clone(),
                 passwords: accounts.clone(),
                 challenges: challenges.clone(),
@@ -5404,11 +5468,19 @@ impl Fixture {
             clock.clone(),
             UploadPolicy::default(),
         );
+        let sessions = Arc::new(SwitchableSessions::new(clock.clone()));
         let app = App::new(Modules {
             auth: AuthContext::new(AuthCollaborators {
-                sessions: Arc::new(SwitchableSessions::new(clock.clone())),
+                sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(
+                    &accounts,
+                    &sessions,
+                    &Arc::new(InMemoryTotp::new()),
+                    &Arc::new(SwitchableDirectories::new()),
+                    &Arc::new(SwitchableEscrow::new()),
+                ),
                 profiles: accounts.clone(),
                 passwords: accounts,
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),

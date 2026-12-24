@@ -304,87 +304,184 @@ fn shown_secret(printed: &str) -> Option<&str> {
         .map(|start| &printed[start..start + 64])
 }
 
+/// The two installations, one account and one photo a test drives.
+struct Set {
+    _scratch: ScratchDir,
+    cli: Cli,
+    other: Cli,
+    library: PathBuf,
+    recovered: PathBuf,
+    photo: String,
+    email: String,
+}
+
+impl Set {
+    fn new(server: &Server) -> Self {
+        let scratch = ScratchDir::new();
+        let cli = |home| Cli {
+            home: scratch.path().join(home),
+            endpoint: server.base_url().to_owned(),
+        };
+        let photo = scratch.path().join("photo.jpg");
+        std::fs::write(&photo, capsule_e2e::fixtures::synthetic_jpeg()).expect("the photo writes");
+        Self {
+            cli: cli("home"),
+            other: cli("other-home"),
+            library: scratch.path().join("library"),
+            recovered: scratch.path().join("recovered"),
+            photo: photo.to_str().expect("a UTF-8 photo path").to_owned(),
+            email: format!("escrow-{}@capsule.test", nanoid::nanoid!(8).to_lowercase()),
+            _scratch: scratch,
+        }
+    }
+
+    fn library(&self) -> &str {
+        self.library.to_str().expect("a UTF-8 library path")
+    }
+
+    fn import(&self) {
+        self.cli.ok(
+            &[
+                "import",
+                &self.photo,
+                "--library",
+                self.library(),
+                "--passphrase-stdin",
+            ],
+            &format!("{PASSPHRASE}\n"),
+        );
+    }
+
+    /// Register the account for the library, and answer with the `--json` report.
+    fn register(&self) -> Value {
+        let registered = self.cli.ok(
+            &[
+                "auth",
+                "register",
+                "--library",
+                self.library(),
+                "--email",
+                &self.email,
+                "--password-stdin",
+                "--passphrase-stdin",
+                "--json",
+            ],
+            &format!("{PASSWORD}\n{PASSPHRASE}\n"),
+        );
+        serde_json::from_str(&registered.stdout).expect("one document")
+    }
+
+    fn login(&self, cli: &Cli) {
+        cli.ok(
+            &["auth", "login", "--email", &self.email, "--password-stdin"],
+            &format!("{PASSWORD}\n"),
+        );
+    }
+
+    /// Push the library and require its one photo to reach verified custody.
+    fn push(&self) {
+        let push = self.cli.ok(
+            &[
+                "push",
+                "--library",
+                self.library(),
+                "--passphrase-stdin",
+                "--json",
+            ],
+            &format!("{PASSPHRASE}\n"),
+        );
+        let summary: Value = serde_json::from_str(&push.stdout).unwrap_or_else(|error| {
+            panic!("push --json is one document ({error}):\n{}", push.stdout)
+        });
+        assert_eq!(summary["assets"], 1, "{summary:#}");
+        assert_eq!(summary["failed_assets"], 0, "{summary:#}");
+        assert_eq!(summary["verified_assets"], 1, "{summary:#}");
+        let outcomes = summary["outcomes"]
+            .as_array()
+            .expect("outcomes is an array");
+        assert_eq!(outcomes.len(), 1, "{summary:#}");
+        assert_eq!(outcomes[0]["status"], "verified", "{summary:#}");
+    }
+}
+
 /// The guide's set-up order reaches verified custody: after `library init`, `auth register`,
 /// `auth login` and `auth escrow`, one imported photo pushes to `verified` with no failure and
 /// no `auth recover` anywhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_library_bound_by_auth_escrow_pushes_to_verified_custody() {
     let server = Server::boot().await;
-    let scratch = ScratchDir::new();
-    let cli = Cli {
-        home: scratch.path().join("home"),
-        endpoint: server.base_url().to_owned(),
-    };
-    let library = scratch.path().join("library");
-    let photo = scratch.path().join("photo.jpg");
-    std::fs::write(&photo, capsule_e2e::fixtures::synthetic_jpeg()).expect("the photo writes");
-    let library_arg = library.to_str().expect("a UTF-8 library path").to_owned();
-    let photo_arg = photo.to_str().expect("a UTF-8 photo path").to_owned();
-    let email = format!("escrow-{}@capsule.test", nanoid::nanoid!(8).to_lowercase());
-
+    let set = Set::new(&server);
     // Every run blocks on a child process, so it runs off the runtime the server answers on.
-    let push = tokio::task::spawn_blocking(move || {
-        let password = format!("{PASSWORD}\n");
-        let passphrase = format!("{PASSPHRASE}\n");
-        cli.ok(&["library", "init", &library_arg, "--name", "Escrow"], "");
-        let registered = cli.ok(
-            &[
-                "auth",
-                "register",
-                "--library",
-                &library_arg,
-                "--email",
-                &email,
-                "--password-stdin",
-                "--passphrase-stdin",
-                "--json",
-            ],
-            &format!("{password}{passphrase}"),
-        );
-        let report: Value = serde_json::from_str(&registered.stdout).expect("one document");
+    tokio::task::spawn_blocking(move || {
+        set.cli
+            .ok(&["library", "init", set.library(), "--name", "Escrow"], "");
+        let report = set.register();
         assert_eq!(report["published"], true, "{report:#}");
         assert_eq!(report["directory_version"], 2, "{report:#}");
-        cli.ok(
-            &["auth", "login", "--email", &email, "--password-stdin"],
-            &password,
-        );
-        let escrowed = cli.escrow(&library);
+        set.login(&set.cli);
+        let escrowed = set.cli.escrow(&set.library);
         assert!(
             escrowed.contains("Recovery is set up."),
             "auth escrow did not report recovery set up:\n{escrowed}"
         );
-        cli.ok(
-            &[
-                "import",
-                &photo_arg,
-                "--library",
-                &library_arg,
-                "--passphrase-stdin",
-            ],
-            &passphrase,
-        );
-        cli.ok(
-            &[
-                "push",
-                "--library",
-                &library_arg,
-                "--passphrase-stdin",
-                "--json",
-            ],
-            &passphrase,
-        )
+        set.import();
+        set.push();
     })
     .await
     .expect("the CLI runs finish");
+}
 
-    let summary: Value = serde_json::from_str(&push.stdout)
-        .unwrap_or_else(|error| panic!("push --json is one document ({error}):\n{}", push.stdout));
-    assert_eq!(summary["assets"], 1, "{summary:#}");
-    assert_eq!(summary["failed_assets"], 0, "{summary:#}");
-    assert_eq!(summary["verified_assets"], 1, "{summary:#}");
-    let outcomes = summary["outcomes"]
-        .as_array()
-        .expect("outcomes is an array");
-    assert_eq!(outcomes.len(), 1, "{summary:#}");
-    assert_eq!(outcomes[0]["status"], "verified", "{summary:#}");
+/// A library that began offline and already holds a photo keeps its id and every signature
+/// (#1720): the account takes the library's id, the photo pushes, and another machine recovers it
+/// from the recovery secret alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_library_that_began_offline_is_backed_up_and_recovered() {
+    let server = Server::boot().await;
+    let set = Set::new(&server);
+    tokio::task::spawn_blocking(move || {
+        set.cli
+            .ok(&["library", "init", set.library(), "--name", "Offline"], "");
+        set.import();
+        let report = set.register();
+        assert_eq!(report["published"], false, "{report:#}");
+        assert_eq!(report["directory_version"], Value::Null, "{report:#}");
+
+        let escrowed = set.cli.escrow(&set.library);
+        let secret = shown_secret(&escrowed).expect("a secret").to_owned();
+        set.push();
+
+        set.login(&set.other);
+        let recovered = set.recovered.to_str().expect("a UTF-8 path");
+        set.other.ok(
+            &[
+                "auth",
+                "recover",
+                "--library",
+                recovered,
+                "--recovery-secret-stdin",
+                "--passphrase-stdin",
+            ],
+            &format!("{secret}\n{PASSPHRASE}\n"),
+        );
+        let out = set.recovered.with_file_name("originals");
+        set.other.ok(
+            &[
+                "restore",
+                "--library",
+                recovered,
+                "--out",
+                out.to_str().expect("a UTF-8 path"),
+                "--passphrase-stdin",
+            ],
+            &format!("{PASSPHRASE}\n"),
+        );
+        let photo = std::fs::read(&set.photo).expect("the photo reads");
+        let restored = std::fs::read_dir(&out)
+            .expect("the restore wrote a directory")
+            .filter_map(|entry| std::fs::read(entry.expect("an entry").path()).ok())
+            .any(|bytes| bytes == photo);
+        assert!(restored, "no restored file is the photo, byte for byte");
+    })
+    .await
+    .expect("the CLI runs finish");
 }

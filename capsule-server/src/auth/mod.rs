@@ -59,6 +59,7 @@
 //! suites over them. [`SessionTokens`] is not a trait at all, for the reason `credential`
 //! records: it is a pure function of a key and a clock.
 
+pub mod account_id;
 pub mod account_key;
 pub mod accounts_memory;
 pub mod accounts_postgres;
@@ -78,6 +79,10 @@ pub mod totp;
 
 use std::sync::Arc;
 
+pub use self::account_id::{
+    AccountIds, AdoptOutcome, Adoption, InMemoryAccountIds, InMemoryAccountStores,
+    PostgresAccountIds, RenameAccount,
+};
 pub use self::account_key::AccountKey;
 pub use self::accounts_memory::InMemoryAccounts;
 pub use self::accounts_postgres::PostgresAccounts;
@@ -112,6 +117,8 @@ pub struct AuthCollaborators {
     pub accounts: Arc<dyn AccountDirectory>,
     /// Where accounts are created.
     pub registry: Arc<dyn AccountRegistry>,
+    /// Where an account's id is changed.
+    pub account_ids: Arc<dyn AccountIds>,
     /// The facts an account keeps about itself.
     pub profiles: Arc<dyn AccountProfiles>,
     /// Where a password is replaced.
@@ -138,6 +145,7 @@ pub struct AuthContext {
     sessions: Arc<dyn AuthStateStore>,
     accounts: Arc<dyn AccountDirectory>,
     registry: Arc<dyn AccountRegistry>,
+    account_ids: Arc<dyn AccountIds>,
     profiles: Arc<dyn AccountProfiles>,
     passwords: Arc<dyn PasswordChange>,
     challenges: Arc<dyn crate::store::ChallengeStore>,
@@ -182,6 +190,7 @@ impl AuthContext {
             sessions,
             accounts,
             registry,
+            account_ids,
             profiles,
             passwords,
             challenges,
@@ -194,6 +203,7 @@ impl AuthContext {
             sessions,
             accounts,
             registry,
+            account_ids,
             profiles,
             passwords,
             challenges,
@@ -234,6 +244,11 @@ impl AuthContext {
     /// Where accounts are created.
     pub fn registry(&self) -> &dyn AccountRegistry {
         self.registry.as_ref()
+    }
+
+    /// Where an account's id is changed.
+    pub fn account_ids(&self) -> &dyn AccountIds {
+        self.account_ids.as_ref()
     }
 
     /// The facts an account keeps about itself.

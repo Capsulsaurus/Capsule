@@ -255,6 +255,7 @@ enum Endpoint {
     Refresh,
     Logout,
     Reauthenticate,
+    ChangeAccountId,
     OidcAuthorize,
     OidcReauthenticate,
     OidcCallback,
@@ -272,6 +273,7 @@ impl Endpoint {
             Self::Refresh => "refresh",
             Self::Logout => "logout",
             Self::Reauthenticate => "reauthenticate",
+            Self::ChangeAccountId => "account-id",
             Self::OidcAuthorize => "oidc/authorize",
             Self::OidcReauthenticate => "oidc/reauthenticate",
             Self::OidcCallback => "oidc/callback",
@@ -296,6 +298,7 @@ impl Endpoint {
                 AuthError::SessionExpired
             }
             // Two `401`s: the password was wrong, or the session it was presented on is gone.
+            Self::ChangeAccountId => AuthError::SessionExpired,
             Self::Reauthenticate => {
                 if code.as_deref() == Some(error_codes::REQUEST_UNAUTHENTICATED) {
                     AuthError::SessionExpired
@@ -1500,6 +1503,62 @@ impl Session {
                 })
             })?;
         tracing::info!("the session re-authenticated with its password");
+        Ok(())
+    }
+
+    /// Give this session's account the id `account_id`, the one its library already signs under.
+    ///
+    /// `proof` is signed by the library's identity key over the account's present id, `account_id`
+    /// and the server's published id. The server admits it once, for an account that holds
+    /// nothing, and never for an id it has used. Every session of the account ends; this one goes
+    /// on under the tokens the answer carries.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Unexpected`] with the server's code when it refuses, and
+    /// [`AuthError::SessionExpired`] when the session is over. After a lost answer the change may
+    /// have been made: sign in again and compare the account's id.
+    #[instrument(skip_all, fields(%account_id))]
+    pub async fn change_account_id(
+        &self,
+        account_id: uuid::Uuid,
+        proof: &capsule_core::crypto::account_id::AccountIdProof,
+    ) -> Result<(), AuthError> {
+        use base64::Engine as _;
+        let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let answer = self
+            .typed_client()?
+            .change_account_id(
+                rest::ChangeAccountIdParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::ChangeAccountIdRequest {
+                    account_id: account_id.to_string(),
+                    identity_key: encode(proof.identity_key.to_bytes()),
+                    identity_proof: encode(proof.signature.to_bytes()),
+                },
+            )
+            .await
+            .map_err(|error| {
+                map_rest_error(Endpoint::ChangeAccountId, error, |refused| match refused {
+                    rest::ChangeAccountIdError::Status400(problem)
+                    | rest::ChangeAccountIdError::Status401(problem)
+                    | rest::ChangeAccountIdError::Status403(problem)
+                    | rest::ChangeAccountIdError::Status408(problem)
+                    | rest::ChangeAccountIdError::Status409(problem)
+                    | rest::ChangeAccountIdError::Status413(problem)
+                    | rest::ChangeAccountIdError::Status415(problem)
+                    | rest::ChangeAccountIdError::Status422(problem)
+                    | rest::ChangeAccountIdError::Status425(problem)
+                    | rest::ChangeAccountIdError::Status426(problem)
+                    | rest::ChangeAccountIdError::Status503(problem) => Some(*problem),
+                })
+            })?;
+        let tokens = TokenSet::from_wire(Endpoint::ChangeAccountId, answer.into_inner())?;
+        // Under the gate, so no refresh of the spent pair overwrites the new one.
+        let _gate = self.inner.refresh_gate.lock().await;
+        *self.inner.tokens.write().await = Some(tokens);
+        tracing::info!("the account has its library's id");
         Ok(())
     }
 

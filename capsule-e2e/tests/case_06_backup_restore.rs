@@ -609,7 +609,8 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     let recovery =
         RecoveryClient::new(signed_in.clone(), server.base_url()).expect("the API root parses");
 
-    // A library that already signed an asset under its own id cannot adopt the server's.
+    // The account is anchored to the first library's key, so it does not take the id of another
+    // library, whatever that one holds.
     let used_root = tempfile::tempdir().expect("a library root");
     let mut used = Workspace::create_with_params(used_root.path(), PASSPHRASE, FAST_KDF)
         .expect("a CLI library");
@@ -626,24 +627,21 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         &mut used,
         false,
         DeviceTier::LowRam,
-        |_| panic!("a library with assets is refused before a recovery secret is shown"),
+        |_| panic!("another library is refused before a recovery secret is shown"),
     )
     .await
     else {
-        panic!("a library with assets cannot be bound to the server's id");
+        panic!("an account does not take the id of a library it was not registered for");
     };
     assert!(
         matches!(
-            rebind,
-            RemoteError::Lifecycle(LifecycleError::AccountRebind(_))
+            &rebind,
+            RemoteError::Auth(error)
+                if error.error_code() == Some("error.directory.identity_mismatch")
         ),
         "got {rebind:?}"
     );
     assert_ne!(used.user_id(), account_id);
-    assert!(matches!(
-        recovery.fetch_escrow().await,
-        Err(RecoveryError::NotEnrolled)
-    ));
 
     // The type-back gate failing stores no escrow. The library is bound and listed by then, which
     // `capsule auth register` does without an escrow too.

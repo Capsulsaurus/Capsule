@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "現在、利用者が多すぎます。しばらくしてからもう一度お試しください。",
     "origin": "machine",

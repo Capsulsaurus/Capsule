@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">تعذّر على Capsule قراءة طلب ترقية الألبوم هذا.</string>
     <string name="error_album_upgrade_not_found">هذا الألبوم ليس لك، أو غير موجود.</string>
     <string name="error_album_upgrade_proposer">لا يمكن ترقية الألبوم إلا من جهاز مسؤول على هذا الحساب.</string>
+    <string name="error_auth_account_id_used">سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك.</string>
+    <string name="error_auth_account_in_use">هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة.</string>
     <string name="error_auth_at_capacity">يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.</string>
     <string name="error_auth_credential_stale">أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.</string>
     <string name="error_auth_current_password_invalid">هذه ليست كلمة المرور الحالية.</string>

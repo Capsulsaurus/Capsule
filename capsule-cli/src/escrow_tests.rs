@@ -1,4 +1,3 @@
-use capsule_library::lifecycle::LifecycleError;
 use capsule_sdk::recovery::{MintedSecret, RecoveryError};
 
 use super::{describe_escrow_error, typed_back_matches};
@@ -31,19 +30,14 @@ fn the_type_back_gate_refuses_anything_else() {
     assert!(!typed_back_matches(&secret, &"z".repeat(64)));
 }
 
-/// Each refusal the command names renders its own line, and the rebind refusal tells the
-/// user to use a fresh library (#624 decision).
+/// Each refusal the command names renders its own line.
 #[test]
 fn each_named_refusal_has_its_own_line() {
     let already = describe_escrow_error(&RemoteError::EscrowAlreadyStored);
     let mismatch = describe_escrow_error(&RemoteError::RecoverySecretNotConfirmed);
-    let rebind = describe_escrow_error(&RemoteError::Lifecycle(LifecycleError::AccountRebind(
-        "1 asset".into(),
-    )));
     assert!(already.contains("--replace"), "{already}");
     assert!(mismatch.contains("does not match"), "{mismatch}");
-    assert!(rebind.contains("fresh library"), "{rebind}");
-    for line in [&already, &mismatch, &rebind] {
+    for line in [&already, &mismatch] {
         assert!(!line.starts_with("Recovery setup failed"), "{line}");
     }
 }

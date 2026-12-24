@@ -162865,6 +162865,170 @@
         }
       }
     },
+    "error.auth.account_id_used": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server has already used that library's account id, so it cannot adopt it. Your library is unchanged."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este servidor ya ha usado el identificador de cuenta de esa biblioteca, así que no puede adoptarlo. Tu biblioteca no ha cambiado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce serveur a déjà utilisé l'identifiant de compte de cette bibliothèque et ne peut donc pas l'adopter. Votre bibliothèque est inchangée."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह सर्वर उस लाइब्रेरी की खाता आईडी पहले ही इस्तेमाल कर चुका है, इसलिए उसे अपना नहीं सकता। आपकी लाइब्रेरी में कोई बदलाव नहीं हुआ।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo server ha già usato l'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 서버는 해당 라이브러리의 계정 ID를 이미 사용한 적이 있어 받아들일 수 없습니다. 라이브러리는 변경되지 않았습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este servidor já usou o ID de conta dessa biblioteca, então não pode adotá-lo. Sua biblioteca não mudou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот сервер уже использовал идентификатор учётной записи этой библиотеки и не может его принять. Ваша библиотека не изменилась."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器已使用过该图库的账户 ID，因此无法采用它。你的图库未作更改。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。"
+          }
+        }
+      }
+    },
+    "error.auth.account_in_use": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account is already in use, so it cannot take over your library's id. Create a new account for this library."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta cuenta ya está en uso, así que no puede tomar el identificador de tu biblioteca. Crea una cuenta nueva para esta biblioteca."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce compte est déjà utilisé et ne peut donc pas reprendre l'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह खाता पहले से उपयोग में है, इसलिए आपकी लाइब्रेरी की आईडी नहीं ले सकता। इस लाइब्रेरी के लिए नया खाता बनाएँ।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo account è già in uso, quindi non può prendere l'ID della tua libreria. Crea un nuovo account per questa libreria."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 계정은 이미 사용 중이라 라이브러리의 ID를 이어받을 수 없습니다. 이 라이브러리용 새 계정을 만드세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta conta já está em uso, então não pode assumir o ID da sua biblioteca. Crie uma nova conta para esta biblioteca."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта учётная запись уже используется и не может принять идентификатор вашей библиотеки. Создайте для этой библиотеки новую учётную запись."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此账户已在使用中，无法接管你图库的 ID。请为此图库创建新账户。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。"
+          }
+        }
+      }
+    },
     "error.auth.at_capacity": {
       "localizations": {
         "ar": {

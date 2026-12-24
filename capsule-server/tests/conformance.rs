@@ -276,6 +276,7 @@ async fn walk_every_declared_response() {
         ("GET", "/v1/auth/escrow/albums"),
         ("GET", "/v1/auth/profile"),
         ("PATCH", "/v1/auth/profile"),
+        ("POST", "/v1/auth/account-id"),
         ("POST", "/v1/auth/password"),
         ("POST", "/v1/auth/totp/enroll"),
         ("POST", "/v1/auth/totp/verify-enrollment"),
@@ -3941,6 +3942,9 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::OK);
 
+    // ── Taking the id of a library that began offline (#1720) ──────────────────────────────
+    account_id_block(client, &fixture).await;
+
     // ── The sealed identity beside the escrow (#544) ───────────────────────────────────────
     sealed_identity_block(client, &fixture, &bearer, &rotated.refresh_token).await;
 
@@ -4891,6 +4895,92 @@ fn the_document_declares_openapi_32() {
 /// On an account of its own, for the reason [`profile_block`] uses one: switching a second
 /// factor on for the fixture's shared account would make every later `POST /v1/auth/login` in the
 /// walk answer `202`.
+/// Every declared answer of `POST /v1/auth/account-id`, on an account of its own.
+async fn account_id_block(client: &support::Client, fixture: &Fixture) {
+    const PATH: &str = "/v1/auth/account-id";
+    let post = |bearer: Option<String>, body: serde_json::Value| {
+        let mut request = client.post(PATH).header("accept", "application/json");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", &format!("Bearer {bearer}"));
+        }
+        request.json(&body).send()
+    };
+    let tokens: serde_json::Value = client
+        .post("/v1/auth/register")
+        .header("accept", "application/json")
+        .json(&support::registration("moves@example.test", PASSWORD))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let access = tokens["access_token"].as_str().expect("a token").to_owned();
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    let profile: serde_json::Value = client
+        .get("/v1/auth/profile")
+        .header("authorization", &format!("Bearer {access}"))
+        .send()
+        .await
+        .json();
+    let from: uuid::Uuid = profile["user_id"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .expect("an id");
+    let to = uuid::Uuid::now_v7();
+    let good = support::account_id_change(from, to);
+
+    post(None, good.clone())
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    post(Some(refresh), good.clone())
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    client
+        .post(PATH)
+        .header("authorization", &format!("Bearer {access}"))
+        .body("application/json", "{")
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    client
+        .post(PATH)
+        .header("authorization", &format!("Bearer {access}"))
+        .body("text/plain", "x")
+        .send()
+        .await
+        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    post(Some(access.clone()), serde_json::json!({ "account_id": 1 }))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let unproven: serde_json::Value = post(
+        Some(access.clone()),
+        support::account_id_change(uuid::Uuid::now_v7(), to),
+    )
+    .await
+    .assert_status(StatusCode::BAD_REQUEST)
+    .json();
+    assert_eq!(unproven["code"], "error.auth.registration_proof_invalid");
+    fixture.escrows.set_unavailable(true);
+    post(Some(access.clone()), good.clone())
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    fixture.escrows.set_unavailable(false);
+    let used: serde_json::Value = post(
+        Some(access.clone()),
+        support::account_id_change(
+            from,
+            uuid::Uuid::parse_str(support::user().as_str()).expect("the seeded id"),
+        ),
+    )
+    .await
+    .assert_status(StatusCode::CONFLICT)
+    .json();
+    assert_eq!(used["code"], "error.auth.account_id_used");
+    post(Some(access), good).await.assert_status(StatusCode::OK);
+}
+
 /// Every declared answer of `PUT`/`GET /v1/auth/escrow/identity`, in the escrow block's order:
 /// the `404` before anything is stored, which is why the order matters.
 async fn sealed_identity_block(

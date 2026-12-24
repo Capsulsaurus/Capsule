@@ -124,7 +124,7 @@ I3 (planned #1581). Contacts compare identity keys by safety numbers. The enroll
 
 I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
-I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
+I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, a change of account id, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
 
 :::
 

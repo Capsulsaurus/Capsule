@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Este servidor ya ha usado el identificador de cuenta de esa biblioteca, así que no puede adoptarlo. Tu biblioteca no ha cambiado.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Esta cuenta ya está en uso, así que no puede tomar el identificador de tu biblioteca. Crea una cuenta nueva para esta biblioteca.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento.",
     "origin": "machine",

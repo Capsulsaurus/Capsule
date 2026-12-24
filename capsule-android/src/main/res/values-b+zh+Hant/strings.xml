@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule 無法讀取該相簿升級請求。</string>
     <string name="error_album_upgrade_not_found">該相簿不屬於您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此帳號上的管理裝置才能升級相簿。</string>
+    <string name="error_auth_account_id_used">此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。</string>
+    <string name="error_auth_account_in_use">此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。</string>
     <string name="error_auth_at_capacity">目前使用的人太多，請稍後再試。</string>
     <string name="error_auth_credential_stale">請重新登入以確認是您本人，然後再試一次。</string>
     <string name="error_auth_current_password_invalid">這不是您目前的密碼。</string>

@@ -201,11 +201,13 @@ pub enum ActivityKind {
     /// A spent refresh token was presented again, so every session of its sign-in was closed; one
     /// event per session.
     LineageRevoked,
+    /// The account took the id of a library that began offline. The subject is the id it left.
+    AccountIdChanged,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -234,6 +236,7 @@ impl ActivityKind {
         Self::TotpRemovedByOperator,
         Self::SignInThrottled,
         Self::LineageRevoked,
+        Self::AccountIdChanged,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -267,6 +270,7 @@ impl ActivityKind {
             Self::TotpRemovedByOperator => "totp.removed_by_operator",
             Self::SignInThrottled => "sign_in.throttled",
             Self::LineageRevoked => "session.lineage_revoked",
+            Self::AccountIdChanged => "account.id_changed",
         }
     }
 

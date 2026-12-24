@@ -1945,6 +1945,8 @@
   "error.album.upgrade_malformed": "[Çåþšûļé çöûļðñ'ţ ŕéåð ţĥåţ åļƀûɱ ûþĝŕåðé ŕéǫûéšţ. one two three four]",
   "error.album.upgrade_not_found": "[Ţĥåţ åļƀûɱ îšñ'ţ ýöûŕš, öŕ ðöéšñ'ţ éẋîšţ. one two three]",
   "error.album.upgrade_proposer": "[Öñļý åñ åðɱîñ ðéṽîçé öñ ţĥîš åççöûñţ çåñ ûþĝŕåðé åñ åļƀûɱ. one two three four five]",
+  "error.auth.account_id_used": "[Ţĥîš šéŕṽéŕ ĥåš åļŕéåðý ûšéð ţĥåţ ļîƀŕåŕý'š åççöûñţ îð, šö îţ çåññöţ åðöþţ îţ. Ýöûŕ ļîƀŕåŕý îš ûñçĥåñĝéð. one two three four five six seven eight]",
+  "error.auth.account_in_use": "[Ţĥîš åççöûñţ îš åļŕéåðý îñ ûšé, šö îţ çåññöţ ţåķé öṽéŕ ýöûŕ ļîƀŕåŕý'š îð. Çŕéåţé å ñéŵ åççöûñţ ƒöŕ ţĥîš ļîƀŕåŕý. one two three four five six seven eight]",
   "error.auth.at_capacity": "[Ţöö ɱåñý þéöþļé åŕé ûšîñĝ ţĥîš ŕîĝĥţ ñöŵ. Þļéåšé ţŕý åĝåîñ îñ å ļîţţļé ŵĥîļé. one two three four five six]",
   "error.auth.credential_stale": "[Çöñƒîŕɱ îţ'š ýöû ƀý šîĝñîñĝ îñ åĝåîñ, ţĥéñ ŕéţŕý. one two three four]",
   "error.auth.current_password_invalid": "[Ţĥåţ îš ñöţ ýöûŕ çûŕŕéñţ þåššŵöŕð. one two three]",

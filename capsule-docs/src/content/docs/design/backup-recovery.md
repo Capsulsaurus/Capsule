@@ -69,7 +69,7 @@ E1. The recovery secret carries at least 128 bits. Capsule mints 256, shows them
 
 E2. An account has one escrow. Replacing it deletes the old blob, and setup refuses to replace one unless told to.
 
-E3. Setup binds the library to the signed-in account before it stores anything, refuses a library that already holds assets, and makes its device a member of the account's published directory first. A refusal writes nothing.
+E3. Setup makes the library and the signed-in account name one id before it stores anything ([](/design/authentication/#adopting-a-librarys-id)), and makes its device a member of the account's published directory first. A refusal writes nothing.
 
 E4 (planned #1444). Every store carries a signature over the account, the slot, the blob's hash and a generation one above the stored one. The server checks it against keys it already holds and refuses a stale generation, so neither a stolen session nor a captured request can change a slot.
 

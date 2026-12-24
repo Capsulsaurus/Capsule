@@ -1062,7 +1062,7 @@ const REFRESH_RETRY_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_se
 /// sliding window, clipped to the lineage's hard cap. A token that outlived its record would
 /// verify and then fail, and one that died before it would sign out a device the design says is
 /// still signed in.
-fn refresh_lifetime(
+pub(super) fn refresh_lifetime(
     auth: &AuthContext,
     record: &SessionRecord,
     now: jiff::Timestamp,
@@ -1777,7 +1777,7 @@ impl RevokeAllRejection {
 ///
 /// UUIDv7, per the Identifiers rule: a session id is a new id, and its creation time is not a
 /// secret — the record carries `created_at` in the clear beside it.
-fn new_session_id() -> SessionId {
+pub(super) fn new_session_id() -> SessionId {
     SessionId::new(Uuid::now_v7().to_string())
 }
 

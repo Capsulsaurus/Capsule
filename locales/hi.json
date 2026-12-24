@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "यह सर्वर उस लाइब्रेरी की खाता आईडी पहले ही इस्तेमाल कर चुका है, इसलिए उसे अपना नहीं सकता। आपकी लाइब्रेरी में कोई बदलाव नहीं हुआ।",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "यह खाता पहले से उपयोग में है, इसलिए आपकी लाइब्रेरी की आईडी नहीं ले सकता। इस लाइब्रेरी के लिए नया खाता बनाएँ।",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।",
     "origin": "machine",

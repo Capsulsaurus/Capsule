@@ -209,6 +209,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 // What an account changes about itself, its second factor, and the other way
                 // a session is opened: through an external identity provider.
                 .mount(kynos::routes![
+                    routes::account_id::change_account_id,
                     routes::profile::update_profile,
                     routes::profile::change_password,
                     routes::totp::totp_enroll,

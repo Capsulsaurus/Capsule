@@ -72,10 +72,11 @@ use crate::auth::oidc::{
 use crate::auth::totp::SecondFactorRemoval;
 use crate::auth::totp::postgres::{PostgresSecondFactorRemoval, PostgresTotp};
 use crate::auth::{
-    AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
-    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
-    OperationalKey, PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens,
-    TotpCodes, TotpContext, TotpStore,
+    AccountAdministration, AccountDirectory, AccountIds, AccountKey, AccountLinks, AccountProfiles,
+    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccountIds,
+    InMemoryAccountStores, InMemoryAccounts, InMemoryTotp, OperationalKey, PasswordChange,
+    PostgresAccountIds, PostgresAccountLinks, PostgresAccounts, SessionTokens, TotpCodes,
+    TotpContext, TotpStore,
 };
 use crate::blob::FilesystemBlobStore;
 use crate::config::{Backends, Config};
@@ -1215,6 +1216,7 @@ impl AccountStores {
 #[derive(Debug)]
 struct Ports {
     accounts: AccountPorts,
+    account_ids: Arc<dyn AccountIds>,
     account_stores: AccountStores,
     sessions: Arc<dyn AuthStateStore>,
     challenges: Arc<dyn ChallengeStore>,
@@ -1273,8 +1275,16 @@ fn memory_ports(
             .with_hard_cap(config.session_hard_cap),
     );
     let totp = Arc::new(InMemoryTotp::new());
+    let escrow = Arc::new(InMemoryEscrow::new());
     Ok(Ports {
         accounts: AccountPorts::of(accounts.clone()),
+        account_ids: Arc::new(InMemoryAccountIds::new(InMemoryAccountStores {
+            accounts: accounts.clone(),
+            sessions: sessions.clone(),
+            totp: totp.clone(),
+            directories: facts.directories.clone(),
+            escrows: escrow.clone(),
+        })),
         account_stores: AccountStores {
             links: accounts,
             sessions: sessions.clone(),
@@ -1288,7 +1298,7 @@ fn memory_ports(
         members: facts.members,
         directories: facts.directories,
         receipts,
-        escrow: Arc::new(InMemoryEscrow::new()),
+        escrow,
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),
         channels: Arc::new(InMemoryChannels::with_default_ttl(clock.clone())),
         counters: Arc::new(InMemoryCounters::new()),
@@ -1316,6 +1326,7 @@ fn durable_ports(
             credentials()?,
             clock.clone(),
         ))),
+        account_ids: Arc::new(PostgresAccountIds::new(db(), account_key.clone())),
         account_stores: AccountStores::durable(connection, state),
         sessions: state.auth(),
         challenges: state.challenges(),
@@ -1401,6 +1412,7 @@ fn compose(
 
     let Ports {
         accounts,
+        account_ids,
         sessions,
         challenges,
         cohorts,
@@ -1582,6 +1594,7 @@ fn compose(
             sessions,
             accounts: accounts.accounts,
             registry: accounts.registry,
+            account_ids,
             profiles: accounts.profiles,
             passwords: accounts.passwords,
             challenges,

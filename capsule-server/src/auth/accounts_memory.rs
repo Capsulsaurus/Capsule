@@ -52,6 +52,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
+use super::account_id::{AdoptOutcome, RenameAccount};
 use super::administration::{
     AccountEntry, AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity,
 };
@@ -318,6 +319,40 @@ fn minted_id_taken(user: &UserId) -> DirectoryError {
     tracing::error!(%user, "a freshly minted account id is already held");
     DirectoryError::Unavailable {
         detail: "a freshly minted account id is already held".to_owned(),
+    }
+}
+
+impl RenameAccount for InMemoryAccounts {
+    fn rename(&self, from: &UserId, to: &UserId, identity_key: &[u8]) -> AdoptOutcome {
+        let mut held = self.held();
+        let Some(account) = held.accounts.get(from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        if account
+            .identity_key
+            .as_deref()
+            .is_some_and(|key| key != identity_key)
+        {
+            return AdoptOutcome::AnotherKey;
+        }
+        if held.accounts.contains_key(to) {
+            return AdoptOutcome::IdUsed;
+        }
+        let Some(mut account) = held.accounts.remove(from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        account.user_id = to.clone();
+        account.identity_key = Some(identity_key.to_vec());
+        held.accounts.insert(to.clone(), account);
+        let Held {
+            addresses, links, ..
+        } = &mut *held;
+        for user in addresses.values_mut().chain(links.values_mut()) {
+            if user == from {
+                *user = to.clone();
+            }
+        }
+        AdoptOutcome::Adopted
     }
 }
 

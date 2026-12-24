@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.",
     "origin": "machine",

@@ -964,9 +964,7 @@ pub struct EscrowSetup {
 /// The flow, every network leg over the SDK:
 ///
 /// 1. resume the stored session and read the account's server id (`GET /v1/auth/profile`),
-///    then refuse with [`LifecycleError::AccountRebind`] when the library's id differs from it
-///    and the library already holds assets, so no secret is minted that the bind would discard;
-///    and refuse with [`DirectoryError::UntrustedSignature`] when the account's published
+///    then refuse with [`DirectoryError::UntrustedSignature`] when the account's published
 ///    device directory does not verify under the library's identity key — another library of
 ///    the account anchored its own, so a recovery from this escrow could never join it;
 /// 2. unless `replace`, refuse with [`RemoteError::EscrowAlreadyStored`] when the account
@@ -974,8 +972,11 @@ pub struct EscrowSetup {
 ///    that opens it, and that may belong to another library of the same account; and refuse a
 ///    session whose credential is too old for the server to take an escrow from
 ///    ([`RecoveryClient::ensure_fresh`]);
-/// 3. bind the library to the server's id (`Workspace::bind_account_id`), which keeps its own
-///    [`LifecycleError::AccountRebind`] refusal as the authority behind step 1's early one;
+/// 3. make the two ids one: bind an empty library to the server's id
+///    (`Workspace::bind_account_id`), or, for a library that already holds assets, have the
+///    server give the account the library's id (`POST /v1/auth/account-id`, #1720), which it does
+///    once and only for an account that holds nothing. A crash after either is finished by a
+///    rerun, which finds the two equal, and after the second by signing in again first;
 /// 4. make this device a member of the account's published device directory (#920), the way
 ///    [`auth_recover`] does: extend the directory step 1 verified, adopt it unchanged when it
 ///    already lists this device, or publish the library's own as the account's first. Without
@@ -1029,26 +1030,9 @@ async fn escrow_with(
 ) -> Result<EscrowSetup, RemoteError> {
     let api_root = &remote.sync_endpoint;
     let user_id = account_id(api_root, session.clone()).await?;
-    // The bind in step 3 refuses a library that already authored assets under its own id. Ask
-    // the same question here, before a secret is minted, so the user is never shown and made to
-    // record a secret that is then discarded.
-    let assets = workspace.asset_ids().len();
-    if workspace.user_id() != user_id && assets > 0 {
-        tracing::warn!(
-            %user_id,
-            library_user = %workspace.user_id(),
-            assets,
-            "escrow: refused before minting, the library already authored assets under its own id"
-        );
-        return Err(LifecycleError::AccountRebind(format!(
-            "{assets} asset(s) already name {} as created_by_user",
-            workspace.user_id()
-        ))
-        .into());
-    }
     let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
     ensure_identity_anchors_account(&directory, user_id, workspace).await?;
-    let recovery = RecoveryClient::new(session, api_root)?;
+    let recovery = RecoveryClient::new(session.clone(), api_root)?;
     if !replace {
         match recovery.fetch_escrow().await {
             Ok(_) => {
@@ -1066,8 +1050,7 @@ async fn escrow_with(
     // refused.
     recovery.ensure_fresh().await?;
 
-    workspace.bind_account_id(user_id)?;
-    tracing::info!(%user_id, "escrow: the library is bound to the server's account id");
+    let user_id = settle_account_id(remote, &session, user_id, workspace).await?;
     let directory_version = join_account_directory(&directory, workspace).await?;
     tracing::info!(
         %user_id,
@@ -1100,6 +1083,34 @@ async fn escrow_with(
         user_id,
         replaced: stored.replaced,
     })
+}
+
+/// Make the library and the signed-in account name each other, and answer with the id they share.
+///
+/// An empty library takes the server's id. One that already signed assets under its own id keeps
+/// it, and the server is asked to take that one instead (#1720).
+///
+/// # Errors
+///
+/// [`RemoteError::Auth`] when the server refuses the library's id, which changes nothing, and
+/// [`RemoteError::Lifecycle`] when the bind cannot be written.
+async fn settle_account_id(
+    remote: &RemoteConfig,
+    session: &Session,
+    account: Uuid,
+    workspace: &mut Workspace,
+) -> Result<Uuid, RemoteError> {
+    let library = workspace.user_id();
+    if library != account && !workspace.asset_ids().is_empty() {
+        let server_id = sign_in_options(remote).await?.server_id;
+        let proof = workspace.account_id_proof(&server_id, account);
+        session.change_account_id(library, &proof).await?;
+        tracing::info!(%account, %library, "escrow: the account took the library's id");
+        return Ok(library);
+    }
+    workspace.bind_account_id(account)?;
+    tracing::info!(%account, "escrow: the library is bound to the server's account id");
+    Ok(account)
 }
 
 /// Refuse to escrow a library whose identity key is not the one account `user_id`'s published

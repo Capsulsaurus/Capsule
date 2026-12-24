@@ -67,6 +67,8 @@
 //! - `000045` (#1511, #1473, #1637): a drop keeps every field its key wrap binds and loses its
 //!   readable file name, and `drop_links` gains the sealed private half of the Drop Key.
 //! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped.
+//! - `000047` (#1441): `accounts.identity_key`, the key an account registered with.
+//! - `000048` (#1720): `used_account_ids`, the ids an account left or was deleted under.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -216,6 +218,7 @@ migrations![
     m20260902_000045_drop_bound_fields,
     m20260902_000046_let_go_addresses,
     m20260902_000047_identity_anchor,
+    m20260902_000048_used_account_ids,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

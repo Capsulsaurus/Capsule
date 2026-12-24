@@ -1945,6 +1945,8 @@
   "error.album.upgrade_malformed": "Capsule n'a pas pu lire cette demande de mise à niveau d'album.",
   "error.album.upgrade_not_found": "Cet album ne vous appartient pas ou n'existe pas.",
   "error.album.upgrade_proposer": "Seul un appareil administrateur de ce compte peut mettre à niveau un album.",
+  "error.auth.account_id_used": "Ce serveur a déjà utilisé l'identifiant de compte de cette bibliothèque et ne peut donc pas l'adopter. Votre bibliothèque est inchangée.",
+  "error.auth.account_in_use": "Ce compte est déjà utilisé et ne peut donc pas reprendre l'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque.",
   "error.auth.at_capacity": "Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.",
   "error.auth.credential_stale": "Confirmez votre identité en vous reconnectant, puis réessayez.",
   "error.auth.current_password_invalid": "Ce n'est pas votre mot de passe actuel.",

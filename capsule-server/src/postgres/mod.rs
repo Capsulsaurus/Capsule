@@ -246,6 +246,10 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000047_identity_anchor",
         checksum: "da4c411fda4273a1d7f73237266be7081b5d8c3fca499251fb0278b667a68ea3",
     },
+    ExpectedMigration {
+        name: "m20260902_000048_used_account_ids",
+        checksum: "eff758733ddd21e08d9116aaba9226b611bee8b10ecd0881a09a310d88009494",
+    },
 ];
 
 /// The command an operator runs to apply them.

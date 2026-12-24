@@ -1945,6 +1945,8 @@
   "error.album.upgrade_malformed": "Capsule konnte diese Anfrage zur Album-Aktualisierung nicht lesen.",
   "error.album.upgrade_not_found": "Dieses Album gehört nicht dir oder existiert nicht.",
   "error.album.upgrade_proposer": "Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.",
+  "error.auth.account_id_used": "Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert.",
+  "error.auth.account_in_use": "Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek.",
   "error.auth.at_capacity": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.",
   "error.auth.credential_stale": "Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.",
   "error.auth.current_password_invalid": "Das ist nicht dein aktuelles Passwort.",
