@@ -21,6 +21,8 @@
 //! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
 //! subcommand that lands joins this file the same way.
+//! The commands for recovery, devices, contacts and the end of an account are in
+//! `tests/recovery_and_devices_json.rs`, because they do nothing without a server.
 //! What needs a live server (a push or restore that reaches its assets) is the end-to-end
 //! suites' to cover.
 //!
