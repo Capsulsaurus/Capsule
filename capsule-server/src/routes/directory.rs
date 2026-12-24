@@ -450,6 +450,16 @@ async fn succession(
         PublishRejection::unavailable()
     };
     let stored = directories.store().fetch(user).await.map_err(unread)?;
+    // Before the owner ledger hears of it: a rebuild takes its directories from there.
+    if stored
+        .as_ref()
+        .is_some_and(|stored| stored.revoked.is_some())
+    {
+        tracing::warn!(%user, "a device directory was refused: the account was ended");
+        return Err(PublishRejection::Ended {
+            code: error_codes::DIRECTORY_ACCOUNT_ENDED.into(),
+        });
+    }
     if stored.is_none() {
         let registered = auth
             .registry()

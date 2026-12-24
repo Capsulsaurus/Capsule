@@ -337,7 +337,7 @@ What ending an account does not do:
 
 - **It proves nothing about who asked.** A thief with the identity key can end the account too. The owner loses writes and keeps everything else.
 - **It does not reach a contact by itself.** A client asks when its user looks the contact up (`capsule contact show`), and a hostile server can answer that there is no certificate. The owner tells their contacts outside Capsule.
-- **It binds only the server that has it.** Deleting the account there deletes the certificate. Clients that saw it keep it.
+- **It binds only the server that has it.** Deleting the account there deletes the certificate, and so does a server that loses its database: it brings the account back from its files as it was before, and the owner ends it again with the same command. Clients that saw the certificate keep it.
 
 What the attacker already has stays readable. What its devices signed before revocation stays in the history, under their names. Writes after the response are clean.
 

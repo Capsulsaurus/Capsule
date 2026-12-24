@@ -1057,6 +1057,8 @@ async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
     )
     .await;
     assert_eq!(code(&refused), "error.directory.account_ended");
+    let entries = fixture.verified_ledger(&owner()).await;
+    assert_eq!(entries.len(), 1, "a rebuild finds no directory from after");
     // Every other session ended with it.
     fixture
         .client
