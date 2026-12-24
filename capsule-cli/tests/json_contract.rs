@@ -150,6 +150,7 @@
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 1 with the same document when one could not be put there.
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `duplicates_json_lists_the_copies_and_what_keeping_one_did` — exit 0, one JSON document.
 //! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
 //!   languages asked for only, and a second run finds nothing left.
@@ -1328,6 +1329,30 @@ fn album_move_and_default_json_report_where_photos_are_and_go() {
     let listed = timeline["assets"].as_array().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["album_id"], album.as_str());
+}
+
+/// A file imported twice is listed with both its copies, and keeping one leaves it in both albums.
+#[test]
+fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let keep = only_asset(&scratch);
+    let copy = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let family = ws.create_album("Family").expect("an album");
+        let file = scratch.0.join("source/photo-0.jpg");
+        ws.import_asset(family, &file).expect("import it again")
+    };
+    let listed = run_json(&scratch, &["duplicates", "list"]);
+    assert_eq!(listed["photos"][0]["originals"], 2);
+    assert_eq!(listed["photos"][0]["copies"].as_array().unwrap().len(), 2);
+    let merged = run_json(&scratch, &["duplicates", "merge", "--keep", &keep]);
+    assert_eq!(merged["kept"], keep.as_str());
+    assert_eq!(merged["removed"], serde_json::json!([copy]));
+    assert_eq!(merged["added"].as_array().unwrap().len(), 1);
+    let listed = run_json(&scratch, &["duplicates", "list"]);
+    assert_eq!(listed["photos"], serde_json::json!([]));
 }
 
 /// `run`, with `asset` and the `region_id` the report names replaced by fixed markers, so a

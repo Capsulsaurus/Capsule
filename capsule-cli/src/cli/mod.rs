@@ -7,11 +7,13 @@
 
 pub(crate) mod album;
 pub(crate) mod commands;
+pub(crate) mod duplicates;
 pub(crate) mod export;
 
 pub(crate) use album::*;
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
+pub(crate) use duplicates::*;
 pub(crate) use export::*;
 use serde_json::{Map, Value};
 

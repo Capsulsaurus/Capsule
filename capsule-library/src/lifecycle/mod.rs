@@ -40,6 +40,7 @@ mod commit;
 mod default_album;
 mod derivatives;
 mod drops;
+mod duplicates;
 mod enrollment;
 mod entries;
 mod groups;
@@ -105,6 +106,7 @@ pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
+pub use self::duplicates::{DuplicateGroup, MergedDuplicates};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
@@ -195,6 +197,15 @@ pub enum LifecycleError {
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
+    /// What was to be removed as a duplicate is none of the photo to keep: another file, or an
+    /// entry over the same stored original. Nothing was written.
+    #[error("asset {asset_id} is not a duplicate of {of}")]
+    NotADuplicate {
+        /// The asset that was to be removed.
+        asset_id: Uuid,
+        /// The asset that was to be kept.
+        of: Uuid,
+    },
     /// The asset is in the trash, and what was asked for takes one that is not. Nothing was
     /// written.
     #[error("asset {0} is in the trash")]

@@ -7,6 +7,7 @@ audit:
   digest: sha256:39d94bd88e5873e4ec1eaf609c269274701937aefabc6aab8b10bbd50fd7ce0c
   basis: sha256:8e21c5501bd143542207bb5af6eb69270922e820d49d73c3e4d12fc62a0a1f01
 governs:
+  - capsule-library/src/lifecycle/duplicates.rs
   - capsule-library/src/library/scrub.rs
   - capsule-library/src/library/rebuild.rs
   - capsule-library/src/lifecycle/import.rs
@@ -118,13 +119,15 @@ R7. Every repair is logged.
 
 Two other layers remove duplicates elsewhere: the server's, over ciphertext ([](/design/filesystem/server/#content-addressing-and-deduplication)), and the import's ([](/design/transfer/upload/#deduplication-and-merge)). This one is for byte-identical originals already inside one library, whose ciphertexts differ because album keys differ.
 
-:::rules[Intra-library deduplication]{complete planned="#1597"}
+:::rules[Intra-library deduplication]{complete}
 
-D1. The key is the plaintext digest. It never acts on merely similar images and is not stacking ([](/design/organization/#asset-stacking)).
+D1. The key is the plaintext digest. Entries of one photo over the same stored original are no duplicates (:rule[design/organization#E1]). It never acts on merely similar images and is not stacking ([](/design/organization/#asset-stacking)).
 
-D2. The user chooses; nothing is merged automatically.
+D2. The user chooses the copy to keep; nothing is merged automatically.
 
-D3. The survivor takes the union of albums and tags, the highest rating and the earliest timestamps. The other is soft-deleted with a signed record, so it is reversible.
+D3. The survivor takes the union of the tags, the highest rating and the earliest capture time, and a caption, place or regions where it has none. A time the user wrote counts before any other. The others are soft-deleted with signed records, so each can be restored.
+
+D4. The photo stays in every album. In each album a removed copy was in, the survivor gets an entry over its own original before the copy goes, so an interrupted run leaves too much and running it again finishes it.
 
 :::
 
@@ -135,10 +138,11 @@ D3. The survivor takes the union of albums and tags, the highest rating and the 
 - Integrity: `capsule-library/src/lifecycle/integrity/tests.rs::a_rotten_original_is_quarantined_and_put_back`, `capsule-library/src/lifecycle/integrity/tests.rs::a_damaged_sidecar_is_rebuilt_from_the_sealed_metadata`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`, `capsule-library/src/lifecycle/integrity/tests.rs::another_devices_sidecar_is_sound_and_rebuilt_as_it_signed_it`, `capsule-library/src/lifecycle/integrity/tests.rs::an_original_without_a_record_is_set_aside_whole`, `capsule-library/src/lifecycle/integrity/tests.rs::only_the_cache_of_an_unknown_asset_is_pruned`, `capsule-cli/src/restore/tests.rs::a_library_check_fetches_damaged_originals_back`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
+- Deduplication: :rule[D3] and :rule[D4]: `capsule-library/src/lifecycle/duplicates/tests.rs::the_copy_kept_is_in_every_album_with_all_that_was_written`, `capsule-library/src/lifecycle/duplicates/tests.rs::only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies`.
 - Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`.
 - Whole-file writes: `capsule-library/src/utils/paths/tests.rs::a_durable_write_that_cannot_stage_leaves_the_old_file`.
 - Not tested: a real power cut, and a disk that returns damaged bytes.
 
 ## Gaps
 
-A scheduled content check is [#1761](https://github.com/Capsulsaurus/Capsule/issues/1761) and deduplication [#1597](https://github.com/Capsulsaurus/Capsule/issues/1597). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).
+A scheduled content check is [#1761](https://github.com/Capsulsaurus/Capsule/issues/1761). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).

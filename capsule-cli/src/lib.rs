@@ -63,6 +63,7 @@ pub mod demo;
 mod device;
 mod docs;
 pub mod drop_links;
+mod duplicates;
 pub mod edit;
 pub mod export;
 pub mod federation;
@@ -1227,6 +1228,7 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Drop ──────────────────────────────────────────────────────────
         Commands::Album { command } => album::run(command).await?,
+        Commands::Duplicates { command } => duplicates::run(command)?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {

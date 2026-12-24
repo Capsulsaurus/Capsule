@@ -104,7 +104,7 @@ fn each(
 }
 
 /// The stable word for `error`.
-fn kind(error: &LifecycleError) -> &'static str {
+pub(crate) fn kind(error: &LifecycleError) -> &'static str {
     match error {
         LifecycleError::NotFound(_) => "not_found",
         LifecycleError::InTrash(_) => "in_trash",
@@ -218,11 +218,11 @@ pub(crate) async fn take_default(remote: &RemoteConfig, session: Session, ws: &W
     }
 }
 
-fn open(args: &AlbumArgs) -> Result<Workspace> {
+pub(crate) fn open(args: &AlbumArgs) -> Result<Workspace> {
     open_workspace(&args.library, args.passphrase_stdin)
 }
 
-fn print_json(document: &impl Serialize) -> Result<()> {
+pub(crate) fn print_json(document: &impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(document)?);
     Ok(())
 }

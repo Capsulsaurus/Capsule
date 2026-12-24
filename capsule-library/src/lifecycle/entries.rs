@@ -174,10 +174,21 @@ impl Workspace {
         if asset_is_deleted(source) {
             return Err(LifecycleError::InTrash(*asset_id));
         }
-        let from = self.album(&source.album_id)?;
-        from.write_tier_signer()?;
+        self.album(&source.album_id)?.write_tier_signer()?;
+        Ok(AddedEntry {
+            asset_id: self.new_entry(asset_id, album_id)?,
+            created: true,
+        })
+    }
 
-        let source = source.clone();
+    /// Make an entry in `album_id` over the original of `asset_id`, whatever the album has.
+    pub(super) fn new_entry(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<Uuid> {
+        let source = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?
+            .clone();
+        let from = self.album(&source.album_id)?;
         let original = source
             .chain
             .records()
@@ -222,10 +233,7 @@ impl Workspace {
             derivatives = derivatives.len(),
             "the photo has an entry in another album"
         );
-        Ok(AddedEntry {
-            asset_id: entry_id,
-            created: true,
-        })
+        Ok(entry_id)
     }
 
     /// Move the photo of `asset_id` to `album_id`: it gets an entry there
@@ -313,18 +321,7 @@ impl Workspace {
         for tag in source.tags_ai.value() {
             tags_ai.add(tag, self.counter.issue());
         }
-        let mut regions = std::collections::BTreeMap::new();
-        for region in source.regions.values().filter_map(live_region) {
-            let mut region = region.clone();
-            let labels = region.labels.value();
-            region.labels = OrSet::new();
-            for label in labels {
-                region.labels.add(label, self.counter.issue());
-            }
-            let mut register = Lww::new();
-            write_region(&mut register, Some(region), stamp.clone());
-            regions.insert(Uuid::now_v7(), register);
-        }
+        let regions = self.regions_anew(source, &stamp);
         let mut rating = LwwLatest::new();
         if let Some(stars) = source.rating.get() {
             rating.set(*stars, stamp.clone());
@@ -348,6 +345,27 @@ impl Workspace {
         // A key a newer version wrote may name another album or asset. It stays where it was.
         entry.unknown.clear();
         entry
+    }
+
+    /// The regions of `source`, each under a new id with its labels added anew.
+    pub(super) fn regions_anew(
+        &mut self,
+        source: &SidecarV1,
+        stamp: &capsule_core::metadata::crdt::Stamp,
+    ) -> capsule_core::sidecar::Regions {
+        let mut regions = capsule_core::sidecar::Regions::new();
+        for region in source.regions.values().filter_map(live_region) {
+            let mut region = region.clone();
+            let labels = region.labels.value();
+            region.labels = OrSet::new();
+            for label in labels {
+                region.labels.add(label, self.counter.issue());
+            }
+            let mut register = Lww::new();
+            write_region(&mut register, Some(region), stamp.clone());
+            regions.insert(Uuid::now_v7(), register);
+        }
+        regions
     }
 
     /// Sign and seal the `create` of an asset whose original is sealed already: the key goes in

@@ -51,6 +51,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: super::AlbumCommands,
     },
+    /// Find photos that are stored more than once, and keep one of each
+    Duplicates {
+        #[command(subcommand)]
+        command: super::DuplicatesCommands,
+    },
     /// Make sure that the people you share with are who they seem to be
     Contact {
         #[command(subcommand)]
