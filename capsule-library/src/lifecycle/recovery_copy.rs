@@ -132,11 +132,14 @@ impl Workspace {
         };
         let mut lost = Vec::new();
         for album in copy.albums {
+            // Sealed under a master key the account no longer has: it would open to nobody.
+            let Some(copied) = self.copied_epoch(&album) else {
+                tracing::warn!(album_id = %album.album_id, "the copy of the album's escrow does not open; not restored");
+                continue;
+            };
             let slot = held.iter().find(|held| held.album_id == album.album_id);
-            let behind = slot.is_none_or(|slot| {
-                self.copied_epoch(slot)
-                    .is_some_and(|epoch| self.copied_epoch(&album) > Some(epoch))
-            });
+            let behind =
+                slot.is_none_or(|slot| self.copied_epoch(slot).is_some_and(|epoch| copied > epoch));
             if behind {
                 let at = slot.map_or(0, |slot| slot.generation);
                 let next = next_generation(at, album.generation);

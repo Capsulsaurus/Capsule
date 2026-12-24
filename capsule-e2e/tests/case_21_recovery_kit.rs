@@ -152,9 +152,7 @@ async fn e2e_case_21_a_device_gives_a_lost_account_back() {
     let first = Box::pin(escrow(&remote, &store, library, Replace::No)).await;
     let again = Replace::AtOnce { current: &first };
     let secret = Box::pin(escrow(&remote, &store, library, again)).await;
-    recovery_kit::write_kit(&remote, &store, library, &home.path().join("kit"))
-        .await
-        .expect("a kit, and with it the copy");
+    // It never synced since: the copy is made with the store.
     drop(server);
 
     let server = Box::pin(Server::boot()).await;

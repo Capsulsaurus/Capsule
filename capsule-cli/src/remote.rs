@@ -1269,6 +1269,7 @@ async fn escrow_with(
     let stored = recovery.store_escrow(&escrow).await?;
     settle_stored(&directory, workspace, &escrow, &stored, current.as_ref()).await?;
     let albums = escrow_album_keys(&recovery, workspace).await?;
+    recovery_kit::refresh_albums(&recovery, workspace).await?;
     tracing::info!(
         %user_id,
         escrow_replaced = stored.replaced,
@@ -1321,7 +1322,10 @@ async fn settle_stored(
         return Ok(());
     }
     workspace.remember_own_escrow(escrow)?;
-    name_recovery_key(directory, workspace, escrow, current).await
+    name_recovery_key(directory, workspace, escrow, current).await?;
+    // At once and not at the next sync, before which the server could lose it.
+    workspace.keep_recovery_copy(escrow, Vec::new())?;
+    Ok(())
 }
 
 /// Put the recovery key of `escrow`, which is in force, in the account's published directory.

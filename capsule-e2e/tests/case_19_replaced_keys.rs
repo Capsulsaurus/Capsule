@@ -14,7 +14,7 @@ use capsule_core::crypto::keys::{Account, HybridVerifyingKey, MasterKey, Persist
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
-use capsule_library::lifecycle::Workspace;
+use capsule_library::lifecycle::{SeenEscrow, Workspace};
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::recovery::RecoveryClient;
@@ -237,6 +237,15 @@ async fn e2e_case_19_a_replacement_stopped_anywhere_is_finished_by_running_it_ag
         // The harness's own proposer device and the recovered one.
         let removed = if steps < 2 { 2 } else { 0 };
         assert_eq!(done.devices_removed, removed, "{steps}: {done:?}");
+        // What the server could lose now is in the library, under the new keys.
+        let library = &scene.owner.workspace;
+        let copy = library.recovery_copy().expect("reads").expect("a copy");
+        assert_eq!(
+            library.seen_escrow().expect("reads"),
+            Some(SeenEscrow::of(&copy.root))
+        );
+        let albums = library.restored_album_escrows(&[]).expect("signs");
+        assert_eq!(albums.len(), 2, "{steps}");
         scene.assert_thief_is_out().await;
 
         // The library goes on: every album takes a new epoch, and a new photo is taken by the

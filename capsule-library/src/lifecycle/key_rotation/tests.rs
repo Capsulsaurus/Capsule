@@ -272,3 +272,28 @@ fn a_directory_that_went_back_is_not_rotated_nor_taken() {
     assert_eq!(ws.user_ik_public(), before, "the library keeps its keys");
     ws.take_root_keys(PASS, next, &rotated).unwrap();
 }
+
+/// A copy of an album's keys from before the change opens to a master key nobody has any more. It
+/// is no use to a server that lost its own.
+#[test]
+fn a_copy_under_the_old_keys_is_not_given_back() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let album = ws.create_album("Trip").unwrap();
+    let (escrow, _) = set_up(&mut ws);
+    let kept = capsule_core::backup::kit::KitAlbum {
+        album_id: album,
+        generation: 1,
+        sealed: ws.album_key_escrow(&album).unwrap(),
+    };
+    ws.keep_recovery_copy(&escrow, vec![kept]).unwrap();
+    assert_eq!(ws.restored_album_escrows(&[]).unwrap().len(), 1);
+    let key = ws.open_recovery_key(&escrow, SECRET).unwrap().unwrap();
+    let next = ws.new_root_keys();
+    let rotated = ws
+        .rotated_directory(&ws.device_directory().clone(), &next, &key)
+        .unwrap();
+    ws.take_root_keys(PASS, next, &rotated).unwrap();
+    ws.finish_key_replacement().unwrap();
+    assert!(ws.restored_album_escrows(&[]).unwrap().is_empty());
+}

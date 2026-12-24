@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 use super::{
     RemoteConfig, RemoteError, checkpoint, join_account_directory, name_recovery_key,
-    open_recovery_key, resume_session,
+    open_recovery_key, recovery_kit, resume_session,
 };
 use crate::session::SessionStore;
 
@@ -235,6 +235,8 @@ impl KeyReplacement {
         self.store(workspace, &workspace.finished_root_keys())
             .await?;
         workspace.finish_key_replacement()?;
+        // The copy from before opens to the old keys.
+        recovery_kit::refresh_albums(&self.recovery, workspace).await?;
         Ok(Step::Finished)
     }
 
@@ -243,6 +245,7 @@ impl KeyReplacement {
             workspace.escrow_root_keys(keys, &self.escrow, &self.secret, &self.key, self.params)?;
         self.recovery.store_escrow(&escrow).await?;
         workspace.remember_own_escrow(&escrow)?;
+        workspace.keep_recovery_copy(&escrow, Vec::new())?;
         self.escrow = escrow;
         Ok(())
     }
