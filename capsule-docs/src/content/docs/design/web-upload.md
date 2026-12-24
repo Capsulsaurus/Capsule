@@ -195,11 +195,15 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 | Captured passphrase proof          | It is worth one session, and that one is already spent               |
 | Lost link URL                      | The link is revoked and another issued; the server cannot restore it |
 | Full disk under a guest's chunk    | A distinct refusal, and a retry lands                                |
+| A sender loses the network         | Retried as bulk transfer from the offset the server holds            |
+| No answer says the drop is filed   | The sender is told it is unconfirmed, never that it arrived          |
 | Stage lost acknowledged bytes      | The session fails and the link gets its reservation back             |
 
 ## Validation
 
 Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::a_descriptor_changed_in_any_field_does_not_open`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext`, `drops/tests.rs::a_later_session_adopts_through_a_link_it_restored` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_provision_that_carries_the_drop_key_is_refused`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_captured_proof_opens_no_second_session`, `drops.rs::a_links_sealed_key_is_served_to_its_owner_only`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
+
+The sender in `capsule-sdk`: `drop_guest/tests.rs::a_chunk_is_given_up_after_the_classs_retries`, `drop_guest/tests.rs::a_chunk_waits_as_long_as_the_server_asks`, `drop_guest/tests.rs::opening_waits_a_moment_and_never_long` and `drop_guest/tests.rs::a_drop_nobody_confirms_is_unconfirmed`. The owner's client: `capsule-cli/tests/with_server/drops.rs::an_adoption_cut_short_at_any_step_ends_as_one_asset` cuts an adoption at each request, and `capsule-cli/tests/with_server/drops.rs::no_log_has_the_secret_of_a_link` reads the logs of both sides at the lowest level.
 
 The passphrase proof is pinned by `capsule-core/tests/vectors/drop-proof.json`, computed outside the project's own code. The browser must produce it (`drop-seal.test.ts`) and the server must admit it (`drops.rs::the_pinned_proof_the_browser_makes_is_admitted`). `drop-upload.test.ts` covers a browser whose clock is wrong.
 

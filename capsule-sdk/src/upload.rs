@@ -151,7 +151,7 @@ const MAX_CUTS_SINCE_PROGRESS: u32 = 32;
 /// hostile server the power to park a transfer indefinitely. Five minutes is the
 /// server's own disk-full hint; anything longer is waited in five-minute steps,
 /// each one a HEAD that re-learns the offset and charges the recovery budget.
-const MAX_SERVER_BACKOFF: Duration = Duration::from_mins(5);
+pub(crate) const MAX_SERVER_BACKOFF: Duration = Duration::from_mins(5);
 
 /// How long one chunk request should take at the measured goodput, on an ordinary link: eight
 /// seconds.
@@ -1220,6 +1220,36 @@ const FINALIZE_POLL_MAX: Duration = Duration::from_secs(5);
 /// ends; this bound only stops a client from polling a server that never says so. Half an hour
 /// re-hashes a 4 GiB blob on a disk slower than any the server is deployed on.
 const FINALIZE_POLL_DEADLINE: Duration = Duration::from_mins(30);
+
+/// The waits between two questions about something the server is finalizing: a session here, a
+/// guest's drop in [`drop_guest`](crate::drop_guest). The server answers every one of them, so
+/// this is a poll and not a retry (networking doc, A3).
+#[derive(Debug)]
+pub(crate) struct FinalizePoll {
+    wait: Duration,
+    /// How long it has waited in all.
+    pub(crate) waited: Duration,
+}
+
+impl FinalizePoll {
+    pub(crate) const fn new() -> Self {
+        Self {
+            wait: FINALIZE_POLL_FIRST,
+            waited: Duration::ZERO,
+        }
+    }
+
+    /// The next wait, or `None` once [`FINALIZE_POLL_DEADLINE`] has passed.
+    pub(crate) fn next(&mut self) -> Option<Duration> {
+        if self.waited >= FINALIZE_POLL_DEADLINE {
+            return None;
+        }
+        let wait = self.wait;
+        self.waited += wait;
+        self.wait = (wait * 2).min(FINALIZE_POLL_MAX);
+        Some(wait)
+    }
+}
 
 /// The session states the server reports while, and once, it finalizes.
 const STATUS_WAITING: &str = "waiting_for_processing";
@@ -2672,8 +2702,7 @@ impl UploadClient {
                 session_id: session_id.to_owned(),
             }));
         }
-        let mut wait = FINALIZE_POLL_FIRST;
-        let mut waited = Duration::ZERO;
+        let mut poll = FinalizePoll::new();
         let mut polls: u32 = 0;
         // Whether the session is known to have reached finalization: a session that goes away
         // before that is one to re-create, after it a failure.
@@ -2694,7 +2723,7 @@ impl UploadClient {
             };
             match info.status.as_str() {
                 STATUS_COMPLETED => {
-                    tracing::info!(%session_id, polls, waited_ms = millis(waited), "the server finalized the upload");
+                    tracing::info!(%session_id, polls, waited_ms = millis(poll.waited), "the server finalized the upload");
                     return Ok(Settled::Done(UploadOutcome::Completed {
                         session_id: session_id.to_owned(),
                     }));
@@ -2739,7 +2768,8 @@ impl UploadClient {
                     finalizing = true;
                 }
             }
-            if waited >= FINALIZE_POLL_DEADLINE {
+            let Some(wait) = poll.next() else {
+                let waited = poll.waited;
                 // The server answered every poll; it is slow to finalize, not unreachable. That
                 // is a wait the server asked for, never a stuck link.
                 tracing::warn!(%session_id, polls, waited_ms = millis(waited), status = %info.status, "the server was still finalizing at the poll deadline; giving up waiting");
@@ -2752,11 +2782,9 @@ impl UploadClient {
                         waited.as_secs()
                     ),
                 });
-            }
+            };
             tracing::debug!(%session_id, polls, ?wait, status = %info.status, "finalizing; polling HEAD again");
             self.sleeper.sleep(wait).await;
-            waited += wait;
-            wait = (wait * 2).min(FINALIZE_POLL_MAX);
         }
     }
 

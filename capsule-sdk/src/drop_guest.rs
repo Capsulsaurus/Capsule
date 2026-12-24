@@ -17,23 +17,18 @@ use capsule_i18n::error_codes;
 use jiff::Timestamp;
 use tracing::instrument;
 
+use crate::auth::retry_after_of;
 use crate::client::describe_error;
+use crate::net::{RetryClass, RetryDecision, RetryEngine, RetryVerdict, Sleeper, TokioSleeper};
 use crate::rest;
+use crate::upload::{FinalizePoll, MAX_SERVER_BACKOFF};
 
 /// How many bytes one request carries: whole 4 KiB blocks, as every chunk but the last must.
 const CHUNK: usize = 4 * 1024 * 1024;
 
-/// How often a chunk whose fate is unknown, or that the server could not take yet, is tried.
-const TRIES: u32 = 5;
-
-/// The first wait between two tries, doubled each time.
-const FIRST_WAIT: Duration = Duration::from_millis(500);
-
-/// The longest wait between two questions about a drop the server is filing.
-const LONGEST_WAIT: Duration = Duration::from_secs(15);
-
-/// How often the server is asked whether the drop is filed: about ten minutes in all.
-const STATUS_POLLS: u32 = 45;
+/// The longest wait a server may ask for before a file's first byte is sent. The sender is a person
+/// who is told at once that the link takes nothing for now, rather than left with a silent program.
+const LONGEST_OPEN_WAIT: Duration = Duration::from_secs(30);
 
 /// How far a proof may be from the server's clock (design/web-upload W2).
 const PROOF_WINDOW: Duration = Duration::from_mins(5);
@@ -76,17 +71,46 @@ impl GuestError {
             _ => None,
         }
     }
+}
 
-    /// Whether the same request may work later.
-    fn may_pass(&self) -> bool {
-        matches!(
-            self,
-            Self::Transport(_)
-                | Self::Refused {
-                    status: 502..=504 | 507,
-                    ..
-                }
-        )
+/// A request that failed, and what the answer says about asking again.
+#[derive(Debug)]
+struct Failed {
+    error: GuestError,
+    verdict: RetryVerdict,
+    /// The wait the server asked for.
+    after: Option<Duration>,
+    /// Whether the server itself answered, with a refusal its contract declares.
+    declared: bool,
+}
+
+/// The retries of one step, by the class it declares (design/networking-adverse, Retry Policy
+/// Classes).
+struct Retries<'a, S> {
+    engine: RetryEngine,
+    sleeper: &'a S,
+}
+
+impl<S: Sleeper> Retries<'_, S> {
+    /// Wait before asking again after `failed`, or return its error when it is final or the class
+    /// gives up.
+    async fn wait(&mut self, failed: Failed) -> Result<(), GuestError> {
+        if !failed.verdict.permits_retry() {
+            return Err(failed.error);
+        }
+        let asked = failed.after.map(|wait| wait.min(MAX_SERVER_BACKOFF));
+        let RetryDecision::Retry { after } = self.engine.next_backoff(asked) else {
+            return Err(failed.error);
+        };
+        tracing::debug!(
+            error = %failed.error,
+            class = ?self.engine.class(),
+            retry = self.engine.attempts(),
+            ?after,
+            "drop: waiting before asking again"
+        );
+        self.sleeper.sleep(after).await;
+        Ok(())
     }
 }
 
@@ -169,10 +193,11 @@ impl UploadUrl {
 }
 
 /// Sends sealed files through one upload link.
-pub struct DropGuest {
+pub struct DropGuest<S = TokioSleeper> {
     client: rest::Client,
     link: UploadLinkId,
     verifier: Option<PassphraseVerifier>,
+    sleeper: S,
 }
 
 impl DropGuest {
@@ -189,7 +214,18 @@ impl DropGuest {
                 .map_err(GuestError::Transport)?,
             link: url.link,
             verifier,
+            sleeper: TokioSleeper,
         })
+    }
+}
+
+impl<S: Sleeper> DropGuest<S> {
+    /// Retries of one step of `class`.
+    fn retries(&self, class: RetryClass) -> Retries<'_, S> {
+        Retries {
+            engine: class.engine(),
+            sleeper: &self.sleeper,
+        }
     }
 
     /// Send the `size` sealed bytes of `ciphertext`, which `descriptor` describes, and return once
@@ -208,21 +244,46 @@ impl DropGuest {
     ) -> Result<(), GuestError> {
         let upload = self.open(descriptor, size).await?;
         tracing::debug!(upload, "drop: a session is open");
-        let mut sent = 0;
+        // Resume-first and patient: what ends it is a run of failures with nothing new landed.
+        let mut retries = self.retries(RetryClass::BulkTransfer);
+        let (mut sent, mut furthest) = (0, 0);
         let mut buffer = vec![0; CHUNK];
         while sent < size {
             ciphertext.seek(SeekFrom::Start(sent))?;
             let left = usize::try_from(size - sent).unwrap_or(CHUNK).min(CHUNK);
             ciphertext.read_exact(&mut buffer[..left])?;
-            sent = self.chunk(&upload, sent, &buffer[..left]).await?;
+            sent = self
+                .chunk(&upload, sent, &buffer[..left], &mut retries)
+                .await?;
+            if sent > furthest {
+                furthest = sent;
+                retries.engine.reset();
+            }
             tracing::trace!(sent, "drop: a chunk landed");
         }
         self.filed(&upload).await
     }
 
-    /// Open a session. A proof refused because this device's clock is wrong is made once more by
-    /// the server's.
+    /// Open a session, asking again when the server says that it opened none and a later request
+    /// may. One whose answer was lost is not repeated: it may have spent a use of the link.
     async fn open(&self, descriptor: &DropDescriptor, size: u64) -> Result<String, GuestError> {
+        let mut retries = self.retries(RetryClass::Interactive);
+        loop {
+            let failed = match self.try_open(descriptor, size).await {
+                Ok(upload) => return Ok(upload),
+                Err(failed) => failed,
+            };
+            let too_long = failed.after.is_some_and(|wait| wait > LONGEST_OPEN_WAIT);
+            if too_long || !failed.declared {
+                return Err(failed.error);
+            }
+            retries.wait(failed).await?;
+        }
+    }
+
+    /// Ask for a session once. A proof refused because this device's clock is wrong is made once
+    /// more by the server's.
+    async fn try_open(&self, descriptor: &DropDescriptor, size: u64) -> Result<String, Failed> {
         let now = u64::try_from(Timestamp::now().as_second()).unwrap_or_default();
         let request = |at: u64| rest::types::CreateDropRequest {
             content_type: descriptor.content_type.clone(),
@@ -266,12 +327,16 @@ impl DropGuest {
     }
 
     /// Send one chunk at `offset`, and return how far the server now is. After an answer that does
-    /// not say whether the chunk landed, the server is asked.
-    async fn chunk(&self, upload: &str, offset: u64, bytes: &[u8]) -> Result<u64, GuestError> {
+    /// not say whether the chunk landed, or that says the server is elsewhere, the server is asked.
+    async fn chunk(
+        &self,
+        upload: &str,
+        offset: u64,
+        bytes: &[u8],
+        retries: &mut Retries<'_, S>,
+    ) -> Result<u64, GuestError> {
         let link = self.link.to_hex();
         let checksum = hash_bytes(bytes).to_hex();
-        let mut wait = FIRST_WAIT;
-        let mut tries = 1;
         loop {
             let answer = self
                 .client
@@ -285,56 +350,69 @@ impl DropGuest {
                     bytes.to_vec(),
                 )
                 .await;
-            let error = match answer {
+            let failed = match answer {
                 Ok(_) => return Ok(offset + bytes.len() as u64),
                 Err(error) => refusal(error, chunk_code),
             };
-            if tries == TRIES || !error.may_pass() {
-                return Err(error);
-            }
-            tracing::debug!(%error, tries, ?wait, "drop: a chunk is tried again");
-            tokio::time::sleep(wait).await;
-            wait *= 2;
-            tries += 1;
-            if let Ok(status) = self.status(upload).await
-                && status.received_bytes > offset
-            {
-                return Ok(status.received_bytes);
+            retries.wait(failed).await?;
+            match self.status(upload).await {
+                Ok(status) if status.status == FAILED => return Err(not_filed(status)),
+                Ok(status) if status.received_bytes > offset => return Ok(status.received_bytes),
+                // Nothing of it landed, or nobody says: it is sent again.
+                Ok(_) | Err(_) => {}
             }
         }
     }
 
     /// Wait until the server has filed the drop, or refused it.
     async fn filed(&self, upload: &str) -> Result<(), GuestError> {
-        let mut wait = FIRST_WAIT;
-        for _ in 0..STATUS_POLLS {
+        let mut poll = FinalizePoll::new();
+        let mut retries = self.retries(RetryClass::BulkTransfer);
+        loop {
             match self.status(upload).await {
                 Ok(status) if status.status == "completed" => {
                     tracing::info!("drop: the file is in the owner's inbox");
                     return Ok(());
                 }
-                Ok(status) if status.status == "failed_processing" => {
-                    return Err(GuestError::Refused {
-                        status: 0,
-                        code: status.error_code.into_option(),
-                    });
+                Ok(status) if status.status == FAILED => return Err(not_filed(status)),
+                Ok(_) => {
+                    retries.engine.reset();
+                    let Some(wait) = poll.next() else {
+                        return Err(GuestError::Unconfirmed);
+                    };
+                    self.sleeper.sleep(wait).await;
                 }
-                Ok(_) => {}
-                Err(error) if error.may_pass() => {}
-                Err(error) => return Err(error),
+                Err(failed) => {
+                    let may_pass = failed.verdict.permits_retry();
+                    // Every byte is sent, so a server that stops answering leaves it open.
+                    retries.wait(failed).await.map_err(|error| {
+                        if may_pass {
+                            GuestError::Unconfirmed
+                        } else {
+                            error
+                        }
+                    })?;
+                }
             }
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(LONGEST_WAIT);
         }
-        Err(GuestError::Unconfirmed)
     }
 
-    async fn status(&self, upload: &str) -> Result<rest::types::DropStatusResponse, GuestError> {
+    async fn status(&self, upload: &str) -> Result<rest::types::DropStatusResponse, Failed> {
         self.client
             .drop_status(self.link.to_hex(), upload)
             .await
             .map(rest::ResponseValue::into_inner)
             .map_err(|error| refusal(error, status_code))
+    }
+}
+
+/// The state of a drop the server took and then would not file.
+const FAILED: &str = "failed_processing";
+
+fn not_filed(status: rest::types::DropStatusResponse) -> GuestError {
+    GuestError::Refused {
+        status: 0,
+        code: status.error_code.into_option(),
     }
 }
 
@@ -349,22 +427,39 @@ fn date_of(headers: &http::HeaderMap) -> Option<u64> {
 }
 
 /// Map a generated-client failure; `code` reads the stable code out of a declared refusal.
-fn refusal<E: std::error::Error + 'static>(
-    error: rest::Error<E>,
-    code: fn(E) -> String,
-) -> GuestError {
+fn refusal<E: std::error::Error + 'static>(error: rest::Error<E>, code: fn(E) -> String) -> Failed {
     let Some(status) = error.status().map(|status| status.as_u16()) else {
-        return GuestError::Transport(describe_error(&error));
+        return Failed {
+            error: GuestError::Transport(describe_error(&error)),
+            verdict: RetryVerdict::of_transport(),
+            after: None,
+            declared: false,
+        };
     };
-    tracing::info!(status, "the server refused an upload link request");
-    if status == 404 {
-        return GuestError::NotFound;
+    let (code, after) = match error {
+        rest::Error::Api(refused) => {
+            let after = retry_after_of(refused.headers());
+            (Some(code(refused.into_inner())), after)
+        }
+        _ => (None, None),
+    };
+    tracing::info!(
+        status,
+        ?code,
+        ?after,
+        "the server refused an upload link request"
+    );
+    let named = code.as_deref() == Some(error_codes::DROP_CHUNK_REFUSED);
+    Failed {
+        verdict: RetryVerdict::of_status(status, named),
+        after: after.map(Duration::from_secs),
+        declared: code.is_some(),
+        error: if status == 404 {
+            GuestError::NotFound
+        } else {
+            GuestError::Refused { status, code }
+        },
     }
-    let code = match error {
-        rest::Error::Api(refused) => Some(code(refused.into_inner())),
-        _ => None,
-    };
-    GuestError::Refused { status, code }
 }
 
 fn open_code(refused: rest::CreateDropError) -> String {

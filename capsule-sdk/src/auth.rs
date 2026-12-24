@@ -1857,7 +1857,7 @@ fn failure(endpoint: Endpoint, failed: Failed) -> AuthError {
 }
 
 /// The `Retry-After` seconds a response carries, if it carries one.
-fn retry_after_of(headers: &http::header::HeaderMap) -> Option<u64> {
+pub(crate) fn retry_after_of(headers: &http::header::HeaderMap) -> Option<u64> {
     headers
         .get(http::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
