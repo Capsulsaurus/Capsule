@@ -7,8 +7,8 @@
 //!
 //! ```text
 //! POST   /v1/albums/{album_id}/capabilities
-//!        { peer, member, scope, ttl_seconds?, renewable_until? }
-//! 201 { token, jti, album_id, peer, member, scope, issued_at, expires_at, not_after,
+//!        { peer, member, scope, ttl_seconds?, renewable_for? }
+//! 201 { token, jti, album_id, peer, member, scope, issued_at, expires_in, grant_expires_in,
 //!       renewable, min_protocol_version }
 //! 400 error.federation.capability_malformed
 //! 403 error.moderation.server_blocked
@@ -32,7 +32,7 @@
 //! 503 error.moderation.unavailable
 //!
 //! POST   /v1/federation/capabilities/refresh       (the capability itself is the credential)
-//! 200 { token, jti, expires_at, replayed }
+//! 200 { token, jti, expires_in, grant_expires_in, replayed }
 //! 403 error.federation.capability_invalid | error.federation.capability_revoked
 //!     | error.federation.capability_expired | error.moderation.server_blocked
 //! 404 error.federation.not_configured
@@ -94,11 +94,11 @@
 //! original mint and copied unchanged into every successor — the store refuses one that carries a
 //! different deadline, so this is structural rather than a property of the route that happens to
 //! compute the TTL. The default is `not_after == expires_at`: **a grant is not renewable unless
-//! the owner said so**, by naming `renewable_until` at mint. Each successor is minted for
+//! the owner said so**, by naming `renewable_for` at mint. Each successor is minted for
 //! `min(DEFAULT_TTL, not_after − now)`, so the last token of a grant is short rather than
 //! overhanging, and a refresh past the deadline is `403 error.federation.capability_expired`.
 //!
-//! The mint response states both `not_after` and a plain `renewable` flag, because an owner
+//! The mint response states both `grant_expires_in` and a plain `renewable` flag, because an owner
 //! deciding how long to share for should not have to infer it from two timestamps.
 //!
 //! # Refresh, and why it is idempotent by construction
@@ -273,13 +273,13 @@ pub struct MintCapabilityRequest {
     /// How long **one token** should live, in seconds. Clamped to the 24-hour ceiling; absent is
     /// six hours.
     pub ttl_seconds: Option<u64>,
-    /// The absolute deadline the whole grant dies at, RFC 3339 — and the only thing that makes
-    /// it **renewable**.
+    /// How long the whole grant lives, in seconds from the mint — and the only thing that makes it
+    /// **renewable**.
     ///
     /// Absent, the default, is a grant that cannot be refreshed at all: it lives exactly
-    /// `ttl_seconds` and then the owner mints again if they still mean to share. Present, it
-    /// must be in the future and at most ninety days out.
-    pub renewable_until: Option<String>,
+    /// `ttl_seconds` and then the owner mints again if they still mean to share. Present, it is
+    /// more than zero and at most ninety days.
+    pub renewable_for: Option<u64>,
 }
 
 /// A freshly minted capability.
@@ -302,13 +302,14 @@ pub struct MintedCapabilityResponse {
     pub scope: WireScope,
     /// When it was minted, RFC 3339.
     pub issued_at: String,
-    /// When **this token** stops being honoured, RFC 3339.
-    pub expires_at: String,
-    /// When the **whole grant** dies, RFC 3339. Equal to `expires_at` when it is not renewable.
-    pub not_after: String,
+    /// How long **this token** is honoured, in seconds from this answer.
+    pub expires_in: u64,
+    /// How long the **whole grant** lives, in seconds from this answer. Equal to `expires_in` when it
+    /// is not renewable.
+    pub grant_expires_in: u64,
     /// Whether a refresh may issue a successor from this grant.
     ///
-    /// Stated plainly rather than left to be inferred from the two timestamps above: how long
+    /// Stated plainly rather than left to be inferred from the two durations above: how long
     /// an owner is sharing for is the decision this response reports back to them.
     pub renewable: bool,
     /// The album's pinned protocol date, which the peer must speak to pull.
@@ -322,10 +323,10 @@ pub struct RefreshedCapabilityResponse {
     pub token: String,
     /// Its identifier.
     pub jti: String,
-    /// When this token stops being honoured, RFC 3339.
-    pub expires_at: String,
-    /// When the whole grant dies, RFC 3339 — unchanged by this or any refresh.
-    pub not_after: String,
+    /// How long this token is honoured, in seconds from this answer.
+    pub expires_in: u64,
+    /// How long the whole grant still lives, in seconds from this answer. No refresh extends it.
+    pub grant_expires_in: u64,
     /// Whether this call issued the successor, or answered one an earlier call already issued.
     ///
     /// Advisory. A peer never branches on it: both answers mean "here is the token to keep
@@ -708,27 +709,13 @@ pub async fn issue_capability(
         .and_then(|seconds| i64::try_from(seconds).ok())
         .map_or(DEFAULT_TTL, SignedDuration::from_secs);
 
-    // The absolute deadline, and the only way a grant becomes renewable at all. Parsed before
-    // anything is signed, so a malformed date costs a `400` rather than a recorded grant.
-    let now = federation.clock().now();
-    let renewable_until = match request.renewable_until.as_deref() {
-        None => None,
-        Some(text) => {
-            let Ok(until) = text.parse::<jiff::Timestamp>() else {
-                tracing::info!(%album, "a mint named an unreadable renewable_until");
-                return Err(MintRejection::Malformed {
-                    code: error_codes::FEDERATION_CAPABILITY_MALFORMED.into(),
-                });
-            };
-            if until <= now {
-                tracing::info!(%album, %until, "a mint named a deadline in the past");
-                return Err(MintRejection::Malformed {
-                    code: error_codes::FEDERATION_CAPABILITY_MALFORMED.into(),
-                });
-            }
-            Some(until)
-        }
-    };
+    // The only way a grant becomes renewable at all, checked before anything is signed.
+    if request.renewable_for == Some(0) {
+        tracing::info!(%album, "a mint named a grant with no lifetime");
+        return Err(MintRejection::Malformed {
+            code: error_codes::FEDERATION_CAPABILITY_MALFORMED.into(),
+        });
+    }
     let minted = federation
         .codec()
         .mint(&MintRequest {
@@ -747,13 +734,16 @@ pub async fn issue_capability(
     // A deadline earlier than the token's own expiry would be a grant that dies before its first
     // token does, which is not a thing an owner can mean; the token wins and the grant is simply
     // not renewable.
-    let not_after = renewable_until.map_or(minted.grant.expires_at, |until| {
-        until.max(minted.grant.expires_at)
-    });
-    // The lifetime ceiling, measured from the instant the store measures it from: the token's
+    //
+    // Measured from the instant the store measures the lifetime ceiling from: the token's
     // `issued_at`, which the codec floors to a whole second. Measured from the request's `now`
-    // instead, a deadline at exactly ninety days passed here and was refused by the store as a
-    // `503` (#529). Nothing has been recorded yet, so this is still a plain `400`.
+    // instead, a grant of exactly ninety days was refused by the store as a `503` (#529).
+    let not_after = request
+        .renewable_for
+        .map_or(minted.grant.expires_at, |seconds| {
+            crate::store::seconds_from(minted.grant.issued_at, seconds).max(minted.grant.expires_at)
+        });
+    // Nothing has been recorded yet, so past the ceiling is a plain `400`.
     if not_after > crate::store::deadline(minted.grant.issued_at, MAX_GRANT_LIFETIME) {
         tracing::info!(%album, %not_after, "a mint named a deadline past the lifetime ceiling");
         return Err(MintRejection::Malformed {
@@ -790,8 +780,8 @@ pub async fn issue_capability(
         member: member.as_str().to_owned(),
         scope: scope.into(),
         issued_at: minted.grant.issued_at.to_string(),
-        expires_at: minted.grant.expires_at.to_string(),
-        not_after: not_after.to_string(),
+        expires_in: crate::store::seconds_until(minted.grant.expires_at, minted.grant.issued_at),
+        grant_expires_in: crate::store::seconds_until(not_after, minted.grant.issued_at),
         renewable: not_after > minted.grant.expires_at,
         min_protocol_version: minted.grant.min_protocol_version,
     }))
@@ -1048,8 +1038,8 @@ pub async fn refresh_capability(
     Ok(Json(RefreshedCapabilityResponse {
         token,
         jti: record.jti,
-        expires_at: record.expires_at.to_string(),
-        not_after: record.not_after.to_string(),
+        expires_in: crate::store::seconds_until(record.expires_at, now),
+        grant_expires_in: crate::store::seconds_until(record.not_after, now),
         replayed,
     }))
 }

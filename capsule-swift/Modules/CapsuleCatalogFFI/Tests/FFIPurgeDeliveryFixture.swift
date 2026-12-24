@@ -156,7 +156,7 @@ enum FFIPurgeDeliveryFixture {
             code: nil,
             permanent: permanent,
             chainHead: nil,
-            retentionUntil: nil,
+            retentionElapsedFor: nil,
             detail: "refused"
         )
     }

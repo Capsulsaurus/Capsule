@@ -41,7 +41,7 @@ fn a_token_response_never_prints_its_tokens() {
         access_token: "an-access-token".to_owned(),
         refresh_token: "a-refresh-token".to_owned(),
         token_type: "Bearer".to_owned(),
-        expires_by: 42,
+        expires_in: 42,
         device_token: Some("a-device-token".to_owned()),
     };
 

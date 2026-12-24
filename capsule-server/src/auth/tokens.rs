@@ -144,6 +144,8 @@ pub struct IssuedTokens {
     pub refresh_token: String,
     /// When [`Self::access_token`] stops being honoured.
     pub access_expires_at: Timestamp,
+    /// How long that is from the moment it was minted, in seconds.
+    pub access_expires_in: u64,
 }
 
 impl fmt::Debug for IssuedTokens {
@@ -152,6 +154,7 @@ impl fmt::Debug for IssuedTokens {
             .field("access_token", &"<redacted>")
             .field("refresh_token", &"<redacted>")
             .field("access_expires_at", &self.access_expires_at)
+            .field("access_expires_in", &self.access_expires_in)
             .finish()
     }
 }
@@ -251,6 +254,8 @@ pub struct IssuedChallenge {
     pub challenge: ChallengeId,
     /// When it stops being honoured.
     pub expires_at: Timestamp,
+    /// How long that is from the moment it was minted, in seconds.
+    pub expires_in: u64,
 }
 
 impl fmt::Debug for IssuedChallenge {
@@ -259,6 +264,7 @@ impl fmt::Debug for IssuedChallenge {
             .field("token", &"<redacted>")
             .field("challenge", &self.challenge)
             .field("expires_at", &self.expires_at)
+            .field("expires_in", &self.expires_in)
             .finish()
     }
 }
@@ -443,6 +449,7 @@ impl SessionTokens {
             access_token,
             refresh_token,
             access_expires_at,
+            access_expires_in: crate::store::seconds_until(access_expires_at, now),
         })
     }
 
@@ -494,6 +501,7 @@ impl SessionTokens {
             token,
             challenge: challenge.clone(),
             expires_at,
+            expires_in: crate::store::seconds_until(expires_at, now),
         })
     }
 

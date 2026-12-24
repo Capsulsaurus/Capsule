@@ -25,12 +25,14 @@ pub mod open;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::sharing::{ShareLink, SharePublication};
+use jiff::Timestamp;
 use tracing::instrument;
 
 use crate::auth::Session;
 use crate::client::{
     AuthenticatedClient, ClientError, absent_unless, describe_error, is_token_failure,
 };
+use crate::deadline::seconds_until;
 use crate::rest;
 
 /// Why a share-link operation did not complete.
@@ -44,6 +46,9 @@ pub enum ShareError {
         /// Why it was refused.
         reason: String,
     },
+    /// The link's expiry is not an RFC 3339 instant, so nothing was sent.
+    #[error("the link's expiry cannot be read: {0}")]
+    BadExpiry(String),
     /// The server refused the link record (`400 error.share.malformed`, `415`, `422`): sending
     /// the same request again will not help.
     #[error("the share link was refused: {detail}")]
@@ -101,7 +106,10 @@ impl ShareError {
             | Self::Unavailable { code }
             | Self::Unexpected { code, .. } => code.as_deref(),
             Self::UpgradeRequired(refusal) => Some(refusal.error_code()),
-            Self::InvalidBaseUrl { .. } | Self::WrongEcho { .. } | Self::Transport(_) => None,
+            Self::InvalidBaseUrl { .. }
+            | Self::BadExpiry(_)
+            | Self::WrongEcho { .. }
+            | Self::Transport(_) => None,
         }
     }
 }
@@ -110,13 +118,24 @@ impl ShareError {
 ///
 /// The record's `metadata_hash` and `serves` (record first, then each covered ciphertext) are
 /// carried as lowercase hex, the sealed record itself and the passphrase-wrapped scope as
-/// base64, and the expiry as the link's own RFC 3339 string. The fragment secret is not read.
-#[must_use]
+/// base64, and the expiry as the seconds left at `now`, on the clock it was set on. The fragment
+/// secret is not read.
+///
+/// # Errors
+///
+/// [`ShareError::BadExpiry`] when the link's expiry is not RFC 3339.
 pub fn issue_request(
     link: &ShareLink,
     publication: &SharePublication,
-) -> rest::types::IssueShareRequest {
-    rest::types::IssueShareRequest {
+    now: Timestamp,
+) -> Result<rest::types::IssueShareRequest, ShareError> {
+    let expires_in = link
+        .expires_at
+        .as_deref()
+        .map(|expiry| seconds_until(expiry, now))
+        .transpose()
+        .map_err(|error| ShareError::BadExpiry(error.to_string()))?;
+    Ok(rest::types::IssueShareRequest {
         opaque_id: link.opaque_id_hex(),
         metadata_hash: publication.metadata_hash.to_hex(),
         serves: publication
@@ -130,9 +149,9 @@ pub fn issue_request(
                 .as_ref()
                 .map(|secret| BASE64.encode(secret)),
         ),
-        expires_at: absent_unless(link.expires_at.clone()),
+        expires_in: absent_unless(expires_in),
         metadata_blob: BASE64.encode(&publication.metadata_blob),
-    }
+    })
 }
 
 /// The URL a recipient opens: `{origin}/s/{opaque_id}#{fragment}`.
@@ -193,7 +212,7 @@ impl ShareClient {
         link: &ShareLink,
         publication: &SharePublication,
     ) -> Result<(), ShareError> {
-        let body = issue_request(link, publication);
+        let body = issue_request(link, publication, Timestamp::now())?;
         let echoed = self
             .client
             .issue_share(
@@ -214,7 +233,7 @@ impl ShareClient {
         }
         tracing::info!(
             passphrase = body.wrapped_secret.is_value(),
-            expires = body.expires_at.is_value(),
+            expires = body.expires_in.is_value(),
             "share link registered"
         );
         Ok(())

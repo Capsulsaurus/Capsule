@@ -700,7 +700,7 @@ async fn a_lifecycle_op_is_posted_to_its_albums_ops_route() {
 async fn a_closed_retention_window_is_its_own_permanent_kind() {
     let (server, seen) = recording(|_| {
         MockResponse::new(409, "Conflict").json_body(
-            r#"{"type":"about:blank","title":"Retention elapsed","status":409,"detail":"this asset's retention window has closed, so it can no longer be restored","code":"error.upload.retention_elapsed","retention_until":"2026-09-01T00:00:00Z"}"#.to_owned(),
+            r#"{"type":"about:blank","title":"Retention elapsed","status":409,"detail":"this asset's retention window has closed, so it can no longer be restored","code":"error.upload.retention_elapsed","retention_elapsed_for":7200}"#.to_owned(),
         )
     })
     .await;
@@ -717,10 +717,13 @@ async fn a_closed_retention_window_is_its_own_permanent_kind() {
     assert!(
         matches!(
             &error,
-            LifecycleOpError::Refused { retention_until: Some(until), chain_head: None, .. }
-                if until == "2026-09-01T00:00:00Z"
+            LifecycleOpError::Refused {
+                retention_elapsed_for: Some(7200),
+                chain_head: None,
+                ..
+            }
         ),
-        "the floor the server judged survives the generated decode: {error:?}"
+        "what the server judged survives the generated decode: {error:?}"
     );
     assert_eq!(seen.lock().expect("requests").len(), 1, "not retried");
 }
@@ -742,7 +745,7 @@ async fn a_stale_chain_carries_the_head_to_rebase_onto() {
     assert!(
         matches!(
             &error,
-            LifecycleOpError::Refused { status: 409, chain_head: Some(head), retention_until: None, .. }
+            LifecycleOpError::Refused { status: 409, chain_head: Some(head), retention_elapsed_for: None, .. }
                 if head == "abcd"
         ),
         "{error:?}"
@@ -807,7 +810,7 @@ async fn a_401_under_a_session_is_refreshed_and_the_op_replayed_once() {
                     "access_token": "access-2",
                     "refresh_token": "refresh-2",
                     "token_type": "Bearer",
-                    "expires_by": jiff::Timestamp::now().as_second() + 3_600,
+                    "expires_in": 3600,
                 })
                 .to_string(),
             );

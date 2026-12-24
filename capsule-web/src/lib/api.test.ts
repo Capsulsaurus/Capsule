@@ -60,12 +60,11 @@ const real = globalThis as { localStorage?: unknown; window?: unknown };
 const { localStorage: realStorage, window: realWindow } = real;
 const location = { href: '' };
 
-const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 const tokens = (access = 'access') => ({
     access_token: access,
     refresh_token: 'refresh',
     token_type: 'Bearer',
-    expires_by: inAnHour(),
+    expires_in: 3600,
 });
 const profile = { user_id: 'acct-1', created_at: '2026-01-01T00:00:00Z' };
 const refusal = (status: number, code: string, detail = 'no') =>
@@ -252,7 +251,7 @@ describe('the OIDC sign-in', () => {
             Response.json({
                 authorization_url: 'https://idp.example/authorize?state=s',
                 state: 's',
-                expires_by: 1000,
+                expires_in: 1000,
             }),
         );
         const body = {
@@ -274,7 +273,7 @@ describe('the OIDC sign-in', () => {
     test('a callback answering 202 needs the second factor', async () => {
         serve(() =>
             Response.json(
-                { mfa_token: 'mfa', expires_by: 1000 },
+                { mfa_token: 'mfa', expires_in: 1000 },
                 { status: 202 },
             ),
         );

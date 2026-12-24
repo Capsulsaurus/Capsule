@@ -25,7 +25,7 @@ fn token_json() -> String {
         "access_token": "access-1",
         "refresh_token": "refresh-1",
         "token_type": "Bearer",
-        "expires_by": jiff::Timestamp::now().as_second() + 3600,
+        "expires_in": 3600,
     })
     .to_string()
 }
@@ -530,7 +530,7 @@ async fn refusals_are_typed() {
             code: Some("error.upload.stale_revival".into()),
             permanent: true,
             chain_head: Some("ab".repeat(32)),
-            retention_until: None,
+            retention_elapsed_for: None,
             detail: "lifecycle op refused with status 409 (error.upload.stale_revival)".into(),
         }
     );

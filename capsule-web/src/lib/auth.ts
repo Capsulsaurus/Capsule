@@ -20,7 +20,9 @@ export type TokenPair = TokenResponse;
 export function saveTokens(tokens: TokenPair): void {
     localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
     localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
-    localStorage.setItem(TOKEN_EXPIRY_KEY, String(tokens.expires_by));
+    // A length, counted from its arrival on this browser's own clock.
+    const expiry = Math.floor(Date.now() / 1000) + tokens.expires_in;
+    localStorage.setItem(TOKEN_EXPIRY_KEY, String(expiry));
     if (tokens.device_token) {
         localStorage.setItem(DEVICE_TOKEN_KEY, tokens.device_token);
     }

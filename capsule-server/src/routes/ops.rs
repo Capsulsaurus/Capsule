@@ -244,10 +244,10 @@ pub enum OpRejection {
     #[error("this asset's retention window has closed, so it can no longer be restored")]
     #[problem(status = 409, title = "Retention elapsed")]
     RetentionElapsed {
-        /// The signed retention floor the restore came too late for (RFC 3339). Reached only by
-        /// the asset's owner, whose own delete fixed it, so it discloses nothing.
+        /// How long ago the signed retention window closed, in seconds. Reached only by the asset's
+        /// owner, whose own delete fixed it, so it discloses nothing.
         #[problem(extension)]
-        retention_until: String,
+        retention_elapsed_for: u64,
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -598,7 +598,7 @@ pub async fn apply_op(
         OpOutcome::RetentionElapsed { retention_until } => {
             tracing::info!(%owner, asset = %asset_id, %retention_until, "a trash-restore was refused: the retention window has closed");
             Err(OpRejection::RetentionElapsed {
-                retention_until: retention_until.to_string(),
+                retention_elapsed_for: crate::store::seconds_until(now, retention_until),
                 code: error_codes::UPLOAD_RETENTION_ELAPSED.into(),
             })
         }

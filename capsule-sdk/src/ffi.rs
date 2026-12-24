@@ -1078,8 +1078,8 @@ pub enum FfiLoginOutcome {
     SecondFactorRequired {
         /// The challenge to hand to `verifySecondFactor`.
         mfa_token: String,
-        /// The absolute Unix-seconds instant the challenge stops being honoured.
-        expires_by: u64,
+        /// How long the challenge is honoured, in seconds from the sign-in.
+        expires_in: u64,
     },
 }
 
@@ -1100,10 +1100,10 @@ impl FfiCapsuleClient {
             // hold a handle to a half-authentication.
             LoginOutcome::SecondFactorRequired {
                 mfa_token,
-                expires_by,
+                expires_in,
             } => Ok(FfiLoginOutcome::SecondFactorRequired {
                 mfa_token: mfa_token.expose_secret().to_owned(),
-                expires_by,
+                expires_in,
             }),
         }
     }

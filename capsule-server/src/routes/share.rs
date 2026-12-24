@@ -95,9 +95,9 @@ pub struct IssueShareRequest {
     /// Absent for a link with no passphrase, whose scope travels inside the sealed metadata blob.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_secret: Option<String>,
-    /// When the link stops being live, RFC 3339. Absent means no expiry.
+    /// How long the link stays live, in seconds from its arrival here. Absent means no expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
+    pub expires_in: Option<u64>,
     /// The sealed metadata record itself, base64.
     ///
     /// Its SHA-256 must equal `metadata_hash`, and it may be at most 8 MiB decoded. The server
@@ -351,13 +351,10 @@ pub async fn issue_share(
         ));
     }
 
-    let expires_at = match &request.expires_at {
-        None => None,
-        Some(raw) => Some(
-            raw.parse::<jiff::Timestamp>()
-                .map_err(|_| IssueShareRejection::malformed("expires_at is not RFC 3339"))?,
-        ),
-    };
+    let now = crate::postgres::time::stored(share.clock().now());
+    let expires_at = request
+        .expires_in
+        .map(|seconds| crate::store::seconds_from(now, seconds));
 
     let wrapped_secret = match &request.wrapped_secret {
         None => None,

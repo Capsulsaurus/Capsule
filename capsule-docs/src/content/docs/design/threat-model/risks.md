@@ -351,7 +351,7 @@ R17 (planned #1382). The matrix runs in CI, and every finished part is read back
 
 :::rules[Mitigation]{complete}
 
-R18 (planned #1696). Deadlines are the server's, sent as durations, and :rule[T5] skews the device clocks.
+R18 (planned #1481). Deadlines are the server's, sent as durations, and :rule[T5] skews the device clocks.
 
 :::
 

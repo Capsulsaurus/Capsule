@@ -67,7 +67,7 @@ async fn e2e_case_8_a_proposed_upgrade_quiesces_the_album_until_it_is_aborted() 
         phase.in_flight, 0,
         "nothing was mid-flight when the album quiesced"
     );
-    assert!(phase.expires_at.is_some());
+    assert!(phase.expires_in.is_some());
 
     let read = generated
         .album_upgrade_phase(album.to_string(), phase_params())

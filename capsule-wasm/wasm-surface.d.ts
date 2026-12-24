@@ -312,12 +312,12 @@ export interface OidcAuthorizationResponse {
      */
     readonly authorization_url: string;
     /**
-     * The **absolute** Unix-seconds instant the ceremony stops being redeemable.
+     * How long the ceremony can be redeemed, in seconds from this answer.
      */
-    readonly expires_by: number;
+    readonly expires_in: number;
     /**
      * The `state` the provider will echo on the redirect. Present it, with the `code`, to the
-     * callback. Good once, and until `expires_by`.
+     * callback. Good once, and for `expires_in`.
      */
     readonly state: string;
 }
@@ -486,12 +486,9 @@ export interface RegisterRequest {
  */
 export interface SecondFactorChallenge {
     /**
-     * The **absolute** Unix-seconds instant the challenge stops being honoured.
-     *
-     * Absolute rather than a duration, matching `TokenResponse::expires_by`, so a client has
-     * one convention rather than two.
+     * How long the challenge is honoured, in seconds from this answer.
      */
-    readonly expires_by: number;
+    readonly expires_in: number;
     /**
      * The token to present alongside the code.
      */
@@ -752,9 +749,7 @@ export interface SyncPageResponse {
 /**
  * A freshly issued token pair.
  *
- * The field names and `expires_by`'s meaning are a live client contract — `capsule-sdk`'s
- * `TokenResponseBody` reads exactly these — so they are preserved verbatim from the Salvo
- * surface. `Debug` is hand-written; both tokens are bearer credentials.
+ * `Debug` is hand-written; both tokens are bearer credentials.
  *
  * `Deserialize` is derived so the suite reads the pair back through the same type the server
  * wrote — a test that pulled `access_token` out of a `serde_json::Value` would still pass if
@@ -774,12 +769,9 @@ export interface TokenResponse {
      */
     readonly device_token?: string | null;
     /**
-     * The **absolute** Unix-seconds instant `access_token` stops being honoured.
-     *
-     * Absolute rather than a duration, which is what the field has always carried despite its
-     * name; the SDK depends on it.
+     * How long `access_token` is honoured, in seconds from this answer.
      */
-    readonly expires_by: number;
+    readonly expires_in: number;
     /**
      * The long-lived credential that buys new pairs from `POST /v1/auth/refresh`.
      */

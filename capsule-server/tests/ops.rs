@@ -414,7 +414,7 @@ async fn a_restore_after_the_retention_window_is_refused() {
     )
     .await;
     assert_eq!(problem["code"], "error.upload.retention_elapsed");
-    assert_eq!(problem["retention_until"], floor.to_string());
+    assert_eq!(problem["retention_elapsed_for"], 3600);
 
     assert_eq!(
         feed(&fixture, &bearer).await,

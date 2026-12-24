@@ -13,6 +13,7 @@ governs:
   - capsule-server/src/boot.rs
   - capsule-server/src/health
   - capsule-server/migration/src
+  - capsule-sdk/src/deadline.rs
 ---
 
 A self-hosted server is run by someone who is not watching it. It must refuse to start when it would be unsafe, tell the operator what is wrong without guessing who is to blame, and not fill a disk by itself.
@@ -45,7 +46,7 @@ The server's clock is the trusted one. It stamps receipts and ledger entries and
 
 :::rules[Clock]{complete}
 
-CK1 (planned #1696). No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)). Today problem bodies, share issuing and enrollment replies carry instants.
+CK1. No deadline crosses the wire as an instant. Each is a whole number of seconds, counted from the answer or the request that carries it, and judged on the server's clock. An instant inside a signed object stays, because the signature covers it, and so does one that states the past or announces a date nothing judges. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)).
 
 CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures within one process use the monotonic clock. The collector's grace window is measured on the wall clock against a stored mark.
 
@@ -138,10 +139,10 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 - Deep pass: `capsule-server/src/scrub/tests.rs::a_daily_deep_pass_reads_every_blob_within_30_days`, `capsule-server/src/scrub/tests.rs::deep_passes_go_on_from_each_other_and_read_a_blob_past_the_budget`, `capsule-server/src/scrub/tests.rs::a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back`.
 - Old replays: `capsule-server/src/index/postgres/tests.rs::a_replay_older_than_its_row_is_answered_from_the_chain`.
 - Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
-- Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`, `capsule-server/src/attestation/postgres/tests.rs::an_append_beside_the_upgrade_keeps_its_newer_instant`.
+- Clock: `capsule-server/src/openapi/tests.rs::no_deadline_crosses_the_wire_as_an_instant`, `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`, `capsule-server/src/attestation/postgres/tests.rs::an_append_beside_the_upgrade_keeps_its_newer_instant`.
 - Outage: `capsule-server/tests/conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route`.
 - Not tested: a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+One triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

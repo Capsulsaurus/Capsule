@@ -800,7 +800,7 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
         "access_token": "access",
         "refresh_token": "refresh",
         "token_type": "Bearer",
-        "expires_by": jiff::Timestamp::now().as_second() + 3600,
+        "expires_in": 3600,
     })
     .to_string();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");

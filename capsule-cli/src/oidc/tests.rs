@@ -78,15 +78,9 @@ fn the_callback_for_this_state_is_accepted_and_nothing_else_is() {
 
 #[test]
 fn the_wait_is_capped_by_the_ceremony_deadline() {
-    assert_eq!(
-        wait_bound(1_000 + 600, 1_000, LISTENER_TIMEOUT),
-        LISTENER_TIMEOUT
-    );
-    assert_eq!(
-        wait_bound(1_000 + 60, 1_000, LISTENER_TIMEOUT),
-        Duration::from_secs(60)
-    );
-    assert_eq!(wait_bound(900, 1_000, LISTENER_TIMEOUT), Duration::ZERO);
+    assert_eq!(wait_bound(600, LISTENER_TIMEOUT), LISTENER_TIMEOUT);
+    assert_eq!(wait_bound(60, LISTENER_TIMEOUT), Duration::from_secs(60));
+    assert_eq!(wait_bound(0, LISTENER_TIMEOUT), Duration::ZERO);
 }
 
 #[test]
@@ -550,14 +544,13 @@ impl Ceremony for Scripted {
 
     async fn begin(&self, redirect_uri: &str) -> Result<OidcAuthorization, RemoteError> {
         *self.begun_with.lock().expect("unpoisoned") = Some(redirect_uri.to_owned());
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(OidcAuthorization {
             authorization_url: format!(
                 "https://idp.test/authorize?redirect_uri={redirect_uri}&state={STATE}"
             ),
             state: SecretString::from(STATE),
             binding: SecretString::from("binding"),
-            expires_by: now + self.expires_in,
+            expires_in: self.expires_in,
         })
     }
 
@@ -738,7 +731,6 @@ impl ScriptedDevice {
 
 impl DeviceCeremony for ScriptedDevice {
     async fn begin_device(&self) -> Result<OidcDeviceAuthorization, RemoteError> {
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(OidcDeviceAuthorization {
             handle: SecretString::from("handle"),
             binding: SecretString::from("binding"),
@@ -746,7 +738,7 @@ impl DeviceCeremony for ScriptedDevice {
             verification_uri: "https://idp.test/device".to_owned(),
             verification_uri_complete: None,
             interval_secs: self.interval_secs,
-            expires_by: now + self.expires_in,
+            expires_in: self.expires_in,
         })
     }
 

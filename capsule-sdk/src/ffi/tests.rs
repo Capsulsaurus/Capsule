@@ -53,16 +53,12 @@ const PROTOCOL: &str = capsule_core::crypto::primitives::PROTOCOL_VERSION;
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-fn far_future() -> i64 {
-    jiff::Timestamp::now().as_second() + 3600
-}
-
 fn token_json() -> String {
     serde_json::json!({
         "access_token": "access-1",
         "refresh_token": "refresh-1",
         "token_type": "Bearer",
-        "expires_by": far_future(),
+        "expires_in": 3600,
     })
     .to_string()
 }

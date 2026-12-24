@@ -24,6 +24,7 @@ use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, una
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
+use capsule_sdk::deadline::shown_after;
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
     EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
@@ -3420,7 +3421,9 @@ async fn federation_subscribe(
     } else {
         format!(
             "Already subscribed to album {} on {}; its access now lasts until {}.",
-            entry.album_id, entry.peer, entry.expires_at
+            entry.album_id,
+            entry.peer,
+            shown_after(jiff::Timestamp::now(), entry.expires_in)
         )
     };
     println!("{}", line.green());
@@ -3455,7 +3458,11 @@ async fn federation_list(json: bool) -> Result<()> {
     }
     for entry in &subscriptions {
         let state = if entry.live {
-            format!("live until {}", entry.expires_at).green()
+            format!(
+                "live until {}",
+                shown_after(jiff::Timestamp::now(), entry.expires_in)
+            )
+            .green()
         } else {
             "lapsed: post a fresh invite to resume".yellow()
         };

@@ -652,7 +652,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     provision(
         &fixture,
         &bearer,
-        &link_body(&expired, json!({ "expires_at": "1970-01-01T00:00:01Z" })),
+        &link_body(&expired, json!({ "expires_in": 1 })),
         StatusCode::CREATED,
     )
     .await;
@@ -694,10 +694,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     provision(
         &fixture,
         &bearer,
-        &gated(
-            &gated_expired,
-            json!({ "expires_at": "1970-01-01T00:00:01Z" }),
-        ),
+        &gated(&gated_expired, json!({ "expires_in": 1 })),
         StatusCode::CREATED,
     )
     .await;

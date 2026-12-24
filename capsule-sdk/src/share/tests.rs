@@ -154,8 +154,9 @@ fn created(opaque_id: &str) -> MockResponse {
 
 #[test]
 fn the_request_carries_the_publication_and_never_the_fragment() {
-    let (link, publication) = published(None);
-    let request = issue_request(&link, &publication);
+    let (mut link, publication) = published(None);
+    let now = "2029-12-31T23:00:00.5Z".parse().unwrap();
+    let request = issue_request(&link, &publication, now).unwrap();
     assert_eq!(request.opaque_id, link.opaque_id_hex());
     assert_eq!(request.metadata_hash, publication.metadata_hash.to_hex());
     assert_eq!(
@@ -168,7 +169,7 @@ fn the_request_carries_the_publication_and_never_the_fragment() {
     );
     assert_eq!(request.serves[0], request.metadata_hash);
     assert_eq!(request.wrapped_secret, rest::Nullable::Absent);
-    assert_eq!(request.expires_at.clone().into_option(), link.expires_at);
+    assert_eq!(request.expires_in, rest::Nullable::Value(3599));
     let record = BASE64.decode(&request.metadata_blob).unwrap();
     assert_eq!(record, publication.metadata_blob);
 
@@ -177,12 +178,19 @@ fn the_request_carries_the_publication_and_never_the_fragment() {
         !wire.contains(&link.fragment_hex()),
         "the fragment secret must never reach the server"
     );
+
+    // An expiry nobody can read is refused, never sent as a link that lives forever.
+    link.expires_at = Some("next tuesday".to_owned());
+    assert!(matches!(
+        issue_request(&link, &publication, now),
+        Err(ShareError::BadExpiry(_))
+    ));
 }
 
 #[test]
 fn a_passphrase_link_sends_its_wrapped_secret_as_base64() {
     let (link, publication) = published(Some("hunter2"));
-    let request = issue_request(&link, &publication);
+    let request = issue_request(&link, &publication, jiff::Timestamp::now()).unwrap();
     let sent = BASE64
         .decode(
             request
@@ -211,11 +219,12 @@ async fn issue_posts_the_body_with_the_bearer() {
         request.header("x-capsule-protocol"),
         Some(capsule_core::crypto::primitives::PROTOCOL_VERSION)
     );
-    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-    assert_eq!(
-        body,
-        serde_json::to_value(issue_request(&link, &publication)).unwrap()
-    );
+    let body: rest::types::IssueShareRequest = serde_json::from_slice(&request.body).unwrap();
+    let mut expected = issue_request(&link, &publication, jiff::Timestamp::now()).unwrap();
+    // The seconds left are counted when the link is sent, a moment before they are here.
+    expected.expires_in = body.expires_in;
+    assert!(body.expires_in.is_value());
+    assert_eq!(body, expected);
 }
 
 #[tokio::test]

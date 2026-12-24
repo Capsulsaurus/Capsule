@@ -124,7 +124,7 @@ fn session(origin: &str) -> Session {
         .expect("the session resumes")
 }
 
-const VIEW: &str = r#"{"peer":"home.test","album_id":"album-1","scope":"read","jti":"jti-1","issued_at":"2026-11-02T00:00:00Z","expires_at":"2026-11-03T00:00:00Z","subscribed_at":"2026-11-02T00:00:00Z","degraded":false,"live":true}"#;
+const VIEW: &str = r#"{"peer":"home.test","album_id":"album-1","scope":"read","jti":"jti-1","issued_at":"2026-11-02T00:00:00Z","expires_in":86400,"subscribed_at":"2026-11-02T00:00:00Z","degraded":false,"live":true}"#;
 
 fn entry() -> SubscriptionEntry {
     SubscriptionEntry {
@@ -133,7 +133,7 @@ fn entry() -> SubscriptionEntry {
         scope: "read".to_owned(),
         jti: "jti-1".to_owned(),
         issued_at: "2026-11-02T00:00:00Z".to_owned(),
-        expires_at: "2026-11-03T00:00:00Z".to_owned(),
+        expires_in: 86_400,
         subscribed_at: "2026-11-02T00:00:00Z".to_owned(),
         failing_since: None,
         degraded: false,
@@ -212,7 +212,7 @@ async fn subscribe_carries_the_servers_code_on_a_refusal() {
 async fn list_reads_every_subscription_in_order() {
     let (origin, log) = serve(
         200,
-        r#"{"subscriptions":[{"peer":"home.test","album_id":"album-1","scope":"read","jti":"jti-1","issued_at":"2026-11-02T00:00:00Z","expires_at":"2026-11-03T00:00:00Z","subscribed_at":"2026-11-02T00:00:00Z","degraded":false,"live":true},{"peer":"home.test","album_id":"album-2","scope":"read-derivative-only","jti":"jti-2","issued_at":"2026-11-01T00:00:00Z","expires_at":"2026-11-01T12:00:00Z","subscribed_at":"2026-11-01T00:00:00Z","failing_since":"2026-11-01T12:30:00Z","degraded":true,"live":false}]}"#,
+        r#"{"subscriptions":[{"peer":"home.test","album_id":"album-1","scope":"read","jti":"jti-1","issued_at":"2026-11-02T00:00:00Z","expires_in":86400,"subscribed_at":"2026-11-02T00:00:00Z","degraded":false,"live":true},{"peer":"home.test","album_id":"album-2","scope":"read-derivative-only","jti":"jti-2","issued_at":"2026-11-01T00:00:00Z","expires_in":0,"subscribed_at":"2026-11-01T00:00:00Z","failing_since":"2026-11-01T12:30:00Z","degraded":true,"live":false}]}"#,
     )
     .await;
     let listed = read_subscriptions(&origin, session(&origin))
@@ -424,7 +424,7 @@ fn the_subscribe_document_keeps_its_keys() {
                 "scope": "read",
                 "jti": "jti-1",
                 "issued_at": "2026-11-02T00:00:00Z",
-                "expires_at": "2026-11-03T00:00:00Z",
+                "expires_in": 86_400,
                 "subscribed_at": "2026-11-02T00:00:00Z",
                 "degraded": false,
                 "live": true,

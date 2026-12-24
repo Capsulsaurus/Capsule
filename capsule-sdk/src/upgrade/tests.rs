@@ -40,7 +40,7 @@ fn phase_json() -> String {
         "album_id": ALBUM,
         "intent_id": INTENT,
         "to_protocol_version": "2030-01-01",
-        "expires_at": "2030-01-01T00:05:00Z",
+        "expires_in": 300,
         "in_flight": 0,
     })
     .to_string()
@@ -103,10 +103,7 @@ async fn a_proposal_sends_the_signed_bytes_verbatim_and_decodes_the_phase() {
         Some(Uuid::parse_str(INTENT).expect("a uuid"))
     );
     assert_eq!(phase.to_protocol_version.as_deref(), Some("2030-01-01"));
-    assert_eq!(
-        phase.expires_at,
-        Some("2030-01-01T00:05:00Z".parse().expect("an instant"))
-    );
+    assert_eq!(phase.expires_in, Some(std::time::Duration::from_mins(5)));
     assert_eq!(phase.in_flight, 0);
 }
 
@@ -273,7 +270,7 @@ async fn an_undeclared_status_is_surfaced_as_unexpected() {
     assert_eq!(error.error_code(), None);
 }
 
-/// A phase document whose deadline is not an instant is a malformed *response*, not a
+/// A phase document whose deadline is not a number of seconds is a malformed *response*, not a
 /// silent `None` — a dropped deadline would make a client think the ceremony never expires.
 #[tokio::test]
 async fn an_unparseable_deadline_is_a_malformed_response() {
@@ -282,7 +279,7 @@ async fn an_unparseable_deadline_is_a_malformed_response() {
             serde_json::json!({
                 "album_id": ALBUM,
                 "intent_id": INTENT,
-                "expires_at": "next tuesday",
+                "expires_in": "next tuesday",
                 "in_flight": 0,
             })
             .to_string(),
@@ -293,7 +290,7 @@ async fn an_unparseable_deadline_is_a_malformed_response() {
     let error = client
         .begin(album(), &signed_intent())
         .await
-        .expect_err("a deadline that is not an instant is not a deadline");
+        .expect_err("a deadline that is not a number is not a deadline");
     assert!(
         matches!(error, UpgradeError::MalformedResponse(_)),
         "got {error:?}"

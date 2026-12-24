@@ -354,8 +354,8 @@ async fn a_refresh_is_signed_over_its_own_path() {
         &serde_json::json!({
             "token": "successor",
             "jti": "j2",
-            "expires_at": "2026-11-03T00:00:00Z",
-            "not_after": "2026-12-01T00:00:00Z",
+            "expires_in": 21600,
+            "grant_expires_in": 86400,
             "replayed": false,
         }),
     ));

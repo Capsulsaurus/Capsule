@@ -986,8 +986,8 @@ async fn the_sdk_proposes_an_album_upgrade_over_a_socket() {
     assert_eq!(phase.to_protocol_version.as_deref(), Some("2030-01-01"));
     assert_eq!(phase.in_flight, 0, "nothing is draining on a fresh album");
     assert!(
-        phase.expires_at.is_some(),
-        "the deadline is the server's to set, and it must reach the client as an instant"
+        phase.expires_in.is_some(),
+        "the deadline is the server's to set, and it must reach the client"
     );
 
     // A second ceremony under a different id is refused with the live one — and with the code

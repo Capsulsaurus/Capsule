@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! POST   /v1/federation/subscriptions            { issuer, token }
-//! 201 | 200 { peer, album_id, scope, jti, issued_at, expires_at, subscribed_at, live }
+//! 201 | 200 { peer, album_id, scope, jti, issued_at, expires_in, subscribed_at, live }
 //! 400 error.federation.capability_malformed
 //! 403 error.federation.peer_unknown | error.moderation.server_blocked
 //!     | error.federation.capability_invalid | error.federation.capability_expired
@@ -129,8 +129,8 @@ pub struct SubscriptionView {
     pub jti: String,
     /// When the capability was issued, RFC 3339.
     pub issued_at: String,
-    /// When the capability stops being honoured, RFC 3339.
-    pub expires_at: String,
+    /// How long the capability is still honoured, in seconds from this answer; `0` once it lapsed.
+    pub expires_in: u64,
     /// When this subscription was first recorded, RFC 3339.
     pub subscribed_at: String,
     /// Whether the capability is still honoured, so the album is still being pulled.
@@ -155,7 +155,7 @@ impl SubscriptionView {
             scope: subscription.scope.into(),
             jti: subscription.jti.clone(),
             issued_at: subscription.issued_at.to_string(),
-            expires_at: subscription.expires_at.to_string(),
+            expires_in: crate::store::seconds_until(subscription.expires_at, now),
             subscribed_at: subscription.subscribed_at.to_string(),
             live: subscription.is_live(now),
             failing_since: subscription.failing_since.map(|since| since.to_string()),
@@ -394,7 +394,7 @@ pub async fn subscribe_album(
         album = %view.album_id,
         jti = %view.jti,
         outcome = outcome.as_str(),
-        expires_at = %view.expires_at,
+        expires_in = view.expires_in,
         "a member subscribed to a federated album"
     );
     Ok(match outcome {
