@@ -13,6 +13,7 @@ use capsule_core::backup::kit::{KitAlbum, RecoveryKit};
 use capsule_core::backup::{VerifyOutcome, verify_recovery_secret};
 use capsule_core::cbor;
 use capsule_core::crypto::escrow_write::RootEscrow;
+use capsule_core::crypto::keys::PersistedAlbum;
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use uuid::Uuid;
 
@@ -27,8 +28,9 @@ impl Workspace {
     ///
     /// An album the server lacks stays in the copy, and so does whatever is of a later generation
     /// than what the server serves: the copy is there for a server that lost something. `root` is
-    /// kept only when its recovery key is the one this account's directory names, so the server
-    /// cannot spoil the copy with an escrow of its own.
+    /// kept only when its recovery key is the one this account's directory names, and an album only
+    /// when its keys open and reach as far as those in the copy, so the server cannot spoil the copy
+    /// with an escrow of its own or an old one under a new number.
     ///
     /// # Errors
     ///
@@ -54,8 +56,15 @@ impl Workspace {
         };
         let mut kept = held.as_ref().map_or_default(|held| held.albums.clone());
         for album in albums {
+            let Some(offered) = self.copied_epoch(&album) else {
+                tracing::warn!(album_id = %album.album_id, "the album's escrow does not open; not copied");
+                continue;
+            };
             match kept.iter_mut().find(|kept| kept.album_id == album.album_id) {
                 Some(kept) if kept.generation > album.generation => {}
+                Some(kept) if self.copied_epoch(kept).is_some_and(|epoch| epoch > offered) => {
+                    tracing::warn!(album_id = %album.album_id, "the album's escrow is an old one; not copied");
+                }
                 Some(kept) => *kept = album,
                 None => kept.push(album),
             }
@@ -71,6 +80,16 @@ impl Workspace {
             "the copy of the recovery backup is kept"
         );
         Ok(())
+    }
+
+    /// The newest epoch whose keys `album` holds, or `None` when it does not open.
+    fn copied_epoch(&self, album: &KitAlbum) -> Option<u32> {
+        self.account
+            .open_either(|master| {
+                PersistedAlbum::open_escrow(&album.sealed, master, album.album_id)
+            })
+            .ok()
+            .map(|opened| opened.current_epoch)
     }
 
     /// The copy, or `None` when none was kept yet.

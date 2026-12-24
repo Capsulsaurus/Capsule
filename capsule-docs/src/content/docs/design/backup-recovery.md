@@ -122,7 +122,7 @@ A server that breaks, closes or loses the escrow would leave the account to whic
 
 :::rules[Offline copies of the escrow]{complete}
 
-V1. Every device keeps the current sealed escrow, the sealed identity and the album escrows as the server holds them. It keeps only an escrow whose recovery key its account's directory names, never an older one than it has, and an album the server no longer lists stays. When the server has lost the escrow, the device says so and stores its copy again on request.
+V1. Every device keeps the current sealed escrow, the sealed identity and the album escrows as the server holds them. It keeps only an escrow whose recovery key its account's directory names, and none older than its copy. It keeps an album escrow only if it opens and holds no older epochs than the copy does. An album the server no longer lists stays. When the server has lost the escrow, the device says so and stores its copy again on request.
 
 V2. After setup the client offers a recovery kit: a file with those same sealed bytes, and a printable part with the wrapped master key and the sealed identity. Every printed line has a number and a check, so a typing mistake is named by its line.
 
