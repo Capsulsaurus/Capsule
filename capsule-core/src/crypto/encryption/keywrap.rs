@@ -3,7 +3,8 @@
 //! An asset a member did *not* author — an [adopted web-upload drop] — arrives already
 //! STREAM-encrypted under a random key `K` the guest chose, which no member can re-derive
 //! from the AMK. The adopting client therefore **carries** `K` wrapped under the AMK
-//! instead of deriving it. The wrapped bytes travel in the signed
+//! instead of deriving it. An original another album of the same owner holds is the same case:
+//! its key comes from that album's AMK, and a photo put in this album carries it wrapped. The wrapped bytes travel in the signed
 //! [manifest](crate::crypto::provenance)'s `wrapped_file_key` field under `key_mode =
 //! wrapped`; a reader holding the AMK unwraps `K` and runs the unchanged
 //! [STREAM construction](super::stream) to decrypt.

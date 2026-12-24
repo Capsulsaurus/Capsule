@@ -73,6 +73,11 @@
 //! specifies and the SDK's merge path already handles — rather than a new `200` reply variant,
 //! which would have been a contract change every client had to learn.
 //!
+//! A photo in several albums is the same case one album wider: each album has an asset of it, all
+//! over one stored original. So the original of a `create` is adopted from another album of the
+//! owner too, when the caller may write to that one as well (organization.md, E3). No other blob
+//! is: each is sealed for its own album.
+//!
 //! # What this port does not have
 //!
 //! **Quota and the custody receipt** are owned by [`crate::upload`], not by this surface. A
@@ -1345,6 +1350,14 @@ async fn open_session(
             store_unavailable(&error, "look up a duplicate blob");
             CreateRejection::unavailable()
         })?;
+    let duplicate = match duplicate {
+        None if request.manifest_envelope.action == "create"
+            && request.blob_role == WireBlobRole::Original =>
+        {
+            original_of_another_entry(&upload, uploader, &owner, &album, &address, now).await?
+        }
+        found => found,
+    };
     // A row is not the bytes: an address whose blob is lost is not a duplicate, and an ordinary
     // session is what restores it (#1370).
     let duplicate = match duplicate {
@@ -1402,7 +1415,8 @@ async fn open_session(
         }
     }
 
-    // The owner already holds these bytes under another asset in this album. The client will
+    // The owner already holds these bytes under another asset, in this album or, for the original
+    // of a photo that is in several, in another. The client will
     // resolve the `409` as a merge and never upload them, so the requesting asset must name the
     // blob *now* or the collector counts one holder where two depend on it (#672). The wire
     // answer is the `409` it always was; the reference is the side effect.
@@ -2232,6 +2246,51 @@ async fn require_underway(
     Err(CreateRejection::HandOffClosed {
         code: error_codes::UPLOAD_HANDOFF_CLOSED.into(),
     })
+}
+
+/// The asset of another album whose original `address` is, when `uploader` may take it from there:
+/// it is `owner`'s, it is still readable, and the uploader can write to its album now.
+///
+/// An asset that `uploader` may not take it from is answered as none, and the bytes are uploaded
+/// as any others, so the answer says nothing about an album the caller is not a writer of.
+async fn original_of_another_entry(
+    upload: &UploadContext,
+    uploader: &UserId,
+    owner: &OwnerId,
+    album: &AlbumId,
+    address: &ContentAddress,
+    now: jiff::Timestamp,
+) -> Result<Option<AssetId>, CreateRejection> {
+    let held = upload
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "look up an original in the owner's other albums");
+            CreateRejection::unavailable()
+        })?;
+    let others = held.into_iter().filter(|held| {
+        held.role == BlobRole::Original
+            && held.owner_id == *owner
+            && held.album_id != *album
+            && held.hold.is_none()
+            && held.readable_at(now)
+    });
+    for held in others {
+        let access = upload
+            .authority()
+            .album_write_access(uploader, &held.album_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "the write authority could not answer for an album");
+                CreateRejection::unavailable()
+            })?;
+        if matches!(access, AlbumWriteAccess::Writable { owner_id, .. } if owner_id == *owner) {
+            tracing::debug!(from_asset = %held.asset_id, from_album = %held.album_id, "the original is held by another album's entry");
+            return Ok(Some(held.asset_id));
+        }
+    }
+    Ok(None)
 }
 
 /// The uploader's live session for this `(owner, hash, album)` tuple, if one is open.

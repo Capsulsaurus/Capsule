@@ -43,7 +43,7 @@ use capsule_sdk::push::{self, PushError};
 use capsule_sdk::recovery::{
     EscrowStanding, EscrowStored, MintedSecret, RecoveryClient, RecoveryError,
 };
-use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
+use capsule_sdk::staged::{HeldBlobs, StagedScheduler, TierSessionOutcome};
 use capsule_sdk::sync::{
     Continuity, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState, continuity,
     descends,
@@ -2366,21 +2366,7 @@ pub async fn held_blobs(
     page_size: u32,
 ) -> Result<HashSet<String>, RemoteError> {
     let entries = drain_feed(remote, session, page_size).await?;
-    Ok(blobs_held(&entries))
-}
-
-/// The blob content addresses a drain's `entries` say the server durably holds.
-fn blobs_held(entries: &[FeedEntry]) -> HashSet<String> {
-    let mut held = HashSet::new();
-    for entry in entries {
-        held.extend(held_from_feed(entry));
-    }
-    tracing::info!(
-        entries = entries.len(),
-        blobs = held.len(),
-        "push: server truth read off the sync feed"
-    );
-    held
+    Ok(HeldBlobs::from_feed(&entries).everything())
 }
 
 /// Send the lifecycle records of each of `assets` the server does not hold yet, now that
@@ -2949,10 +2935,15 @@ async fn push_in_windows(
     // Server truth first — the whole resume story. `--force` deliberately reads nothing.
     let (held, indexed) = if options.force {
         tracing::info!("push: --force, re-driving every blob regardless of server truth");
-        (HashSet::new(), HashSet::new())
+        (HeldBlobs::default(), HashSet::new())
     } else {
         let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
-        let held = blobs_held(&entries);
+        let held = HeldBlobs::from_feed(&entries);
+        tracing::info!(
+            entries = entries.len(),
+            blobs = held.everything().len(),
+            "push: server truth read off the sync feed"
+        );
         let chains = held::ServerChains::from_feed(&entries);
         if !options.dry_run {
             summary.held_records =
@@ -3093,10 +3084,10 @@ async fn escrow_album_keys(
 }
 
 /// A dry run's plan for one asset: what would be sent, from server truth, with nothing sent.
-fn plan_asset<H: std::hash::BuildHasher>(
+fn plan_asset(
     workspace: &Workspace,
     scheduler: &StagedScheduler,
-    held: &HashSet<String, H>,
+    held: &HeldBlobs,
     indexed: &HashSet<Uuid>,
     force: bool,
     asset_id: Uuid,
@@ -3105,7 +3096,7 @@ fn plan_asset<H: std::hash::BuildHasher>(
     match create_bundle(workspace, indexed, asset_id) {
         Ok(None) => outcome.status = AssetPushStatus::Indexed,
         Ok(Some(bundle)) => {
-            let planned = push::plan(scheduler, &bundle, held, force);
+            let planned = push::plan(scheduler, &bundle, held.of(&asset_id), force);
             outcome.uploaded = planned.blobs.len();
             outcome.already_held = planned.already_held;
             outcome.deferred = planned.deferred;
@@ -3127,11 +3118,11 @@ fn plan_asset<H: std::hash::BuildHasher>(
 
 /// The assets of `asset_ids` whose create the server already holds: its feed lists the asset
 /// and holds the original that create pins. Nothing of such a create is left to upload.
-fn creates_on_server<H: std::hash::BuildHasher>(
+fn creates_on_server(
     workspace: &Workspace,
     asset_ids: &[Uuid],
     chains: &held::ServerChains,
-    held: &HashSet<String, H>,
+    held: &HeldBlobs,
 ) -> HashSet<Uuid> {
     let indexed: HashSet<Uuid> = asset_ids
         .iter()
@@ -3139,7 +3130,8 @@ fn creates_on_server<H: std::hash::BuildHasher>(
         .filter(|asset_id| {
             workspace.asset(asset_id).is_some_and(|asset| {
                 asset.chain.records().first().is_some_and(|create| {
-                    held.contains(&create.manifest.core.ciphertext_hash.to_hex())
+                    let original = create.manifest.core.ciphertext_hash.to_hex();
+                    held.of(asset_id).contains(&original)
                 })
             })
         })
@@ -3217,7 +3209,7 @@ struct AssetPusher<'a> {
     events: TransferEvents,
     attestation_keys: Vec<HybridVerifyingKey>,
     scheduler: StagedScheduler,
-    held: HashSet<String>,
+    held: HeldBlobs,
     /// Assets whose create the server already holds ([`creates_on_server`]).
     indexed: HashSet<Uuid>,
     force: bool,
@@ -3444,7 +3436,7 @@ impl AssetPusher<'_> {
             .filter_map(|&at| slots[at].bundle.as_ref())
             .map(|bundle| push::LaneBundle {
                 bundle,
-                held: &self.held,
+                held: self.held.of(&bundle.asset_id),
             })
             .collect();
         let lanes = [push::LanePush {

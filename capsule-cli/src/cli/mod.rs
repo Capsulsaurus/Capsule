@@ -5,9 +5,11 @@
 //! the crate boundary is [`command_tree`], the description artifact behind
 //! `/reference/cli/`.
 
+pub(crate) mod album;
 pub(crate) mod commands;
 pub(crate) mod export;
 
+pub(crate) use album::*;
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
 pub(crate) use export::*;

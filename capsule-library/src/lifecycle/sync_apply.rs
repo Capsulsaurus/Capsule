@@ -1477,7 +1477,12 @@ impl Workspace {
             );
             return Ok(Adoption::MissingHistory);
         }
-        let Some(plaintext) = plaintext else {
+        // Another entry of the photo may hold the same original already.
+        let sibling = facts
+            .sidecar
+            .as_ref()
+            .and_then(|sidecar| self.entry_original(&sidecar.hash));
+        let Some(plaintext) = plaintext.or(sibling.as_deref()) else {
             tracing::debug!(asset_id = %facts.asset_id, "sync-adopt: a create needs its original");
             return Ok(Adoption::NeedsOriginal);
         };

@@ -40,6 +40,7 @@ mod commit;
 mod derivatives;
 mod drops;
 mod enrollment;
+mod entries;
 mod groups;
 mod import;
 mod info;
@@ -108,6 +109,7 @@ pub use self::enrollment::{
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
     enrollment_safety_code,
 };
+pub use self::entries::{AddedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
@@ -191,6 +193,10 @@ pub enum LifecycleError {
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
+    /// The asset is in the trash, and what was asked for takes one that is not. Nothing was
+    /// written.
+    #[error("asset {0} is in the trash")]
+    InTrash(Uuid),
     /// A peer copy named an asset this workspace purged: its tombstone refuses every copy, so
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]

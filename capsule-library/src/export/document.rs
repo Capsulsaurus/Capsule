@@ -169,7 +169,7 @@ struct JsonSidecar<'a> {
 }
 
 /// The JSON sidecar of the photo `copy` describes.
-pub(super) fn json(copy: &SidecarV1, album: Option<&str>, detail: LocationDetail) -> Vec<u8> {
+pub(super) fn json(copy: &SidecarV1, albums: Vec<&str>, detail: LocationDetail) -> Vec<u8> {
     let stack = copy.stack_membership.get().and_then(Option::as_ref);
     let document = JsonSidecar {
         format: "capsule-export-sidecar/v1",
@@ -180,7 +180,7 @@ pub(super) fn json(copy: &SidecarV1, album: Option<&str>, detail: LocationDetail
         labels: copy.tags_user.value(),
         rating: copy.rating.get().copied(),
         location: place(copy, detail),
-        albums: album.into_iter().collect(),
+        albums,
         stack: stack.map(|of| Stack {
             id: of.stack_id,
             kind: of.stack_type,

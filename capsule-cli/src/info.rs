@@ -112,6 +112,7 @@ const fn labels(field: InfoField) -> (&'static str, &'static str) {
         InfoField::Direction => ("GPS direction:", "Orig. direction:"),
         InfoField::DatumUncertain => ("GPS datum:", "Orig. datum:"),
         InfoField::Album => ("Album:", "Orig. album:"),
+        InfoField::OtherAlbums => ("Also in:", "Orig. also in:"),
         InfoField::Labels => ("User tags:", "Orig. tags:"),
         InfoField::AiTags => ("AI tags:", "Orig. AI tags:"),
         InfoField::Rating => ("Rating:", "Orig. rating:"),

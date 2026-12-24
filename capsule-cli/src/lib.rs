@@ -50,6 +50,7 @@ use crate::utils::directories::{
     get_cache_dir, get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
+pub mod album;
 pub mod cache;
 pub mod camera_discovery;
 pub mod camera_import;
@@ -1225,6 +1226,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Album { command } => album::run(command)?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {

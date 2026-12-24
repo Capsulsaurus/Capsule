@@ -68,7 +68,7 @@ use crate::push::{
 };
 use crate::recovery::{EscrowStanding, EscrowStored, RecoveryClient, RecoveryError};
 use crate::rest::Nullable;
-use crate::staged::{TierSessionOutcome, run_under_path};
+use crate::staged::{HeldBlobs, TierSessionOutcome, run_under_path};
 use crate::sync::position::{Pulled, SyncPosition};
 use crate::sync::reannounce::{ReannounceOutcome, listed_heads, reannounce_behind};
 use crate::sync::{BlobManifest, BlobRef, ChangeKind, FeedEntry, SyncConsumer, SyncError};
@@ -1942,7 +1942,7 @@ impl FfiSession {
                     Err(error) => outcomes[at] = Some(Err(error)),
                 }
             }
-            let retried = self.push_bundles(&admitted, &HashSet::new()).await;
+            let retried = self.push_bundles(&admitted, &HeldBlobs::default()).await;
             for ((bundle, at), pushed) in admitted.iter().zip(admitted_at).zip(retried) {
                 outcomes[at] = Some(self.settle(workspace, &server, bundle, pushed).await);
             }
@@ -2034,7 +2034,7 @@ impl FfiSession {
     async fn push_bundles(
         &self,
         bundles: &[UploadBundle],
-        held: &HashSet<String>,
+        held: &HeldBlobs,
     ) -> Vec<Result<AssetPushReport, PushError>> {
         if bundles.is_empty() {
             return Vec::new();
@@ -2058,7 +2058,10 @@ impl FfiSession {
                     client: &client,
                     bundles: bundles
                         .iter()
-                        .map(|bundle| LaneBundle { bundle, held })
+                        .map(|bundle| LaneBundle {
+                            bundle,
+                            held: held.of(&bundle.asset_id),
+                        })
                         .collect(),
                     // The server publishes no live-session cap; its advice narrows W instead.
                     session_cap: None,

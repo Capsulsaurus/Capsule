@@ -84,6 +84,7 @@ impl Fixture {
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             key_epoch: None,
+            sealed_epoch: None,
             // Present exactly on the metadata-bearing actions, so `structural_ok` (checked
             // before any signature) holds for every otherwise-valid fixture.
             metadata_blob_hash: action.binds_metadata_blob().then_some(Hash32([0x4D; 32])),

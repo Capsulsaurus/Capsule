@@ -46,6 +46,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Make albums and put photos in them
+    Album {
+        #[command(subcommand)]
+        command: super::AlbumCommands,
+    },
     /// Make sure that the people you share with are who they seem to be
     Contact {
         #[command(subcommand)]

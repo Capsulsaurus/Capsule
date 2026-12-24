@@ -218,6 +218,8 @@ I2. It has sections in a fixed order: caption, capture, camera, location, organi
 
 I3. No row is hidden for being empty. A field the user may set reads _not set_, and one the source never recorded reads _not recorded_.
 
+I6. It names the album the asset is in, and every other album the same photo is in ([](/design/organization/#several-albums)). A client shows this to the library's user alone, never in what it shares.
+
 I4. Values are typed (instants, rationals, coordinates). `--json` prints them as they are. Each platform formats them for the user's region ([](/design/i18n/#language-and-region)).
 
 I5. The page is complete offline with no original on the device, so its camera rows come from fields recorded at import ([](/design/metadata/#capture-settings), [](/design/metadata/#video-info), [](/design/metadata/#original-file-name)).

@@ -92,7 +92,7 @@ I2 (planned #1617). An asset entity carries its id, capture date, media type and
 
 I3 (planned #1617). Shortcuts offered without an opt-in are static and carry no content. A platform may train on their phrases.
 
-I4 (planned #1617). No action removes an asset from its album. An album is the cryptographic sharing boundary and an asset is in exactly one, so removing it would move it into another boundary unseen. Moving is an explicit, signed action ([](/design/organization/#albums)).
+I4 (planned #1617). No action removes an asset from its album. An album is the cryptographic sharing boundary and an asset is in exactly one, so removing it would move it into another boundary unseen. Adding a photo to another album and moving it there are each an explicit, signed action ([](/design/organization/#albums)).
 
 I5 (planned #1617). Deleting through an action asks for confirmation and moves to Recently Deleted.
 

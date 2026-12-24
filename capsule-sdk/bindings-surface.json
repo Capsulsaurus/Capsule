@@ -3411,6 +3411,13 @@
             },
             {
               "kind": "case",
+              "name": "otherAlbums",
+              "signature": "case otherAlbums",
+              "doc": "The other albums the same photo is in.",
+              "members": []
+            },
+            {
+              "kind": "case",
               "name": "labels",
               "signature": "case labels",
               "doc": "The user's labels.",
@@ -8419,6 +8426,13 @@
               "name": "ALBUM",
               "signature": "ALBUM,",
               "doc": "The album.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "OTHER_ALBUMS",
+              "signature": "OTHER_ALBUMS,",
+              "doc": "The other albums the same photo is in.",
               "members": []
             },
             {

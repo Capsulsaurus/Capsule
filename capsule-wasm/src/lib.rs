@@ -306,7 +306,7 @@ impl SharedAssetView {
 /// Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
 /// the core's one projection: the same sections and rows, in the same order, as every other
 /// client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
-/// `place`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+/// `place`, `otherAlbums`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
 ///
 /// Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
 /// for a sidecar of a newer schema.
@@ -321,6 +321,8 @@ pub fn asset_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, JsErr
 struct InfoFacts {
     album_id: Uuid,
     album_name: Option<String>,
+    #[serde(default)]
+    other_albums: Vec<String>,
     place: Option<String>,
     original_here: bool,
     in_trash: bool,
@@ -339,6 +341,7 @@ fn project_info(sidecar_cbor: &[u8], facts_json: &str) -> Result<String, &'stati
         &CatalogFacts {
             album_id: facts.album_id,
             album_name: facts.album_name,
+            other_albums: facts.other_albums,
             place: facts.place,
             original_here: facts.original_here,
             in_trash: facts.in_trash,

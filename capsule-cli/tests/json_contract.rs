@@ -147,6 +147,8 @@
 //!   field (`null` where unset) and the provenance history record by record.
 //! - `show_json_of_an_unknown_asset_prints_nothing_on_stdout` — the selector's refusal:
 //!   non-zero exit, empty stdout, the reason on stderr.
+//! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
+//!   photo's entry; exit 1 with the same document when one could not be put there.
 //! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
 //!   languages asked for only, and a second run finds nothing left.
@@ -1230,6 +1232,73 @@ fn only_asset(scratch: &Scratch) -> String {
     let ids = ws.asset_ids();
     assert_eq!(ids.len(), 1, "one asset imported");
     ids[0].to_string()
+}
+
+/// A photo put in a second album is told apart from one that was there and one that cannot be,
+/// `show` names the albums, and the timeline lists the photo once.
+#[test]
+fn album_add_json_puts_a_photo_in_a_second_album_once() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let created = run_json(&scratch, &["album", "create", "Family"]);
+    assert_eq!(created["name"], "Family");
+    let album = created["album_id"]
+        .as_str()
+        .expect("an album id")
+        .to_owned();
+    let add = ["album", "add", "--album", &album, "--asset", &asset];
+
+    let added = run_json(&scratch, &add);
+    assert_eq!(added["failed"], 0);
+    assert_eq!(added["assets"][0]["status"], "added");
+    let entry = added["assets"][0]["entry"]
+        .as_str()
+        .expect("an entry")
+        .to_owned();
+    assert_ne!(entry, asset);
+    let again = run_json(&scratch, &add);
+    assert_eq!(again["assets"][0]["status"], "already_there");
+    assert_eq!(again["assets"][0]["entry"], entry.as_str());
+
+    let shown = run_json(&scratch, &["show", &asset]);
+    let sections = shown["info"]["sections"].as_array().expect("sections");
+    let rows = sections
+        .iter()
+        .flat_map(|section| section["rows"].as_array().unwrap());
+    let mut also = rows.filter(|row| row["field"] == "other-albums");
+    assert_eq!(
+        also.next().unwrap()["value"]["texts"],
+        serde_json::json!(["Family"])
+    );
+    let timeline = run_json(&scratch, &["library", "list"]);
+    assert_eq!(timeline["assets"].as_array().unwrap().len(), 1);
+    let albums = run_json(&scratch, &["library", "list", "--view", "albums"]);
+    let albums = albums["albums"].as_array().unwrap();
+    let family = albums.iter().find(|of| of["album_id"] == album.as_str());
+    assert_eq!(family.unwrap()["assets"], serde_json::json!([entry]));
+
+    let unknown = "01937b7c-0000-7000-8000-0000000000c0";
+    let library = scratch.library();
+    let failed = spawn(
+        &scratch,
+        &[
+            "album",
+            "add",
+            "--album",
+            &album,
+            "--asset",
+            unknown,
+            "--library",
+            path(&library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        "off",
+    );
+    assert_eq!(failed.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&failed.stdout).expect("one document");
+    assert_eq!(report["assets"][0]["kind"], "not_found");
 }
 
 /// `run`, with `asset` and the `region_id` the report names replaced by fixed markers, so a

@@ -374,11 +374,33 @@ impl Workspace {
                 refused.push(Refusal { asset: id, reason });
             }
         }
+        // An entry of each album is a photo of that album's folder. Elsewhere a photo is one file.
+        if !options.folders.by_album() {
+            let kept = self.one_per_photo(found.keys().map(|(_, id)| *id));
+            let kept: std::collections::BTreeSet<Uuid> = kept.into_iter().collect();
+            found.retain(|(_, id), _| kept.contains(id));
+        }
         Ok(Selected {
             assets: found.into_values().collect(),
             refused,
             search_remarks,
         })
+    }
+
+    /// The names of the albums the JSON sidecar of `asset_id` lists: every one the photo is in for
+    /// a copy of the whole library that is not sorted into albums, and else the asset's own, so
+    /// that a copy of a part of it names no album beyond that part.
+    pub(super) fn exported_albums(&self, asset_id: &Uuid, options: &ExportOptions) -> Vec<&str> {
+        let own = || self.asset(asset_id).map(|asset| asset.album_id);
+        let albums = if options.selection == Selection::Library && !options.folders.by_album() {
+            self.photo_albums(asset_id)
+        } else {
+            own().into_iter().collect()
+        };
+        albums
+            .iter()
+            .filter_map(|album| self.album_name(album))
+            .collect()
     }
 
     /// Name every file. The files of one photo are one group, which is never split.
@@ -460,7 +482,6 @@ impl Workspace {
         };
         let media = format!("{stem}.{extension}");
         let mut entries = vec![entry(media.clone(), *role, size, !self.has_original(&id))];
-        let album = self.album_name(&item.asset.album_id);
         if options.sidecars.xmp {
             // A photo whose own extension is `xmp` keeps it in the sidecar's name.
             let path = if alone && extension != "xmp" {
@@ -472,7 +493,8 @@ impl Workspace {
             entries.push(entry(format!("{path}.xmp"), Role::Xmp, bytes, false));
         }
         if options.sidecars.json {
-            let bytes = document::json(&item.copy, album, options.location).len() as u64;
+            let albums = self.exported_albums(&id, options);
+            let bytes = document::json(&item.copy, albums, options.location).len() as u64;
             entries.push(entry(format!("{media}.json"), Role::Json, bytes, false));
         }
         entries

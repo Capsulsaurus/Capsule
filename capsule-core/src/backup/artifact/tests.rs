@@ -90,6 +90,7 @@ impl Fix {
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             key_epoch: None,
+            sealed_epoch: None,
             metadata_blob_hash: None,
             metadata_key_commitment: None,
             created_by_user: Uuid::from_u128(0x05E2),

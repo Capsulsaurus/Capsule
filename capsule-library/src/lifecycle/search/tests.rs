@@ -439,3 +439,19 @@ fn suggestions_are_the_same_with_and_without_a_map() {
     std::fs::write(map_path(ws.root()), b"damaged").unwrap();
     assert_eq!(names(&ws), expected);
 }
+
+/// A photo in two albums is one result of a search of the library, and each album finds its own.
+#[test]
+fn a_photo_in_two_albums_is_one_result() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, trip, photos) = workspace(&lib, 2);
+    let family = ws.create_album("Family").unwrap();
+    let entry = ws.add_to_album(&photos[0], family).unwrap().asset_id;
+
+    let found = search(&ws, "is:photo");
+    assert_eq!(found.hits.len(), 2, "{found:?}");
+    assert!(ids(&found).contains(&photos[1]));
+    assert_eq!(ids(&search(&ws, "in:Family")), [entry]);
+    assert_eq!(ids(&search(&ws, "in:Trip")).len(), 2);
+    assert_eq!(ws.photo_albums(&entry), [trip, family]);
+}

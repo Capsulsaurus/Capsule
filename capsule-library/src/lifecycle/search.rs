@@ -214,11 +214,12 @@ impl Workspace {
         names.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
         names.dedup();
 
-        let hits = self.run(&compiled.predicate, scope, &index, |id| {
+        let mut hits = self.run(&compiled.predicate, scope, &index, |id| {
             // A place matches by where it is, which may take in a photo the cache has not named.
             let class = classes.get(&id).copied().unwrap_or(MatchClass::Substring);
             (!compiled.words.is_empty()).then_some(class)
         })?;
+        self.keep_one_per_photo(&mut hits);
         let more = index.gave_up.get();
         index.check()?;
         if scope == SearchScope::Library && query.expr.is_some() {
@@ -307,9 +308,19 @@ impl Workspace {
             languages: &languages,
         };
         let index = IndexNames::new(self, scope.view(), places);
-        let hits = self.run(predicate, scope, &index, |_| None)?;
+        let mut hits = self.run(predicate, scope, &index, |_| None)?;
         index.check()?;
+        self.keep_one_per_photo(&mut hits);
         Ok(hits.into_iter().map(|hit| hit.id).collect())
+    }
+
+    /// Answer a photo that is in several albums once: the best hit among its entries.
+    fn keep_one_per_photo(&self, hits: &mut Vec<SearchHit>) {
+        let kept: HashSet<Uuid> = self
+            .one_per_photo(hits.iter().map(|hit| hit.id))
+            .into_iter()
+            .collect();
+        hits.retain(|hit| kept.contains(&hit.id));
     }
 
     fn run(

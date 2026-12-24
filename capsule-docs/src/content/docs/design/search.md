@@ -193,7 +193,7 @@ Q2. D is ISO 8601, a year, month or day, and `2024/06/01` is accepted. It names 
 
 Q3. `is:hidden` works only in the Hidden view. Elsewhere it is a diagnostic that offers to open that view, and never runs a search that could confirm a hidden asset exists.
 
-Q4. Repeats are AND. `in:a in:b` matches nothing, since an asset has one album.
+Q4. Repeats are AND. `in:a in:b` matches nothing, since an asset has one album. A photo in several albums is one result, the best match among its entries there ([](/design/organization/#several-albums)).
 
 Q5. The parser is total: every input gives a tree and diagnostics, and no syntax fails. An unclosed quote closes at the end, an unknown key is free text, and an unmatched parenthesis is dropped.
 

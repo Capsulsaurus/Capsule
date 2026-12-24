@@ -76,7 +76,8 @@ pub enum KeyMode {
     /// The file key is recomputed from the AMK (`asset-file/v1`); nothing is stored.
     #[default]
     Derived,
-    /// The file key was chosen externally (an adopted web-upload drop) and is carried in
+    /// The file key was fixed when the bytes were sealed, by a guest (an adopted web-upload
+    /// drop) or for another album (a photo that is in several), and is carried in
     /// `wrapped_file_key`, sealed under the AMK (`asset-keywrap/v1`).
     Wrapped,
 }
@@ -184,6 +185,12 @@ pub struct ManifestCore {
     /// keeps the bytes. Wire-absent while the two are the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_epoch: Option<AmkVersion>,
+    /// The epoch the header of the original's blob names, when the original was sealed for
+    /// another album and this one holds an entry of it: the epoch of that other album's key,
+    /// which opens nothing here. Only a wrapped key goes with it. Wire-absent for every other
+    /// asset, an adopted web-upload drop included, whose header names no epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_epoch: Option<AmkVersion>,
     /// Content address of the asset's encrypted metadata blob. Present on
     /// `create | replace | metadata-update`; wire-absent (key omitted, never null) on
     /// `delete | derivative-* | trash-restore`.
@@ -272,6 +279,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             key_mode: m.take_opt("key_mode")?.unwrap_or_default(),
             wrapped_file_key: m.take_opt("wrapped_file_key")?,
             key_epoch: m.take_opt("key_epoch")?,
+            sealed_epoch: m.take_opt("sealed_epoch")?,
             metadata_blob_hash: m.take_opt("metadata_blob_hash")?,
             metadata_key_commitment: m.take_opt("metadata_key_commitment")?,
             created_by_user: m.take("created_by_user")?,
@@ -309,11 +317,13 @@ impl ManifestCore {
     ///
     /// An action that keeps the bytes keeps their key too: the epoch it comes from, whatever epoch
     /// signs the action, and a wrapped key unchanged. So the head alone still opens the asset. Only
-    /// the adopting `create` introduces a wrapped key, and an action that replaces the bytes derives
+    /// a `create` introduces a wrapped key, and an action that replaces the bytes derives
     /// its own ([`structural_ok`](AssetManifest::structural_ok)).
     pub fn keeps_file_key_of(&self, prior: &Self) -> bool {
         self.keeps_file_key(prior.wrapped_key_binding().as_ref())
-            && (self.action == Action::Replace || self.file_key_epoch() == prior.file_key_epoch())
+            && (self.action == Action::Replace
+                || (self.file_key_epoch() == prior.file_key_epoch()
+                    && self.sealed_epoch == prior.sealed_epoch))
     }
 
     /// [`keeps_file_key_of`](Self::keeps_file_key_of) for a reader that kept only the
@@ -345,13 +355,14 @@ impl ManifestCore {
         Some(crate::crypto::hash::hash_bytes(&bytes))
     }
 
-    /// Which sealing of the original the manifest names. A wrapped key comes from no album key,
-    /// whatever epoch unwraps it.
+    /// Which sealing of the original the manifest names. A wrapped key comes from no key of this
+    /// album, whatever epoch unwraps it: the header names no epoch, or the one of the album the
+    /// original was sealed for.
     pub fn stream_id(&self) -> StreamId {
         StreamId {
             key_epoch: match self.key_mode {
                 KeyMode::Derived => self.file_key_epoch().0,
-                KeyMode::Wrapped => NO_EPOCH,
+                KeyMode::Wrapped => self.sealed_epoch.map_or(NO_EPOCH, |epoch| epoch.0),
             },
             nonce_prefix: self.nonce_prefix,
         }
@@ -424,6 +435,7 @@ impl AssetManifest {
     /// - `retention_until` is set only for `delete`;
     /// - `wrapped_file_key` is present **iff** `key_mode = wrapped`, which a `replace` never is:
     ///   its bytes are the client's own, under a derived key;
+    /// - `sealed_epoch` is set only with a wrapped key;
     /// - `key_epoch` is set only for an action that keeps an earlier file, and is below `amk_version`;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
     ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`), and
@@ -452,7 +464,13 @@ impl AssetManifest {
         let binds = core.action.binds_metadata_blob();
         let blob_hash_rule = core.metadata_blob_hash.is_some() == binds
             && core.metadata_key_commitment.is_some() == binds;
-        prior_rule && retention_rule && wrapped_rule && key_epoch_rule && blob_hash_rule
+        let sealed_epoch_rule = core.sealed_epoch.is_none() || core.key_mode == KeyMode::Wrapped;
+        prior_rule
+            && retention_rule
+            && wrapped_rule
+            && key_epoch_rule
+            && sealed_epoch_rule
+            && blob_hash_rule
     }
 }
 

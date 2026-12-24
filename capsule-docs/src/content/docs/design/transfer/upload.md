@@ -302,7 +302,7 @@ Refusing a duplicate is not enough. If the second asset never recorded the blob,
 
 :::rules[Merge]{complete}
 
-D1. A create whose hash another asset of the same owner and album holds is adopted before it is refused: the blob is recorded against the requesting asset with the same ledger entries and receipt a finalization writes, and only then is the `409` returned. Adoption stores no bytes and charges no quota.
+D1. A create whose hash another asset of the same owner and album holds is adopted before it is refused: the blob is recorded against the requesting asset with the same ledger entries and receipt a finalization writes, and only then is the `409` returned. Adoption stores no bytes and charges no quota. The original of a `create` is adopted from another album of the owner too, when the caller may write to it (:rule[design/organization#E3]).
 
 D2. Every asset that depends on a blob is a row naming it, which the collector counts ([](/design/filesystem/server/#deletion-and-garbage-collection)).
 

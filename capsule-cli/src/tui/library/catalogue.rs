@@ -287,6 +287,14 @@ impl Catalogue {
         self.delegations.get(&asset_id).map(String::as_str)
     }
 
+    /// This catalogue with only `kept` of its timeline: one entry of each photo that is in
+    /// several albums. Every album still lists its own.
+    #[must_use]
+    pub fn with_timeline(mut self, kept: Vec<Uuid>) -> Self {
+        self.index.timeline = kept;
+        self
+    }
+
     /// This catalogue with `newer` as the assets a newer version of Capsule wrote.
     #[must_use]
     pub fn with_newer(mut self, newer: BTreeSet<Uuid>) -> Self {
@@ -692,7 +700,9 @@ pub fn collect(ws: &Workspace) -> Catalogue {
         stacks = stacks.len(),
         "library catalogue collected"
     );
-    Catalogue::new(assets, albums, stacks).with_newer(ws.newer_assets().clone())
+    let catalogue = Catalogue::new(assets, albums, stacks).with_newer(ws.newer_assets().clone());
+    let photos = ws.one_per_photo(catalogue.timeline().iter().copied());
+    catalogue.with_timeline(photos)
 }
 
 /// One asset's entry, or `None` for an id the workspace does not manage.

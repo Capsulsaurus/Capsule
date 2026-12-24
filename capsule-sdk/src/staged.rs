@@ -36,10 +36,11 @@
 //!
 //! [Download & Sync — Upload Tiering (Staged Uploads)]: https://docs/design/transfer/upload/#upload-tiering-staged-uploads
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use capsule_library::import::{UploadPolicy, UploadTier};
 use tracing::instrument;
+use uuid::Uuid;
 
 use crate::net::ConnectionClass;
 use crate::net::admission::Admission;
@@ -130,6 +131,50 @@ pub fn held_from_feed(entry: &FeedEntry) -> HashSet<String> {
         held.insert(original.ciphertext_hash.clone());
     }
     held
+}
+
+/// What a server holds of each asset of a push.
+///
+/// It is kept per asset, since two assets can have one original: a photo that is in several
+/// albums. The server has it for an asset only once that asset's own create named it, so what it
+/// holds for one says nothing of the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldBlobs {
+    by_asset: HashMap<Uuid, HashSet<String>>,
+    nothing: HashSet<String>,
+}
+
+impl HeldBlobs {
+    /// Read off a drain's `entries`, by [`held_from_feed`]. An entry whose asset id is no UUID is
+    /// of no asset a push has.
+    #[must_use]
+    pub fn from_feed(entries: &[FeedEntry]) -> Self {
+        let mut held = Self::default();
+        for entry in entries {
+            let id = std::str::from_utf8(&entry.asset_id);
+            if let Some(asset_id) = id.ok().and_then(|id| Uuid::parse_str(id).ok()) {
+                held.insert(asset_id, held_from_feed(entry));
+            }
+        }
+        held
+    }
+
+    /// The server holds `blobs` of `asset_id` too.
+    pub fn insert(&mut self, asset_id: Uuid, blobs: impl IntoIterator<Item = String>) {
+        self.by_asset.entry(asset_id).or_default().extend(blobs);
+    }
+
+    /// The content addresses held of `asset_id`.
+    #[must_use]
+    pub fn of(&self, asset_id: &Uuid) -> &HashSet<String> {
+        self.by_asset.get(asset_id).unwrap_or(&self.nothing)
+    }
+
+    /// Every content address held of any asset.
+    #[must_use]
+    pub fn everything(&self) -> HashSet<String> {
+        self.by_asset.values().flatten().cloned().collect()
+    }
 }
 
 /// Re-derive the outstanding staged work from server truth: keep only the blobs the

@@ -375,6 +375,7 @@ impl Asset {
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             key_epoch: None,
+            sealed_epoch: None,
             metadata_blob_hash: binds.then(|| hash_bytes(&self.metadata)),
             metadata_key_commitment: binds
                 .then(|| hash_bytes(&self.metadata))
