@@ -150,7 +150,7 @@ pub async fn an_account_that_holds_something_does_not_move(h: &dyn Harness) {
                     stored_at: Timestamp::UNIX_EPOCH,
                 };
                 h.escrows()
-                    .store_root(record, Timestamp::UNIX_EPOCH, None)
+                    .store_root(record, None, Timestamp::UNIX_EPOCH, None)
                     .await
                     .expect("stores");
             }

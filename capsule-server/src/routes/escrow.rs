@@ -323,6 +323,7 @@ pub async fn store_escrow(
                 generation,
                 stored_at: now,
             },
+            slot.as_ref().map(|slot| slot.current.generation),
             now,
             effective_at,
         )

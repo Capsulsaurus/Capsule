@@ -63,6 +63,7 @@ pub mod postgres;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use capsule_core::crypto::escrow_write::follows;
 use jiff::Timestamp;
 
 pub use self::postgres::PostgresEscrow;
@@ -123,8 +124,8 @@ pub enum AlbumKeysStored {
     /// Refused, with nothing written: the account's album key escrows would pass
     /// [`MAX_ESCROWED_ALBUMS`] or [`MAX_ALBUM_KEY_ESCROW_TOTAL_BYTES`].
     Full,
-    /// Refused, with nothing written: the slot is at this generation, and the one submitted is not
-    /// the next.
+    /// Refused, with nothing written: the slot is at this generation, and the one submitted does
+    /// not follow it.
     Conflict(u64),
 }
 
@@ -198,8 +199,8 @@ pub enum RootStored {
     },
     /// The new escrow waits, in place of any that waited before it.
     Locked,
-    /// Refused, with nothing written: the slot is at this generation, and the one submitted is not
-    /// the next.
+    /// Refused, with nothing written: the slot is at this generation, and the one submitted does
+    /// not follow it.
     Conflict(u64),
 }
 
@@ -270,8 +271,9 @@ pub struct AlbumKeyRecord {
 
 /// Where escrowed master keys live.
 pub trait EscrowStore: std::fmt::Debug + Send + Sync {
-    /// Store `record` in the account's root slot, if it is the generation after the one in force
-    /// at `now`.
+    /// Store `record` in the account's root slot, if the slot at `now` is still at `after`, the
+    /// generation the caller judged it over (`None` for an empty slot), and `record` is above it.
+    /// Which generation above it may be is [`authority::judge_root`]'s to say.
     ///
     /// Without `effective_at` it is in force at once: it replaces what was there and drops any
     /// change that waited. With it, it waits until then, replacing any change that waited before
@@ -284,6 +286,7 @@ pub trait EscrowStore: std::fmt::Debug + Send + Sync {
     fn store_root(
         &self,
         record: RootRecord,
+        after: Option<u64>,
         now: Timestamp,
         effective_at: Option<Timestamp>,
     ) -> StoreFuture<'_, RootStored>;
@@ -296,7 +299,8 @@ pub trait EscrowStore: std::fmt::Debug + Send + Sync {
     ) -> StoreFuture<'a, Option<RootSlot>>;
 
     /// Store `record` as the key escrow of its album, replacing whatever that album's slot held,
-    /// and report whether one was replaced.
+    /// and report whether one was replaced. Its generation must follow the slot's
+    /// ([`follows`]).
     ///
     /// The same one-operation replace, generation check included, that
     /// [`store_root`](Self::store_root) owes, in a slot per `(user, album)`: it never touches
@@ -330,13 +334,15 @@ pub enum Replaced {
 fn place(
     slot: Option<RootSlot>,
     record: RootRecord,
+    after: Option<u64>,
     effective_at: Option<Timestamp>,
 ) -> (Option<RootSlot>, RootStored) {
     let user = record.user_id.clone();
     let generation = record.generation;
-    let at = slot.as_ref().map_or(0, |slot| slot.current.generation);
-    if generation != at + 1 {
-        tracing::info!(%user, at, submitted = generation, "an escrow was refused: it is not the next generation");
+    let held = slot.as_ref().map(|slot| slot.current.generation);
+    let at = held.unwrap_or(0);
+    if held != after || generation <= at {
+        tracing::info!(%user, at, submitted = generation, ?after, "an escrow was refused: the slot moved on");
         return (None, RootStored::Conflict(at));
     }
     match (slot, effective_at) {
@@ -407,6 +413,7 @@ impl EscrowStore for InMemoryEscrow {
     fn store_root(
         &self,
         record: RootRecord,
+        after: Option<u64>,
         now: Timestamp,
         effective_at: Option<Timestamp>,
     ) -> StoreFuture<'_, RootStored> {
@@ -416,7 +423,7 @@ impl EscrowStore for InMemoryEscrow {
                 .get(&record.user_id)
                 .cloned()
                 .map(|slot| slot.settle(now));
-            let (slot, stored) = place(slot, record, effective_at);
+            let (slot, stored) = place(slot, record, after, effective_at);
             if let Some(slot) = slot {
                 held.insert(slot.current.user_id.clone(), slot);
             }
@@ -452,7 +459,7 @@ impl EscrowStore for InMemoryEscrow {
             let at = album_keys
                 .get(&(user.clone(), album.clone()))
                 .map_or(0, |held| held.generation);
-            if record.generation != at + 1 {
+            if !follows(at, record.generation) {
                 tracing::info!(%user, %album, at, submitted = record.generation, "an album key escrow was refused: it is not the next generation");
                 return Ok(AlbumKeysStored::Conflict(at));
             }

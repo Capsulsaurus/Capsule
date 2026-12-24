@@ -1,4 +1,4 @@
-use capsule_core::crypto::escrow_write::RootBlobs;
+use capsule_core::crypto::escrow_write::{MAX_FIRST_GENERATION, RootBlobs};
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
 
@@ -172,25 +172,60 @@ fn an_escrow_from_before_signing_is_replaced_at_once_by_the_identity_key() {
     );
 }
 
-/// The server lost the slot. The account's copy fills it again at any generation, and only the one
-/// whose key the directory names, and only while the slot is empty.
+/// The server lost the slot. A copy fills it at any generation, a newer copy moves an older one
+/// that came back first forward, and nothing moves it back. Only the recovery key the directory
+/// names can do any of it, and never over another key.
 #[test]
-fn a_lost_escrow_is_taken_back_from_a_copy() {
+fn a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward() {
     let ik = HybridSigningKey::generate();
     let (old, new) = (secret(b"old"), secret(b"new"));
-    let copy = write(7, &new, Recovery, &old.0);
-    let judged = |slot: Option<&RootSlot>, named: &RecoveryAnchor| {
+    let copy = |generation| write(generation, &new, Recovery, &old.0);
+    let judged = |escrow: &RootEscrow, slot: Option<&RootSlot>, named: Option<&Secret>| {
         judge_root(
-            &copy,
+            escrow,
             USER,
             slot,
             Some(&ik.verifying_key()),
-            Some(named),
+            named.map(|named| &named.1),
             NOW,
         )
     };
-    assert_eq!(judged(None, &new.1), Ok(None));
-    assert!(judged(None, &old.1).is_err());
-    let held = slot(&write(1, &old, Identity, &ik));
-    assert!(judged(Some(&held), &new.1).is_err());
+    assert_eq!(judged(&copy(7), None, Some(&new)), Ok(None));
+    for named in [None, Some(&old)] {
+        assert_eq!(judged(&copy(7), None, named), Err(RootReject::Unproven));
+    }
+    let mut forged = copy(7);
+    forged.blobs.sealed_identity = vec![9];
+    let refused = judged(&forged, None, Some(&new));
+    assert_eq!(refused, Err(RootReject::Unproven));
+
+    let held = slot(&copy(5));
+    assert_eq!(judged(&copy(7), Some(&held), Some(&new)), Ok(None));
+    for generation in [0, 4, 5] {
+        assert_eq!(
+            judged(&copy(generation), Some(&held), Some(&new)),
+            Err(RootReject::Conflict { at: 5 })
+        );
+    }
+    // The secret was replaced since, and the directory does not say so yet.
+    let replaced = slot(&write(2, &old, Identity, &ik));
+    assert_eq!(
+        judged(&copy(7), Some(&replaced), Some(&new)),
+        Err(RootReject::Conflict { at: 2 })
+    );
+}
+
+/// The writer who knows what the slot held goes on from there, and cannot leave the owner without
+/// a next generation.
+#[test]
+fn a_first_escrow_after_a_loss_may_start_above_one() {
+    let (ik, new) = (HybridSigningKey::generate(), secret(b"one"));
+    let at = |generation| judge(&write(generation, &new, Identity, &ik), None, &ik);
+    assert_eq!(at(9), Ok(None));
+    assert_eq!(at(MAX_FIRST_GENERATION), Ok(None));
+    for generation in [0, MAX_FIRST_GENERATION + 1, u64::MAX] {
+        assert_eq!(at(generation), Err(RootReject::Conflict { at: 0 }));
+    }
+    let last = slot(&write(u64::MAX, &new, Identity, &ik));
+    assert!(judge(&write(0, &new, Identity, &ik), Some(&last), &ik).is_err());
 }

@@ -5033,7 +5033,7 @@ async fn escrow_block(
     .await;
     store(bearer, octets, Vec::new(), StatusCode::BAD_REQUEST).await;
     read(bearer, StatusCode::NOT_FOUND).await;
-    let ahead = owner.root(2, 1, &secret, None);
+    let ahead = owner.root(u64::MAX, 1, &secret, None);
     store(bearer, octets, ahead, StatusCode::CONFLICT).await;
     let forged = support::owner_keys::Owner::seeded().root(1, 1, &secret, None);
     store(bearer, octets, forged, StatusCode::FORBIDDEN).await;

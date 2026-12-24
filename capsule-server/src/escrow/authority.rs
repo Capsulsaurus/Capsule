@@ -8,7 +8,9 @@
 //!
 //! [Backup — Master-Key Escrow]: https://docs/design/backup-recovery/#master-key-escrow
 
-use capsule_core::crypto::escrow_write::{RootAuthority, RootEscrow};
+use capsule_core::crypto::escrow_write::{
+    MAX_FIRST_GENERATION, RootAuthority, RootEscrow, follows,
+};
 use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_core::crypto::recovery_key::RecoveryAnchor;
 use jiff::{SignedDuration, Timestamp};
@@ -46,6 +48,11 @@ pub fn anchor_of(record: &RootRecord) -> Option<RecoveryAnchor> {
 /// account's published directory verifies under and `named` the recovery key it
 /// names. `Ok` holds the instant the store takes effect, `None` meaning at once.
 ///
+/// Beside the next generation, a copy of a lost escrow is taken: one the recovery key the
+/// directory names signed, above what the slot holds. A slot that already names that key can so be
+/// brought forward from an older copy to a newer one and never back. A slot that names another key
+/// takes no copy, because its owner replaced the secret the copy opens with.
+///
 /// # Errors
 ///
 /// [`RootReject`], the generation first: a client that is behind learns that before anything else.
@@ -58,17 +65,21 @@ pub fn judge_root(
     now: Timestamp,
 ) -> Result<Option<Timestamp>, RootReject> {
     let write = escrow.write.as_ref().ok_or(RootReject::Unproven)?;
-    // A server that lost the escrow takes it back from any copy, whatever its generation: the
-    // account's directory already names its recovery key, and that key signed it.
-    if slot.is_none() && named == Some(&write.recovery) && escrow.confirmed(user) {
-        tracing::warn!(%user, generation = write.generation, "a lost escrow is stored again");
+    let at = slot.map_or(0, |slot| slot.current.generation);
+    let in_force = slot.and_then(|slot| anchor_of(&slot.current));
+    let same_key = in_force.as_ref().is_none_or(|held| held == &write.recovery);
+    if same_key
+        && write.generation > at
+        && write.generation <= MAX_FIRST_GENERATION
+        && named == Some(&write.recovery)
+        && escrow.confirmed(user)
+    {
+        tracing::info!(%user, at, generation = write.generation, "an escrow the account's recovery key signed is stored");
         return Ok(None);
     }
-    let at = slot.map_or(0, |slot| slot.current.generation);
-    if write.generation != at + 1 {
+    if !follows(at, write.generation) {
         return Err(RootReject::Conflict { at });
     }
-    let in_force = slot.and_then(|slot| anchor_of(&slot.current));
     let authorizer = match write.authority {
         RootAuthority::Recovery => in_force.as_ref().map(|anchor| &anchor.key),
         RootAuthority::Identity => identity,

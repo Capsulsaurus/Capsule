@@ -84,6 +84,17 @@ impl Owner {
 
     /// Put a directory with the device straight into the store, over whatever is there.
     pub(crate) async fn publish(&self, fixture: &super::Fixture, version: u64, revoked: bool) {
+        self.publish_naming(fixture, version, revoked, None).await;
+    }
+
+    /// [`publish`](Self::publish), of a directory that names `recovery`.
+    pub(crate) async fn publish_naming(
+        &self,
+        fixture: &super::Fixture,
+        version: u64,
+        revoked: bool,
+        recovery: Option<&Secret>,
+    ) {
         let user = UserId::new(self.id.to_string());
         let held = fixture.directories.fetch(&user).await.expect("answers");
         fixture
@@ -93,7 +104,7 @@ impl Owner {
                     revoked: None,
                     user_id: user,
                     directory_version: version,
-                    document: self.directory(version, revoked, None, Vec::new()),
+                    document: self.directory(version, revoked, recovery, Vec::new()),
                     identity_key: self.identity.verifying_key().to_bytes(),
                     published_at: jiff::Timestamp::UNIX_EPOCH,
                 },

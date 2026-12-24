@@ -23,6 +23,36 @@ use crate::crypto::keys::{
 use crate::crypto::recovery_key::RecoveryAnchor;
 use crate::crypto::signed_kind::SignedKind;
 
+/// The highest generation that may be the first in an empty slot.
+///
+/// A slot is empty because nothing was ever stored, or because the server lost what was. After a
+/// loss the writer goes on from the generation it last saw instead of starting at 1, so that an
+/// older signed escrow a server kept is behind the slot and not the next in line. The bound leaves
+/// the owner room above whatever anybody stores first.
+pub const MAX_FIRST_GENERATION: u64 = 1 << 32;
+
+/// Whether a write of `next` may follow a slot at `at`, where 0 is an empty slot or one stored
+/// before stores were signed.
+#[must_use]
+pub fn follows(at: u64, next: u64) -> bool {
+    if at == 0 {
+        (1..=MAX_FIRST_GENERATION).contains(&next)
+    } else {
+        at.checked_add(1) == Some(next)
+    }
+}
+
+/// The generation to sign over a slot that shows `at`, when `seen` is the highest one this
+/// client knows the slot to have held.
+#[must_use]
+pub fn next_generation(at: u64, seen: u64) -> u64 {
+    if at == 0 {
+        seen.saturating_add(1).min(MAX_FIRST_GENERATION)
+    } else {
+        at.saturating_add(1)
+    }
+}
+
 /// The wrapped master key and what it opens, stored and replaced together so that no crash leaves
 /// one that does not open the other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

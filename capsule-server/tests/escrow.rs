@@ -615,3 +615,75 @@ async fn recovery_fetches_are_budgeted_per_account() {
     let next = owner.root(2, 2, &secret, Some(&secret));
     store(&fixture, &bearer, next, StatusCode::OK).await;
 }
+
+/// The server lost its escrows and kept the directory. A copy of the last root comes back at the
+/// generation it had, an older one that came back first gives way to it and never the reverse, and
+/// the album slots go on above what they held, so that nothing signed before the loss is next.
+#[tokio::test]
+async fn a_lost_escrow_and_its_albums_come_back_at_their_generations() {
+    let (fixture, owner, bearer) = owned().await;
+    let (first, now) = (owner.secret("first"), owner.secret("now"));
+    let older = owner.root(3, 1, &now, Some(&first));
+    let copy = owner.root(4, 2, &now, Some(&now));
+    // No directory names the key yet: a copy is no better than anybody's blob.
+    store(&fixture, &bearer, copy.clone(), StatusCode::FORBIDDEN).await;
+    owner.publish_naming(&fixture, 2, false, Some(&now)).await;
+
+    let body: Value = store(&fixture, &bearer, older.clone(), StatusCode::OK)
+        .await
+        .json();
+    assert_eq!(body["generation"], 3);
+    assert_eq!(body.get("effective_in"), None);
+    store(&fixture, &bearer, copy.clone(), StatusCode::OK).await;
+    for behind in [older, copy.clone()] {
+        let problem: Value = store(&fixture, &bearer, behind, StatusCode::CONFLICT)
+            .await
+            .json();
+        assert_eq!(problem["stored"], 4);
+    }
+    let fetched = fetch(&fixture, &bearer, StatusCode::OK).await;
+    assert_eq!(fetched.bytes().as_ref(), copy.as_slice());
+    let next = owner.root(5, 3, &now, Some(&now));
+    store(&fixture, &bearer, next, StatusCode::OK).await;
+
+    let restored = owner.album(ALBUM_A, 6, wrapped(3, 64));
+    store_album_keys(&fixture, &bearer, ALBUM_A, restored, StatusCode::OK).await;
+    for generation in [1, 5, 6, 8] {
+        let replayed = owner.album(ALBUM_A, generation, wrapped(4, 64));
+        let status = StatusCode::CONFLICT;
+        store_album_keys(&fixture, &bearer, ALBUM_A, replayed, status).await;
+    }
+    let next = owner.album(ALBUM_A, 7, wrapped(5, 64));
+    store_album_keys(&fixture, &bearer, ALBUM_A, next, StatusCode::OK).await;
+}
+
+/// The server lost the account altogether: its owner registers again, publishes the directory it
+/// had, and restores the escrow from a copy.
+#[tokio::test]
+async fn a_server_that_lost_the_account_takes_its_directory_and_then_its_escrow() {
+    use base64::Engine as _;
+
+    let fixture = Fixture::working();
+    let owner = Owner::seeded();
+    let bearer = fixture.bearer().await;
+    let secret = owner.secret("kept");
+    let copy = owner.root(8, 2, &secret, Some(&secret));
+    store(&fixture, &bearer, copy.clone(), StatusCode::FORBIDDEN).await;
+    let key =
+        base64::engine::general_purpose::STANDARD.encode(owner.identity.verifying_key().to_bytes());
+    fixture
+        .client
+        .post("/v1/auth/devices/directory")
+        .header("authorization", &bearer)
+        .header("x-capsule-identity-key", &key)
+        .body(
+            "application/cbor",
+            owner.directory(12, false, Some(&secret), Vec::new()),
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    store(&fixture, &bearer, copy.clone(), StatusCode::OK).await;
+    let fetched = fetch(&fixture, &bearer, StatusCode::OK).await;
+    assert_eq!(fetched.bytes().as_ref(), copy.as_slice());
+}

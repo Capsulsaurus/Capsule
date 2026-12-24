@@ -140,3 +140,31 @@ fn an_album_write_does_not_carry_to_another_slot_generation_or_blob() {
     other.sealed.push(0);
     assert!(!other.verify(ALBUM, &directory(false)));
 }
+
+/// A slot moves on by one. An empty one may have been lost, so it takes what it held, but nothing
+/// so high that the owner has no next number.
+#[test]
+fn a_generation_follows_the_slot_and_never_runs_out() {
+    for first in [1, 7, MAX_FIRST_GENERATION] {
+        assert!(follows(0, first));
+    }
+    for never in [0, MAX_FIRST_GENERATION + 1, u64::MAX] {
+        assert!(!follows(0, never));
+    }
+    assert!(follows(5, 6));
+    for not_next in [0, 4, 5, 7] {
+        assert!(!follows(5, not_next));
+    }
+    assert!(!follows(u64::MAX, 0));
+
+    assert_eq!(
+        next_generation(5, 90),
+        6,
+        "a held slot counts on from itself"
+    );
+    assert_eq!(next_generation(0, 0), 1);
+    assert_eq!(next_generation(0, 6), 7);
+    for seen in [MAX_FIRST_GENERATION, u64::MAX] {
+        assert!(follows(0, next_generation(0, seen)));
+    }
+}

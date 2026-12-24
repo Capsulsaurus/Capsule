@@ -258,6 +258,7 @@ The recovery public key lets its holder test a guess at the recovery secret offl
 
 What this does not stop:
 
+- **A thief after the server lost everything.** Then neither the directory nor the escrow is there to say which recovery key is the owner's, and whoever holds the identity key and a session can name one first.
 - **A thief before setup.** The identity key alone sets the first recovery key. Until the owner sets up recovery, whoever copies a device can do it first.
 - **A thief after the secret is lost.** An owner without the recovery secret waits 7 days for a new one, and a thief with the identity key can store another change each time and restart the wait. Neither wins. What remains is a new account.
 - **A server that sides with the thief.** It can skip the lock, and keep serving a peer the old directory. A peer that saw the rotation is not turned back, and one that did not sees nothing.

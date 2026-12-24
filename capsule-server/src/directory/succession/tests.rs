@@ -89,13 +89,28 @@ fn the_recovery_key_enters_the_directory_only_as_the_one_in_force() {
     );
     let named = directory(2, Some(&r), vec![], &ik);
     assert_eq!(
-        judged(None, None, &named, &ik),
+        judged(None, Some(&other), &named, &ik),
         Err(NotASuccessor::Recovery)
     );
     let before = published(&directory(1, None, vec![], &ik), &ik);
     assert!(judged(Some(&before), Some(&r), &named, &ik).is_ok());
     assert_eq!(
         judged(Some(&before), Some(&other), &named, &ik),
+        Err(NotASuccessor::Recovery)
+    );
+}
+
+/// A server that lost the account has neither its directory nor its escrow. The directory comes
+/// first and names the key the escrow is then proven under. Over a directory that names none it is
+/// no first one, and waits for the escrow.
+#[test]
+fn a_first_directory_over_no_escrow_brings_its_recovery_key() {
+    let (ik, r) = (HybridSigningKey::generate(), HybridSigningKey::generate());
+    let named = directory(9, Some(&r), vec![], &ik);
+    assert_eq!(judged(None, None, &named, &ik), Ok(None));
+    let before = published(&directory(1, None, vec![], &ik), &ik);
+    assert_eq!(
+        judged(Some(&before), None, &named, &ik),
         Err(NotASuccessor::Recovery)
     );
 }

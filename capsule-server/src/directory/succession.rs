@@ -46,7 +46,7 @@ pub fn judge(
         .and_then(|before| before.core.recovery.as_ref())
         .map(|recovery| &recovery.anchor);
     // A device that has not heard of a new recovery key yet still publishes the one it knows.
-    if named != named_before && (named.is_none() || named != in_force) {
+    if !brings_its_key && named != named_before && (named.is_none() || named != in_force) {
         return Err(NotASuccessor::Recovery);
     }
     let Some(stored) = stored else {
@@ -63,6 +63,10 @@ pub fn judge(
             .map_err(|_| NotASuccessor::Identity)?;
         follow(&old, Some(&anchor.key), next)
             .filter(|followed| followed.identity.to_bytes() == identity_key)
+    // A first directory over no escrow may name its key: the account is new to this server and not to
+    // its owner, as after the server lost everything, and the escrow that proves the key can only be
+    // restored once a directory names it. Under the account's identity key either could be stored.
+    let brings_its_key = stored.is_none() && in_force.is_none();
             .ok_or(NotASuccessor::Identity)?;
     }
     Ok(Some(Succession {

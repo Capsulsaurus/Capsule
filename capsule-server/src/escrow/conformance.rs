@@ -6,7 +6,7 @@
 //!   [`Replaced::Yes`]; the displaced record is gone, not retained beside the new one.
 //! - **The bytes are opaque.** What is fetched is exactly what was stored, byte for byte,
 //!   whatever it contains — including bytes no record format would produce.
-//! - **A store names the next generation**, or it changes nothing.
+//! - **A store is made over the slot its caller judged**, and above it, or it changes nothing.
 //! - **A change that waits changes nothing until its instant**, and from that instant on it is the
 //!   escrow in force, with nothing left of the earlier one. A store that takes effect at once
 //!   drops it, and another that waits replaces it.
@@ -26,6 +26,7 @@
 //!
 //! Every case scopes its own account ids, so cases may share one store and [`run_all`] does.
 
+use capsule_core::crypto::escrow_write::MAX_FIRST_GENERATION;
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
@@ -69,11 +70,27 @@ fn root(user: &UserId, generation: u64, bytes: &[u8], at: Timestamp) -> RootReco
     }
 }
 
-/// Store `record` at its own instant, to wait until `effective_at` where one is given.
+/// Store `record` at its own instant over the slot as it then stands, to wait until `effective_at`
+/// where one is given.
 async fn store(h: &dyn Harness, record: RootRecord, effective_at: Option<Timestamp>) -> RootStored {
+    let after = fetch(h, &record.user_id, record.stored_at)
+        .await
+        .map(|slot| slot.current.generation);
+    store_over(h, record, after, effective_at).await
+}
+
+/// [`store`], judged over a slot at `after`.
+async fn store_over(
+    h: &dyn Harness,
+    record: RootRecord,
+    after: Option<u64>,
+    effective_at: Option<Timestamp>,
+) -> RootStored {
     let now = record.stored_at;
     ok(
-        h.escrows().store_root(record, now, effective_at).await,
+        h.escrows()
+            .store_root(record, after, now, effective_at)
+            .await,
         "store an escrow",
     )
 }
@@ -126,26 +143,46 @@ pub async fn a_second_escrow_replaces_the_first_and_the_old_one_is_gone(h: &dyn 
     );
 }
 
-/// A store that is not the next generation answers with the one in force and changes nothing.
-pub async fn an_escrow_that_is_not_the_next_generation_is_refused(h: &dyn Harness) {
+/// A store judged over another slot than the one held, or not above it, answers with the generation
+/// in force and changes nothing.
+pub async fn an_escrow_over_a_slot_that_moved_on_is_refused(h: &dyn Harness) {
     let alice = user("generation", "alice");
     assert_eq!(
-        store(h, root(&alice, 2, b"early", at(1)), None).await,
+        store_over(h, root(&alice, 2, b"early", at(1)), Some(1), None).await,
         RootStored::Conflict(0)
     );
     assert_eq!(fetch(h, &alice, at(1)).await, None);
-    let held = root(&alice, 1, b"held", at(1));
+    let held = root(&alice, 3, b"held", at(1));
     store(h, held.clone(), None).await;
-    for generation in [0, 1, 3] {
+    for (after, generation) in [
+        (None, 4),
+        (Some(2), 4),
+        (Some(4), 5),
+        (Some(3), 0),
+        (Some(3), 3),
+    ] {
         for effective_at in [None, Some(at(9))] {
+            let other = root(&alice, generation, b"other", at(2));
             assert_eq!(
-                store(h, root(&alice, generation, b"other", at(2)), effective_at).await,
-                RootStored::Conflict(1),
-                "generation {generation}"
+                store_over(h, other, after, effective_at).await,
+                RootStored::Conflict(3),
+                "generation {generation} over {after:?}"
             );
         }
     }
     assert_eq!(fetch(h, &alice, at(2)).await, only(held));
+}
+
+/// A slot the server lost takes its escrow back at the generation it had, and a newer copy over
+/// an older one.
+pub async fn a_lost_escrow_comes_back_at_its_generation(h: &dyn Harness) {
+    let alice = user("lost", "alice");
+    let older = root(&alice, 4, b"older", at(1));
+    assert_eq!(store(h, older.clone(), None).await, FIRST);
+    assert_eq!(fetch(h, &alice, at(1)).await, only(older));
+    let newer = root(&alice, 7, b"newer", at(2));
+    assert_eq!(store(h, newer.clone(), None).await, AGAIN);
+    assert_eq!(fetch(h, &alice, at(2)).await, only(newer));
 }
 
 /// A change waits beside the escrow in force, takes its place at its instant and not before, and
@@ -170,8 +207,9 @@ pub async fn a_waiting_escrow_takes_effect_at_its_instant(h: &dyn Harness) {
     assert_eq!(fetch(h, &alice, at(19)).await, Some(waiting));
     assert_eq!(fetch(h, &alice, at(20)).await, only(next));
     // The same settling happens on a store, whether or not anybody read in between.
+    let late = root(&alice, 2, b"late", at(21));
     assert_eq!(
-        store(h, root(&alice, 2, b"late", at(21)), None).await,
+        store_over(h, late, Some(1), None).await,
         RootStored::Conflict(2)
     );
     let last = root(&alice, 3, b"last", at(22));
@@ -365,23 +403,29 @@ pub async fn album_keys_replace_per_album_and_list_in_album_order(h: &dyn Harnes
     );
 }
 
-/// An album slot takes only the next generation, and a refusal leaves it alone.
-pub async fn album_keys_that_are_not_the_next_generation_are_refused(h: &dyn Harness) {
+/// An album slot takes only the next generation, an empty one any up to the bound, and a refusal
+/// leaves it alone.
+pub async fn album_keys_that_do_not_follow_the_slot_are_refused(h: &dyn Harness) {
     let alice = user("album-keys-generation", "alice");
     let slot = album(0xE);
-    let held = album_keys(&alice, &slot, 1, b"held", at(1));
-    store_album_keys(h, held.clone()).await;
-    for generation in [0, 1, 3] {
+    for generation in [0, MAX_FIRST_GENERATION + 1, u64::MAX] {
         assert_eq!(
-            try_store_album_keys(h, album_keys(&alice, &slot, generation, b"x", at(2))).await,
-            AlbumKeysStored::Conflict(1)
+            try_store_album_keys(h, album_keys(&alice, &slot, generation, b"x", at(1))).await,
+            AlbumKeysStored::Conflict(0)
         );
     }
-    assert_eq!(
-        try_store_album_keys(h, album_keys(&alice, &album(0xF), 2, b"x", at(2))).await,
-        AlbumKeysStored::Conflict(0)
-    );
+    let held = album_keys(&alice, &slot, 6, b"held", at(1));
+    assert_eq!(store_album_keys(h, held.clone()).await, Replaced::No);
+    for generation in [0, 1, 6, 8, u64::MAX] {
+        assert_eq!(
+            try_store_album_keys(h, album_keys(&alice, &slot, generation, b"x", at(2))).await,
+            AlbumKeysStored::Conflict(6)
+        );
+    }
     assert_eq!(list_album_keys(h, &alice).await, vec![held]);
+    let next = album_keys(&alice, &slot, 7, b"next", at(3));
+    assert_eq!(store_album_keys(h, next.clone()).await, Replaced::Yes);
+    assert_eq!(list_album_keys(h, &alice).await, vec![next]);
 }
 
 /// Album key escrows never cross accounts, and never touch the root slot.
@@ -432,14 +476,15 @@ pub async fn the_album_keys_instant_reads_back_at_microsecond_precision(h: &dyn 
 pub async fn run_all(h: &dyn Harness) {
     an_account_with_no_escrow_fetches_none(h).await;
     a_second_escrow_replaces_the_first_and_the_old_one_is_gone(h).await;
-    an_escrow_that_is_not_the_next_generation_is_refused(h).await;
+    an_escrow_over_a_slot_that_moved_on_is_refused(h).await;
+    a_lost_escrow_comes_back_at_its_generation(h).await;
     a_waiting_escrow_takes_effect_at_its_instant(h).await;
     a_waiting_escrow_can_be_replaced_and_cancelled(h).await;
     escrows_do_not_leak_between_accounts(h).await;
     the_stored_instant_reads_back_at_microsecond_precision(h).await;
     an_account_with_no_album_keys_lists_none(h).await;
     album_keys_replace_per_album_and_list_in_album_order(h).await;
-    album_keys_that_are_not_the_next_generation_are_refused(h).await;
+    album_keys_that_do_not_follow_the_slot_are_refused(h).await;
     album_keys_do_not_leak_and_leave_the_other_slots_alone(h).await;
     the_album_keys_instant_reads_back_at_microsecond_precision(h).await;
     album_keys_are_bounded_per_account(h).await;

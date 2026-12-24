@@ -2407,13 +2407,14 @@ impl EscrowStore for SwitchableEscrow {
     fn store_root(
         &self,
         record: RootRecord,
+        after: Option<u64>,
         now: Timestamp,
         effective_at: Option<Timestamp>,
     ) -> StoreFuture<'_, RootStored> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.store_root(record, now, effective_at)
+        self.inner.store_root(record, after, now, effective_at)
     }
 
     fn fetch_root<'a>(
@@ -3438,9 +3439,9 @@ pub(crate) struct TestAuthority {
     devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
-    unavailable: AtomicBool,
     /// Accounts their owner ended: no device in force, and the last directory still known.
     ended: Mutex<std::collections::BTreeSet<String>>,
+    unavailable: AtomicBool,
     /// Forget a device as soon as the next lookup of it has answered.
     forget_after_lookup: AtomicBool,
 }

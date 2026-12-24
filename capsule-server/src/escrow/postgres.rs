@@ -14,6 +14,7 @@
 //! lock of its own, so the per-account bound ([`super::album_keys_fit`]) is checked against the rows the
 //! upsert lands beside.
 
+use capsule_core::crypto::escrow_write::follows;
 use jiff::Timestamp;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 
@@ -156,6 +157,7 @@ impl PostgresEscrow {
     async fn place_root(
         &self,
         record: RootRecord,
+        after: Option<u64>,
         now: Timestamp,
         effective_at: Option<Timestamp>,
     ) -> Result<RootStored, StoreError> {
@@ -175,7 +177,7 @@ impl PostgresEscrow {
         let held = select_root(&transaction, &record.user_id)
             .await?
             .map(|slot| slot.settle(now));
-        let (slot, stored) = place(held, record, effective_at);
+        let (slot, stored) = place(held, record, after, effective_at);
         if let Some(slot) = slot {
             upsert_root(&transaction, slot).await?;
         }
@@ -239,7 +241,7 @@ impl PostgresEscrow {
             held.try_get("", "generation")
                 .map_err(PORT.failing(DOING))?,
         )?;
-        if record.generation != at + 1 {
+        if !follows(at, record.generation) {
             tracing::info!(%user, %album, at, submitted = record.generation, "album key escrow refused: it is not the next generation");
             return Ok(AlbumKeysStored::Conflict(at));
         }
@@ -325,10 +327,11 @@ impl EscrowStore for PostgresEscrow {
     fn store_root(
         &self,
         record: RootRecord,
+        after: Option<u64>,
         now: Timestamp,
         effective_at: Option<Timestamp>,
     ) -> StoreFuture<'_, RootStored> {
-        Box::pin(self.place_root(record, now, effective_at))
+        Box::pin(self.place_root(record, after, now, effective_at))
     }
 
     fn fetch_root<'a>(
