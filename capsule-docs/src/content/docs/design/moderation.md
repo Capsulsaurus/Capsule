@@ -63,7 +63,7 @@ M2. An entry is a versioned map of the server, the account, a sequence number, t
 
 M3. The client checks signature and chain, keeps verified entries in the library as evidence, and surfaces a gap or a fork. A kept entry is never replaced or dropped, whatever the server says later. The client also surfaces an effect that no entry explains: a suspension, or a photo the server stores and does not serve. The command-line client does this (`capsule moderation record`).
 
-M4. An action from before entries were signed stays in the record without one, and is shown as such. The server never signs it afterwards, since that would vouch for a time it cannot show.
+M4. An action from before entries were signed stays in the record without one, and is shown as such. The server never signs it afterwards, since that would vouch for a time it cannot show. The same holds for what was done to an account before it took its library's id, since those entries name the id it had.
 
 :::
 
