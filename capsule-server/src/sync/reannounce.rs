@@ -49,8 +49,8 @@
 //! The server knows who sent the head and nothing of who signed the records under it: a manifest is
 //! in the store before the index judges it, so a writer can leave one there that names anybody. So
 //! only the caller is taken for the signer of a record, and a delete that names somebody else
-//! decides no window ([`terms_of`]). For the same reason a restored row has no creator on record
-//! unless its `create` names the album's owner, who decides anyway ([`creator_of`]).
+//! decides no window (`terms_of`). For the same reason a restored row has no creator on record
+//! unless its `create` names the album's owner, who decides anyway (`creator_of`).
 //!
 //! # A hold comes back with its row
 //!
