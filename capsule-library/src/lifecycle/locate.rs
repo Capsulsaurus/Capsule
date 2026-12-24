@@ -63,7 +63,7 @@ impl LocationQuery {
     }
 
     /// The matches in `db`'s location index.
-    fn run(self, db: &DatabaseDriver) -> rusqlite::Result<HashSet<Uuid>> {
+    pub(super) fn run(self, db: &DatabaseDriver) -> rusqlite::Result<HashSet<Uuid>> {
         let ranges = self.cell_ranges();
         let candidates = db.locations_in(&ranges)?;
         let considered = candidates.len();

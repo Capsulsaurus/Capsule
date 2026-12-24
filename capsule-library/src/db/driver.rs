@@ -529,7 +529,7 @@ impl DatabaseDriver {
         Ok(changed > 0)
     }
 
-    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its location,
+    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its location, its search rows,
     /// its upload source guard, its cached representations and its stack memberships — in one transaction, so no index row names
     /// it afterwards. A stack whose primary or cover it was passes that role to its first
     /// remaining member (by sequence, then id), and a stack it leaves empty is removed. An
@@ -548,6 +548,9 @@ impl DatabaseDriver {
         let conn = &self.conn;
         conn.execute("DELETE FROM asset_tags WHERE uuid = ?1", params![uuid])?;
         self.unplace_asset(uuid)?;
+        if let Ok(asset) = uuid.parse() {
+            self.remove_search(&asset)?;
+        }
         // A purged asset's bundle is abandoned: its source guard goes with it.
         conn.execute(
             "DELETE FROM upload_guards WHERE asset_id = ?1",

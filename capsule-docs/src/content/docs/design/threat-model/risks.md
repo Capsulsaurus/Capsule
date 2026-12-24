@@ -323,7 +323,7 @@ R15. Every decoded body is capped per operation before it is parsed.
 
 :::rules[Mitigation]{complete}
 
-R16 (planned #1381). A file is validated before it is mapped, rebuilt on any failure and never rewritten in place. :rule[T4] fuzzes corrupt files, and an incremental index equals a fresh rebuild.
+R16. The suggestion map is read whole and its checksum verified before use, rebuilt when it is bad and never rewritten in place. Opening a library brings the search index in line with the sidecars, and a test holds an incremental index equal to a fresh rebuild.
 
 :::
 

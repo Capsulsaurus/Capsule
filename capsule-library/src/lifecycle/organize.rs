@@ -377,6 +377,12 @@ impl Workspace {
             labels = doc.labels.value().len(),
             "stack label record persisted"
         );
+        self.follow_record(|asset| {
+            let membership = asset.sidecar.stack_membership.get();
+            membership
+                .and_then(Option::as_ref)
+                .is_some_and(|m| m.stack_id == doc.stack_id)
+        });
         Ok(())
     }
 

@@ -256,6 +256,10 @@ openmls_memory_storage = { version = "0.7", features = ["draft-ietf-mls-pq-ciphe
 # asset, region, stack and album labels, so a label typed on two platforms is one label. Pure
 # Rust, no dependencies of its own beyond `tinyvec`, already in the lock file transitively.
 unicode-normalization = "0.1.26"
+# Full Unicode case folding for search (`search::fold`), from the Unicode 16.0 tables, which the
+# standard library does not have. Published by the maintainers behind Servo's Unicode crates
+# (unicode-rs), last on 2024-12-30; pure Rust, its one dependency is the line above.
+caseless = "0.2.2"
 
 # On wasm32 the OS CSPRNG has no default backend. `crypto::rng` uses getrandom 0.4 directly
 # (Web Crypto via the `wasm_js` feature + `--cfg getrandom_backend="wasm_js"`, set for this

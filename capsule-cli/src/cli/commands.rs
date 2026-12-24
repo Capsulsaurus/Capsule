@@ -251,6 +251,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: LibraryCommands,
     },
+    /// Search a library by name, caption, place, date and more, on this device alone
+    Search {
+        #[command(subcommand)]
+        command: SearchCommands,
+    },
     /// Name the places a library's photos were taken, offline
     Places {
         #[command(subcommand)]
@@ -522,6 +527,118 @@ pub(crate) enum CameraCommands {
         name: Option<String>,
         /// Print the identity as one JSON document on stdout: its GUID and name, and whether
         /// this run created it
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// The library a search runs in, and how to print the result.
+#[derive(clap::Args, Debug)]
+pub(crate) struct SearchArgs {
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub(crate) library: PathBuf,
+    /// Search inside this view and not in the library
+    #[arg(long, value_name = "VIEW")]
+    pub(crate) view: Option<GatedViewArg>,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub(crate) passphrase_stdin: bool,
+    /// Print the result as one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// A view that is searched only when asked for.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GatedViewArg {
+    /// The hidden photos.
+    Hidden,
+    /// The trash.
+    Trash,
+}
+
+impl From<GatedViewArg> for capsule_library::library::GatedView {
+    fn from(view: GatedViewArg) -> Self {
+        match view {
+            GatedViewArg::Hidden => Self::Hidden,
+            GatedViewArg::Trash => Self::RecentlyDeleted,
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum SearchCommands {
+    /// List the photos a query matches, best first and then newest first, for example
+    /// `beach -#work after:2024 is:pick`
+    Query {
+        /// The query. An empty one matches every photo
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// The most photos to list; `total` still counts them all
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Suggest the labels, places, albums, cameras and lenses a text may be the start of,
+    /// typing errors included
+    Suggest {
+        /// The first letters
+        #[arg(value_name = "TEXT", allow_hyphen_values = true)]
+        text: String,
+        /// The most names to list
+        #[arg(long, value_name = "N", default_value_t = 10)]
+        limit: usize,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Print how a query is read and what would run, without running it
+    Explain {
+        /// The query
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// List the latest searches, newest first. They are kept on this device only
+    Recent {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget the latest searches
+    Clear {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

@@ -48,6 +48,13 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"
 # dependency.
 rusqlite = { workspace = true }
 serde = { workspace = true }
+# The suggestion map of search (`lifecycle::search`, ADR-0020): an immutable sorted set of names in
+# a few bytes each, by the author of ripgrep's regex engine. Its own `levenshtein` feature stays
+# off: it is experimental and can take tens of megabytes to build. The second crate builds that
+# automaton in linear time and counts a transposition as one edit; it is Tantivy's, last released
+# in 2021 with no dependency but `fst`. Refused: a whole search engine, Tantivy included.
+fst = "0.4.7"
+levenshtein_automata = { version = "0.2.1", features = ["fst_automaton"] }
 serde_bytes = "0.11"
 serde_json = { workspace = true }
 sha2 = { workspace = true }

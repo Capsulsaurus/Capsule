@@ -8,6 +8,8 @@
 //! The rows are derived from the location index and the geocoder's data. They never leave the
 //! device, and no name or cell is ever logged.
 
+use std::collections::BTreeSet;
+
 use capsule_core::domain::{GridCell, LocationCell};
 use rusqlite::{OptionalExtension as _, named_params, params};
 use uuid::Uuid;
@@ -224,6 +226,41 @@ impl DatabaseDriver {
         Ok(None)
     }
 
+    /// Every city, region and country the cache has for `asset`, in every language it holds.
+    pub(crate) fn cached_place_names(
+        &self,
+        asset: &Uuid,
+    ) -> Result<BTreeSet<String>, rusqlite::Error> {
+        let Some(leaf) = self.leaf_cell(asset)? else {
+            return Ok(BTreeSet::new());
+        };
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT language, country, admin1, city FROM place_names
+             WHERE level = ?1 AND cell = ?2 AND asset = ?3 AND straddles = 0",
+        )?;
+        let mut names = BTreeSet::new();
+        let mut languages = BTreeSet::new();
+        for level in (CELL_LEVEL..=ASSET_LEVEL).rev() {
+            let (cell, whose) = if level == ASSET_LEVEL {
+                (leaf, &asset.as_bytes()[..])
+            } else {
+                (leaf >> (2 * (LocationCell::LEVEL - level)), WHOLE_CELL)
+            };
+            let rows: Vec<(String, [Option<String>; 3])> = stmt
+                .query_map(params![level, cell as i64, whose], |r| {
+                    Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?]))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (language, parts) in rows {
+                // The finest row of a language decides.
+                if languages.insert(language) {
+                    names.extend(parts.into_iter().flatten());
+                }
+            }
+        }
+        Ok(names)
+    }
+
     fn leaf_cell(&self, asset: &Uuid) -> Result<Option<u64>, rusqlite::Error> {
         self.conn
             .prepare_cached("SELECT cell FROM asset_locations WHERE uuid = ?1")?
@@ -276,6 +313,7 @@ impl DatabaseDriver {
     /// Empty the cache.
     pub(in crate::db) fn clear_place_names(&self) -> Result<(), rusqlite::Error> {
         let removed = self.conn.execute("DELETE FROM place_names", [])?;
+        self.drop_search_places()?;
         tracing::debug!(removed, "catalog: place-name cache emptied");
         Ok(())
     }

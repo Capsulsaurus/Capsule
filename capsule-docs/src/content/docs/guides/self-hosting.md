@@ -202,7 +202,7 @@ is never buffered beyond one chunk, so memory does not grow with file size.
   answers a stalled chunk before the proxy cuts it.
 - **Size the disks for originals, not derivatives.** Derivatives are a small fraction of a
   library of RAW files and video. The server keeps each blob once, as the client encrypted it.
-- **Users add bandwidth, not compute.** Thumbnails and organization run on the clients, and search will too.
+- **Users add bandwidth, not compute.** Thumbnails, organization and search run on the clients.
   More people browsing means more bytes served, but little more CPU or RAM.
 
 `capsule-server/compose.yaml` runs Postgres with the right settings for local use

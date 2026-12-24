@@ -22,7 +22,9 @@ use capsule_library::import::{
 };
 use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
-use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
+use capsule_library::lifecycle::{
+    DerivativeStatus, LocationQuery, Places, Workspace, unanchored_sidecars,
+};
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::net::admission::{
@@ -32,8 +34,8 @@ use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
     EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
     LibraryCommands, MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs,
-    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, ShareCommands, SyncCommands,
-    TimeBatchArgs, TrashCommands,
+    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
+    ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Confirm, Input, Password};
@@ -73,6 +75,7 @@ pub mod reannounce;
 pub mod remote;
 pub mod repair;
 pub mod restore;
+pub mod search;
 mod server_keys;
 pub mod session;
 pub mod share;
@@ -889,6 +892,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 print!("{}", info::render(&view.info, &info::region()));
             }
         }
+
+        // ── Search ────────────────────────────────────────────────────────
+        Commands::Search { command } => search_command(command)?,
 
         // ── Places ────────────────────────────────────────────────────────
         Commands::Places { command } => match command {
@@ -2510,6 +2516,93 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
         eprintln!("{}", notice.yellow());
     }
     Ok(ws)
+}
+
+/// Run `capsule search`. The query is never logged.
+fn search_command(command: SearchCommands) -> Result<()> {
+    let print = |json: bool, document: serde_json::Value, lines: String| -> Result<()> {
+        if json {
+            println!("{}", serde_json::to_string_pretty(&document)?);
+        } else {
+            print!("{lines}");
+        }
+        Ok(())
+    };
+    let open = |args: &SearchArgs| -> Result<_> {
+        let ws = open_workspace(&args.library, args.passphrase_stdin)?;
+        let scope = search::scope(&ws, args.view.map(Into::into))?;
+        Ok((ws, scope))
+    };
+    match command {
+        SearchCommands::Query {
+            query,
+            limit,
+            languages,
+            args,
+        } => {
+            let languages = Languages::new(languages)?;
+            let (ws, scope) = open(&args)?;
+            let finder = dataset_store()?.geocoder()?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let results = ws.search(&query, scope, places)?;
+            let report = search::report(&ws, &results, limit);
+            print(
+                args.json,
+                serde_json::to_value(&report)?,
+                search::render(&report),
+            )
+        }
+        SearchCommands::Suggest { text, limit, args } => {
+            let (ws, scope) = open(&args)?;
+            let found = ws.suggest(&text, &[], scope, limit)?;
+            print(
+                args.json,
+                serde_json::to_value(&found)?,
+                search::render_suggestions(&found),
+            )
+        }
+        SearchCommands::Explain {
+            query,
+            languages,
+            args,
+        } => {
+            let languages = Languages::new(languages)?;
+            let (ws, scope) = open(&args)?;
+            let finder = dataset_store()?.geocoder()?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let (query, compiled) = ws.explain_search(&query, scope, places)?;
+            let report = search::explain(query, compiled);
+            print(
+                args.json,
+                serde_json::to_value(&report)?,
+                search::render_explain(&report)?,
+            )
+        }
+        SearchCommands::Recent {
+            library,
+            passphrase_stdin,
+            json,
+        } => {
+            let recent = open_workspace(&library, passphrase_stdin)?.recent_searches()?;
+            let lines = recent.iter().map(|query| format!("{query}\n")).collect();
+            print(json, serde_json::json!({ "recent": recent }), lines)
+        }
+        SearchCommands::Clear {
+            library,
+            passphrase_stdin,
+            json,
+        } => {
+            let cleared = open_workspace(&library, passphrase_stdin)?.clear_recent_searches()?;
+            let lines = format!("Forgot {cleared} recent searches.\n");
+            print(json, serde_json::json!({ "cleared": cleared }), lines)
+        }
+    }
 }
 
 /// Open the library `args` names, build an edit against it with `build` (which resolves the

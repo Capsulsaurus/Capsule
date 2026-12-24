@@ -15,7 +15,8 @@
 //! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
+//! `places fetch`, `places credits`, `search query`, `search suggest`, `search explain`,
+//! `search recent`, `search clear`, `library list`, `library check`, `library quarantine`,
 //! `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
@@ -149,6 +150,8 @@
 //! - `places_fetch_json_of_an_unknown_region_prints_nothing_on_stdout` — refused before any
 //!   request: non-zero exit, empty stdout, the reason on stderr. A fetch that reaches a mirror is
 //!   the SDK's own tests' to cover, over a loopback mirror.
+//! - `search_json_finds_suggests_explains_and_remembers` — every `search` verb on one library,
+//!   the hidden photo in its view alone.
 //! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
 //!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
@@ -195,7 +198,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::{StackMembership, StackRole};
 use capsule_library::lifecycle::Workspace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const PASSPHRASE: &str = "json-contract-passphrase";
 
@@ -2077,4 +2080,80 @@ fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     );
     assert!(over.starts_with("status: 2"), "{over}");
     insta::assert_snapshot!(zero);
+}
+
+#[test]
+fn search_json_finds_suggests_explains_and_remembers() {
+    let scratch = Scratch::new();
+    library(&scratch, 3);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.tag_add(&ids[0], "Beach").expect("label it");
+        ws.set_caption(&ids[1], "On the beach").expect("caption it");
+        ws.tag_add(&ids[2], "Beach secret").expect("label it");
+        ws.set_hidden(&ids[2], true).expect("hide it");
+        ids
+    };
+    let found = |report: &Value| -> Vec<String> {
+        let assets = report["assets"].as_array().expect("a list").iter();
+        assets
+            .map(|a| a["asset_id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+
+    let report = run_json(&scratch, &["search", "query", " BEACH  is:photo "]);
+    assert_eq!(report["query"], "BEACH is:photo");
+    assert_eq!(found(&report), [ids[0].to_string(), ids[1].to_string()]);
+    assert_eq!(report["assets"][0]["matched"], "exact");
+    assert_eq!(report["assets"][1]["matched"], "caption");
+    assert_eq!(
+        report["names"][0],
+        json!({"kind": "label", "name": "Beach", "assets": 1})
+    );
+    assert_eq!(
+        (&report["total"], &report["more"]),
+        (&json!(2), &json!(false))
+    );
+
+    let hidden = run_json(&scratch, &["search", "query", "is:hidden"]);
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["diagnostics"][0]["kind"], "hidden_elsewhere");
+    let hidden = run_json(&scratch, &["search", "query", "beach", "--view", "hidden"]);
+    assert_eq!(found(&hidden), [ids[2].to_string()]);
+
+    // A leading minus is part of the query and not a flag.
+    let not = run_json(&scratch, &["search", "query", "-#beach", "--limit", "0"]);
+    assert_eq!((&not["total"], &not["assets"]), (&json!(1), &json!([])));
+
+    let suggested = run_json(&scratch, &["search", "suggest", "baech"]);
+    let names = json!([{"kind": "label", "name": "Beach", "assets": 1}]);
+    assert_eq!(suggested, json!({"names": names, "complete": true}));
+
+    let explained = run_json(&scratch, &["search", "explain", "@baech rating:>=4"]);
+    assert_eq!(explained["query"], "@baech rating:>=4");
+    assert_eq!(
+        explained["tree"]["and"][1],
+        json!({"atom": {"rating": {"gte": 4}}})
+    );
+    assert_eq!(explained["diagnostics"][0]["suggestion"], "Beach");
+    assert_eq!(
+        explained["predicate"]["all"][1],
+        json!({"term": {"field": "rating", "match": {"gte": 4}}})
+    );
+
+    let recent = run_json(&scratch, &["search", "recent"]);
+    assert_eq!(
+        recent["recent"],
+        json!(["-#beach", "is:hidden", "BEACH is:photo"])
+    );
+    assert_eq!(
+        run_json(&scratch, &["search", "clear"]),
+        json!({"cleared": 3})
+    );
+    assert_eq!(
+        run_json(&scratch, &["search", "recent"]),
+        json!({"recent": []})
+    );
 }

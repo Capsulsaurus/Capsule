@@ -7,28 +7,27 @@
 //! in its register) contributes nothing, and neither does a stack record the asset is not a
 //! current member of.
 //!
-//! This module evaluates that one term, and [`GpsTerm`] the `gps` and `gps.datum` ones. The rest
-//! of the predicate grammar (`All`/`Any`/`Not`, the other fields and operators) is not built yet;
-//! when it is, its `tags_user` `contains` term delegates here so every level stays covered by one
-//! function, and its location terms delegate to [`GpsTerm::matches`].
-//!
-//! Evaluation is a pure function of its inputs: the operand is compared byte-for-byte against
-//! stored labels, which are already NFC-normalized and trimmed by
-//! [`normalize_label`](super::normalize_label), so matching is case-sensitive like the labels
-//! themselves.
+//! Labels compare after [`fold`](crate::search::fold), so `paris` finds `Paris`. [`Predicate`] is
+//! the whole grammar: its `tags_user` term is evaluated here and its location terms by
+//! [`GpsTerm::matches`].
 //!
 //! [Organization — Labels]: https://docs/design/organization/#labels
 //! [Organization — Smart-Album Definition Schema]: https://docs/design/organization/#smart-album-definition-schema
 
 mod gps;
+pub mod predicate;
+
+use std::collections::BTreeSet;
 
 pub use gps::GpsTerm;
+pub use predicate::Predicate;
 
 use super::album_doc::AlbumDocV1;
 use super::region::live_region;
 use super::sidecar_v1::SidecarV1;
 use super::stack_doc::StackDocV1;
 use crate::metadata::crdt::OrSet;
+use crate::search::fold;
 
 /// The level a matched label sits at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +55,9 @@ pub struct LabelContext<'a> {
     pub album: Option<&'a AlbumDocV1>,
 }
 
-fn has(set: &OrSet<String>, label: &str) -> bool {
-    set.value().iter().any(|l| l == label)
+/// Whether `set` has a label that folds to `folded`.
+fn has(set: &OrSet<String>, folded: &str) -> bool {
+    set.value().iter().any(|l| fold(l) == folded)
 }
 
 impl LabelContext<'_> {
@@ -71,6 +71,7 @@ impl LabelContext<'_> {
     /// The first level, in [`LabelLevel`] order, at which `label` is attached to the asset, or
     /// `None` when no level carries it.
     pub fn level_of(&self, label: &str) -> Option<LabelLevel> {
+        let label = &fold(label);
         let level = if has(&self.sidecar.tags_user, label) {
             Some(LabelLevel::Asset)
         } else if self
@@ -90,6 +91,18 @@ impl LabelContext<'_> {
         };
         tracing::trace!(asset = %self.sidecar.uuid, ?level, "smart-album tags_user lookup");
         level
+    }
+
+    /// The labels at every level, as written.
+    #[must_use]
+    pub fn all(&self) -> BTreeSet<String> {
+        let regions = self.sidecar.regions.values().filter_map(live_region);
+        std::iter::once(&self.sidecar.tags_user)
+            .chain(regions.map(|region| &region.labels))
+            .chain(self.member_stack().map(|stack| &stack.labels))
+            .chain(self.album.map(|album| &album.labels))
+            .flat_map(OrSet::value)
+            .collect()
     }
 
     /// Whether a `tags_user` `contains` term with operand `label` matches this asset.

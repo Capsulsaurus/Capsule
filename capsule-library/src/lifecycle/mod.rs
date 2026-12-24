@@ -51,6 +51,7 @@ mod places;
 mod provenance;
 mod rebase;
 mod reseal;
+mod search;
 mod sharing;
 mod superseded;
 mod sync_apply;
@@ -103,6 +104,9 @@ pub use self::organize::{
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::search::{
+    MatchClass, NameHit, Places, SearchHit, SearchResults, SearchScope, Suggestions,
+};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,

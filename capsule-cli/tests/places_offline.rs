@@ -1,11 +1,12 @@
-//! Naming places opens no network connection (SSoT: design/places, rule N7).
+//! Naming places and searching open no network connection (SSoT: design/places, rule N7, and
+//! design/search, rule A1).
 //!
 //! The real `capsule` binary runs under a kernel filter that kills the process the moment it asks
 //! for an IPv4 or IPv6 socket, so nothing it links can reach a network unseen. The first case
 //! proves that the filter bites, on a command that does open a connection.
 //!
 //! - `the_filter_kills_a_command_that_opens_a_connection`
-//! - `naming_places_and_showing_one_open_no_connection`
+//! - `naming_places_searching_and_showing_one_open_no_connection`
 #![cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -116,7 +117,7 @@ fn the_filter_kills_a_command_that_opens_a_connection() {
 }
 
 #[test]
-fn naming_places_and_showing_one_open_no_connection() {
+fn naming_places_searching_and_showing_one_open_no_connection() {
     let home = Home::new();
     let library = home.0.join("library");
     let library = library.to_str().unwrap();
@@ -139,4 +140,11 @@ fn naming_places_and_showing_one_open_no_connection() {
     assert!(show.status.success(), "{show:?}");
     let shown: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(shown["place"]["country"], "Canada");
+    let search = offline(
+        &home.0,
+        &[&["search", "query", "near:canada"], &on[..]].concat(),
+    );
+    assert!(search.status.success(), "{search:?}");
+    let found: serde_json::Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_eq!(found["total"], 1);
 }

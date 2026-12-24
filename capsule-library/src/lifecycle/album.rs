@@ -832,6 +832,7 @@ impl Workspace {
             labels = doc.labels.value().len(),
             "album label record persisted"
         );
+        self.follow_record(|asset| asset.album_id == doc.album_id);
         Ok(())
     }
 

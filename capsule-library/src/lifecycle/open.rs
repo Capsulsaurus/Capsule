@@ -852,6 +852,7 @@ impl Workspace {
         ws.restore_superseded();
         ws.reconcile_index();
         ws.reconcile_locations();
+        ws.reconcile_search();
         tracing::info!(
             user_id = %user_id,
             albums = ws.albums.len(),

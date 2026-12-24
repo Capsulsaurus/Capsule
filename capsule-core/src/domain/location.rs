@@ -349,6 +349,13 @@ impl GeoDisc {
         })
     }
 
+    /// The centre's latitude and longitude in degrees, and the radius in metres. Like a box's
+    /// edges, they never reach a log.
+    #[must_use]
+    pub fn parts(self) -> [f64; 3] {
+        [self.centre.lat(), self.centre.lon(), self.radius.meters()]
+    }
+
     /// Whether `location` is at most the radius away.
     #[must_use]
     pub fn contains(self, location: Wgs84Location) -> bool {

@@ -3413,6 +3413,342 @@
       "name": "restore"
     },
     {
+      "about": "Search a library by name, caption, place, date and more, on this device alone",
+      "name": "search",
+      "subcommands": [
+        {
+          "about": "Forget the latest searches",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "clear"
+        },
+        {
+          "about": "Print how a query is read and what would run, without running it",
+          "args": [
+            {
+              "help": "The query",
+              "id": "query",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more",
+              "id": "languages",
+              "long": "language",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TAG"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "explain"
+        },
+        {
+          "about": "List the photos a query matches, best first and then newest first, for example `beach -#work after:2024 is:pick`",
+          "args": [
+            {
+              "help": "The query. An empty one matches every photo",
+              "id": "query",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "The most photos to list; `total` still counts them all",
+              "id": "limit",
+              "long": "limit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "N"
+              ]
+            },
+            {
+              "help": "Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more",
+              "id": "languages",
+              "long": "language",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TAG"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "query"
+        },
+        {
+          "about": "List the latest searches, newest first. They are kept on this device only",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "recent"
+        },
+        {
+          "about": "Suggest the labels, places, albums, cameras and lenses a text may be the start of, typing errors included",
+          "args": [
+            {
+              "help": "The first letters",
+              "id": "text",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "default_values": [
+                "10"
+              ],
+              "help": "The most names to list",
+              "id": "limit",
+              "long": "limit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "N"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "suggest"
+        }
+      ]
+    },
+    {
       "about": "Show how the server signs people in: its identity provider, and whether it accepts passwords, from its public server-info record",
       "args": [
         {

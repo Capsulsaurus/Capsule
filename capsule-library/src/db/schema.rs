@@ -37,10 +37,12 @@
 /// v10: added the `place_names` table — the place-name cache: one row per cell, or per asset where a
 ///     leaf cell straddles a boundary (SSoT: design/places § The Cache). Derived state: filled by
 ///     the naming pass, from the location index and the offline geocoder.
+/// v11: added the `search_*` tables — the search index and the recent searches (SSoT: design/search
+///     § The Index). Derived state but for the recent searches: filled when the workspace next opens.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 10;
+pub(crate) const SCHEMA_VERSION: u32 = 11;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;
@@ -226,4 +228,58 @@ CREATE TABLE IF NOT EXISTS place_names (
     tier      TEXT    NOT NULL,
     PRIMARY KEY (level, cell, asset, language)
 ) WITHOUT ROWID;
+
+-- The search index. `search_names` holds each name once, as written and as compared, with how many
+-- assets in each view carry it; `search_carriers` says which. An id is never reused, because the
+-- suggestion map covers the names up to one. `search_assets` holds each asset's folded caption.
+-- `view` is 0 visible, 1 hidden, 2 trashed. SSoT: design/search § The Index.
+CREATE TABLE IF NOT EXISTS search_assets (
+    id       INTEGER PRIMARY KEY,
+    asset    BLOB    NOT NULL UNIQUE,
+    view     INTEGER NOT NULL,
+    caption  TEXT    NOT NULL,
+    captured INTEGER NOT NULL,
+    stamp    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_search_assets_captured ON search_assets(view, captured);
+CREATE TABLE IF NOT EXISTS search_names (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind    INTEGER NOT NULL,
+    key     TEXT    NOT NULL,
+    name    TEXT    NOT NULL,
+    visible INTEGER NOT NULL DEFAULT 0,
+    hidden  INTEGER NOT NULL DEFAULT 0,
+    trashed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (kind, name)
+);
+CREATE INDEX IF NOT EXISTS idx_search_names_key ON search_names(key);
+CREATE TABLE IF NOT EXISTS search_carriers (
+    name_id  INTEGER NOT NULL,
+    asset_id INTEGER NOT NULL,
+    PRIMARY KEY (name_id, asset_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_search_carriers_asset ON search_carriers(asset_id);
+CREATE TABLE IF NOT EXISTS search_recent (
+    query TEXT    PRIMARY KEY,
+    turn  INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE VIRTUAL TABLE IF NOT EXISTS search_names_fts USING fts5(
+    key, content='search_names', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS search_names_added AFTER INSERT ON search_names BEGIN
+    INSERT INTO search_names_fts(rowid, key) VALUES (new.id, new.key);
+END;
+CREATE TRIGGER IF NOT EXISTS search_names_removed AFTER DELETE ON search_names BEGIN
+    INSERT INTO search_names_fts(search_names_fts, rowid, key) VALUES ('delete', old.id, old.key);
+END;
+CREATE VIRTUAL TABLE IF NOT EXISTS search_captions_fts USING fts5(
+    caption, content='search_assets', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS search_assets_added AFTER INSERT ON search_assets BEGIN
+    INSERT INTO search_captions_fts(rowid, caption) VALUES (new.id, new.caption);
+END;
+CREATE TRIGGER IF NOT EXISTS search_assets_removed AFTER DELETE ON search_assets BEGIN
+    INSERT INTO search_captions_fts(search_captions_fts, rowid, caption)
+    VALUES ('delete', old.id, old.caption);
+END;
 ";

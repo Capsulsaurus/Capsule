@@ -311,7 +311,30 @@ const FIXTURES: &[Fixture] = &[
         stamp: 9,
         hash_column: "hash_sha256",
     },
+    Fixture {
+        label: "v10",
+        stamp: 10,
+        hash_column: "hash_sha256",
+    },
 ];
+
+/// The place-name cache v10 added.
+const PLACE_NAMES_BLOCK_V10: &str = "
+CREATE TABLE place_names (
+    level     INTEGER NOT NULL,
+    cell      INTEGER NOT NULL,
+    asset     BLOB    NOT NULL,
+    language  TEXT    NOT NULL,
+    straddles INTEGER NOT NULL,
+    label     TEXT,
+    country   TEXT,
+    admin1    TEXT,
+    city      TEXT,
+    dataset   TEXT    NOT NULL,
+    version   TEXT    NOT NULL,
+    tier      TEXT    NOT NULL,
+    PRIMARY KEY (level, cell, asset, language)
+) WITHOUT ROWID;";
 
 /// The location index v9 added.
 const LOCATIONS_BLOCK_V9: &str = "
@@ -355,6 +378,9 @@ fn fixture_ddl(f: &Fixture) -> String {
         ),
         ("v9", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}{LOCATIONS_BLOCK_V9}"
+        ),
+        ("v10", _) => format!(
+            "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}{LOCATIONS_BLOCK_V9}{PLACE_NAMES_BLOCK_V10}"
         ),
         _ => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}"
@@ -949,12 +975,12 @@ fn v9_catalog_gains_an_empty_place_name_cache_and_keeps_its_rows() {
         .unwrap();
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        [Applied {
+        outcome.applied[0],
+        Applied {
             from: 9,
             to: 10,
             name: "v9_to_v10_place_names"
-        }]
+        }
     );
     let count = |table: &str| -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -964,6 +990,33 @@ fn v9_catalog_gains_an_empty_place_name_cache_and_keeps_its_rows() {
         ["place_names", "asset_locations", "assets"].map(count),
         [0, 1, 1]
     );
+}
+
+/// The v11 step adds an empty search index, which finds what is written into it afterwards.
+#[test]
+fn v10_catalog_gains_an_empty_search_index_and_keeps_its_rows() {
+    let f = FIXTURES[11];
+    assert_eq!(f.stamp, 10);
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(
+        outcome.applied,
+        [Applied {
+            from: 10,
+            to: 11,
+            name: "v10_to_v11_search_index"
+        }]
+    );
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM assets"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM search_assets"), 0);
+    conn.execute_batch(
+        "INSERT INTO search_names (kind, key, name) VALUES (0, 'long beach', 'Long Beach');",
+    )
+    .unwrap();
+    let matches = "SELECT COUNT(*) FROM search_names_fts WHERE key MATCH '\"g be\"'";
+    assert_eq!(count(matches), 1);
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {

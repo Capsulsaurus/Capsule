@@ -78,6 +78,12 @@ CLI reference ([](/reference/cli/)) lists them all.
   `capsule places fetch` downloads more data after asking, and `--region CA` adds a country in full
   detail. It asks public mirrors for those files, which tells them this machine's address and the
   countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
+- `capsule search query "beach -#work after:2023 is:pick" --library ./photos` finds photos by what they are
+  labelled, their caption, place, album, camera, date and rating. It runs on this machine and sends nothing.
+  `in:`, `near:`, `camera:`, `rating:>=4` and `has:location` narrow it, `OR` joins alternatives, and
+  `capsule search explain` prints how a query was read. A misspelt word finds the closest name and says so.
+  Hidden photos and the trash are searched only with `--view hidden` or `--view trash`. The last 20
+  searches are kept in the library's local catalog, which is not encrypted, until `capsule search clear`.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
   time zone, which earlier versions dated by the import. `capsule edit location` and

@@ -24,7 +24,7 @@ The library on the device is plaintext, protected by the operating system alone 
 
 FR1. Browsing, viewing locally held assets and organizing need no connectivity and have no server dependency.
 
-FR2 (planned #1381, #1382). Never signing in is a valid mode, with import, organizing, search and export. Import and organizing work today.
+FR2 (planned #1382). Never signing in is a valid mode, with import, organizing, search and export. All but export work today, search in the CLI only.
 
 FR3. Import is local ([](/design/import/pipeline/)). Streaming import is the one exception, because it releases originals on a server's custody.
 
@@ -82,4 +82,4 @@ NFR4 (planned #1487). Every input responds within one frame and a local edit app
 
 ## Gaps
 
-Search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

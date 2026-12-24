@@ -122,7 +122,7 @@ character boundary to 128 bytes. An empty result is absent.
 
 K5. The lens serial number is not stored.
 
-K6 (planned #1381). Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
+K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
 `capture_settings.focal_length_35mm` are smart-album terms.
 
 K7 (planned #1778). Re-deriving them from the original is a `metadata-update` that rewrites only `capture_settings` and

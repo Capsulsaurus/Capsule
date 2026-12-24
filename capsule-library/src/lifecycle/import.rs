@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 use super::commit::Rewrite;
 use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
+use super::search::Records;
 use super::upload::FileIdentity;
 use super::{
     AssetState, DerivativeStatus, LifecycleError, Result, SidecarEnrichment, SignedImport,
@@ -774,7 +775,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// The row, tag and location writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
+    /// The row, tag, location and search writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
     /// caller can fold them into a larger scope.
     pub(super) fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
@@ -784,7 +785,8 @@ impl Workspace {
         db.replace_location(
             &asset.asset_id,
             LocationRow::project(&asset.sidecar, asset_is_deleted(asset)).as_ref(),
-        )
+        )?;
+        self.write_search_row(asset, &mut Records::default())
     }
 
     /// Record the asset's original in the cache index: exempt from the automatic eviction sweep
