@@ -7,8 +7,8 @@
 //! place, registering it as a library asset; the server adopts the same manifest and holds the
 //! drop's bytes as the asset's durable original. The library then holds everything a push
 //! publishes — the bundle regenerates the guest's ciphertext and carries the metadata blob and
-//! provenance record adoption returned. The feed leg pushes that index tier and is ignored on
-//! #467, recorded above it.
+//! provenance record adoption returned. The feed leg pushes that index tier, and the feed then
+//! lists the asset.
 //!
 //! The browser half of the seal is the cross-language KAT (`capsule-core/tests/drop_adopt_kat.rs`
 //! and `capsule-web`'s `drop-seal.test.ts`); here the seal runs natively. Verification on a
@@ -308,15 +308,7 @@ async fn e2e_case_13_a_guest_drop_is_deposited_without_a_handshake_and_adopted_i
     );
 }
 
-// Blocked by #467, like every other case that pushes through the SDK ladder: the adopting
-// manifest's `created_by_user` is the library's locally minted account id, and #405 refuses an
-// upload whose `created_by_user` is not the authenticated caller. The adoption itself is
-// accepted (the adopt route checks the device, not the account), so the server leg above runs;
-// publishing the index tier is the upload that cannot. Un-ignore when #467 lands its
-// constructor. The second-device verify additionally waits on key transfer (cases 6 and 12).
 #[tokio::test]
-#[ignore = "#467: a Workspace has no seam to adopt the server's account id, so the \
-           real SDK push path cannot satisfy #405's created_by_user == caller rule"]
 async fn e2e_case_13_an_adopted_drop_is_published_once_its_index_tier_is_pushed() {
     let server = Server::boot().await;
     let AdoptedInPlace { owner, adopted, .. } = Box::pin(adopt_in_place(&server)).await;
