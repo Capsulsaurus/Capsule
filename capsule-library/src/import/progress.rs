@@ -36,13 +36,17 @@ pub enum ImportOutcome {
     LivePhotoWithoutPair,
     /// An exporter's metadata sidecar that describes no file of the export. Nothing is lost from
     /// the library, but the caption, favourite or location it holds was attached to nothing.
-    SidecarWithoutPair,
+    SidecarWithoutPair {
+        /// Whether there was a file it may be of, and nothing that says so.
+        ambiguous: bool,
+    },
 }
 
 impl From<&ScanNote> for ImportOutcome {
     fn from(note: &ScanNote) -> Self {
         match note {
-            ScanNote::SidecarWithoutPair => Self::SidecarWithoutPair,
+            ScanNote::SidecarWithoutPair => Self::SidecarWithoutPair { ambiguous: false },
+            ScanNote::AmbiguousSidecar => Self::SidecarWithoutPair { ambiguous: true },
             ScanNote::UnreadableSidecar(reason) => {
                 Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
             }
@@ -186,7 +190,7 @@ impl ImportExecutionSummary {
     pub fn sidecar_without_pair_count(&self) -> usize {
         self.outcomes
             .iter()
-            .filter(|(_, o)| matches!(o, ImportOutcome::SidecarWithoutPair))
+            .filter(|(_, o)| matches!(o, ImportOutcome::SidecarWithoutPair { .. }))
             .count()
     }
 

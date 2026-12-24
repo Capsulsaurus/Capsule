@@ -319,8 +319,8 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
-        ImportOutcome::SidecarWithoutPair => {
-            format!("? {msg} (metadata sidecar with no file to pair)").yellow()
+        ImportOutcome::SidecarWithoutPair { ambiguous } => {
+            format!("? {msg} ({})", import_report::unpaired(*ambiguous)).yellow()
         }
         _ => format!("- {msg}").dimmed(),
     }

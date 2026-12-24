@@ -138,6 +138,15 @@ impl ImportReport {
     }
 }
 
+/// Why an exporter's sidecar reached no file.
+pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
+    if ambiguous {
+        "a metadata sidecar that may be of more than one file, or of another export"
+    } else {
+        "a metadata sidecar with no file to pair"
+    }
+}
+
 fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     let mut line = FileImportOutcome {
         path: path.display().to_string(),
@@ -176,9 +185,9 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::LivePhotoWithoutPair => {
             line.error = Some("a Live Photo half without its pair".to_owned());
         }
-        ImportOutcome::SidecarWithoutPair => {
+        ImportOutcome::SidecarWithoutPair { ambiguous } => {
             line.status = FileImportStatus::SidecarWithoutPair;
-            line.error = Some("a metadata sidecar with no file to pair".to_owned());
+            line.error = Some(unpaired(*ambiguous).to_owned());
         }
     }
     line

@@ -290,7 +290,7 @@ fn build_archive(root: &Path) -> Media {
     );
     write(
         &year.join("very-long-holiday-photo-name-0.json"),
-        br#"{"description":"Truncated sidecar","photoTakenTime":{"timestamp":"1630000000"},"favorited":false}"#,
+        br#"{"title":"very-long-holiday-photo-name-002.jpg","description":"Truncated sidecar","photoTakenTime":{"timestamp":"1630000000"},"favorited":false}"#,
     );
 
     // ── Quirk: the media file and its sidecar in *different* export parts ──
@@ -494,7 +494,7 @@ fn a_takeout_export_imports_through_the_cli_with_its_exporter_metadata() {
         "the duplicate must pair with `beach.jpg(1).json`, not with `beach.jpg.json`"
     );
 
-    // ── Quirk: the truncated sidecar pairs on its shared prefix ──
+    // ── Quirk: the truncated sidecar pairs on its title ──
     assert_eq!(
         authored(&ws, &fx.media.truncated).0,
         Some("Truncated sidecar".to_string())

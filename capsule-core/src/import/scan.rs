@@ -37,6 +37,9 @@ impl ImportCandidate {
 pub enum ScanNote {
     /// An exporter's metadata sidecar that describes no file of the export.
     SidecarWithoutPair,
+    /// An exporter's metadata sidecar that fits more than one file, or one of what may be another
+    /// export. It is given to none of them, because its caption, time and place would be signed.
+    AmbiguousSidecar,
     /// An exporter's metadata sidecar that could not be read or parsed; carries the reason. The
     /// file it stands beside still imports, without the sidecar's metadata.
     UnreadableSidecar(String),

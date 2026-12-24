@@ -24,8 +24,9 @@
 //! - **Edited / original pairs.** `photo.jpg` (original) and `photo-edited.jpg` (Google's edit)
 //!   collapse into one stacked candidate — the edited rendition never becomes a separate asset.
 //! - **Split archives.** A media file and its JSON sidecar can land in different export parts; all
-//!   parts are walked into one pool before pairing, and a file is known by its folder below the
-//!   export's own `Takeout` folder, so the pair is reunited and every layout gives one plan.
+//!   parts are walked first, and [`layout`] says which places on disk are parts of one export, so
+//!   the pair is reunited and every layout gives one plan. A record that fits a photo only by
+//!   guessing is reported and not used.
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
@@ -40,6 +41,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use walkdir::WalkDir;
 
+use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
 use crate::import::archive::{self, SourceStat};
 use crate::import::importers::{
@@ -49,9 +51,15 @@ use crate::import::importers::{
 use crate::import::scanner::is_os_folder_metadata;
 use crate::lifecycle::scan_exif;
 
+mod layout;
+
 /// Minimum shared-prefix length before the truncation fallback will pair a media file with a
 /// truncated JSON sidecar — long enough that unrelated files in the same folder never collide.
 const TRUNCATION_MIN_PREFIX: usize = 16;
+
+/// The least length of a media file's name that may have been cut short itself. The exporter cuts
+/// at 47 characters; one that is clearly shorter is whole, and its title says the same.
+const CUT_NAME_BYTES: usize = 40;
 
 /// Google localizes the "-edited" suffix it appends to an edited rendition; a representative set of
 /// the common locales. Matched case-insensitively against the file stem.
@@ -274,25 +282,69 @@ fn media_key_from_name(name: &str) -> MediaKey {
     MediaKey { base, ext, dup }
 }
 
-/// Strip a (possibly truncated) `.supplemental-metadata` suffix, matched on its stable stem.
+/// Strip a `.supplemental-metadata` suffix, which is cut short where the whole name would be too
+/// long: `photo.jpg.supplemental-me`, `photo.jpg.s`, `photo.jpg.`.
 fn strip_supplemental(s: &str) -> &str {
-    match s.find(".supplemental") {
-        Some(idx) => &s[..idx],
-        None => s,
+    match s.rsplit_once('.') {
+        Some((media, tail))
+            if media.contains('.') && "supplemental-metadata".starts_with(&tail.to_lowercase()) =>
+        {
+            media
+        }
+        _ => s,
     }
 }
 
-/// Reduce a JSON sidecar filename to the media it targets: the normalized [`MediaKey`] plus the raw
-/// target string (for the truncation-prefix fallback). Returns `None` for a non-`.json` name.
-fn parse_sidecar_target(json_name: &str) -> Option<(MediaKey, String)> {
-    let lower = json_name.to_lowercase();
-    let body = lower.strip_suffix(".json")?;
-    // The dup counter, when present, sits after the media extension: `photo.jpg(1)`.
-    let (body, dup) = split_trailing_dup(body);
-    let target_raw = strip_supplemental(&body).to_string();
-    let mut key = media_key_from_name(&target_raw);
-    key.dup = dup;
-    Some((key, target_raw))
+/// Insert the counter `n` of a repeated name where a media file has it: `photo.jpg` and 1 give
+/// `photo(1).jpg`.
+fn numbered(name: &str, n: u32) -> String {
+    if n == 0 {
+        return name.to_owned();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}({n}).{ext}"),
+        None => format!("{name}({n})"),
+    }
+}
+
+/// The media file a sidecar's own name speaks of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Target {
+    /// What stands before `.json` and the counter, in the case it was written: the media file's
+    /// name before it was numbered, or the start of it.
+    start: String,
+    /// The counter of a repeated name, which a sidecar has at its end: `photo.jpg(1).json`. The
+    /// one in `photo(1).jpg.json` is the user's own, and part of the name.
+    counter: u32,
+}
+
+impl Target {
+    /// Read the name of a sidecar. `None` for one that is not `.json`.
+    fn parse(json_name: &str) -> Option<Self> {
+        let at = json_name.len().checked_sub(".json".len())?;
+        let (body, ext) = json_name.split_at_checked(at)?;
+        if !ext.eq_ignore_ascii_case(".json") {
+            return None;
+        }
+        let (body, counter) = split_trailing_dup(body);
+        Some(Self {
+            start: strip_supplemental(&body).to_owned(),
+            counter,
+        })
+    }
+
+    /// The name of the media file, when this one is whole.
+    fn media_name(&self) -> String {
+        numbered(&self.start, self.counter)
+    }
+}
+
+/// Whether `file`, a name as the archive has it, can be the start of `title`, the name the user
+/// gave: the archive writes `_` for what a file name cannot hold.
+fn is_start_of(file: &str, title: &str) -> bool {
+    let mut title = title.chars();
+    file.chars()
+        .all(|c| title.next().is_some_and(|t| c == t || c == '_'))
 }
 
 /// Strip Google's localized `-edited` suffix from a stem, returning the original base if present.
@@ -361,89 +413,14 @@ fn parent_dir_name_lower(path: &Path) -> Option<String> {
         .map(|n| n.to_string_lossy().to_lowercase())
 }
 
-/// Which part of which export a name says it is: `takeout-20260101T000000Z-002.zip` is part 2 of
-/// the export of that instant, and `…-1-002.zip` is numbered twice. A browser's `(1)` is dropped. A
-/// name without the instant is somebody's own, and says nothing.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct PartName {
-    export: String,
-    numbers: Vec<u32>,
-}
-
-impl PartName {
-    fn parse(path: &Path) -> Option<Self> {
-        let name = file_name_lower(path);
-        let stem = name.strip_suffix(".zip").unwrap_or(&name);
-        let stem = split_trailing_dup(stem).0;
-        let mut fields = stem.trim_end().strip_prefix("takeout-")?.split('-');
-        let export = fields.next()?;
-        jiff::civil::DateTime::strptime("%Y%m%dt%H%M%Sz", export).ok()?;
-        let numbers: Vec<u32> = fields.map(str::parse).collect::<Result<_, _>>().ok()?;
-        (!numbers.is_empty()).then(|| Self {
-            export: export.to_owned(),
-            numbers,
-        })
-    }
-}
-
-/// The first number that no part of an export has and a later one shows there must be, as the
-/// name spells it. Which of two numbers counts the parts is not documented, so each may.
-fn missing_part(parts: &BTreeSet<Vec<u32>>) -> Option<String> {
-    let mut following: BTreeMap<u32, BTreeSet<Vec<u32>>> = BTreeMap::new();
-    for part in parts {
-        if let Some((first, rest)) = part.split_first() {
-            following.entry(*first).or_default().insert(rest.to_vec());
-        }
-    }
-    let gap = (1..)
-        .zip(following.keys())
-        .find(|(due, found)| *found > due);
-    if let Some((due, _)) = gap {
-        return Some(due.to_string());
-    }
-    following
-        .iter()
-        .find_map(|(first, rest)| missing_part(rest).map(|part| format!("{first}-{part}")))
-}
-
 // ── The walk ─────────────────────────────────────────────────────────────────
-
-/// The folder of an export a file is in, however its parts are laid out on disk: parts share
-/// folders, and a photo's record is in the same folder as the photo, often in another part.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Folder {
-    /// The export the part's name gives, or `None` for a tree that has no such name.
-    export: Option<String>,
-    /// The folder below the export's `Takeout` folder, or below the root where there is none.
-    path: PathBuf,
-}
-
-impl Folder {
-    fn of(root: &Path, file: &Path) -> Self {
-        let inside = file.strip_prefix(root).unwrap_or(file);
-        let parent = inside.parent().unwrap_or(Path::new(""));
-        let mut below = parent.components();
-        let mut export = PartName::parse(root).map(|part| part.export);
-        let path = loop {
-            match below.next() {
-                Some(part) if part.as_os_str() == "Takeout" => break below.as_path(),
-                Some(part) => {
-                    let name = PartName::parse(Path::new(part.as_os_str()));
-                    export = name.map(|part| part.export).or(export);
-                }
-                None => break parent,
-            }
-        };
-        Self {
-            export,
-            path: path.to_path_buf(),
-        }
-    }
-}
 
 struct MediaFile {
     path: PathBuf,
-    folder: Folder,
+    /// Its folder in the [`Layout`].
+    folder: usize,
+    /// Its name as it is written, and in lower case.
+    name: String,
     file_name: String,
     ext: String,
     key: MediaKey,
@@ -451,14 +428,31 @@ struct MediaFile {
 
 struct SidecarFile {
     path: PathBuf,
-    folder: Folder,
-    file_name: String,
-    target_key: MediaKey,
-    target_raw: String,
+    folder: usize,
+    name: String,
+    target: Target,
     title: Option<String>,
     sidecar: TakeoutSidecar,
     /// Why the record could not be read, when it could not.
     unreadable: Option<String>,
+}
+
+/// The `metadata.json` of an album's folder.
+struct AlbumManifest {
+    path: PathBuf,
+    folder: usize,
+    title: String,
+}
+
+/// Which record each media file has.
+#[derive(Debug, Default)]
+struct Pairs {
+    /// By media file.
+    of: Vec<Option<usize>>,
+    /// The records that a media file has, or a copy of one it has.
+    used: BTreeSet<usize>,
+    /// The records that fit more than one media file, or one of an export they may not be of.
+    ambiguous: BTreeSet<usize>,
 }
 
 /// Accumulated media, per-file sidecars, and album memberships across all export parts.
@@ -466,8 +460,10 @@ struct SidecarFile {
 struct ExportWalk {
     media: Vec<MediaFile>,
     sidecars: Vec<SidecarFile>,
-    /// Album folder name (lowercase) → display title.
-    album_titles: BTreeMap<String, String>,
+    albums: Vec<AlbumManifest>,
+    layout: Layout,
+    /// Every file met, by where it really is: sources may overlap, and a file is one file.
+    met: BTreeSet<PathBuf>,
     /// The archives read, by what their names say they are.
     parts: BTreeSet<PartName>,
     /// The folders that are named for a part, which was extracted into them.
@@ -480,8 +476,10 @@ impl ExportWalk {
     /// Operating-system folder metadata ([`is_os_folder_metadata`]) is left out before either
     /// channel, as the plain scanner does. Every file left out is logged.
     fn absorb_root(&mut self, root: &Path) -> Result<(), AdapterError> {
+        // Where it really is, which a relative path or a link does not say.
+        let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         if root.is_file() {
-            return self.absorb_named_file(root);
+            return self.absorb_named_file(root, &real);
         }
         for entry in WalkDir::new(root) {
             let entry = entry.map_err(|e| AdapterError::Io {
@@ -495,10 +493,11 @@ impl ExportWalk {
                 continue;
             }
             let path = entry.into_path();
-            if is_zip(&path) && self.absorb_found_archive(&path)? {
+            let at = real.join(path.strip_prefix(root).unwrap_or(&path));
+            if is_zip(&path) && self.absorb_found_archive(&path, &at)? {
                 continue;
             }
-            self.absorb_file(root, path);
+            self.absorb_file(&real, path, &at);
         }
         Ok(())
     }
@@ -526,7 +525,7 @@ impl ExportWalk {
 
     /// A root that is one file. An archive is a part of the export; a `.tgz` is refused rather
     /// than imported as one opaque original, which is what the user would find much later.
-    fn absorb_named_file(&mut self, path: &Path) -> Result<(), AdapterError> {
+    fn absorb_named_file(&mut self, path: &Path, real: &Path) -> Result<(), AdapterError> {
         let name = file_name_lower(path);
         // The name is already lower case.
         let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz");
@@ -538,25 +537,25 @@ impl ExportWalk {
         }
         if is_zip(path) {
             let files = list_archive(path)?;
-            self.absorb_part(path, files);
+            self.absorb_part(path, real, files);
         } else {
-            // Its whole path says where it is, since no root does.
-            self.absorb_file(Path::new(""), path.to_path_buf());
+            self.absorb_file(real.parent().unwrap_or(real), path.to_path_buf(), real);
         }
         Ok(())
     }
 
-    fn absorb_part(&mut self, archive: &Path, files: Vec<PathBuf>) {
+    fn absorb_part(&mut self, archive: &Path, real: &Path, files: Vec<PathBuf>) {
         self.parts.extend(PartName::parse(archive));
         for file in files {
-            self.absorb_file(archive, file);
+            let at = real.join(file.strip_prefix(archive).unwrap_or(&file));
+            self.absorb_file(real, file, &at);
         }
     }
 
     /// Absorb a `.zip` found while walking a directory, and say whether it was a part of the
     /// export. A part holds everything under one `Takeout` folder. Any other archive is a file
     /// the user kept, and is imported as one.
-    fn absorb_found_archive(&mut self, path: &Path) -> Result<bool, AdapterError> {
+    fn absorb_found_archive(&mut self, path: &Path, real: &Path) -> Result<bool, AdapterError> {
         let files = match list_archive(path) {
             Ok(files) => files,
             // A part cut short in the download must not pass for a file the user kept.
@@ -574,13 +573,22 @@ impl ExportWalk {
                     .is_ok_and(|name| name.starts_with("Takeout"))
             });
         if is_part {
-            self.absorb_part(path, files);
+            self.absorb_part(path, real, files);
         }
         Ok(is_part)
     }
 
-    /// Sort one file of the export at `root` into the media or the metadata channel, or leave it out.
-    fn absorb_file(&mut self, root: &Path, path: PathBuf) {
+    /// Sort one file of `source`, which really is at `real`, into the media or the metadata
+    /// channel, or leave it out.
+    fn absorb_file(&mut self, source: &Path, path: PathBuf, real: &Path) {
+        if !self.met.insert(real.to_owned()) {
+            tracing::debug!(
+                path = %path.display(),
+                reason = "met_already",
+                "takeout import: left out a file that another source holds too"
+            );
+            return;
+        }
         if is_os_folder_metadata(&path) {
             tracing::debug!(
                 path = %path.display(),
@@ -594,8 +602,13 @@ impl ExportWalk {
             .extension()
             .map_or_default(|e| e.to_string_lossy().to_lowercase());
 
+        let written = path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
+        let folder = real.parent().unwrap_or(real);
         if name == "metadata.json" {
-            self.absorb_album_manifest(&path);
+            let folder = self.layout.folder(source, folder);
+            self.absorb_album_manifest(path, folder);
             return;
         }
         if ext == "json" {
@@ -607,7 +620,8 @@ impl ExportWalk {
                 );
                 return;
             }
-            self.absorb_sidecar(root, path, name);
+            let folder = self.layout.folder(source, folder);
+            self.absorb_sidecar(path, folder, written);
             return;
         }
         if is_takeout_artefact(&name) {
@@ -621,23 +635,24 @@ impl ExportWalk {
         tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
         let key = media_key_from_name(&name);
         self.media.push(MediaFile {
-            folder: Folder::of(root, &path),
+            folder: self.layout.folder(source, folder),
             path,
+            name: written,
             file_name: name,
             ext,
             key,
         });
     }
 
-    fn absorb_album_manifest(&mut self, path: &Path) {
-        let Some(folder) = parent_dir_name_lower(path) else {
+    fn absorb_album_manifest(&mut self, path: PathBuf, folder: usize) {
+        let Some(name) = parent_dir_name_lower(&path) else {
             return;
         };
         // Year buckets ("Photos from 2021") are not user albums.
-        if folder.starts_with("photos from ") {
+        if name.starts_with("photos from ") {
             return;
         }
-        let title = archive::read_bounded(path, MAX_JSON_BYTES)
+        let title = archive::read_bounded(&path, MAX_JSON_BYTES)
             .ok()
             .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).ok())
             .and_then(|m| m.title)
@@ -650,11 +665,15 @@ impl ExportWalk {
         if title.to_lowercase().starts_with("photos from ") {
             return;
         }
-        self.album_titles.insert(folder, title);
+        self.albums.push(AlbumManifest {
+            path,
+            folder,
+            title,
+        });
     }
 
-    fn absorb_sidecar(&mut self, root: &Path, path: PathBuf, file_name: String) {
-        let Some((target_key, target_raw)) = parse_sidecar_target(&file_name) else {
+    fn absorb_sidecar(&mut self, path: PathBuf, folder: usize, name: String) {
+        let Some(target) = Target::parse(&name) else {
             return;
         };
         // A malformed sidecar degrades to an empty record rather than aborting the import. It
@@ -669,11 +688,10 @@ impl ExportWalk {
         };
         let title = sidecar.title.as_ref().map(|t| t.to_lowercase());
         self.sidecars.push(SidecarFile {
-            folder: Folder::of(root, &path),
             path,
-            file_name,
-            target_key,
-            target_raw,
+            folder,
+            name,
+            target,
             title,
             sidecar,
             unreadable,
@@ -681,116 +699,297 @@ impl ExportWalk {
     }
 
     fn into_extracted(mut self) -> ExtractedImport {
-        self.settle_exports();
+        let mut layout = std::mem::take(&mut self.layout);
+        layout.group(&self.held());
+        self.layout = layout;
         // One processing order whatever the walk order and the layout of the parts.
+        let layout = &self.layout;
         self.media.sort_by(|a, b| {
-            (&a.folder, &a.file_name, &a.path).cmp(&(&b.folder, &b.file_name, &b.path))
+            let of = |m: &MediaFile| layout.of(m.folder);
+            (of(a), &a.file_name, &a.path).cmp(&(of(b), &b.file_name, &b.path))
         });
         self.sidecars.sort_by(|a, b| {
-            (&a.folder, &a.file_name, &a.path).cmp(&(&b.folder, &b.file_name, &b.path))
+            let of = |s: &SidecarFile| layout.of(s.folder);
+            (of(a), &a.name, &a.path).cmp(&(of(b), &b.name, &b.path))
         });
+        self.albums
+            .sort_by(|a, b| (layout.of(a.folder), &a.path).cmp(&(layout.of(b.folder), &b.path)));
 
-        let paired = self.pair_sidecars();
-        let mut entries = self.build_entries(&paired);
+        let copy_of = self.copies();
+        let mut pairs = self.pair_sidecars(&copy_of);
+        let mut entries = self.build_entries(&copy_of, &mut pairs);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
-        let notes = self.sidecar_notes(&paired);
+        let notes = self.sidecar_notes(&pairs);
         ExtractedImport { entries, notes }
     }
 
-    /// Where the parts are all of one export, a tree that has no part's name is of it too. Between
-    /// several, only the name tells whose a folder is.
-    fn settle_exports(&mut self) {
-        let folders = || {
-            let media = self.media.iter().map(|m| &m.folder);
-            media.chain(self.sidecars.iter().map(|s| &s.folder))
-        };
-        let exports: BTreeSet<&String> = folders().filter_map(|f| f.export.as_ref()).collect();
-        if exports.len() != 1 {
-            return;
-        }
-        let media = self.media.iter_mut().map(|m| &mut m.folder);
-        for folder in media.chain(self.sidecars.iter_mut().map(|s| &mut s.folder)) {
-            folder.export = None;
-        }
+    /// Every file that says which roots are of one export.
+    fn held(&self) -> Vec<Held<'_>> {
+        let media = self.media.iter();
+        let media = media.map(|m| (m.folder, m.name.as_str(), Holds::File(&m.path)));
+        let sidecars = self.sidecars.iter();
+        let sidecars = sidecars.map(|s| (s.folder, s.name.as_str(), Holds::File(&s.path)));
+        let albums = self.albums.iter();
+        let albums = albums.map(|a| (a.folder, "metadata.json", Holds::Title(&a.title)));
+        media.chain(sidecars).chain(albums).collect()
     }
 
-    /// Every sidecar whose metadata reached no media file, with why: it could not be parsed, or
-    /// it paired with nothing. One reason each; an unreadable sidecar is only ever the former.
-    fn sidecar_notes(&self, paired: &[Option<usize>]) -> Vec<(PathBuf, ScanNote)> {
-        let used: BTreeSet<usize> = paired.iter().flatten().copied().collect();
-        let mut notes: Vec<(PathBuf, ScanNote)> = self
-            .sidecars
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                let note = match &s.unreadable {
-                    Some(reason) => ScanNote::UnreadableSidecar(reason.clone()),
-                    None if used.contains(&i) => return None,
-                    None => ScanNote::SidecarWithoutPair,
-                };
-                tracing::warn!(
-                    path = %s.path.display(),
-                    ?note,
-                    "takeout import: a sidecar's metadata reaches no imported file"
-                );
-                Some((s.path.clone(), note))
+    /// For each media file that is a copy, the one it is a copy of. A part that was downloaded
+    /// twice, or lies beside its extracted folder, brings each of its files again.
+    fn copies(&self) -> Vec<Option<usize>> {
+        let mut first: BTreeMap<(FolderOf<'_>, &str), usize> = BTreeMap::new();
+        let named = self.media.iter().enumerate();
+        named
+            .map(|(i, m)| {
+                let key = (self.layout.of(m.folder), m.name.as_str());
+                let of = *first.entry(key).or_insert(i);
+                // Two of one root whose names only look alike are two photos.
+                let apart = self.layout.root(m.folder) != self.layout.root(self.media[of].folder);
+                apart.then_some(of)
             })
-            .collect();
+            .collect()
+    }
+
+    /// Every record whose metadata reached no media file, with why. One reason each; an
+    /// unreadable sidecar is only ever that.
+    fn sidecar_notes(&self, pairs: &Pairs) -> Vec<(PathBuf, ScanNote)> {
+        let sidecars = self.sidecars.iter().enumerate().filter_map(|(i, s)| {
+            let note = match &s.unreadable {
+                Some(reason) => ScanNote::UnreadableSidecar(reason.clone()),
+                None if pairs.used.contains(&i) => return None,
+                None if pairs.ambiguous.contains(&i) => ScanNote::AmbiguousSidecar,
+                None => ScanNote::SidecarWithoutPair,
+            };
+            Some((s.path.clone(), note))
+        });
+        let albums = self.stray_albums().into_iter();
+        let albums = albums.map(|path| (path.to_owned(), ScanNote::AmbiguousSidecar));
+        let mut notes: Vec<(PathBuf, ScanNote)> = sidecars.chain(albums).collect();
+        for (path, note) in &notes {
+            tracing::warn!(
+                path = %path.display(),
+                ?note,
+                "takeout import: a sidecar's metadata reaches no imported file"
+            );
+        }
         notes.sort_by(|a, b| a.0.cmp(&b.0));
         notes
     }
 
-    /// Pair each media file with at most one sidecar of its own folder, in ordered passes over all
-    /// of them: exact key, `title`, then a truncation-prefix fallback. Each sidecar is consumed
-    /// once. Returns `paired[i]` = the sidecar index for `media[i]`.
+    /// The album manifests with no photo beside them, where the same folder of what may be another
+    /// export has photos and no manifest.
+    fn stray_albums(&self) -> Vec<&Path> {
+        let with_media: BTreeSet<_> = self
+            .media
+            .iter()
+            .map(|m| self.layout.of(m.folder))
+            .collect();
+        let titled: BTreeSet<_> = self
+            .albums
+            .iter()
+            .map(|a| self.layout.of(a.folder))
+            .collect();
+        let untitled: BTreeSet<&Path> = with_media
+            .difference(&titled)
+            .map(|folder| folder.path)
+            .collect();
+        let stray = self.albums.iter().filter(|album| {
+            let folder = self.layout.of(album.folder);
+            self.layout.is_marked(album.folder)
+                && !with_media.contains(&folder)
+                && untitled.contains(folder.path)
+        });
+        stray.map(|album| album.path.as_path()).collect()
+    }
+
+    /// Give each media file at most one record of its own folder, in ordered passes over all of
+    /// them: the name the record's own name gives, in its case and then in any; the name its
+    /// `title` gives, where its own is cut short; and the start of a name.
     ///
     /// A record in another folder is never taken: a same-named photo there is another photo, and
-    /// its caption, time and place would be signed onto this one.
-    fn pair_sidecars(&self) -> Vec<Option<usize>> {
-        let mut beside: BTreeMap<&Folder, Vec<usize>> = BTreeMap::new();
-        for (i, sidecar) in self.sidecars.iter().enumerate() {
-            beside.entry(&sidecar.folder).or_default().push(i);
-        }
-        let mut used = vec![false; self.sidecars.len()];
-        let mut paired = vec![None; self.media.len()];
-        let passes: [fn(&SidecarFile, &MediaFile) -> bool; 3] = [
-            |s, m| s.target_key == m.key,
-            |s, m| s.title.as_deref() == Some(m.file_name.as_str()),
-            |s, m| truncation_match(&s.target_raw, &m.file_name),
+    /// its caption, time and place would be signed onto this one. Nor is one that fits two photos.
+    fn pair_sidecars(&self, copy_of: &[Option<usize>]) -> Pairs {
+        let mut pairs = Pairs {
+            of: vec![None; self.media.len()],
+            ..Pairs::default()
+        };
+        let passes: [(NameOfRecord, NameOfMedia); 3] = [
+            (|s| Some(s.target.media_name()), |m| m.name.clone()),
+            (
+                |s| Some(s.target.media_name().to_lowercase()),
+                |m| m.file_name.clone(),
+            ),
+            (title_name, |m| m.file_name.clone()),
         ];
-        for matches in passes {
-            for (m, pair) in self.media.iter().zip(&mut paired) {
-                if pair.is_some() {
-                    continue;
+        for (of_record, of_media) in passes {
+            self.pair_by_name(copy_of, &mut pairs, of_record, of_media);
+        }
+        self.pair_by_start(copy_of, &mut pairs);
+        for (copy, first) in copy_of.iter().enumerate() {
+            if let Some(first) = first {
+                pairs.of[copy] = pairs.of[*first];
+            }
+        }
+        // A copy of a record that is used says nothing that is lost.
+        let said: BTreeMap<_, &SidecarFile> = pairs
+            .used
+            .iter()
+            .map(|i| &self.sidecars[*i])
+            .map(|s| ((self.layout.of(s.folder), s.target.media_name()), s))
+            .collect();
+        let copies = (0..self.sidecars.len()).filter(|i| !pairs.used.contains(i));
+        let copies: Vec<usize> = copies
+            .filter(|i| {
+                let s = &self.sidecars[*i];
+                said.get(&(self.layout.of(s.folder), s.target.media_name()))
+                    .is_some_and(|used| same_content(&used.path, &s.path))
+            })
+            .collect();
+        pairs.used.extend(copies);
+        self.note_other_exports(&mut pairs);
+        pairs
+    }
+
+    /// The records no media file has yet, by folder and `name`.
+    fn free_records(
+        &self,
+        pairs: &Pairs,
+        name: NameOfRecord,
+    ) -> BTreeMap<(FolderOf<'_>, String), Vec<usize>> {
+        let mut found: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        for (i, sidecar) in self.sidecars.iter().enumerate() {
+            if let Some(name) = name(sidecar).filter(|_| !pairs.used.contains(&i)) {
+                let key = (self.layout.of(sidecar.folder), name);
+                found.entry(key).or_default().push(i);
+            }
+        }
+        found
+    }
+
+    fn pair_by_name(
+        &self,
+        copy_of: &[Option<usize>],
+        pairs: &mut Pairs,
+        of_record: NameOfRecord,
+        of_media: NameOfMedia,
+    ) {
+        let records = self.free_records(pairs, of_record);
+        let mut wanted: BTreeMap<(FolderOf<'_>, String), Vec<usize>> = BTreeMap::new();
+        for (i, media) in self.media.iter().enumerate() {
+            if pairs.of[i].is_none() && copy_of[i].is_none() {
+                let key = (self.layout.of(media.folder), of_media(media));
+                wanted.entry(key).or_default().push(i);
+            }
+        }
+        for (key, media) in wanted {
+            let Some(records) = records.get(&key) else {
+                continue;
+            };
+            let readable = records
+                .iter()
+                .find(|i| self.sidecars[**i].unreadable.is_none());
+            let first = *readable.unwrap_or(&records[0]);
+            // `photo.jpg.json` and `photo.jpg.supplemental-metadata.json` are both of `photo.jpg`,
+            // and one is enough. `photo(1).jpg.json` and `photo.jpg(1).json` are of two photos.
+            let same = records.iter().all(|i| {
+                self.sidecars[*i].target == self.sidecars[first].target
+                    || same_content(&self.sidecars[*i].path, &self.sidecars[first].path)
+            });
+            if let ([media], true) = (media.as_slice(), same) {
+                pairs.of[*media] = Some(first);
+                pairs.used.insert(first);
+            } else {
+                pairs.ambiguous.extend(records);
+            }
+        }
+    }
+
+    /// Pair the records whose names were cut short, by the start of a media file's name. Only a
+    /// record with a title that fits one file, which no other record fits, is taken.
+    fn pair_by_start(&self, copy_of: &[Option<usize>], pairs: &mut Pairs) {
+        let mut beside: BTreeMap<FolderOf<'_>, Vec<usize>> = BTreeMap::new();
+        for (i, media) in self.media.iter().enumerate() {
+            if pairs.of[i].is_none() && copy_of[i].is_none() {
+                let folder = self.layout.of(media.folder);
+                beside.entry(folder).or_default().push(i);
+            }
+        }
+        let mut fits: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut times: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, sidecar) in self.sidecars.iter().enumerate() {
+            if pairs.used.contains(&i) || pairs.ambiguous.contains(&i) {
+                continue;
+            }
+            let folder = beside.get(&self.layout.of(sidecar.folder));
+            let fitting = folder.into_iter().flatten().copied();
+            let fitting: Vec<usize> = fitting
+                .filter(|m| starts_alike(sidecar, &self.media[*m]))
+                .collect();
+            for media in &fitting {
+                *times.entry(*media).or_default() += 1;
+            }
+            fits.push((i, fitting));
+        }
+        for (record, media) in fits {
+            match media.as_slice() {
+                [] => {}
+                [media] if times[media] == 1 && self.sidecars[record].title.is_some() => {
+                    pairs.of[*media] = Some(record);
+                    pairs.used.insert(record);
                 }
-                let folder = beside.get(&m.folder).map_or(&[][..], Vec::as_slice);
-                let chosen = folder
-                    .iter()
-                    .copied()
-                    .find(|&i| !used[i] && matches(&self.sidecars[i], m));
-                if let Some(i) = chosen {
-                    used[i] = true;
-                    *pair = Some(i);
+                _ => {
+                    pairs.ambiguous.insert(record);
                 }
             }
         }
-        paired
+    }
+
+    /// Mark the records left over that name a photo without one in the same folder of what may be
+    /// another export.
+    fn note_other_exports(&self, pairs: &mut Pairs) {
+        let elsewhere: BTreeSet<(&Path, &str)> = self
+            .media
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| pairs.of[*i].is_none() && self.layout.is_marked(m.folder))
+            .map(|(_, m)| (self.layout.of(m.folder).path, m.name.as_str()))
+            .collect();
+        for (i, sidecar) in self.sidecars.iter().enumerate() {
+            let name = sidecar.target.media_name();
+            let path = self.layout.of(sidecar.folder).path;
+            if !pairs.used.contains(&i)
+                && self.layout.is_marked(sidecar.folder)
+                && elsewhere.contains(&(path, name.as_str()))
+            {
+                pairs.ambiguous.insert(i);
+            }
+        }
     }
 
     /// Group media into candidates (collapsing edited/original pairs) and fold each entry.
-    fn build_entries(&self, paired: &[Option<usize>]) -> Vec<SourceEntry> {
+    fn build_entries(&self, copy_of: &[Option<usize>], pairs: &mut Pairs) -> Vec<SourceEntry> {
+        let mut titles: BTreeMap<FolderOf<'_>, &str> = BTreeMap::new();
+        for album in &self.albums {
+            let folder = self.layout.of(album.folder);
+            titles.entry(folder).or_insert(&album.title);
+        }
         // Group by (folder, original-stem, ext, dup): an edited rendition shares its original's key.
-        type GroupKey<'a> = (&'a Folder, String, String, u32);
+        type GroupKey<'a> = (FolderOf<'a>, String, String, u32);
         let mut groups: BTreeMap<GroupKey<'_>, Vec<usize>> = BTreeMap::new();
+        let mut entries = Vec::new();
         for (mi, m) in self.media.iter().enumerate() {
+            if copy_of[mi].is_some() {
+                // The same bytes again, which the planner finds to be a duplicate.
+                entries.push(self.entry_for(mi, &[], pairs, &titles));
+                continue;
+            }
             let base = strip_edited_marker(&m.key.base).unwrap_or_else(|| m.key.base.clone());
             groups
-                .entry((&m.folder, base, m.key.ext.clone(), m.key.dup))
+                .entry((self.layout.of(m.folder), base, m.key.ext.clone(), m.key.dup))
                 .or_default()
                 .push(mi);
         }
 
-        let mut entries = Vec::new();
         for indices in groups.values() {
             let originals: Vec<usize> = indices
                 .iter()
@@ -805,10 +1004,15 @@ impl ExportWalk {
 
             if originals.len() == 1 && !editeds.is_empty() {
                 // One stacked candidate: original is primary, each edited rendition an alternate.
-                entries.push(self.entry_for(originals[0], &editeds, paired));
+                // An entry has one record, so one that the rendition has of its own is reported.
+                for record in editeds.iter().filter_map(|&i| pairs.of[i]) {
+                    pairs.used.remove(&record);
+                    pairs.ambiguous.insert(record);
+                }
+                entries.push(self.entry_for(originals[0], &editeds, pairs, &titles));
             } else {
                 for &i in indices {
-                    entries.push(self.entry_for(i, &[], paired));
+                    entries.push(self.entry_for(i, &[], pairs, &titles));
                 }
             }
         }
@@ -817,15 +1021,19 @@ impl ExportWalk {
 
     /// Build a [`SourceEntry`] for the primary media `pi`, stacking `extras` as alternates and
     /// folding the primary's exporter sidecar + album membership.
-    fn entry_for(&self, pi: usize, extras: &[usize], paired: &[Option<usize>]) -> SourceEntry {
+    fn entry_for(
+        &self,
+        pi: usize,
+        extras: &[usize],
+        pairs: &Pairs,
+        titles: &BTreeMap<FolderOf<'_>, &str>,
+    ) -> SourceEntry {
         let primary = &self.media[pi];
-        let sidecar = paired[pi].map(|si| &self.sidecars[si].sidecar);
+        let sidecar = pairs.of[pi].map(|si| &self.sidecars[si].sidecar);
         let exif =
             SourceStat::of(&primary.path).map_or_default(|stat| scan_exif(&primary.path, stat.len));
-        let albums: Vec<String> = parent_dir_name_lower(&primary.path)
-            .and_then(|folder| self.album_titles.get(&folder).cloned())
-            .into_iter()
-            .collect();
+        let albums = titles.get(&self.layout.of(primary.folder)).copied();
+        let albums: Vec<String> = albums.map(str::to_owned).into_iter().collect();
         let metadata = fold(&exif, sidecar, albums);
 
         let detected_type = if group::is_video(&primary.ext) {
@@ -872,16 +1080,60 @@ impl ExportWalk {
     }
 }
 
-/// A media file and a truncated sidecar target share a long-enough prefix (either direction).
-fn truncation_match(target_raw: &str, media_name: &str) -> bool {
-    let shared = if media_name.starts_with(target_raw) {
-        target_raw.len()
-    } else if target_raw.starts_with(media_name) {
-        media_name.len()
+/// The name a pass looks for, read from a record or from a media file.
+type NameOfRecord = fn(&SidecarFile) -> Option<String>;
+type NameOfMedia = fn(&MediaFile) -> String;
+
+/// The file name a record's `title` gives, where the record's own name is the start of it. One
+/// that says something else is the record of another photo, whose title is no file name.
+fn title_name(sidecar: &SidecarFile) -> Option<String> {
+    let title = sidecar.title.as_ref()?;
+    is_start_of(&sidecar.target.start.to_lowercase(), title)
+        .then(|| numbered(title, sidecar.target.counter))
+}
+
+/// Whether a record whose name was cut short can be the one of `media`: the names share a start
+/// that is long enough, the counters agree, and the title says nothing else. One without a title
+/// can be, and nothing says that it is.
+fn starts_alike(sidecar: &SidecarFile, media: &MediaFile) -> bool {
+    let start = sidecar.target.start.to_lowercase();
+    // An edited copy has no record. One cut short before `-edited` is of the original.
+    if strip_edited_marker(&media.key.base).is_some() {
+        return false;
+    }
+    let (stem, dotted) = if sidecar.target.counter > 0 {
+        if media.key.dup != sidecar.target.counter {
+            return false;
+        }
+        let ext = &media.key.ext;
+        let dotted = if ext.is_empty() {
+            media.key.base.clone()
+        } else {
+            format!("{}.{ext}", media.key.base)
+        };
+        (media.key.base.as_str(), dotted)
+    } else {
+        let stem = media.file_name.rsplit_once('.');
+        let stem = stem.map_or(media.file_name.as_str(), |(stem, _)| stem);
+        (stem, media.file_name.clone())
+    };
+    let shared = if dotted.starts_with(&start) {
+        start.len()
+    } else if start.starts_with(&dotted) {
+        dotted.len()
     } else {
         return false;
     };
-    shared >= TRUNCATION_MIN_PREFIX
+    if shared < TRUNCATION_MIN_PREFIX {
+        return false;
+    }
+    sidecar.title.as_ref().is_none_or(|title| {
+        let (titled, ext) = title.rsplit_once('.').unwrap_or((title, &media.ext));
+        let whole = titled.chars().count() == stem.chars().count();
+        ext == media.ext
+            && is_start_of(stem, titled)
+            && (whole || media.file_name.len() >= CUT_NAME_BYTES)
+    })
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

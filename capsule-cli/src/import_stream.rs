@@ -141,9 +141,11 @@ impl StreamImportReport {
                         Some(existing_uuid.clone()),
                         None,
                     ),
-                    ImportOutcome::SidecarWithoutPair => {
-                        (StreamFileStatus::SidecarWithoutPair, None, None)
-                    }
+                    ImportOutcome::SidecarWithoutPair { ambiguous } => (
+                        StreamFileStatus::SidecarWithoutPair,
+                        None,
+                        Some(crate::import_report::unpaired(*ambiguous).to_owned()),
+                    ),
                     ImportOutcome::CorruptUnreadable(reason)
                     | ImportOutcome::PermissionDenied(reason) => {
                         (StreamFileStatus::Failed, None, Some(reason.clone()))

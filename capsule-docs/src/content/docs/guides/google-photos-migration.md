@@ -101,8 +101,12 @@ the import, which is why the verification below is not optional.
   no file to pair or as unreadable (`--json` calls them `sidecar_without_pair` and `failed`). The
   photo still imports, but without that JSON's caption, favorite or fallback time and location.
   Pairing looks only in the photo's own folder of the export, and tries the exact name, then the
-  JSON's recorded title, then a shared name prefix of at least 16 characters, so a renamed file or
-  a shorter truncated name can leave its sidecar unpaired.
+  JSON's recorded title, then a shared name prefix of at least 16 characters that the title agrees
+  with, so a renamed file or a shorter truncated name can leave its sidecar unpaired.
+- **A sidecar is never given to a photo on a guess.** One that fits two photos, or a photo that may
+  be of another export, is reported and not used. This can happen when you import several exports at
+  once from parts that were renamed. Import them one at a time, or give each part the name it was
+  downloaded with (`takeout-20260101T000000Z-001.zip`).
 - **Edited copies are recognized by a fixed set of localized suffixes** (`-edited`, `-bearbeitet`,
   `-modifié` and a few others). An edited copy in a language outside that set imports as its own
   asset instead of stacking with its original.
