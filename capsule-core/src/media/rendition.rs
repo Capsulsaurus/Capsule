@@ -163,7 +163,7 @@ pub fn render_still(
         let options = format
             .options(common)
             .ok_or_else(|| failed("this build has no encoder for it".to_owned()))?;
-        let image = widen(&frame).map_err(&failed)?;
+        let image = widen(&frame).map_err(failed)?;
         let made = encode_rgb_image_to_vec(&image, &ImageMetadata::default(), &options)
             .map_err(|e| failed(e.to_string()))?;
         match profile {
