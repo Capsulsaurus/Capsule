@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ServerGateway } from './server-gateway';
+import { AccountGateway, ServerGateway } from './server-gateway';
 import type { ChainReader } from './sync/chain';
 import { MemoryPersistence } from './sync/persistence';
 import { SyncStore } from './sync/store';
@@ -307,5 +307,55 @@ describe('ServerGateway — a library moved to another sync epoch', () => {
         await gateway.refresh();
         expect(await ids(gateway)).toEqual(['edited', 'lost']);
         expect((await persistence.load())?.cursor).toBe('c1');
+    });
+});
+
+describe('AccountGateway — two accounts in one browser', () => {
+    test('each reads its own library, and the one that comes back is held to its marks', async () => {
+        const page = (syncEpoch: bigint, assetId: string): SyncResponse => ({
+            entries: [entry({ syncSeq: 5n, assetId })],
+            nextCursor: `after-${assetId}`,
+            hasMore: false,
+            syncEpoch,
+        });
+        const feeds: Record<string, SyncResponse[]> = {
+            // The second pull of `ada` serves an epoch below the one it was in.
+            ada: [page(7n, 'adas'), page(6n, 'rolled-back')],
+            bea: [page(1n, 'beas')],
+        };
+        const rows = new Map<string, MemoryPersistence>();
+        let signedIn: string | null = 'ada';
+        // A page load: the memory is gone, and the browser's database is not.
+        const load = () =>
+            new AccountGateway(
+                () => signedIn,
+                (account) => {
+                    const row = rows.get(account) ?? new MemoryPersistence();
+                    rows.set(account, row);
+                    return makeGateway(
+                        new ScriptedTransport(feeds[account]),
+                        row,
+                    ).gateway;
+                },
+            );
+        const ids = async (gateway: AccountGateway) =>
+            (await gateway.listAssets()).map((asset) => asset.id);
+
+        let gateway = load();
+        expect(await ids(gateway)).toEqual(['adas']);
+        signedIn = null;
+        expect(await ids(gateway)).toEqual([]);
+        expect(await gateway.getAlbum('album-a')).toBeNull();
+
+        // A lower epoch than the other account's is no rewind of this one's.
+        signedIn = 'bea';
+        expect(await ids(gateway)).toEqual(['beas']);
+        gateway = load();
+        expect(await ids(gateway)).toEqual(['beas']);
+
+        signedIn = 'ada';
+        expect(await ids(gateway)).toEqual(['adas']);
+        expect((await rows.get('ada')?.load())?.epoch).toBe('7');
+        expect((await rows.get('bea')?.load())?.epoch).toBe('1');
     });
 });

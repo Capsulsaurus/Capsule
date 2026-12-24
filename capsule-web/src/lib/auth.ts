@@ -46,6 +46,23 @@ export function getAccessToken(): string | null {
     return localStorage.getItem(ACCESS_TOKEN_KEY);
 }
 
+/**
+ * The account this browser is signed in to: the subject of the access token, or `null` when there is
+ * no token to read one from. This page ships with the server that writes the token, so the two agree
+ * on its shape. Nothing is verified here: it says whose cached state to use, not what is allowed.
+ */
+export function getAccountId(): string | null {
+    const payload = getAccessToken()?.split('.')[1];
+    if (!payload) return null;
+    try {
+        const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+        const subject: unknown = JSON.parse(json).sub;
+        return typeof subject === 'string' && subject !== '' ? subject : null;
+    } catch {
+        return null;
+    }
+}
+
 export function getRefreshToken(): string | null {
     return localStorage.getItem(REFRESH_TOKEN_KEY);
 }

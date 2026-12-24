@@ -20,7 +20,7 @@
  */
 
 import type { Album, Asset } from '@/domain';
-import { getAccessToken } from '@/lib/auth';
+import { getAccessToken, getAccountId } from '@/lib/auth';
 import type { CapsuleGateway } from '../gateway';
 import { type ChainReader, WasmChainReader } from './sync/chain';
 import { IndexedDbPersistence, type SyncPersistence } from './sync/persistence';
@@ -213,6 +213,51 @@ export class ServerGateway implements CapsuleGateway {
     }
 }
 
+/**
+ * The gateway of whichever account is signed in, one {@link ServerGateway} each.
+ *
+ * What a gateway holds is what its account's feed may not go back on, so no account reads or writes
+ * another's, and signing out clears none of it: the account that comes back is held to the epoch and
+ * the marks it left. With nobody signed in there is nothing to show and nothing is asked.
+ */
+export class AccountGateway implements CapsuleGateway {
+    private readonly gateways = new Map<string, ServerGateway>();
+
+    constructor(
+        private readonly account: () => string | null,
+        private readonly open: (account: string) => ServerGateway,
+    ) {}
+
+    async listAssets(): Promise<Asset[]> {
+        return (await this.current()?.listAssets()) ?? [];
+    }
+
+    async listAlbums(): Promise<Album[]> {
+        return (await this.current()?.listAlbums()) ?? [];
+    }
+
+    async getAlbum(id: string): Promise<Album | null> {
+        return (await this.current()?.getAlbum(id)) ?? null;
+    }
+
+    async getAlbumAssets(albumId: string): Promise<Asset[]> {
+        return (await this.current()?.getAlbumAssets(albumId)) ?? [];
+    }
+
+    private current(): ServerGateway | undefined {
+        const account = this.account();
+        if (account === null) {
+            return undefined;
+        }
+        let gateway = this.gateways.get(account);
+        if (!gateway) {
+            gateway = this.open(account);
+            this.gateways.set(account, gateway);
+        }
+        return gateway;
+    }
+}
+
 /** Map a key-free asset record to the UI's display shape (placeholders where encrypted). */
 function toAsset(record: AssetRecord): Asset {
     return {
@@ -269,18 +314,23 @@ function protocolDate(protocolVersion: string): Date {
 
 /**
  * Build the browser-backed gateway: REST transport → in-memory store → IndexedDB
- * persistence, with the bearer token pulled from the auth token store. Called from
- * `../index.ts`; all DOM/network access is lazy, so import + construction are side-effect
- * free.
+ * persistence, one of each per account, with the bearer token pulled from the auth token store.
+ * Called from `../index.ts`; all DOM/network access is lazy, so import + construction are
+ * side-effect free.
  */
-export function createBrowserServerGateway(): ServerGateway {
-    return new ServerGateway({
-        transport: new RestSyncTransport({
-            baseUrl: API_BASE,
-            accessToken: getAccessToken,
-        }),
-        store: new SyncStore(),
-        persistence: new IndexedDbPersistence(),
-        chain: new WasmChainReader(API_BASE, getAccessToken),
+export function createBrowserServerGateway(): CapsuleGateway {
+    return new AccountGateway(getAccountId, (account) => {
+        // A pull still running when another account signs in must not go on with its token.
+        const accessToken = () =>
+            getAccountId() === account ? getAccessToken() : null;
+        return new ServerGateway({
+            transport: new RestSyncTransport({
+                baseUrl: API_BASE,
+                accessToken,
+            }),
+            store: new SyncStore(),
+            persistence: new IndexedDbPersistence(account),
+            chain: new WasmChainReader(API_BASE, accessToken),
+        });
     });
 }
