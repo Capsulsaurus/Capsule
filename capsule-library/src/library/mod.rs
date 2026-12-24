@@ -41,7 +41,7 @@ pub use paths::{
 pub use rebuild::rebuild_index;
 pub use receipts::{
     CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, ReceiptStoreError,
-    append_receipt, load_receipts, verify_receipt,
+    append_receipt, authenticate_receipt, load_receipts, verify_receipt,
 };
 pub use space::{available_bytes, largest_asset_fits, streaming_recommended};
 pub use storage_verify::{

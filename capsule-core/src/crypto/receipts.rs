@@ -226,9 +226,18 @@ pub struct ReceiptExpectations {
     pub envelope_hash: Option<Hash32>,
 }
 
+/// The version of a receipt that extends its owner's own chain: the newest there is.
+pub const RECEIPT_VERSION: &str = "custody-receipt/v2";
+
+/// The version of a receipt that extends the one chain of its whole server.
+pub const RECEIPT_VERSION_V1: &str = "custody-receipt/v1";
+
 /// Why a fetched receipt was rejected — every variant refuses release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReceiptRejection {
+    /// The receipt is genuine and of a version this build does not know, so what its fields mean
+    /// is not known either. It is no evidence here, and whoever holds its bytes keeps them.
+    UnknownVersion(String),
     /// The signature did not verify under any pinned attestation key.
     Signature,
     /// A field the client can check (`ciphertext_hash`/`size`/`blob_role`/`envelope_hash`) did
@@ -258,8 +267,35 @@ pub fn role_str(role: BlobRole) -> &'static str {
 /// ordering signal (that rides the hash chain, mirroring the manifest `timestamp` rule).
 const RECEIVED_AT_DRIFT_SECS: i64 = 366 * 24 * 3600;
 
+/// Check that one of `pinned_keys` signed `receipt` and that this build knows its version.
+///
+/// # Errors
+///
+/// [`ReceiptRejection::Signature`], and then [`ReceiptRejection::UnknownVersion`]: only a signed
+/// version is worth reporting.
+pub fn authenticate_receipt(
+    receipt: &CustodyReceipt,
+    pinned_keys: &[HybridVerifyingKey],
+) -> Result<(), ReceiptRejection> {
+    if !pinned_keys.iter().any(|k| receipt.verify_under(k)) {
+        return Err(ReceiptRejection::Signature);
+    }
+    match receipt.core.version.as_str() {
+        RECEIPT_VERSION | RECEIPT_VERSION_V1 => Ok(()),
+        version => {
+            tracing::warn!(
+                version,
+                seq = receipt.core.receipt_seq,
+                "a custody receipt of an unknown version is not used as evidence"
+            );
+            Err(ReceiptRejection::UnknownVersion(version.to_owned()))
+        }
+    }
+}
+
 /// Verify a fetched receipt for a finalized upload: the hybrid signature under one of the
-/// `pinned_keys` (the published attestation-key history), then that the server's recomputed
+/// `pinned_keys` (the published attestation-key history) and a known version
+/// ([`authenticate_receipt`]), then that the server's recomputed
 /// facts match what the client sent, then the gross-drift bound on `received_at`.
 ///
 /// `now_unix` is the client's current UNIX time (injected for determinism). Returns `Ok(())`
@@ -270,9 +306,7 @@ pub fn verify_receipt(
     expected: &ReceiptExpectations,
     now_unix: i64,
 ) -> Result<(), ReceiptRejection> {
-    if !pinned_keys.iter().any(|k| receipt.verify_under(k)) {
-        return Err(ReceiptRejection::Signature);
-    }
+    authenticate_receipt(receipt, pinned_keys)?;
     let core = &receipt.core;
     if core.ciphertext_hash != expected.ciphertext_hash {
         return Err(ReceiptRejection::FieldMismatch("ciphertext_hash"));

@@ -238,3 +238,30 @@ fn two_versions_at_one_position_are_both_kept() {
     );
     assert!(owned.verify_under(&key.verifying_key()));
 }
+
+/// A genuine receipt of a version this build does not know proves nothing to it, and its bytes
+/// stay as the server sent them. The signature is judged first: an unsigned version is no news.
+#[test]
+fn a_receipt_of_an_unknown_version_is_no_evidence_and_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let key = signing_key(1);
+    let ct = Hash32([0xAB; 32]);
+    let mut newer = core(1, ct, 4096);
+    newer.version = "custody-receipt/v3".into();
+    let newer = sign(&key, newer);
+    let verify = |key: &HybridSigningKey| {
+        verify_receipt(&newer, &[key.verifying_key()], &expect(ct, 4096), NOW)
+    };
+    assert_eq!(
+        verify(&key),
+        Err(ReceiptRejection::UnknownVersion(
+            "custody-receipt/v3".into()
+        ))
+    );
+    assert_eq!(verify(&signing_key(2)), Err(ReceiptRejection::Signature));
+
+    append_receipt(dir.path(), None, &newer).unwrap();
+    let uuid = Uuid::parse_str(&newer.core.asset_id).unwrap();
+    let kept = load_receipts(dir.path(), &uuid, None).unwrap();
+    assert_eq!(kept[0].to_canonical_cbor(), newer.to_canonical_cbor());
+}

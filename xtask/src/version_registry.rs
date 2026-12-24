@@ -66,9 +66,9 @@ const WIRE: &[Row] = &[
     },
     Row {
         scheme: "OpenAPI `info.version`",
-        declared: "the framework's default",
+        declared: "the protocol date",
         constants: &[],
-        bump: ":rule[V1]",
+        bump: "With it, :rule[V1]",
         class: "—",
     },
     Row {
@@ -300,10 +300,13 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Custody receipt",
-        declared: "{RECEIPT_VERSION}",
-        constants: &[("RECEIPT_VERSION", "capsule-server/src/attestation/mod.rs")],
+        declared: "{RECEIPT_VERSION}; {RECEIPT_VERSION_V1} is still read",
+        constants: &[
+            ("RECEIPT_VERSION", "capsule-core/src/crypto/receipts.rs"),
+            ("RECEIPT_VERSION_V1", "capsule-core/src/crypto/receipts.rs"),
+        ],
         bump: "Non-additive change",
-        class: "—",
+        class: "R",
     },
     Row {
         scheme: "Storage attestation",

@@ -582,6 +582,7 @@ pub(crate) const CONTRACT: &str = include_str!("contract.md");
 /// Sets the document's description to [`CONTRACT`].
 pub(crate) fn describe_contract(document: &mut Document) {
     document.info.description = Some(CONTRACT.trim_end().to_owned());
+    capsule_core::crypto::primitives::PROTOCOL_VERSION.clone_into(&mut document.info.version);
 }
 
 /// Files the protocol window's three response headers under every response (issue #404).

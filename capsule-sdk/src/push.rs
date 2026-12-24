@@ -67,7 +67,8 @@ use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_library::import::UploadTier;
 use capsule_library::library::{
-    BlobRole as CoreBlobRole, CustodyReceipt, ReceiptExpectations, ReceiptRejection, verify_receipt,
+    BlobRole as CoreBlobRole, CustodyReceipt, ReceiptExpectations, ReceiptRejection,
+    authenticate_receipt, verify_receipt,
 };
 use capsule_library::lifecycle::{OriginalChanged, OriginalCiphertext, UploadBundle};
 use serde::Serialize;
@@ -1228,9 +1229,7 @@ fn check_receipt(
         };
         return verify_receipt(receipt, keys, &expected, now_unix);
     }
-    if !keys.iter().any(|key| receipt.verify_under(key)) {
-        return Err(ReceiptRejection::Signature);
-    }
+    authenticate_receipt(receipt, keys)?;
     let core = &receipt.core;
     if core.ciphertext_hash != hash {
         return Err(ReceiptRejection::FieldMismatch("ciphertext_hash"));
