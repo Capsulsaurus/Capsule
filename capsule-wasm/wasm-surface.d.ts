@@ -918,6 +918,15 @@ export class CapsuleApi {
      */
     dropStatus(opaque_id: string, upload_id: string): Promise<DropStatusResponse>;
     /**
+     * Whether a resynced `entry` stands: it is, or follows, the head held for its asset, or none
+     * is held. `GET /v1/blob/{hash}` reads the records between them when the entry does not name
+     * the held head itself.
+     *
+     * A record the server does not serve proves nothing, so the entry does not stand. A server
+     * that does not answer is thrown, and the page is judged again later.
+     */
+    follows(entry: ResyncedEntry): Promise<boolean>;
+    /**
      * `GET /v1/auth/profile`.
      */
     getProfile(): Promise<ProfileResponse>;
@@ -986,6 +995,24 @@ export class CapsuleApi {
      * `POST /v1/auth/login/verify-totp`: complete a sign-in with a code.
      */
     verifyTotpLogin(body: VerifyLoginRequest): Promise<TokenResponse>;
+}
+
+/**
+ * What an entry of a resync is judged by: the entry, and the head held for its asset.
+ */
+export class ResyncedEntry {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Judge it against the head `hash` (lowercase hex), which deleted the asset here or not.
+     * Throws for a `hash` that is none.
+     */
+    against(hash: string, deleted: boolean): void;
+    /**
+     * The entry of `asset_id` carrying `manifest_cbor` (base64, or none), which deletes the
+     * asset or not, and was purged or not.
+     */
+    constructor(asset_id: string, manifest_cbor: string | null | undefined, deleted: boolean, purged: boolean);
 }
 
 /**
@@ -1247,3 +1274,9 @@ export function proveDropPassphrase(verifier_hex: string, opaque_id: string, sen
  * if the Drop Key is malformed.
  */
 export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename?: string | null): WasmSealedDrop;
+
+/**
+ * The chain head an entry of the feed serves for `asset_id`, as lowercase hex: `undefined` for
+ * a `manifest_cbor` (base64) that is no record of that asset.
+ */
+export function servedHead(asset_id: string, manifest_cbor: string): string | undefined;

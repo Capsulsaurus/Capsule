@@ -51,6 +51,7 @@ use crate::federation::RequestSigner;
 use crate::net::{RetryClass, RetryDecision, RetryEngine, Sleeper, TokioSleeper};
 use crate::rest;
 
+pub mod position;
 pub mod reannounce;
 
 // ─── Cursor ──────────────────────────────────────────────────────────────────
@@ -499,73 +500,31 @@ impl SyncState {
 
 // ─── Continuity across a resync (pure) ───────────────────────────────────────
 
-/// What a client holds for one asset, as far as a resync is judged by it: the chain head and
-/// whether that head deleted the asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HeldHead {
-    /// The SHA-256 of the head's provenance record, as the feed served it.
-    pub hash: capsule_core::crypto::hash::Hash32,
-    /// Whether the asset is deleted here.
-    pub deleted: bool,
-}
+pub use capsule_core::crypto::provenance::continuity::{Continuity, HeldHead};
 
-/// How an entry of a resync stands to the head a client holds for its asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Continuity {
-    /// Nothing is held for the asset: the entry applies.
-    New,
-    /// The entry is the held head, deleted or live as it is held: there is nothing to apply.
-    Same,
-    /// The entry's record names the held head as its predecessor: it applies.
-    Extends,
-    /// The entry is neither. It may descend from the held head through records it does not
-    /// carry, which [`descends`] establishes; until then what is held stands.
-    Unproven,
+impl FeedEntry {
+    /// The entry as its place in the chain is judged.
+    fn served(&self) -> capsule_core::crypto::provenance::continuity::ServedEntry<'_> {
+        capsule_core::crypto::provenance::continuity::ServedEntry {
+            asset_id: &self.asset_id,
+            record: &self.manifest_cbor,
+            deleted: self.kind == ChangeKind::Deleted,
+            purged: self.purged,
+        }
+    }
 }
 
 /// The chain head `entry` serves: its record's hash, when the record decodes and is one of the
 /// asset the entry names.
 #[must_use]
 pub fn served_head(entry: &FeedEntry) -> Option<capsule_core::crypto::hash::Hash32> {
-    let record =
-        capsule_core::crypto::provenance::ProvenanceRecord::decode(&entry.manifest_cbor).ok()?;
-    let named = String::from_utf8_lossy(&entry.asset_id);
-    (named == record.asset_id.to_string() || entry.asset_id == record.asset_id.as_bytes())
-        .then(|| capsule_core::crypto::hash::hash_bytes(&entry.manifest_cbor))
+    entry.served().head()
 }
 
 /// Judge one entry of a resync against what is held for its asset.
-///
-/// The server's word that the numbering was rebuilt resets the marks, so during a resync they
-/// order nothing. The chain does: every record names its predecessor, so an entry is newer than
-/// what is held exactly when it descends from it, whatever number it was given. A purge carries
-/// no record; it ends an asset already deleted here and takes back nothing else.
 #[must_use]
 pub fn continuity(held: Option<&HeldHead>, entry: &FeedEntry) -> Continuity {
-    let Some(held) = held else {
-        return Continuity::New;
-    };
-    let Some(served) = served_head(entry) else {
-        let purges = entry.kind == ChangeKind::Deleted && entry.purged && held.deleted;
-        return if purges {
-            Continuity::Extends
-        } else {
-            Continuity::Unproven
-        };
-    };
-    if served == held.hash {
-        // A delete can land with no record of its own, so the head alone does not say that the
-        // asset is live: one entry's word for that is not a restore.
-        return if (entry.kind == ChangeKind::Deleted) == held.deleted {
-            Continuity::Same
-        } else {
-            Continuity::Unproven
-        };
-    }
-    match prior_of(&entry.manifest_cbor, "head") {
-        Ok(Some(prior)) if prior == held.hash => Continuity::Extends,
-        _ => Continuity::Unproven,
-    }
+    entry.served().continuity(held)
 }
 
 /// Whether `entry` descends from `held` through records it does not carry: its chain, walked back
@@ -1038,10 +997,7 @@ fn role_str(role: &rest::types::WireBlobRole) -> &'static str {
 
 // ─── Provenance history ──────────────────────────────────────────────────────
 
-/// The most records [`fetch_history`] walks back from a head: a chain longer than this is
-/// refused ([`HistoryError::TooLong`]) rather than held in memory without bound. Every record of
-/// a chain is one lifecycle write of one asset, so a real chain is far shorter.
-pub const MAX_HISTORY_RECORDS: usize = 4096;
+pub use capsule_core::crypto::provenance::continuity::MAX_HISTORY_RECORDS;
 
 /// The largest provenance record [`fetch_history`] accepts (1 MiB). A record is a signed
 /// manifest and its chain link, a few KiB; anything past this is not one.

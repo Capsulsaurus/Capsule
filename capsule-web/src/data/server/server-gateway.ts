@@ -22,6 +22,7 @@
 import type { Album, Asset } from '@/domain';
 import { getAccessToken } from '@/lib/auth';
 import type { CapsuleGateway } from '../gateway';
+import { type ChainReader, WasmChainReader } from './sync/chain';
 import { IndexedDbPersistence, type SyncPersistence } from './sync/persistence';
 import { type AlbumSummary, type AssetRecord, SyncStore } from './sync/store';
 import {
@@ -29,6 +30,7 @@ import {
     type SyncTransport,
     SyncTransportError,
 } from './sync/transport';
+import type { SyncEntry, SyncResponse } from './sync/wire';
 
 /**
  * The API origin. The transport appends `/v1/sync`.
@@ -40,6 +42,8 @@ import {
  * the path, where a person reading a request log can see it.
  */
 const API_BASE = import.meta.env.PUBLIC_API_URL ?? 'http://localhost:3000';
+/** What the server answers a cursor from before the library's sync epoch moved. */
+const CURSOR_STALE = 'error.sync.cursor_stale';
 /** Page size requested from the feed (the server clamps to its own max). */
 const PAGE_SIZE = 256;
 /** Bound the initial catch-up so a hostile/huge feed cannot spin forever in one pass. */
@@ -50,12 +54,14 @@ export interface ServerGatewayDeps {
     transport: SyncTransport;
     store: SyncStore;
     persistence: SyncPersistence;
+    chain: ChainReader;
 }
 
 export class ServerGateway implements CapsuleGateway {
     private readonly transport: SyncTransport;
     private readonly store: SyncStore;
     private readonly persistence: SyncPersistence;
+    private readonly chain: ChainReader;
     /** Cached hydrate + first-sync pass, so concurrent reads share one bring-up. */
     private ready: Promise<void> | null = null;
 
@@ -63,6 +69,7 @@ export class ServerGateway implements CapsuleGateway {
         this.transport = deps.transport;
         this.store = deps.store;
         this.persistence = deps.persistence;
+        this.chain = deps.chain;
     }
 
     async listAssets(): Promise<Asset[]> {
@@ -117,21 +124,78 @@ export class ServerGateway implements CapsuleGateway {
         await this.sync();
     }
 
+    /**
+     * The page after the store's cursor. When the server moved the library to a higher sync
+     * epoch, whether it refuses the cursor or answers in that epoch, the store starts over and
+     * this is the feed's first page.
+     */
+    private async pull(): Promise<SyncResponse> {
+        try {
+            const page = await this.transport.sync({
+                cursor: this.store.cursor,
+                pageSize: PAGE_SIZE,
+            });
+            if (!this.store.isBehind(page.syncEpoch)) {
+                return page;
+            }
+        } catch (error) {
+            const stale =
+                error instanceof SyncTransportError &&
+                error.errorCode === CURSOR_STALE;
+            if (!stale) {
+                throw error;
+            }
+        }
+        const first = await this.transport.sync({
+            cursor: '',
+            pageSize: PAGE_SIZE,
+        });
+        this.store.beginResync(first.syncEpoch);
+        console.warn(
+            `sync: the library moved to epoch ${first.syncEpoch}; reading the feed again`,
+        );
+        return first;
+    }
+
+    /**
+     * The chain head each entry serves, and the assets whose entry must not replace what is held.
+     * Only a resync has any of those: outside one the high-water marks order the feed.
+     */
+    private async judge(
+        entries: SyncEntry[],
+    ): Promise<{ heads: Map<string, string>; kept: Set<string> }> {
+        const heads = new Map<string, string>();
+        const kept = new Set<string>();
+        for (const entry of entries) {
+            const head = await this.chain.head(entry);
+            if (head !== undefined) {
+                heads.set(entry.assetId, head);
+            }
+            const held = this.store.heldHead(entry.assetId);
+            if (
+                this.store.isResyncing &&
+                held &&
+                !(await this.chain.follows(entry, held))
+            ) {
+                console.warn(
+                    `sync: the served entry of ${entry.assetId} does not follow what is held; it is kept out`,
+                );
+                kept.add(entry.assetId);
+            }
+        }
+        return { heads, kept };
+    }
+
     /** Pull feed pages from the persisted cursor until caught up, applying + persisting. */
     private async sync(): Promise<void> {
         try {
             for (let page = 0; page < MAX_PAGES_PER_SYNC; page++) {
-                const response = await this.transport.sync({
-                    cursor: this.store.cursor,
-                    pageSize: PAGE_SIZE,
-                });
-                if (response.entries.length === 0) {
-                    break;
-                }
+                const response = await this.pull();
+                const { heads, kept } = await this.judge(response.entries);
                 // Throws on rewind / structural — leaves the store intact.
-                this.store.applyPage(response.entries, response.nextCursor);
+                this.store.applyPage(response, heads, kept);
                 await this.persistence.save(this.store.snapshot());
-                if (response.entries.length < PAGE_SIZE) {
+                if (!response.hasMore) {
                     break;
                 }
             }
@@ -217,5 +281,6 @@ export function createBrowserServerGateway(): ServerGateway {
         }),
         store: new SyncStore(),
         persistence: new IndexedDbPersistence(),
+        chain: new WasmChainReader(API_BASE, getAccessToken),
     });
 }

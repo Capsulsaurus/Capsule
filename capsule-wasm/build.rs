@@ -38,6 +38,7 @@ const KEPT: &[(&str, &str)] = &[
     ("get", "/v1/auth/devices"),
     // The library.
     ("get", "/v1/sync"),
+    ("get", "/v1/blob/{hash}"),
     // A share link.
     ("get", "/s/{opaque_id}"),
     ("get", "/s/{opaque_id}/wrapped-secret"),

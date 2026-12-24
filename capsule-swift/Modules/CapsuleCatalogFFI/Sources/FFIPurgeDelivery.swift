@@ -47,7 +47,8 @@ public actor FFIPurgeDelivery: PurgeDelivering, LifecycleDelivering {
     static let pageSize: UInt32 = 500
 
     private let verbs: any FFIPurgeDeliveryVerbs
-    /// The cursor the last completed drain ended at; empty before the first.
+    /// The feed position the last completed drain ended at, as the pull handed it back; empty
+    /// before the first.
     private var cursor = Data()
     /// Every asset the feed has listed, by ``feedKey(_:)``, with the
     /// ``headHash(_:)`` of its latest entry's `manifest_cbor` (empty for one
@@ -195,7 +196,7 @@ public actor FFIPurgeDelivery: PurgeDelivering, LifecycleDelivering {
         var pages = 0
         var entries = 0
         while true {
-            let page = try await verbs.syncPull(cursor: position, pageSize: Self.pageSize)
+            let page = try await verbs.syncPull(state: position, pageSize: Self.pageSize)
             pages += 1
             entries += page.entries.count
             for entry in page.entries {
@@ -208,14 +209,14 @@ public actor FFIPurgeDelivery: PurgeDelivering, LifecycleDelivering {
             }
             purgeLog.debug("feed page \(pages): \(page.entries.count) entries, more=\(page.hasMore, privacy: .public)")
             guard page.hasMore else {
-                position = page.nextCursor
+                position = page.nextState
                 break
             }
-            guard page.nextCursor != position else {
+            guard page.nextState != position else {
                 purgeLog.error("feed drain stopped: a page claims more but did not advance the cursor")
                 throw FeedDrainError.cursorStalled
             }
-            position = page.nextCursor
+            position = page.nextState
         }
         cursor = position
         heads = folded

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { SyncRewindError, SyncStore } from './store';
+import { SyncEpochError, SyncRewindError, SyncStore } from './store';
 import { BlobRole, ChangeKind, type SyncEntry } from './wire';
 
 const PROTOCOL = '2026-07-11';
@@ -16,9 +16,18 @@ function entry(overrides: Partial<SyncEntry> & { syncSeq: bigint }): SyncEntry {
         metadataBlob: 'a'.repeat(64),
         blobs: { derivatives: [] },
         originalHeld: true,
+        purged: false,
         changedAt: '2026-09-01T00:00:00Z',
         ...overrides,
     };
+}
+
+/** Apply a page of epoch 1 that names no chain head. */
+function apply(store: SyncStore, entries: SyncEntry[], nextCursor: string) {
+    store.applyPage(
+        { entries, nextCursor, hasMore: false, syncEpoch: 1n },
+        new Map(),
+    );
 }
 
 function cursor(n: number): string {
@@ -28,7 +37,8 @@ function cursor(n: number): string {
 describe('applyPage — happy path', () => {
     test('applies created entries and advances the cursor', () => {
         const store = new SyncStore();
-        store.applyPage(
+        apply(
+            store,
             [entry({ syncSeq: 1n }), entry({ syncSeq: 2n })],
             cursor(2),
         );
@@ -40,7 +50,8 @@ describe('applyPage — happy path', () => {
         const store = new SyncStore();
         // The feed is monotonic per album, so a real page arrives in ascending sync_seq;
         // listAssets then presents it newest-first.
-        store.applyPage(
+        apply(
+            store,
             [
                 entry({ syncSeq: 1n, assetId: 'old' }),
                 entry({ syncSeq: 3n, assetId: 'mid' }),
@@ -57,12 +68,14 @@ describe('applyPage — happy path', () => {
 
     test('a metadata update replaces the record (e.g. awaiting-original flips)', () => {
         const store = new SyncStore();
-        store.applyPage(
+        apply(
+            store,
             [entry({ syncSeq: 1n, assetId: 'x', originalHeld: false })],
             cursor(1),
         );
         expect(store.listAssets()[0].originalHeld).toBe(false);
-        store.applyPage(
+        apply(
+            store,
             [
                 entry({
                     syncSeq: 2n,
@@ -79,8 +92,9 @@ describe('applyPage — happy path', () => {
 
     test('a tombstone removes the asset', () => {
         const store = new SyncStore();
-        store.applyPage([entry({ syncSeq: 1n, assetId: 'x' })], cursor(1));
-        store.applyPage(
+        apply(store, [entry({ syncSeq: 1n, assetId: 'x' })], cursor(1));
+        apply(
+            store,
             [entry({ syncSeq: 2n, assetId: 'x', kind: ChangeKind.Deleted })],
             cursor(2),
         );
@@ -91,10 +105,10 @@ describe('applyPage — happy path', () => {
 describe('anti-rewind (download-sync client rule)', () => {
     test('a page regressing below the album high-water is surfaced, not applied', () => {
         const store = new SyncStore();
-        store.applyPage([entry({ syncSeq: 5n })], cursor(5));
-        expect(() =>
-            store.applyPage([entry({ syncSeq: 3n })], cursor(3)),
-        ).toThrow(SyncRewindError);
+        apply(store, [entry({ syncSeq: 5n })], cursor(5));
+        expect(() => apply(store, [entry({ syncSeq: 3n })], cursor(3))).toThrow(
+            SyncRewindError,
+        );
         // Store + cursor untouched by the rejected page.
         expect(store.listAssets()).toHaveLength(1);
         expect(store.cursor).toBe(cursor(5));
@@ -102,17 +116,18 @@ describe('anti-rewind (download-sync client rule)', () => {
 
     test('equal sync_seq is a rewind (must strictly increase)', () => {
         const store = new SyncStore();
-        store.applyPage([entry({ syncSeq: 5n })], cursor(5));
-        expect(() =>
-            store.applyPage([entry({ syncSeq: 5n })], cursor(5)),
-        ).toThrow(SyncRewindError);
+        apply(store, [entry({ syncSeq: 5n })], cursor(5));
+        expect(() => apply(store, [entry({ syncSeq: 5n })], cursor(5))).toThrow(
+            SyncRewindError,
+        );
     });
 
     test('high-water is per-album — another album is unaffected', () => {
         const store = new SyncStore();
-        store.applyPage([entry({ syncSeq: 9n, albumId: 'a' })], cursor(9));
+        apply(store, [entry({ syncSeq: 9n, albumId: 'a' })], cursor(9));
         // Album b starting at 1 is fine even though a is at 9.
-        store.applyPage(
+        apply(
+            store,
             [entry({ syncSeq: 1n, albumId: 'b', assetId: 'b1' })],
             cursor(10),
         );
@@ -122,7 +137,8 @@ describe('anti-rewind (download-sync client rule)', () => {
     test('an in-page regression rejects the whole page (no partial application)', () => {
         const store = new SyncStore();
         expect(() =>
-            store.applyPage(
+            apply(
+                store,
                 [
                     entry({ syncSeq: 2n, assetId: 'ok' }),
                     entry({ syncSeq: 1n, assetId: 'bad' }),
@@ -135,9 +151,43 @@ describe('anti-rewind (download-sync client rule)', () => {
     });
 });
 
+describe('sync epochs', () => {
+    test('only a higher epoch resets the marks, over a reload too', () => {
+        const before = new SyncStore();
+        apply(before, [entry({ syncSeq: 5n })], cursor(5));
+        const store = new SyncStore();
+        store.restore(before.snapshot());
+
+        for (const epoch of [0n, 1n]) {
+            expect(() => store.beginResync(epoch)).toThrow(SyncEpochError);
+        }
+        expect(() =>
+            store.applyPage(
+                {
+                    entries: [entry({ syncSeq: 9n })],
+                    nextCursor: cursor(9),
+                    hasMore: false,
+                    syncEpoch: 2n,
+                },
+                new Map(),
+            ),
+        ).toThrow(SyncEpochError);
+        expect(() => apply(store, [entry({ syncSeq: 3n })], cursor(3))).toThrow(
+            SyncRewindError,
+        );
+        expect(store.isBehind(2n)).toBe(true);
+
+        store.beginResync(2n);
+        expect(store.cursor).toBe('');
+        expect(store.isResyncing).toBe(true);
+        expect(store.listAssets()).toHaveLength(1);
+    });
+});
+
 test('an unsigned protocol date stops nothing', () => {
     const store = new SyncStore();
-    store.applyPage(
+    apply(
+        store,
         [
             entry({ syncSeq: 1n, assetId: 'ok' }),
             entry({
@@ -161,7 +211,8 @@ test('an unsigned protocol date stops nothing', () => {
 describe('album summaries', () => {
     test('counts live members and drops an album once emptied', () => {
         const store = new SyncStore();
-        store.applyPage(
+        apply(
+            store,
             [
                 entry({ syncSeq: 1n, albumId: 'a', assetId: 'a1' }),
                 entry({ syncSeq: 2n, albumId: 'a', assetId: 'a2' }),
@@ -176,7 +227,8 @@ describe('album summaries', () => {
             'a1',
         ]);
 
-        store.applyPage(
+        apply(
+            store,
             [
                 entry({
                     syncSeq: 4n,
@@ -201,7 +253,8 @@ describe('album summaries', () => {
 describe('snapshot / restore', () => {
     test('round-trips state, cursor and high-water; rewind still detected after restore', () => {
         const store = new SyncStore();
-        store.applyPage(
+        apply(
+            store,
             [
                 entry({
                     syncSeq: 7n,
@@ -238,16 +291,13 @@ describe('snapshot / restore', () => {
         ).toBe(42n);
         // High-water survived: album a is at 7, so a regressing page is still refused.
         expect(() =>
-            restored.applyPage(
-                [entry({ syncSeq: 4n, albumId: 'a' })],
-                cursor(4),
-            ),
+            apply(restored, [entry({ syncSeq: 4n, albumId: 'a' })], cursor(4)),
         ).toThrow(SyncRewindError);
     });
 
     test('snapshot is JSON-serializable (bigints as decimal strings)', () => {
         const store = new SyncStore();
-        store.applyPage([entry({ syncSeq: 9000000000n })], cursor(1));
+        apply(store, [entry({ syncSeq: 9000000000n })], cursor(1));
         const json = JSON.stringify(store.snapshot());
         expect(json).toContain('9000000000');
     });

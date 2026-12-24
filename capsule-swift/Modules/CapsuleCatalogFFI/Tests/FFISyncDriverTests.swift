@@ -20,7 +20,7 @@ extension FFISyncDriverFixture {
             #expect(drain.pages == 2)
             #expect(drain.applied == 3)
             #expect(verbs.cursors == [Data(), Data([1])])
-            #expect(store.state?.cursor == Data([2]))
+            #expect(store.state?.position == Data([2]))
             #expect(store.state?.heads[assetA] == FFIPurgeDelivery.headHash(Data([3])))
             #expect(await sink.drains == [drain])
         }
@@ -56,7 +56,7 @@ extension FFISyncDriverFixture {
 
         @Test("an asset with a kept head is not newly listed after a relaunch")
         func keptHeadsAreNotNew() async throws {
-            let kept = FFISyncState(cursor: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([1]))])
+            let kept = FFISyncState(position: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([1]))])
             let verbs = ScriptedVerbs(pages: [
                 .success(page([entry(assetA, record: Data([2]), kind: .updated), entry(assetB, record: Data([3]))], next: Data([8]))),
             ])
@@ -80,7 +80,7 @@ extension FFISyncDriverFixture {
 
             await #expect(throws: FfiError.self) { try await subject.sync() }
 
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(await sink.drains.map(\.newlyIndexed) == [[assetA]])
 
             verbs.enqueue([.success(page([entry(assetB, record: Data([2]))], next: Data([2])))])
@@ -141,7 +141,7 @@ extension FFISyncDriverFixture {
             #expect(drain.awaitingOriginal == 1)
             #expect(drain.newlyIndexed == [assetA, assetB])
             #expect(verbs.opens.count == 1)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(store.state?.heads.isEmpty == true)
         }
 
@@ -228,7 +228,7 @@ extension FFISyncDriverFixture {
             #expect(drain.quarantined == 1)
             #expect(catalog.writes.isEmpty)
             #expect(store.state?.heads.isEmpty == true)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
         }
 
         @Test("a catalog write that fails keeps nothing of its page, and removes the staged plaintext")
@@ -266,7 +266,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.fetches.isEmpty)
             #expect(verbs.historyFetches.isEmpty)
             #expect(verbs.opens.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
         }
 
         @Test("a metadata blob that cannot be fetched stops the drain before its page is kept, staging nothing")
@@ -291,20 +291,45 @@ extension FFISyncDriverFixture {
 
     @Suite("FFISyncDriver — the persisted cursor and state across drains")
     struct FFISyncDriverCursorTests {
-        @Test("a stale cursor restarts the drain from the feed's start once, keeping the heads")
-        func staleCursorResyncs() async throws {
-            let kept = FFISyncState(cursor: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([1]))])
+        @Test("a resync keeps the heads and re-announces at the feed's end, again after a failure")
+        func resyncReannounces() async throws {
+            let kept = FFISyncState(position: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([1]))])
             let verbs = ScriptedVerbs(pages: [
-                .failure(FfiError.Sync(code: FFISyncDriver.staleCursorCode, detail: "new epoch")),
-                .success(page([entry(assetA, record: Data([1])), entry(assetC, record: Data([2]))], next: Data([1]))),
+                .success(page([entry(assetA, record: Data([1]))], next: Data([1]), more: true, resyncing: true)),
+                .success(page([entry(assetC, record: Data([2]))], next: Data([2]), resyncing: true)),
+            ])
+            verbs.enqueueReannounce([.failure(FfiError.Sync(code: nil, detail: "unreachable"))])
+            let store = MemoryStore(kept)
+            let subject = driver(verbs, store: store, sink: DrainSink())
+
+            let drain = try await subject.sync()
+
+            #expect(drain.resynced)
+            #expect(drain.level == 1)
+            #expect(drain.newlyIndexed == [assetC])
+            #expect(verbs.reannounces == 1)
+            #expect(store.state?.reannounceDue == true)
+
+            _ = try await subject.sync()
+            #expect(verbs.reannounces == 2)
+            #expect(store.state?.reannounceDue == false)
+
+            _ = try await subject.sync()
+            #expect(verbs.reannounces == 2)
+        }
+
+        @Test("a kept position this build cannot read starts the feed over, keeping the heads")
+        func unreadablePositionStartsOver() async throws {
+            let kept = FFISyncState(position: Data([7]), heads: [assetA: FFIPurgeDelivery.headHash(Data([1]))])
+            let verbs = ScriptedVerbs(pages: [
+                .failure(FfiError.InvalidArgument(detail: "not a sync position")),
+                .success(page([entry(assetA, record: Data([1]))], next: Data([1]))),
             ])
 
             let drain = try await driver(verbs, store: MemoryStore(kept), sink: DrainSink()).sync()
 
-            #expect(drain.resynced)
             #expect(verbs.cursors == [Data([7]), Data()])
             #expect(drain.level == 1)
-            #expect(drain.newlyIndexed == [assetC])
         }
 
         @Test("a page that claims more without advancing the cursor stops the drain")
@@ -320,7 +345,7 @@ extension FFISyncDriverFixture {
         func stateFileRoundTrips() throws {
             let file = FFISyncStateFile(url: stagingDirectory().appending(path: "state.json"))
             #expect(try file.load() == nil)
-            let state = FFISyncState(cursor: Data([1, 2]), heads: [assetA: Data([3])])
+            let state = FFISyncState(position: Data([1, 2]), heads: [assetA: Data([3])])
 
             try file.save(state)
 

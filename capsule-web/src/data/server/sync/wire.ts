@@ -12,6 +12,7 @@
  *
  * INVARIANT — the signed `AssetManifest` (`manifestCbor`) and the encrypted metadata blob travel
  * as OPAQUE values and are never decoded here: the browser holds no album keys (`gateway.ts`).
+ * `chain.ts` alone looks into a record, for the link to the one before it.
  */
 
 import type {
@@ -77,6 +78,8 @@ export interface SyncEntry {
     blobs: BlobManifest;
     /** Whether the original has landed. */
     originalHeld: boolean;
+    /** Whether the server says it purged the asset; only ever on a deletion. */
+    purged: boolean;
     /** When the change happened, RFC 3339. */
     changedAt: string;
 }
@@ -93,6 +96,8 @@ export interface SyncResponse {
     nextCursor: string;
     /** Whether the server holds changes beyond this page. */
     hasMore: boolean;
+    /** The sync epoch of the library the page is read from. */
+    syncEpoch: bigint;
 }
 
 /** A request for one page. */
@@ -158,9 +163,11 @@ export function readPage(page: SyncPageResponse): SyncResponse {
             metadataBlob: entry.metadata_blob ?? undefined,
             blobs: groupBlobs(entry.blobs),
             originalHeld: entry.original_held,
+            purged: entry.purged ?? false,
             changedAt: entry.changed_at,
         })),
         nextCursor: page.next_cursor,
         hasMore: page.has_more,
+        syncEpoch: BigInt(page.sync_epoch ?? 0),
     };
 }

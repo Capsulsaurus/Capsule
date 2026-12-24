@@ -83,8 +83,10 @@ use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
 mod api;
+mod sync;
 
 pub use api::{CapsuleApi, protocol_version};
+pub use sync::{ResyncedEntry, served_head};
 
 /// Stable machine error codes returned across the JS boundary (as `Error.message`). The web
 /// viewer maps each to an i18n catalog key; they are **not** user-facing prose themselves.

@@ -1899,23 +1899,13 @@ async fn reannounce_with(
     session: Session,
     dry_run: bool,
 ) -> Result<crate::reannounce::ReannounceSummary, RemoteError> {
-    use capsule_sdk::sync::reannounce::{Listed, behind, reannounce_behind};
-    use capsule_sdk::sync::served_head;
+    use capsule_sdk::sync::reannounce::{behind, held_manifests, listed_heads, reannounce_behind};
 
-    use crate::reannounce::{ReannounceSummary, held_manifests};
+    use crate::reannounce::ReannounceSummary;
 
     let held = held_manifests(workspace)?;
-    let listed: Listed<std::hash::RandomState> =
-        drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE)
-            .await?
-            .iter()
-            .map(|entry| {
-                (
-                    String::from_utf8_lossy(&entry.asset_id).into_owned(),
-                    served_head(entry),
-                )
-            })
-            .collect();
+    let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
+    let listed = listed_heads(&consumer, DEFAULT_SYNC_PAGE_SIZE).await?;
     tracing::info!(
         held = held.len(),
         listed = listed.len(),
@@ -1925,7 +1915,6 @@ async fn reannounce_with(
     let summary = if dry_run {
         ReannounceSummary::planned(held.len(), listed.len(), &behind(&held, &listed))
     } else {
-        let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
         let answers = reannounce_behind(&consumer, &held, &listed).await?;
         ReannounceSummary::answered(held.len(), listed.len(), answers)
     };

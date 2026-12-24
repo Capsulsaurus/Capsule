@@ -3376,7 +3376,7 @@ async fn a_resync_does_not_take_back_a_held_delete() {
     assert!(!syncstore::is_resyncing(&db).await.expect("reads"));
 
     // What the library holds is what the server is owed, the delete included.
-    let held = crate::reannounce::held_manifests(&ws).expect("reads");
+    let held = capsule_sdk::sync::reannounce::held_manifests(&ws).expect("reads");
     let create = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
     let listed = std::collections::HashMap::from([(asset.to_string(), Some(create))]);
     assert_eq!(

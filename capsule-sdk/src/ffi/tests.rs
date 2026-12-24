@@ -17,11 +17,10 @@
 //! publish. Every verb reaches `capsule-core` for its crypto; what is under test here
 //! is the wiring, the shapes, and the verdicts.
 //!
-//! `sync_pull` itself rides the generated `GET /v1/sync` operation (there is no gRPC
-//! feed) and is exercised over a socket in `capsule-server/tests/sdk_client.rs` against the
-//! real router; its Rust-side shape is compiled here (the surface builds) but not behaviorally
-//! driven — the sync-apply test below feeds `apply_sync_entry` the exact three byte strings a
-//! feed entry carries, which is the half the workspace verbs own.
+//! `sync_pull` rides the generated `GET /v1/sync` operation. The real router is exercised in
+//! `capsule-server/tests/sdk_client.rs`; the state it hands back is driven in [`sync`]. The
+//! sync-apply test below feeds `apply_sync_entry` the exact three byte strings a feed entry
+//! carries, which is the half the workspace verbs own.
 
 use std::sync::Arc;
 
@@ -35,6 +34,7 @@ use crate::net::ConnectionClass;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
 mod custody;
+mod sync;
 
 /// The session handle from a login that finished.
 ///

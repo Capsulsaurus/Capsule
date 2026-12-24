@@ -71,10 +71,10 @@ enum FFIPurgeDeliveryFixture {
             lock.withLock { pages += more }
         }
 
-        func syncPull(cursor: Data, pageSize _: UInt32) throws -> FfiSyncPage {
+        func syncPull(state: Data, pageSize _: UInt32) throws -> FfiSyncPage {
             try lock.withLock {
-                pulledFrom.append(cursor)
-                guard !pages.isEmpty else { return page([], next: cursor) }
+                pulledFrom.append(state)
+                guard !pages.isEmpty else { return page([], next: state) }
                 return try pages.removeFirst().get()
             }
         }
@@ -145,7 +145,7 @@ enum FFIPurgeDeliveryFixture {
     }
 
     static func page(_ entries: [FfiFeedEntry], next: Data, more: Bool = false) -> FfiSyncPage {
-        FfiSyncPage(entries: entries, nextCursor: next, hasMore: more)
+        FfiSyncPage(entries: entries, nextState: next, hasMore: more, resyncing: false)
     }
 
     static let applied = FfiLifecycleOpOutcome.applied(assetId: assetA, action: "delete", syncSeq: 9, replayed: false)

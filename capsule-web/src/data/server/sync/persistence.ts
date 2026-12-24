@@ -29,8 +29,11 @@ const STORE_NAME = 'snapshot';
  * costs one catch-up. That is the one case where discarding client state is right — it holds no
  * user data that is not re-derivable, which is exactly what `versioning.md`'s client-catalog
  * clause distinguishes from the local library.
+ *
+ * Bumped to 3 when the snapshot began to keep the sync epoch and each asset's chain head: an
+ * older one has neither, and one pass over the feed gives both.
  */
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 /**
  * IndexedDB-backed persistence. The connection opens lazily on first use, so constructing

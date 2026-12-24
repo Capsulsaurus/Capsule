@@ -101,8 +101,13 @@ extension FFISyncDriverFixture {
         original: FfiBlobRef(ciphertextHash: liveOriginalHash, role: "original", size: 80)
     )
 
-    static func page(_ entries: [FfiFeedEntry], next: Data, more: Bool = false) -> FfiSyncPage {
-        FfiSyncPage(entries: entries, nextCursor: next, hasMore: more)
+    static func page(
+        _ entries: [FfiFeedEntry],
+        next: Data,
+        more: Bool = false,
+        resyncing: Bool = false
+    ) -> FfiSyncPage {
+        FfiSyncPage(entries: entries, nextState: next, hasMore: more, resyncing: resyncing)
     }
 
     static func stagingDirectory() -> URL {

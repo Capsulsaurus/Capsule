@@ -67,9 +67,9 @@ use crate::push::{
 use crate::recovery::{EscrowStored, RecoveryClient, RecoveryError};
 use crate::rest::Nullable;
 use crate::staged::{TierSessionOutcome, run_under_path};
-use crate::sync::{
-    BlobManifest, BlobRef, ChangeKind, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage,
-};
+use crate::sync::position::{Pulled, SyncPosition};
+use crate::sync::reannounce::{ReannounceOutcome, listed_heads, reannounce_behind};
+use crate::sync::{BlobManifest, BlobRef, ChangeKind, FeedEntry, SyncConsumer, SyncError};
 use crate::upload::queue::{LaneWindows, ServerKey};
 use crate::upload::{
     BlobRole, CreateUploadRequest, HeadInfo, ManifestEnvelope, UploadClient, UploadError,
@@ -938,26 +938,40 @@ impl From<FeedEntry> for FfiFeedEntry {
     }
 }
 
-/// FFI mirror of [`SyncPage`] — a decoded page plus the opaque cursor for the next
-/// pull (the client persists `next_cursor` and passes it back to advance).
+/// FFI mirror of [`Pulled`] — a decoded page and the state to pull the next one from.
 #[derive(uniffi::Record)]
 pub struct FfiSyncPage {
     /// The changes in this page, in strictly-increasing per-album `sync_seq` order.
     pub entries: Vec<FfiFeedEntry>,
-    /// The opaque cursor to pass to the next [`FfiSession::sync_pull`].
-    pub next_cursor: Vec<u8>,
+    /// The state to keep once this page is applied, and to hand to the next
+    /// [`FfiSession::sync_pull`]. Opaque: the server's cursor, the sync epoch and each album's
+    /// high-water mark, which are only ever kept together.
+    pub next_state: Vec<u8>,
     /// Whether the server holds changes beyond this page.
     pub has_more: bool,
+    /// Whether this page is one of a resync: the server moved the library to a new sync epoch,
+    /// so the feed is read again from its start. Nothing held is dropped. An entry whose record
+    /// neither is nor descends from the head held for its asset is kept out, and once the feed
+    /// ends [`FfiSession::sync_reannounce`] gives the server back what it lost.
+    pub resyncing: bool,
 }
 
-impl From<SyncPage> for FfiSyncPage {
-    fn from(page: SyncPage) -> Self {
-        Self {
-            entries: page.entries.into_iter().map(FfiFeedEntry::from).collect(),
-            next_cursor: page.next_cursor.as_bytes().to_vec(),
-            has_more: page.has_more,
-        }
-    }
+/// Entries a re-announcement asks for per feed page.
+const REANNOUNCE_PAGE_SIZE: u32 = 500;
+
+/// What [`FfiSession::sync_reannounce`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReannounceReport {
+    /// Assets re-announced: those the feed did not list, or listed behind the library.
+    pub reannounced: u32,
+    /// Rows the server restored.
+    pub restored: u32,
+    /// Rows the server already held.
+    pub already_indexed: u32,
+    /// Assets whose blobs the server lacks. An upload of them again restores them.
+    pub missing_blobs: u32,
+    /// Assets the server refused.
+    pub refused: u32,
 }
 
 /// FFI mirror of [`EscrowStored`] — what [`FfiSession::escrow_put`] did.
@@ -1410,23 +1424,62 @@ impl FfiSession {
             .map_err(FfiError::from)
     }
 
-    /// Pull one page of the key-free sync feed after `cursor` from `api_base_url`
-    /// (`http[s]://host:port`). Pass an empty `cursor` for the first page; persist and pass
-    /// back `next_cursor` to advance. The bearer rides the `Authorization` header
-    /// (auto-refreshed); it never crosses the FFI boundary.
+    /// Pull the page of the key-free sync feed after `state` from `api_base_url`
+    /// (`http[s]://host:port`). Pass an empty `state` for the first page; once the page is
+    /// applied, keep its `next_state` and pass that back. The bearer rides the `Authorization`
+    /// header (auto-refreshed); it never crosses the FFI boundary.
     ///
-    /// The parameter is the **API base URL** now, not a gRPC endpoint: the feed is
-    /// `GET /v1/sync` on the same origin as every other call.
+    /// The anti-rewind rules are kept here: a page behind what `state` has seen, or of a sync
+    /// epoch that does not follow the one it is in, is [`FfiError::Sync`] and gives no state to
+    /// keep. When the server moves the library to a new epoch the pull starts over by itself and
+    /// says so ([`FfiSyncPage::resyncing`]). Bytes that are not a state this build wrote are
+    /// [`FfiError::InvalidArgument`]; the caller starts over from an empty one.
     pub async fn sync_pull(
         &self,
         api_base_url: String,
-        cursor: Vec<u8>,
+        state: Vec<u8>,
         page_size: u32,
     ) -> Result<FfiSyncPage, FfiError> {
+        let mut position =
+            SyncPosition::decode(&state).map_err(|error| FfiError::InvalidArgument {
+                detail: error.to_string(),
+            })?;
         let consumer = SyncConsumer::with_session(&api_base_url, self.session.clone())?;
-        let cursor = SyncCursor::from_bytes(cursor);
-        let page = consumer.pull(&cursor, page_size).await?;
-        Ok(page.into())
+        let Pulled { page, resync } = position.pull(&consumer, page_size).await?;
+        Ok(FfiSyncPage {
+            entries: page.entries.into_iter().map(FfiFeedEntry::from).collect(),
+            next_state: position.encode(),
+            has_more: page.has_more,
+            resyncing: resync,
+        })
+    }
+
+    /// Give the server back the signed records `workspace` holds that its feed no longer lists,
+    /// or lists behind them, deletions included: what a client does after a resync
+    /// ([`FfiSyncPage::resyncing`]). Records only, never a blob. The feed is read whole first,
+    /// apart from any state a sync keeps.
+    ///
+    /// Running it again is safe: what the server already restored it answers as held.
+    pub async fn sync_reannounce(
+        &self,
+        api_base_url: String,
+        workspace: Arc<FfiWorkspace>,
+    ) -> Result<FfiReannounceReport, FfiError> {
+        let held = workspace.held_manifests()?;
+        let consumer = SyncConsumer::with_session(&api_base_url, self.session.clone())?;
+        let listed = listed_heads(&consumer, REANNOUNCE_PAGE_SIZE).await?;
+        let mut report = FfiReannounceReport::default();
+        for (_, answer) in reannounce_behind(&consumer, &held, &listed).await? {
+            report.reannounced += 1;
+            *match answer.outcome {
+                ReannounceOutcome::Restored { .. } => &mut report.restored,
+                ReannounceOutcome::AlreadyIndexed => &mut report.already_indexed,
+                ReannounceOutcome::MissingBlobs(_) => &mut report.missing_blobs,
+                ReannounceOutcome::Refused { .. } => &mut report.refused,
+            } += 1;
+        }
+        tracing::info!(?report, "re-announce: finished");
+        Ok(report)
     }
 
     /// Store or replace this account's **master-key escrow blob** (`PUT /v1/auth/escrow`).

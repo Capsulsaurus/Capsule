@@ -84,7 +84,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.opens.isEmpty)
             #expect(verbs.applies.isEmpty)
             #expect(catalog.writes.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(store.state?.heads.isEmpty == true)
             #expect(try leftovers(in: staging).isEmpty)
         }
@@ -126,7 +126,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.sourceNamings.isEmpty)
             #expect(verbs.fetches.isEmpty)
             #expect(catalog.writes.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(store.state?.heads.isEmpty == true)
             #expect(try leftovers(in: staging).isEmpty)
         }
@@ -154,7 +154,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.historyFetches == [delete])
             #expect(verbs.sourceNamings.isEmpty)
             #expect(verbs.fetches.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(store.state?.heads.isEmpty == true)
             #expect(try leftovers(in: staging).isEmpty)
 
@@ -179,7 +179,7 @@ extension FFISyncDriverFixture {
             #expect(drain.skipped == 1)
             #expect(verbs.fetches == [metadataHash])
             #expect(verbs.historyOpens.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(try leftovers(in: staging).isEmpty)
         }
 
@@ -210,7 +210,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.fetches.isEmpty)
             #expect(verbs.opens.isEmpty)
             #expect(verbs.historyOpens.isEmpty)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
         }
 
         @Test(
@@ -223,7 +223,7 @@ extension FFISyncDriverFixture {
         )
         func failedTombstoneHistoryFetchStops(error: FfiError) async throws {
             let delete = Data([3])
-            let kept = FFISyncState(cursor: Data([7]), heads: [:])
+            let kept = FFISyncState(position: Data([7]), heads: [:])
             let verbs = ScriptedVerbs(
                 pages: [.success(page([tombstone(assetA, record: delete)], next: Data([8])))],
                 histories: [delete: .failure(error)]
@@ -237,7 +237,7 @@ extension FFISyncDriverFixture {
             }
 
             #expect(store.saves == 0)
-            #expect(store.state?.cursor == Data([7]))
+            #expect(store.state?.position == Data([7]))
             #expect(verbs.historyFetches == [delete])
             #expect(verbs.sourceNamings.isEmpty)
             #expect(verbs.fetches.isEmpty)
@@ -278,7 +278,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.opens.isEmpty)
             #expect(catalog.writes == [CatalogCall(action: "delete", hasMetadata: false, original: nil, originalPath: nil)])
             #expect(store.state?.heads[assetA] == FFIPurgeDelivery.headHash(delete))
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
             #expect(try leftovers(in: staging).isEmpty)
         }
 
@@ -301,7 +301,7 @@ extension FFISyncDriverFixture {
             #expect(verbs.fetches.isEmpty)
             #expect(catalog.writes.isEmpty)
             #expect(store.state?.heads.isEmpty == true)
-            #expect(store.state?.cursor == Data([1]))
+            #expect(store.state?.position == Data([1]))
         }
     }
 }

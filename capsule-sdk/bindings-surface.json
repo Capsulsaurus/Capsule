@@ -301,8 +301,15 @@
             {
               "kind": "func",
               "name": "syncPull",
-              "signature": "func syncPull(apiBaseUrl: String, cursor: Data, pageSize: UInt32) async throws -> FfiSyncPage",
-              "doc": "Pull one page of the key-free sync feed after `cursor` from `api_base_url`\n(`http[s]://host:port`). Pass an empty `cursor` for the first page; persist and pass\nback `next_cursor` to advance. The bearer rides the `Authorization` header\n(auto-refreshed); it never crosses the FFI boundary.\n\nThe parameter is the **API base URL** now, not a gRPC endpoint: the feed is\n`GET /v1/sync` on the same origin as every other call.",
+              "signature": "func syncPull(apiBaseUrl: String, state: Data, pageSize: UInt32) async throws -> FfiSyncPage",
+              "doc": "Pull the page of the key-free sync feed after `state` from `api_base_url`\n(`http[s]://host:port`). Pass an empty `state` for the first page; once the page is\napplied, keep its `next_state` and pass that back. The bearer rides the `Authorization`\nheader (auto-refreshed); it never crosses the FFI boundary.\n\nThe anti-rewind rules are kept here: a page behind what `state` has seen, or of a sync\nepoch that does not follow the one it is in, is [`FfiError::Sync`] and gives no state to\nkeep. When the server moves the library to a new epoch the pull starts over by itself and\nsays so ([`FfiSyncPage::resyncing`]). Bytes that are not a state this build wrote are\n[`FfiError::InvalidArgument`]; the caller starts over from an empty one.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "syncReannounce",
+              "signature": "func syncReannounce(apiBaseUrl: String, workspace: FfiWorkspace) async throws -> FfiReannounceReport",
+              "doc": "Give the server back the signed records `workspace` holds that its feed no longer lists,\nor lists behind them, deletions included: what a client does after a resync\n([`FfiSyncPage::resyncing`]). Records only, never a blob. The feed is read whole first,\napart from any state a sync keeps.\n\nRunning it again is safe: what the server already restored it answers as held.",
               "members": []
             },
             {
@@ -1734,6 +1741,49 @@
         },
         {
           "kind": "struct",
+          "name": "FfiReannounceReport",
+          "signature": "public struct FfiReannounceReport: Equatable, Hashable",
+          "doc": "What [`FfiSession::sync_reannounce`] did.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "reannounced",
+              "signature": "public var reannounced: UInt32",
+              "doc": "Assets re-announced: those the feed did not list, or listed behind the library.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "restored",
+              "signature": "public var restored: UInt32",
+              "doc": "Rows the server restored.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "alreadyIndexed",
+              "signature": "public var alreadyIndexed: UInt32",
+              "doc": "Rows the server already held.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "missingBlobs",
+              "signature": "public var missingBlobs: UInt32",
+              "doc": "Assets whose blobs the server lacks. An upload of them again restores them.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "refused",
+              "signature": "public var refused: UInt32",
+              "doc": "Assets the server refused.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
           "name": "FfiRegion",
           "signature": "public struct FfiRegion: Equatable, Hashable",
           "doc": "One live region of an asset and its labels.",
@@ -1982,7 +2032,7 @@
           "kind": "struct",
           "name": "FfiSyncPage",
           "signature": "public struct FfiSyncPage: Equatable, Hashable",
-          "doc": "FFI mirror of [`SyncPage`] — a decoded page plus the opaque cursor for the next\npull (the client persists `next_cursor` and passes it back to advance).",
+          "doc": "FFI mirror of [`Pulled`] — a decoded page and the state to pull the next one from.",
           "members": [
             {
               "kind": "field",
@@ -1993,9 +2043,9 @@
             },
             {
               "kind": "field",
-              "name": "nextCursor",
-              "signature": "public var nextCursor: Data",
-              "doc": "The opaque cursor to pass to the next [`FfiSession::sync_pull`].",
+              "name": "nextState",
+              "signature": "public var nextState: Data",
+              "doc": "The state to keep once this page is applied, and to hand to the next\n[`FfiSession::sync_pull`]. Opaque: the server's cursor, the sync epoch and each album's\nhigh-water mark, which are only ever kept together.",
               "members": []
             },
             {
@@ -2003,6 +2053,13 @@
               "name": "hasMore",
               "signature": "public var hasMore: Bool",
               "doc": "Whether the server holds changes beyond this page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "resyncing",
+              "signature": "public var resyncing: Bool",
+              "doc": "Whether this page is one of a resync: the server moved the library to a new sync epoch,\nso the feed is read again from its start. Nothing held is dropped. An entry whose record\nneither is nor descends from the head held for its asset is kept out, and once the feed\nends [`FfiSession::sync_reannounce`] gives the server back what it lost.",
               "members": []
             }
           ]
@@ -4021,8 +4078,15 @@
             {
               "kind": "fun",
               "name": "syncPull",
-              "signature": "suspend fun syncPull(apiBaseUrl: kotlin.String, cursor: kotlin.ByteArray, pageSize: kotlin.UInt): FfiSyncPage",
-              "doc": "Pull one page of the key-free sync feed after `cursor` from `api_base_url`\n(`http[s]://host:port`). Pass an empty `cursor` for the first page; persist and pass\nback `next_cursor` to advance. The bearer rides the `Authorization` header\n(auto-refreshed); it never crosses the FFI boundary.\n\nThe parameter is the **API base URL** now, not a gRPC endpoint: the feed is\n`GET /v1/sync` on the same origin as every other call.",
+              "signature": "suspend fun syncPull(apiBaseUrl: kotlin.String, state: kotlin.ByteArray, pageSize: kotlin.UInt): FfiSyncPage",
+              "doc": "Pull the page of the key-free sync feed after `state` from `api_base_url`\n(`http[s]://host:port`). Pass an empty `state` for the first page; once the page is\napplied, keep its `next_state` and pass that back. The bearer rides the `Authorization`\nheader (auto-refreshed); it never crosses the FFI boundary.\n\nThe anti-rewind rules are kept here: a page behind what `state` has seen, or of a sync\nepoch that does not follow the one it is in, is [`FfiError::Sync`] and gives no state to\nkeep. When the server moves the library to a new epoch the pull starts over by itself and\nsays so ([`FfiSyncPage::resyncing`]). Bytes that are not a state this build wrote are\n[`FfiError::InvalidArgument`]; the caller starts over from an empty one.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "syncReannounce",
+              "signature": "suspend fun syncReannounce(apiBaseUrl: kotlin.String, workspace: FfiWorkspace): FfiReannounceReport",
+              "doc": "Give the server back the signed records `workspace` holds that its feed no longer lists,\nor lists behind them, deletions included: what a client does after a resync\n([`FfiSyncPage::resyncing`]). Records only, never a blob. The feed is read whole first,\napart from any state a sync keeps.\n\nRunning it again is safe: what the server already restored it answers as held.",
               "members": []
             },
             {
@@ -5454,6 +5518,49 @@
         },
         {
           "kind": "data class",
+          "name": "FfiReannounceReport",
+          "signature": "data class FfiReannounceReport",
+          "doc": "What [`FfiSession::sync_reannounce`] did.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "reannounced",
+              "signature": "var reannounced: kotlin.UInt",
+              "doc": "Assets re-announced: those the feed did not list, or listed behind the library.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "restored",
+              "signature": "var restored: kotlin.UInt",
+              "doc": "Rows the server restored.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "alreadyIndexed",
+              "signature": "var alreadyIndexed: kotlin.UInt",
+              "doc": "Rows the server already held.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "missingBlobs",
+              "signature": "var missingBlobs: kotlin.UInt",
+              "doc": "Assets whose blobs the server lacks. An upload of them again restores them.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "refused",
+              "signature": "var refused: kotlin.UInt",
+              "doc": "Assets the server refused.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
           "name": "FfiRegion",
           "signature": "data class FfiRegion",
           "doc": "One live region of an asset and its labels.",
@@ -5702,7 +5809,7 @@
           "kind": "data class",
           "name": "FfiSyncPage",
           "signature": "data class FfiSyncPage",
-          "doc": "FFI mirror of [`SyncPage`] — a decoded page plus the opaque cursor for the next\npull (the client persists `next_cursor` and passes it back to advance).",
+          "doc": "FFI mirror of [`Pulled`] — a decoded page and the state to pull the next one from.",
           "members": [
             {
               "kind": "field",
@@ -5713,9 +5820,9 @@
             },
             {
               "kind": "field",
-              "name": "nextCursor",
-              "signature": "var nextCursor: kotlin.ByteArray",
-              "doc": "The opaque cursor to pass to the next [`FfiSession::sync_pull`].",
+              "name": "nextState",
+              "signature": "var nextState: kotlin.ByteArray",
+              "doc": "The state to keep once this page is applied, and to hand to the next\n[`FfiSession::sync_pull`]. Opaque: the server's cursor, the sync epoch and each album's\nhigh-water mark, which are only ever kept together.",
               "members": []
             },
             {
@@ -5723,6 +5830,13 @@
               "name": "hasMore",
               "signature": "var hasMore: kotlin.Boolean",
               "doc": "Whether the server holds changes beyond this page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "resyncing",
+              "signature": "var resyncing: kotlin.Boolean",
+              "doc": "Whether this page is one of a resync: the server moved the library to a new sync epoch,\nso the feed is read again from its start. Nothing held is dropped. An entry whose record\nneither is nor descends from the head held for its asset is kept out, and once the feed\nends [`FfiSession::sync_reannounce`] gives the server back what it lost.",
               "members": []
             }
           ]
