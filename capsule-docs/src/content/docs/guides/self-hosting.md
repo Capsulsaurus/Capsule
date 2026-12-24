@@ -466,8 +466,8 @@ default to a dry run:
 - `capsule-server doctor --json`: says what is wrong, who has to act and what to run, and changes
   nothing. Run it every hour and alert on any exit status but 0. It exits 1 on a finding, 2 when the
   configuration is refused, and 3 when nothing was found but a check could not run or was cut short.
-  It also reports a job above that has stopped running. On a new server it reports each job until
-  that job has run once. Give it the `ATTESTATION_KEY_SEED` that `gc` needs, or it reports every
+  It also reports a job above that has stopped running. On a new server, and after an upgrade from a
+  version that did not record its jobs, it reports each job until that job has succeeded once. Give it the `ATTESTATION_KEY_SEED` that `gc` needs, or it reports every
   signed ledger as one it cannot verify.
 - `capsule-server quarantine`: lists what was set aside, how long ago, and whether an asset still
   needs it. `--apply` deletes what it lists, and `--older-than-days` narrows both. `gc --apply`

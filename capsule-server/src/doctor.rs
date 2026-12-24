@@ -47,7 +47,12 @@ pub fn found(finding: &Finding) -> Found {
             format!("its bytes hash to {found}"),
         ),
         Finding::BlobUnreadable { address, detail } => {
-            Found::new(Code::BlobUnreadable, address, detail.clone())
+            tracing::warn!(%address, %detail, "doctor: a blob could not be read");
+            Found::new(
+                Code::BlobUnreadable,
+                address,
+                "it could not be read; the log says why",
+            )
         }
         Finding::BlobLost { address, since } => {
             Found::new(Code::BlobLost, address, format!("lost since {since}"))
@@ -171,7 +176,13 @@ fn database_fault(error: &PostgresError) -> Code {
 #[must_use]
 pub fn without_a_database(error: &PostgresError) -> Report {
     let mut report = Report::default();
-    let fault = Found::new(database_fault(error), "PostgreSQL", error.to_string());
+    // Its own text can hold a host, a user or a path; the operator's log is the place for those.
+    tracing::error!(%error, "doctor: the database cannot be used");
+    let fault = Found::new(
+        database_fault(error),
+        "PostgreSQL",
+        "the server cannot use it; the log says why",
+    );
     report.could_not_run("database", "it cannot be used", [fault]);
     for check in STORE_CHECKS {
         report.could_not_run(check, "it needs the database", []);
