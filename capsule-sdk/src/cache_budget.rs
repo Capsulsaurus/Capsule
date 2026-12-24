@@ -4,10 +4,7 @@
 //! Three pieces, each with one job:
 //!
 //! - [`ConnectionClassSource`] — the **port** a client samples its current [`ConnectionClass`]
-//!   through. [`InMemoryConnectionClass`] is the deterministic adapter tests (and any caller that
-//!   learns the class out of band, such as a mobile shell pushing OS callbacks) set by hand;
-//!   [`DesktopConnectionClass`] is the desktop adapter, which classifies whatever [`PathSignals`]
-//!   its probe can read and reports `unmetered` when it can tell nothing.
+//!   through: the session's [`PathMonitor`], or [`InMemoryConnectionClass`] in a test.
 //! - [`plan_for`] — the **pure policy**: a class and the user's base budget in, a [`CachePlan`]
 //!   (the retention byte budget plus whether bulk transfers defer) out.
 //! - [`CacheBudget`] — the **orchestration** that samples the port, re-plans when the class
@@ -22,7 +19,8 @@ use capsule_library::import::UploadPolicy;
 use capsule_library::library::EvictionReport;
 use tracing::{debug, info, instrument};
 
-use crate::net::{ConnectionClass, PathSignals};
+use crate::net::ConnectionClass;
+use crate::net::path::PathMonitor;
 
 /// The default base cache budget, 2 GiB: the reclaimable bytes an unmetered client retains
 /// before the sweep evicts. The user setting overrides it; other classes scale it through
@@ -35,8 +33,7 @@ pub trait ConnectionClassSource: Send + Sync {
     fn current(&self) -> ConnectionClass;
 }
 
-/// A deterministic, settable class source. Tests drive class changes through it; a platform
-/// shell that is told the class by OS callbacks can push them through it as well.
+/// A deterministic, settable class source, for tests to drive class changes through.
 #[derive(Debug)]
 pub struct InMemoryConnectionClass {
     class: Mutex<ConnectionClass>,
@@ -69,52 +66,10 @@ impl ConnectionClassSource for InMemoryConnectionClass {
     }
 }
 
-/// Reads the OS path signals on desktop, or `None` when the OS exposes nothing usable.
-pub type PathProbe = Box<dyn Fn() -> Option<PathSignals> + Send + Sync>;
-
-/// The desktop class source. Desktop operating systems expose no portable metered or data-saver
-/// signal, so the default probe reads nothing and the source reports
-/// [`ConnectionClass::Unmetered`]: a wired or Wi-Fi desktop is the networking table's
-/// "OS reports not expensive / not metered" case. A platform that can read real signals installs
-/// a probe with [`with_probe`](Self::with_probe), and whatever it reports is classified by
-/// [`ConnectionClass::from_signals`].
-pub struct DesktopConnectionClass {
-    probe: PathProbe,
-}
-
-impl DesktopConnectionClass {
-    /// The default desktop source: no OS probe, so always unmetered.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            probe: Box::new(|| None),
-        }
-    }
-
-    /// A desktop source that classifies what `probe` reads, falling back to unmetered whenever it
-    /// returns `None`.
-    #[must_use]
-    pub fn with_probe(probe: PathProbe) -> Self {
-        Self { probe }
-    }
-}
-
-impl Default for DesktopConnectionClass {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl std::fmt::Debug for DesktopConnectionClass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DesktopConnectionClass")
-            .finish_non_exhaustive()
-    }
-}
-
-impl ConnectionClassSource for DesktopConnectionClass {
+/// The one path snapshot a session transfers under is the one its cache is sized from.
+impl<T: std::ops::Deref<Target = PathMonitor> + Send + Sync> ConnectionClassSource for T {
     fn current(&self) -> ConnectionClass {
-        (self.probe)().map_or(ConnectionClass::Unmetered, ConnectionClass::from_signals)
+        self.plan().class
     }
 }
 

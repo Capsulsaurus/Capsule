@@ -172,6 +172,29 @@ pub fn transcode_live_path(root: &Path, uuid: &Uuid) -> PathBuf {
         .join(format!("{}.mov", uuid.simple()))
 }
 
+/// The directory of the thumbnails shown while their originals are still being sealed.
+pub(crate) fn provisional_dir(root: &Path) -> PathBuf {
+    root.join(".library").join("provisional")
+}
+
+/// Where the provisional thumbnail of an asset under import is, between its
+/// [`ThumbnailReady`](crate::import::ImportStage::ThumbnailReady) and
+/// [`Done`](crate::import::ImportStage::Done) events.
+#[must_use]
+pub fn provisional_thumbnail_path(root: &Path, asset_id: &uuid::Uuid) -> PathBuf {
+    provisional_dir(root).join(format!("{}.avif", asset_id.simple()))
+}
+
+/// Where the before and after of each batch of time corrections is, so it can be undone.
+pub(crate) fn time_batches_dir(root: &Path) -> PathBuf {
+    root.join(".library").join("time-batches")
+}
+
+/// Where a streaming import lists the originals it has not released yet, one empty file per asset.
+pub(crate) fn streaming_dir(root: &Path) -> PathBuf {
+    root.join(".library").join("streaming")
+}
+
 /// `.library/trash/{uuid}.{ext}`
 pub fn trash_path(root: &Path, uuid: &Uuid, ext: &str) -> PathBuf {
     root.join(".library")

@@ -24,6 +24,7 @@
 mod catalog;
 mod format;
 mod generated;
+pub mod measure;
 mod negotiate;
 pub mod plural;
 

@@ -218,4 +218,4 @@ D2. Wall-clock disagreement is never a divergence. Every deadline the server sta
 
 ## Gaps
 
-Hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+None beyond the planned rules.

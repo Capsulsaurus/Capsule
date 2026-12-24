@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">此檔案超過了伺服器的大小限制。</string>
     <string name="error_upload_finalize_in_progress">此上傳正在完成中。</string>
     <string name="error_upload_forbidden">您無權存取此上傳。</string>
+    <string name="error_upload_handoff_closed">此裝置不再負責上傳此項目。</string>
+    <string name="error_upload_handoff_invalid">無法讀取移交資訊。</string>
+    <string name="error_upload_handoff_not_found">沒有這樣的移交。</string>
     <string name="error_upload_invalid_action">此變更使用了該相簿不允許的操作。</string>
     <string name="error_upload_invalid_hash">上傳宣告的內容雜湊無效。</string>
     <string name="error_upload_invalid_size">上傳宣告的大小無效。</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">垃圾桶中的項目會在 30 天後永久刪除。</string>
     <string name="library_trash_empty">垃圾桶是空的</string>
     <string name="library_trash_empty_button">清空垃圾桶</string>
+    <string name="measure_length_feet">%s 英尺</string>
+    <string name="measure_length_kilometres">%s 公里</string>
+    <string name="measure_length_metres">%s 公尺</string>
+    <string name="measure_length_miles">%s 英里</string>
     <string name="mfa_totp_code_label">驗證碼</string>
     <string name="mfa_totp_confirm">確認</string>
     <string name="mfa_totp_invalid_code">驗證碼無效，請再試一次。</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">原始碼</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">垃圾桶</string>
+    <string name="network_ask_not_now">暫不</string>
+    <string name="network_ask_title_data_saver">在數據節省模式下上傳？</string>
+    <string name="network_ask_title_metered">使用行動數據上傳？</string>
+    <string name="network_ask_upload">上傳</string>
     <string name="no_data_available">沒有可用資料</string>
     <string name="notification_channel_description">需要您留意的圖庫提醒，例如同步進度落後或復原檢查到期。</string>
     <string name="notification_channel_name">圖庫提醒</string>
@@ -2350,6 +2361,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">上傳 %d 個檔案</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 個檔案，約 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">有 %d 筆訪客投放正在等待您審閱。</item>

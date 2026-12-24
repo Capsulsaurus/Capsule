@@ -1,0 +1,107 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: set
+---
+status: 0
+--- stdout ---
+{
+  "rules": [
+    {
+      "class": "interactive",
+      "cost": "metered",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "interactive",
+      "cost": "data-saver",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "index",
+      "cost": "metered",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "index",
+      "cost": "data-saver",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "thumbnail",
+      "cost": "metered",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "thumbnail",
+      "cost": "data-saver",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "preview",
+      "cost": "metered",
+      "rule": "allow",
+      "changed": false
+    },
+    {
+      "class": "preview",
+      "cost": "data-saver",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "original",
+      "cost": "metered",
+      "rule": "deny",
+      "changed": true
+    },
+    {
+      "class": "original",
+      "cost": "data-saver",
+      "rule": "ask",
+      "changed": false
+    },
+    {
+      "class": "prefetch",
+      "cost": "metered",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "prefetch",
+      "cost": "data-saver",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "reconciliation",
+      "cost": "metered",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "reconciliation",
+      "cost": "data-saver",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "backup",
+      "cost": "metered",
+      "rule": "deny",
+      "changed": false
+    },
+    {
+      "class": "backup",
+      "cost": "data-saver",
+      "rule": "deny",
+      "changed": false
+    }
+  ]
+}
+--- stderr ---

@@ -15,7 +15,9 @@
 //! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
+//! `places fetch`, `places credits`, `search query`, `search suggest`, `search explain`,
+//! `search recent`, `search clear`, `export run`, `export resume`, `export list`, `export cancel`,
+//! `library list`, `library check`, `library quarantine`,
 //! `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
@@ -81,6 +83,13 @@
 //!   reason on stderr.
 //! - `auth_login_oidc_device_json_without_a_server_prints_nothing_on_stdout` — the same for
 //!   `--oidc --device --json`.
+//! - `metadata_time_json_previews_writes_and_undoes_a_batch` — `--dry-run` lists before and after
+//!   with a `null` batch, the run names its batch, and `undo` names the batch it undoes: each exit
+//!   0, one JSON document.
+//! - `metadata_time_shift_json_without_a_selection_is_a_usage_error` — the parser's exit status 2.
+//! - `network_set_json_reports_every_rule_and_policy_reads_it_back` — exit 0, one JSON document:
+//!   every class's rule on each kind of connection, the changed one marked as such, and the same
+//!   document from `network policy` afterwards.
 //! - `docs_json_names_this_version` — exit 0, one JSON document: this build's version and the
 //!   address of its documentation.
 //! - `server_info_json_without_a_server_prints_nothing_on_stdout` — the record cannot be read:
@@ -147,6 +156,15 @@
 //! - `places_fetch_json_of_an_unknown_region_prints_nothing_on_stdout` — refused before any
 //!   request: non-zero exit, empty stdout, the reason on stderr. A fetch that reaches a mirror is
 //!   the SDK's own tests' to cover, over a loopback mirror.
+//! - `search_json_finds_suggests_explains_and_remembers` — every `search` verb on one library,
+//!   the hidden photo in its view alone.
+//! - `export_json_plans_writes_and_exits_by_what_is_left_out` — a dry run writes nothing, a run
+//!   prints its report, and a refused photo makes the exit status 1.
+//! - `export_json_lists_resumes_and_cancels_a_cut_off_run` — the jobs of runs that stopped.
+//! - `export_json_of_an_impossible_option_is_a_usage_error` — the parser's exit status 2.
+//! - `peer discover` finds devices only over a real network, so its document is proved in
+//!   `peer::discover`'s and the SDK's unit tests.
+//! - `peer_discover_json_with_an_unbounded_timeout_is_a_usage_error` — the parser's exit status 2.
 //! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
 //!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
@@ -193,7 +211,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::{StackMembership, StackRole};
 use capsule_library::lifecycle::Workspace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const PASSPHRASE: &str = "json-contract-passphrase";
 
@@ -900,6 +918,62 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
 }
 
 #[test]
+fn metadata_time_json_previews_writes_and_undoes_a_batch() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let time = |args: &[&str]| {
+        let mut all = vec!["metadata", "time"];
+        all.extend(args);
+        run_json(&scratch, &all)
+    };
+    let preview = time(&["shift", "-2h", "--from", "1970-01-01", "--dry-run"]);
+    assert_eq!(preview["batch_id"], serde_json::Value::Null);
+    assert_eq!(preview["changes"].as_array().map(Vec::len), Some(2));
+
+    let run = time(&["zone", "+09:00", "--from", "1970-01-01"]);
+    assert_eq!(run["operation"], "zone");
+    assert_eq!(
+        run["changes"][0]["before"], preview["changes"][0]["before"],
+        "the preview wrote nothing"
+    );
+    let after = run["changes"][0]["after"].as_str().expect("a time");
+    assert!(after.ends_with("+09:00"), "{after}");
+
+    let undo = time(&["undo"]);
+    assert_eq!(undo["undoes"], run["batch_id"]);
+    assert_eq!(undo["changes"][0]["after"], run["changes"][0]["before"]);
+}
+
+#[test]
+fn metadata_time_shift_json_without_a_selection_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "metadata",
+            "time",
+            "shift",
+            "-2h",
+            "--library",
+            "x",
+            "--json"
+        ]
+    ));
+}
+
+#[test]
+fn network_set_json_reports_every_rule_and_policy_reads_it_back() {
+    let scratch = Scratch::new();
+    let set = run(
+        &scratch,
+        &["network", "set", "original", "metered", "deny", "--json"],
+    );
+    insta::assert_snapshot!(set);
+    let read = run(&scratch, &["network", "policy", "--json"]);
+    assert_eq!(set, read);
+}
+
+#[test]
 fn docs_json_names_this_version() {
     let scratch = Scratch::new();
     let version = env!("CARGO_PKG_VERSION");
@@ -1576,6 +1650,30 @@ const MINTED: &[&str] = &[
     "id",
 ];
 
+/// The info page of `capsule show --json` as `section: field state` lines: its values repeat the
+/// document's own, minted ones included, and their encoding is the core's tests' to cover.
+fn outline_info(document: &mut Value) {
+    let Some(sections) = document.pointer("/info/sections").and_then(Value::as_array) else {
+        return;
+    };
+    let word = |value: &Value| value.as_str().expect("a name").to_owned();
+    let lines: Vec<String> = sections
+        .iter()
+        .flat_map(|section| {
+            let rows = section["rows"].as_array().expect("rows");
+            rows.iter().map(move |row| {
+                format!(
+                    "{}: {} {}",
+                    word(&section["id"]),
+                    word(&row["field"]),
+                    word(&row["state"])
+                )
+            })
+        })
+        .collect();
+    document["info"] = lines.into();
+}
+
 /// `run`, with stdout parsed as one JSON document and its [`MINTED`] values redacted.
 fn run_document(scratch: &Scratch, args: &[&str]) -> String {
     let out = run(scratch, args);
@@ -1586,6 +1684,7 @@ fn run_document(scratch: &Scratch, args: &[&str]) -> String {
         .split_once("\n--- stderr ---")
         .expect("a stderr section");
     let mut document: Value = serde_json::from_str(stdout).expect("one JSON document on stdout");
+    outline_info(&mut document);
     redact_keys(&mut document, MINTED);
     format!(
         "{head}--- stdout ---\n{}\n--- stderr ---{stderr}",
@@ -2031,6 +2130,15 @@ fn camera_import_json_without_an_address_opens_the_library_before_looking() {
 }
 
 #[test]
+fn peer_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
+    let scratch = Scratch::new();
+    let args = ["peer", "discover", "--timeout", "3600", "--json"];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(2));
+    assert!(done.stdout.is_empty());
+}
+
+#[test]
 fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     let scratch = Scratch::new();
     let zero = run(
@@ -2043,4 +2151,202 @@ fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     );
     assert!(over.starts_with("status: 2"), "{over}");
     insta::assert_snapshot!(zero);
+}
+
+#[test]
+fn search_json_finds_suggests_explains_and_remembers() {
+    let scratch = Scratch::new();
+    library(&scratch, 3);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.tag_add(&ids[0], "Beach").expect("label it");
+        ws.set_caption(&ids[1], "On the beach").expect("caption it");
+        ws.tag_add(&ids[2], "Beach secret").expect("label it");
+        ws.set_hidden(&ids[2], true).expect("hide it");
+        ids
+    };
+    let found = |report: &Value| -> Vec<String> {
+        let assets = report["assets"].as_array().expect("a list").iter();
+        assets
+            .map(|a| a["asset_id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+
+    let report = run_json(&scratch, &["search", "query", " BEACH  is:photo "]);
+    assert_eq!(report["query"], "BEACH is:photo");
+    assert_eq!(found(&report), [ids[0].to_string(), ids[1].to_string()]);
+    assert_eq!(report["assets"][0]["matched"], "exact");
+    assert_eq!(report["assets"][1]["matched"], "caption");
+    assert_eq!(
+        report["names"][0],
+        json!({"kind": "label", "name": "Beach", "assets": 1})
+    );
+    assert_eq!(
+        (&report["total"], &report["more"]),
+        (&json!(2), &json!(false))
+    );
+
+    let hidden = run_json(&scratch, &["search", "query", "is:hidden"]);
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["diagnostics"][0]["kind"], "hidden_elsewhere");
+    let hidden = run_json(&scratch, &["search", "query", "beach", "--view", "hidden"]);
+    assert_eq!(found(&hidden), [ids[2].to_string()]);
+
+    // A leading minus is part of the query and not a flag.
+    let not = run_json(&scratch, &["search", "query", "-#beach", "--limit", "0"]);
+    assert_eq!((&not["total"], &not["assets"]), (&json!(1), &json!([])));
+
+    let suggested = run_json(&scratch, &["search", "suggest", "baech"]);
+    let names = json!([{"kind": "label", "name": "Beach", "assets": 1}]);
+    assert_eq!(suggested, json!({"names": names, "complete": true}));
+
+    let explained = run_json(&scratch, &["search", "explain", "@baech rating:>=4"]);
+    assert_eq!(explained["query"], "@baech rating:>=4");
+    assert_eq!(
+        explained["tree"]["and"][1],
+        json!({"atom": {"rating": {"gte": 4}}})
+    );
+    assert_eq!(explained["diagnostics"][0]["suggestion"], "Beach");
+    assert_eq!(
+        explained["predicate"]["all"][1],
+        json!({"term": {"field": "rating", "match": {"gte": 4}}})
+    );
+
+    let recent = run_json(&scratch, &["search", "recent"]);
+    assert_eq!(
+        recent["recent"],
+        json!(["-#beach", "is:hidden", "BEACH is:photo"])
+    );
+    assert_eq!(
+        run_json(&scratch, &["search", "clear"]),
+        json!({"cleared": 3})
+    );
+    assert_eq!(
+        run_json(&scratch, &["search", "recent"]),
+        json!({"recent": []})
+    );
+}
+
+#[test]
+fn export_json_plans_writes_and_exits_by_what_is_left_out() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.set_hidden(&ids[1], true).expect("hide it");
+        ids
+    };
+    let out = scratch.0.join("export");
+    let archive = ["--preset", "archive", "--out", path(&out)];
+
+    let dry = run_json(
+        &scratch,
+        &[&["export", "run", "--dry-run"], &archive[..]].concat(),
+    );
+    assert_eq!(dry["parts"][0]["name"], "capsule-export.zip");
+    assert_eq!(dry["files"], 3);
+    assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
+    assert!(!out.exists(), "a dry run writes nothing");
+
+    let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
+    assert_eq!(
+        (&report["finished"], &report["files"]),
+        (&json!(true), &json!(3))
+    );
+    assert!(out.join("capsule-export.zip").is_file());
+
+    // One file needs no archive.
+    let single = scratch.0.join("single");
+    run_json(&scratch, &["export", "run", "--out", path(&single)]);
+    assert!(single.join("SHA256SUMS").is_file());
+
+    let library = scratch.library();
+    let hidden = ids[1].to_string();
+    let refused = scratch.0.join("refused");
+    let args = [
+        "export",
+        "run",
+        "--asset",
+        &hidden,
+        "--asset",
+        &ids[0].to_string(),
+        "--out",
+        path(&refused),
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&done.stdout).expect("one JSON document");
+    assert_eq!(
+        report["refused"],
+        json!([{"asset": hidden, "reason": "hidden"}])
+    );
+    assert_eq!(report["files"], 1);
+}
+
+#[test]
+fn export_json_lists_resumes_and_cancels_a_cut_off_run() {
+    use std::ops::ControlFlow;
+
+    use capsule_library::export::{ExportOptions, OriginalsHere, Selection};
+
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let cut_off = |name: &str| {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let languages = capsule_library::places::Languages::new(["en"]).expect("a language");
+        let places = capsule_library::lifecycle::Places {
+            finder: &(),
+            languages: &languages,
+        };
+        let options = ExportOptions::share(Selection::Library);
+        let plan = ws
+            .plan_export(options, scratch.0.join(name), places)
+            .expect("plan it");
+        let report = ws.export(&plan, &mut OriginalsHere, &mut |_| ControlFlow::Break(()));
+        assert!(!report.expect("stop it").finished);
+        plan.id.to_string()
+    };
+    let (first, second) = (cut_off("first"), cut_off("second"));
+    let list = |scratch: &Scratch| run_json(scratch, &["export", "list"])["jobs"].clone();
+    let jobs = list(&scratch);
+    assert_eq!(jobs[0]["id"], first.as_str());
+    assert_eq!(
+        (&jobs[1]["files"], &jobs[1]["finished"]),
+        (&json!(2), &json!(0))
+    );
+    let report = run_json(&scratch, &["export", "resume", &first]);
+    assert_eq!(report["finished"], true);
+    assert!(scratch.0.join("first/capsule-export.zip").is_file());
+    let cancelled = run_json(&scratch, &["export", "cancel", &second]);
+    assert_eq!(cancelled, json!({ "cancelled": second }));
+    assert_eq!(list(&scratch), json!([]));
+}
+
+#[test]
+fn export_json_of_an_impossible_option_is_a_usage_error() {
+    let scratch = Scratch::new();
+    for extra in [
+        &["--long-edge", "640"][..],
+        &["--split", "0GB"],
+        &["--search", "a", "--from", "2024-01-01"],
+        &["--as", "heic"],
+    ] {
+        let args = [
+            &["export", "run", "--library", "lib", "--out", "o", "--json"],
+            extra,
+        ]
+        .concat();
+        let done = spawn(&scratch, &args, "off");
+        assert_eq!(done.status.code(), Some(2), "{extra:?}");
+        assert!(done.stdout.is_empty());
+    }
 }

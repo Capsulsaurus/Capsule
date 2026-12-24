@@ -8467,6 +8467,18 @@
     "message": "You don't have access to this upload.",
     "context": "HTTP 403: caller is neither the session's uploader nor the asset owner."
   },
+  "error.upload.handoff_closed": {
+    "message": "This device is no longer the one uploading this item.",
+    "context": "HTTP 409 on POST /v1/upload naming a hand-off that is not underway, and on starting or withdrawing one that has ended. The device keeps its copy until the server holds every part."
+  },
+  "error.upload.handoff_invalid": {
+    "message": "The hand-off could not be read.",
+    "context": "HTTP 400 on the hand-off endpoints: the signed statement is malformed, or contradicts the path or the registration. Always a client bug."
+  },
+  "error.upload.handoff_not_found": {
+    "message": "There is no such hand-off.",
+    "context": "HTTP 404 on the hand-off endpoints: this account has no hand-off of that id, or it ended more than 30 days ago."
+  },
   "error.upload.invalid_action": {
     "message": "This change uses an action the album doesn't allow.",
     "context": "HTTP 400 on POST /albums/{album_id}/ops, invariant 16: the manifest's action is outside the closed lifecycle-action set, or is create/replace (which ride the upload protocol, not this surface). Always a client bug."
@@ -8675,6 +8687,22 @@
     "message": "Empty Trash",
     "context": "Trash page button to empty the trash."
   },
+  "measure.length.feet": {
+    "message": "{value} ft",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
+  "measure.length.miles": {
+    "message": "{value} mi",
+    "context": "A length shown to a person, with a no-break space before the unit where the language uses one. {value} is a number already formatted for the region, such as \"1.5\". Used for altitudes, distances and how exact a location is."
+  },
   "mfa.totp.code_label": {
     "message": "Verification Code",
     "context": "TOTP enrollment verification code input label."
@@ -8790,6 +8818,26 @@
   "nav.trash": {
     "message": "Trash",
     "context": "Navigation/heading for the Trash library."
+  },
+  "network.ask.not_now": {
+    "message": "Not now",
+    "context": "Dialog button: closes the question and uploads nothing for now."
+  },
+  "network.ask.title_data_saver": {
+    "message": "Upload with the data saver on?",
+    "context": "Dialog title, asked before an upload the user started when the device or browser has its data saver (low data mode) switched on. A question."
+  },
+  "network.ask.title_metered": {
+    "message": "Upload over mobile data?",
+    "context": "Dialog title, asked before an upload the user started when the connection is mobile data and may be billed by volume. A question."
+  },
+  "network.ask.upload": {
+    "message": "Upload",
+    "context": "Dialog button: a verb. Starts the upload although the connection costs data."
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, one {# file, about {size}.} other {# files, about {size}.}}",
+    "context": "Dialog body under \"Upload over mobile data?\": how much would be sent. {count} is the number of files; {size} is an already formatted size such as \"42 MB\"."
   },
   "no_data_available": {
     "message": "No data available",

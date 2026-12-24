@@ -6,10 +6,10 @@
 use std::fmt;
 use std::str::FromStr;
 
-use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::fmt::temporal::{DateTimePrinter, Pieces};
-use jiff::tz::Offset;
+use jiff::tz::{Offset, TimeZone};
+use jiff::{SignedDuration, Timestamp};
 
 /// How a floating time is written: RFC 3339 without the offset it does not know.
 const FLOATING: &str = "%Y-%m-%dT%H:%M:%S";
@@ -68,6 +68,40 @@ impl CaptureTime {
             }
             Self::Floating(local) => clock_reading(*local).as_second(),
         }
+    }
+
+    /// The time `by` later, or earlier when `by` is negative, on the same clock. `None` past the
+    /// calendar's ends.
+    #[must_use]
+    pub fn shifted(&self, by: SignedDuration) -> Option<Self> {
+        match self {
+            Self::Instant { at, offset } => Some(Self::Instant {
+                at: at.checked_add(by).ok()?,
+                offset: *offset,
+            }),
+            Self::Floating(local) => local.checked_add(by).ok().map(Self::Floating),
+        }
+    }
+
+    /// What the clock on the wall showed, taken to have stood in `zone`. A time whose clock is
+    /// unknown (`Z`) already names its moment, so it keeps that and gains the zone's offset.
+    /// Where `zone`'s clocks went back, an hour that came twice is its first; where they went
+    /// forward, a time they skipped is as much later as they skipped. `None` past the calendar's
+    /// ends.
+    #[must_use]
+    pub fn in_zone(&self, zone: &TimeZone) -> Option<Self> {
+        let at = match self {
+            Self::Instant { at, offset: None } => *at,
+            Self::Instant {
+                at,
+                offset: Some(offset),
+            } => zone.to_timestamp(offset.to_datetime(*at)).ok()?,
+            Self::Floating(local) => zone.to_timestamp(*local).ok()?,
+        };
+        Some(Self::Instant {
+            at,
+            offset: Some(zone.to_offset(at)),
+        })
     }
 }
 

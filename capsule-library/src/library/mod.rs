@@ -34,14 +34,14 @@ pub use key_pins::{
 pub use library::Library;
 pub use open::open_library;
 pub use paths::{
-    ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path, receipts_path,
-    sidecar_path, thumbnail_path, tmp_path, transcode_h264_path, transcode_live_path, trash_path,
-    uuid_shard,
+    ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path,
+    provisional_thumbnail_path, receipts_path, sidecar_path, thumbnail_path, tmp_path,
+    transcode_h264_path, transcode_live_path, trash_path, uuid_shard,
 };
 pub use rebuild::rebuild_index;
 pub use receipts::{
     CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, ReceiptStoreError,
-    append_receipt, load_receipts, verify_receipt,
+    append_receipt, authenticate_receipt, load_receipts, verify_receipt,
 };
 pub use space::{available_bytes, largest_asset_fits, streaming_recommended};
 pub use storage_verify::{

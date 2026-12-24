@@ -8,6 +8,7 @@
 //! spawning the binary.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capitalize::Capitalize;
 use capsule_core::crypto::primitives::DeviceTier;
@@ -19,17 +20,26 @@ use capsule_library::import::{
     ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata,
     plan, scan_paths as scan_files,
 };
-use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
-use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
+use capsule_library::library::{
+    Library, LibraryError, available_bytes, init_library, open_library, rebuild_index,
+};
+use capsule_library::lifecycle::time_batch::TimeCorrection;
+use capsule_library::lifecycle::{
+    DerivativeStatus, LocationQuery, Places, Workspace, unanchored_sidecars,
+};
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
-use capsule_sdk::cache_budget::DesktopConnectionClass;
 use capsule_sdk::deadline::shown_after;
+use capsule_sdk::net::admission::{
+    Admission, Answer, Batch, HeldReason, NotAdmitted, Permit, RequestClass,
+};
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
-    EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
-    LibraryCommands, PathArgs, PeerCommands, PlacesCommands, RegionCommands, RepairCommands,
-    ShareCommands, SyncCommands, TrashCommands,
+    EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs, ExportRunArgs,
+    FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands,
+    MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs, PeerCommands,
+    PlacesCommands, ProgressArg, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
+    ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Confirm, Input, Password};
@@ -53,11 +63,16 @@ mod device;
 mod docs;
 pub mod drop_links;
 pub mod edit;
+pub mod export;
 pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
+pub mod import_stream;
+pub mod info;
 pub mod integrity;
+pub mod metadata_time;
+pub mod network;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
@@ -68,10 +83,12 @@ mod recovery_kit;
 pub mod remote;
 pub mod repair;
 pub mod restore;
+pub mod search;
 mod server_keys;
 pub mod session;
 pub mod share;
 pub mod show;
+pub mod stage_log;
 pub mod status;
 pub mod syncstore;
 pub mod syncverify;
@@ -228,6 +245,74 @@ fn read_import_source(
     }
 }
 
+/// The offer `capsule import` makes when the import would fill the library's volume.
+fn stream_offer_line() -> &'static str {
+    "This import barely fits on the library's volume. Re-run with --stream to upload each file as \
+     it is imported and keep no local original."
+}
+
+/// `capsule import --stream` ([`import_stream`]) over a confirmed plan.
+async fn import_streaming(
+    ws: &mut Workspace,
+    plan: &capsule_library::import::ImportActionPlan,
+    config: &ImportConfig,
+    source: &SourceMetadataIndex,
+    json: bool,
+) -> Result<()> {
+    use capsule_library::import::StreamingEvent;
+
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let run = import_stream::StreamRun {
+        plan,
+        config,
+        source,
+        options: push_options(false, false, false, PathArgs::default())?,
+    };
+    let report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
+        StreamingEvent::Released { asset_id } if !json => {
+            println!(
+                "{}",
+                format!("✓   {asset_id} uploaded and released").green()
+            );
+        }
+        StreamingEvent::Retained { asset_id, reason } if !json => {
+            println!(
+                "{}",
+                format!("=   {asset_id} kept on this device ({})", reason.as_str()).yellow()
+            );
+        }
+        _ => {}
+    })
+    .await
+    .map_err(|error| match error {
+        import_stream::StreamImportError::Remote(error) => push_run_error(&error),
+        import_stream::StreamImportError::Window(error) => {
+            eyre!("The streaming import did not run: {error}")
+        }
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for line in report
+            .outcomes
+            .iter()
+            .filter(|o| o.reason.is_some())
+            .map(|o| format!("  {}: {}", o.path, o.reason.as_deref().unwrap_or_default()))
+        {
+            println!("{}", line.yellow());
+        }
+        println!("{}", import_stream::summary_line(&report).green());
+        if let Some(moved) = &report.moved_duplicates {
+            println!("{}", remote::move_release_line(moved).green());
+        }
+    }
+    match report.failed_run_reason() {
+        Some(reason) => Err(eyre!("{reason}")),
+        None => Ok(()),
+    }
+}
+
 /// The per-file line `capsule import` prints as each file lands. An original imported without
 /// its derivatives says so, so a gap is visible where it happens rather than only in the total.
 fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
@@ -246,6 +331,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),
+        ImportOutcome::SidecarWithoutPair { ambiguous } => {
+            format!("? {msg} ({})", import_report::unpaired(*ambiguous)).yellow()
+        }
         _ => format!("- {msg}").dimmed(),
     }
 }
@@ -401,12 +489,18 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 passphrase_stdin,
                 json,
+                spend_data,
+                path,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                cache_fetch(&ws, &assets, json).await?;
+                report_path(path)?;
+                cache_fetch(&ws, &assets, spend_data, json).await?;
             }
             CacheCommands::Budget { set, reset, json } => cache_budget(set, reset, json)?,
         },
+
+        // ── Network ───────────────────────────────────────────────────────
+        Commands::Network { command } => network_command(command)?,
 
         // ── Library ───────────────────────────────────────────────────────
         Commands::Library { command } => match command {
@@ -526,6 +620,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             push,
             staged,
+            stream,
+            stage_log,
             json,
         } => {
             // With `--json` stdout carries exactly one document, the report, so every progress
@@ -544,6 +640,12 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
 
             let mut ws = open_workspace(&library, passphrase_stdin)?;
+
+            if let Some(path) = stage_log {
+                let log = stage_log::StageLog::create(&path)
+                    .map_err(|e| eyre!("Creating the stage log {} failed: {e}", path.display()))?;
+                ws.observe_import(Some(Arc::new(log)));
+            }
 
             // Phase 1: Scan (plain tree) or extract (third-party export).
             if human {
@@ -572,10 +674,11 @@ async fn dispatch(command: Commands) -> Result<()> {
                 ..Default::default()
             };
 
-            let plan_result = plan(&scan_result, ws.db(), &config)
+            let mut plan_result = plan(&scan_result, ws.db(), &config)
                 .map_err(|e| eyre!("Planning the import failed: {e}"))?;
 
-            let counts = &plan_result.counts;
+            let counts = plan_result.counts.clone();
+            let counts = &counts;
             if human {
                 println!(
                     "{}",
@@ -585,6 +688,20 @@ async fn dispatch(command: Commands) -> Result<()> {
                     )
                     .cyan()
                 );
+            }
+
+            if stream {
+                return import_streaming(&mut ws, &plan_result, &config, &source_metadata, json)
+                    .await;
+            }
+            // Asked here, not by the planner, which stays free of anything but its inputs.
+            if plan_result
+                .attach_streaming_recommendation(ws.root(), import_stream::HEADROOM_MARGIN)
+                .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?
+                && plan_result.counts.to_import > 0
+            {
+                // On stderr, so it never disturbs the `--json` document.
+                eprintln!("{}", stream_offer_line().yellow());
             }
 
             // A Move run goes on to execute even with nothing new to import: its duplicates are
@@ -608,7 +725,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if push {
                     return push_workspace(
                         &mut ws,
-                        push_options(false, false, staged, PathArgs::default()),
+                        push_options(false, false, staged, PathArgs::default())?,
                         Vec::new(),
                         false,
                     )
@@ -632,12 +749,19 @@ async fn dispatch(command: Commands) -> Result<()> {
                 &config,
                 &source_metadata,
                 |event| {
-                    if let ImportProgressEvent::CandidateCompleted { outcomes, .. } = event
-                        && human
-                    {
-                        for (path, outcome) in &outcomes {
-                            println!("{}", progress_line(path, outcome));
+                    if !human {
+                        return;
+                    }
+                    match event {
+                        ImportProgressEvent::CandidateCompleted { outcomes, .. } => {
+                            for (path, outcome) in &outcomes {
+                                println!("{}", progress_line(path, outcome));
+                            }
                         }
+                        ImportProgressEvent::SourceNoted { path, outcome } => {
+                            println!("{}", progress_line(&path, &outcome));
+                        }
+                        _ => {}
                     }
                 },
                 &token,
@@ -669,7 +793,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             if push {
                 let pushed = push_workspace(
                     &mut ws,
-                    push_options(false, false, staged, PathArgs::default()),
+                    push_options(false, false, staged, PathArgs::default())?,
                     Vec::new(),
                     false,
                 )
@@ -702,12 +826,17 @@ async fn dispatch(command: Commands) -> Result<()> {
             staged,
             asset,
             json,
+            spend_data,
             path,
         } => {
             let mut ws = open_workspace(&library, passphrase_stdin)?;
+            if spend_data {
+                // Reported first: the consent is for the path the flags describe.
+                report_path(path)?.force_sync();
+            }
             push_workspace(
                 &mut ws,
-                push_options(dry_run, force, staged, path),
+                push_options(dry_run, force, staged, path)?,
                 asset,
                 json,
             )
@@ -831,13 +960,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 |error: &show::ShowError| eyre!("Show failed: {}", show::describe_error(error));
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
-            let mut view = show::collect(&ws, &id).ok_or_else(missing)?;
-            view.place = ws.place_of(&id, &languages)?.map(Into::into);
+            let place = ws.place_of(&id, &languages)?.map(Into::into);
+            let view = show::collect(&ws, &id, place).ok_or_else(missing)?;
             if json {
                 let report = show::report(&ws, &view).ok_or_else(missing)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                print!("{}", show::render(&view));
+                print!("{}", info::render(&view.info, &info::region()));
                 if ws.newer_assets().contains(&id) {
                     let notice = format!(
                         "This asset was {}. {}",
@@ -848,6 +977,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                 }
             }
         }
+
+        // ── Search ────────────────────────────────────────────────────────
+        Commands::Search { command } => search_command(command)?,
+
+        // ── Export ────────────────────────────────────────────────────────
+        Commands::Export { command } => Box::pin(export_command(command)).await?,
 
         // ── Places ────────────────────────────────────────────────────────
         Commands::Places { command } => match command {
@@ -1046,6 +1181,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
         },
 
+        Commands::Metadata {
+            command: MetadataCommands::Time { command },
+        } => metadata_time_command(command)?,
+
         // ── Share ─────────────────────────────────────────────────────────
         Commands::Share { command } => match command {
             ShareCommands::Create {
@@ -1147,6 +1286,18 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Peer ──────────────────────────────────────────────────────────
         Commands::Peer { command } => match command {
+            PeerCommands::Discover { timeout, json } => {
+                let window = std::time::Duration::from_secs(timeout);
+                let report = tokio::task::block_in_place(|| peer::discover::discover(window))
+                    .map_err(|error| peer_run_error("Discover", &error))?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    for line in report.lines() {
+                        println!("{line}");
+                    }
+                }
+            }
             PeerCommands::Delegate {
                 library,
                 to,
@@ -1176,16 +1327,22 @@ async fn dispatch(command: Commands) -> Result<()> {
                 from,
                 listen,
                 listen_timeout,
+                no_advertise,
                 staged,
                 passphrase_stdin,
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                let push = push_options(false, false, staged, PathArgs::default());
+                let push = push_options(false, false, staged, PathArgs::default())?;
                 let listen = match listen {
                     Some(address) => Some(
-                        peer_listen(address, std::time::Duration::from_secs(listen_timeout))
-                            .await?,
+                        peer_listen(
+                            "Accept",
+                            address,
+                            std::time::Duration::from_secs(listen_timeout),
+                            !no_advertise,
+                        )
+                        .await?,
                     ),
                     None => None,
                 };
@@ -1195,7 +1352,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     connection: push.connection,
                     listen,
                 };
-                peer_accept(&ws, &options, json).await?;
+                peer_accept(&ws, options, json).await?;
             }
             PeerCommands::Status {
                 library,
@@ -1244,6 +1401,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 listen,
                 listen_timeout,
+                no_advertise,
                 passphrase_stdin,
                 json,
             } => {
@@ -1252,6 +1410,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     &mut ws,
                     listen,
                     std::time::Duration::from_secs(listen_timeout),
+                    !no_advertise,
                     json,
                 )
                 .await?;
@@ -2772,6 +2931,251 @@ fn open_workspace(library: &Path, passphrase_stdin: bool) -> Result<Workspace> {
     Ok(ws)
 }
 
+/// Run `capsule export`.
+async fn export_command(command: ExportCommands) -> Result<()> {
+    match command {
+        ExportCommands::Run {
+            library,
+            what,
+            dry_run,
+            run,
+        } => {
+            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let finder = dataset_store()?.geocoder()?;
+            let languages = Languages::new::<&str>([])?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let mut options = what.options();
+            let mut plan = ws.plan_export(options.clone(), what.out.clone(), places)?;
+            if what.container.is_none() && plan.entries().count() == 1 {
+                options.container = capsule_library::export::Container::Folder;
+                plan = ws.plan_export(options, what.out.clone(), places)?;
+            }
+            let existing = what.out.ancestors().find(|path| path.is_dir());
+            let free = existing.and_then(|path| available_bytes(path).ok());
+            let warnings = export::warnings(&plan, free);
+            for warning in &warnings {
+                eprintln!("{}", warning.yellow());
+            }
+            if dry_run {
+                let dry = export::DryRun::new(&plan, &warnings);
+                if library.json {
+                    println!("{}", serde_json::to_string_pretty(&dry)?);
+                } else {
+                    print!("{}", dry.render());
+                }
+                return match plan.refused.len() {
+                    0 => Ok(()),
+                    refused => Err(eyre!("export: {refused} photos would not be in it")),
+                };
+            }
+            run_export(&ws, &plan, &library, run).await
+        }
+        ExportCommands::Resume { job, library, run } => {
+            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let plan = ws.export_plan(&job)?;
+            let existing = plan.destination.ancestors().find(|path| path.is_dir());
+            let free = existing.and_then(|path| available_bytes(path).ok());
+            for warning in export::warnings(&plan, free) {
+                eprintln!("{}", warning.yellow());
+            }
+            run_export(&ws, &plan, &library, run).await
+        }
+        ExportCommands::List { library } => {
+            let jobs = open_workspace(&library.library, library.passphrase_stdin)?.export_jobs()?;
+            if library.json {
+                let document = serde_json::json!({ "jobs": jobs });
+                println!("{}", serde_json::to_string_pretty(&document)?);
+            } else {
+                print!("{}", export::render_jobs(&jobs));
+            }
+            Ok(())
+        }
+        ExportCommands::Cancel { job, library } => {
+            open_workspace(&library.library, library.passphrase_stdin)?.cancel_export(&job)?;
+            if library.json {
+                println!("{}", serde_json::json!({ "cancelled": job }));
+            } else {
+                println!("Cancelled. The files it finished are where it wrote them.");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Execute `plan`, fetching what is not on this device, and print the report. Ctrl-C stops it
+/// where it can be resumed.
+async fn run_export(
+    ws: &Workspace,
+    plan: &capsule_library::export::Plan,
+    library: &ExportLibraryArgs,
+    run: ExportRunArgs,
+) -> Result<()> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    report_path(run.path)?;
+    let (remote, bytes) = plan.remote();
+    let missing: Vec<uuid::Uuid> = remote
+        .into_iter()
+        .filter(|id| !ws.has_original(id))
+        .collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = stop.clone();
+    let listening = tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if asked.swap(true, Ordering::Relaxed) {
+                std::process::exit(130);
+            }
+        }
+    });
+    let mut reporter = export::Reporter::new(run.progress == ProgressArg::Json);
+    let mut hear = |event: capsule_library::export::Event<'_>| {
+        reporter.hear(&event, stop.load(Ordering::Relaxed))
+    };
+    let outcome = if missing.is_empty() || run.no_fetch {
+        tokio::task::block_in_place(|| {
+            ws.export(plan, &mut capsule_library::export::OriginalsHere, &mut hear)
+        })
+    } else {
+        let batch = Batch {
+            key: "export".to_owned(),
+            class: RequestClass::Original,
+            count: missing.len() as u64,
+            estimated_bytes: bytes,
+        };
+        let permit = approve_spending(batch, run.spend_data, library.json)
+            .await
+            .map_err(|reason| eyre!("export failed: {reason}"))?;
+        let options = restore_options(restore::RestoreScope::Library, ws.fetch_dir());
+        let config = remote::RemoteConfig::from_env();
+        let store = session_store()?;
+        let exported = permit
+            .run(remote::export(
+                &config, &store, ws, plan, &missing, options, &mut hear,
+            ))
+            .await;
+        exported.map_err(|error| {
+            let why = match error {
+                remote::RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),
+                error => describe_remote_error(&error),
+            };
+            eyre!(
+                "export failed: {} originals are not on this device: {why}. --no-fetch exports \
+                 the rest",
+                missing.len()
+            )
+        })?
+    };
+    listening.abort();
+    let report = outcome.map_err(|error| {
+        if ws.export_plan(&plan.id).is_ok() {
+            let hint = export::resume_hint(&plan.id, &library.library);
+            eyre!("export failed: {error}; {hint}")
+        } else {
+            eyre!("export failed: {error}")
+        }
+    })?;
+    if library.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", export::render(&report));
+    }
+    match export::failed_run_reason(&report, &library.library) {
+        Some(reason) => Err(eyre!("export: {reason}")),
+        None => Ok(()),
+    }
+}
+
+/// Run `capsule search`. The query is never logged.
+fn search_command(command: SearchCommands) -> Result<()> {
+    let print = |json: bool, document: serde_json::Value, lines: String| -> Result<()> {
+        if json {
+            println!("{}", serde_json::to_string_pretty(&document)?);
+        } else {
+            print!("{lines}");
+        }
+        Ok(())
+    };
+    let open = |args: &SearchArgs| -> Result<_> {
+        let ws = open_workspace(&args.library, args.passphrase_stdin)?;
+        let scope = search::scope(&ws, args.view.map(Into::into))?;
+        Ok((ws, scope))
+    };
+    match command {
+        SearchCommands::Query {
+            query,
+            limit,
+            languages,
+            args,
+        } => {
+            let languages = Languages::new(languages)?;
+            let (ws, scope) = open(&args)?;
+            let finder = dataset_store()?.geocoder()?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let results = ws.search(&query, scope, places)?;
+            let report = search::report(&ws, &results, limit);
+            print(
+                args.json,
+                serde_json::to_value(&report)?,
+                search::render(&report),
+            )
+        }
+        SearchCommands::Suggest { text, limit, args } => {
+            let (ws, scope) = open(&args)?;
+            let found = ws.suggest(&text, &[], scope, limit)?;
+            print(
+                args.json,
+                serde_json::to_value(&found)?,
+                search::render_suggestions(&found),
+            )
+        }
+        SearchCommands::Explain {
+            query,
+            languages,
+            args,
+        } => {
+            let languages = Languages::new(languages)?;
+            let (ws, scope) = open(&args)?;
+            let finder = dataset_store()?.geocoder()?;
+            let places = Places {
+                finder: &finder,
+                languages: &languages,
+            };
+            let (query, compiled) = ws.explain_search(&query, scope, places)?;
+            let report = search::explain(query, compiled);
+            print(
+                args.json,
+                serde_json::to_value(&report)?,
+                search::render_explain(&report)?,
+            )
+        }
+        SearchCommands::Recent {
+            library,
+            passphrase_stdin,
+            json,
+        } => {
+            let recent = open_workspace(&library, passphrase_stdin)?.recent_searches()?;
+            let lines = recent.iter().flat_map(|query| [query, "\n"]).collect();
+            print(json, serde_json::json!({ "recent": recent }), lines)
+        }
+        SearchCommands::Clear {
+            library,
+            passphrase_stdin,
+            json,
+        } => {
+            let cleared = open_workspace(&library, passphrase_stdin)?.clear_recent_searches()?;
+            let lines = format!("Forgot {cleared} recent searches.\n");
+            print(json, serde_json::json!({ "cleared": cleared }), lines)
+        }
+    }
+}
+
 /// Open the library `args` names, build an edit against it with `build` (which resolves the
 /// asset selector), write it, and print what it did: one JSON document with `--json`, else one
 /// line.
@@ -2785,6 +3189,43 @@ fn edit_library(
         Ok(report) if args.json => println!("{}", serde_json::to_string_pretty(&report)?),
         Ok(report) => println!("{}", edit::summary(&report).green()),
         Err(error) => return Err(eyre!("Edit failed: {}", edit::describe_error(&error))),
+    }
+    Ok(())
+}
+
+/// `capsule metadata time shift`, `zone` and `undo`.
+fn metadata_time_command(command: MetadataTimeCommands) -> Result<()> {
+    let batch = |run: TimeBatchArgs, correction: &TimeCorrection| {
+        let mut ws = open_workspace(&run.library.library, run.library.passphrase_stdin)?;
+        let selection = if run.asset.is_empty() {
+            metadata_time::Selection::Matching {
+                album: run.album,
+                from: run.from,
+                to: run.to,
+            }
+        } else {
+            metadata_time::Selection::Assets(run.asset)
+        };
+        let report = metadata_time::correct(&mut ws, &selection, correction, run.dry_run);
+        Ok::<_, eyre::Report>((report, run.library.json))
+    };
+    let (report, json) = match command {
+        MetadataTimeCommands::Shift { by, run } => batch(run, &TimeCorrection::Shift(by))?,
+        MetadataTimeCommands::Zone { zone, run } => batch(run, &TimeCorrection::Zone(zone))?,
+        MetadataTimeCommands::Undo {
+            batch,
+            dry_run,
+            library,
+        } => {
+            let mut ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            (metadata_time::undo(&mut ws, batch, dry_run), library.json)
+        }
+    };
+    let report = report.map_err(|e| eyre!("Nothing was changed: {e}"))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", metadata_time::render(&report));
     }
     Ok(())
 }
@@ -2959,24 +3400,98 @@ fn restore_options(scope: restore::RestoreScope, out: PathBuf) -> restore::Resto
     restore::RestoreOptions {
         scope,
         out,
-        connection: cache::transfer_plan(&DesktopConnectionClass::new()).class,
+        connection: cache::transfer_plan(Admission::process().path()).class,
         range_window: restore::RESTORE_RANGE_WINDOW,
     }
 }
 
-/// The push configuration behind the CLI's push flags, planned from the path snapshot: the
-/// connection class the desktop source reports now, with the `path` flags laid over it
-/// ([`cache::path_plan`]). A `--staged` run opens the tier sessions in ladder order gated by
-/// the plan; the default `Full` policy opens them all eagerly unless the plan holds bulk
-/// transfers back, which stages the push ([`cache::push_options`]). The desktop source has no
-/// OS probe, so without flags the path is unmetered.
-fn push_options(dry_run: bool, force: bool, staged: bool, path: PathArgs) -> remote::PushOptions {
-    cache::push_options(
-        &cache::path_plan(&DesktopConnectionClass::new(), path.flags()),
-        dry_run,
-        force,
-        staged,
-    )
+/// Report the path `flags` describe, over the desktop default, as the one path this process
+/// transfers on. A desktop has no portable signal for what a connection costs, so without flags
+/// the path is unmetered.
+fn report_path(flags: PathArgs) -> Result<&'static Arc<Admission>> {
+    let sample = cache::path_sample(capsule_sdk::net::ConnectionClass::Unmetered, flags.flags());
+    network::report_path(&cache_settings()?, sample)
+        .map_err(|e| eyre!("Failed to read the network rules: {e}"))
+}
+
+/// The push configuration behind the CLI's push flags, planned from the path they report and
+/// the user's rules ([`Admission::plan`]). A
+/// `--staged` run opens the tier sessions in ladder order gated by the plan; the default `Full`
+/// policy opens them all eagerly unless the plan holds bulk transfers back, which stages the
+/// push ([`cache::push_options`]).
+fn push_options(
+    dry_run: bool,
+    force: bool,
+    staged: bool,
+    path: PathArgs,
+) -> Result<remote::PushOptions> {
+    let plan = report_path(path)?.plan();
+    Ok(cache::push_options(&plan, dry_run, force, staged))
+}
+
+/// `capsule network`: show the rules, or change one and show them.
+fn network_command(command: NetworkCommands) -> Result<()> {
+    let store = cache_settings()?;
+    let read = |e| eyre!("Failed to read the network rules: {e}");
+    let mut policy = network::load_policy(&store).map_err(read)?;
+    let json = match command {
+        NetworkCommands::Policy { json } => json,
+        NetworkCommands::Set {
+            class,
+            cost,
+            rule,
+            json,
+        } => {
+            policy.set(cost.into(), class.into(), rule.into());
+            network::save_policy(&store, &policy)
+                .map_err(|e| eyre!("Failed to write the network rules: {e}"))?;
+            json
+        }
+    };
+    let report = network::PolicyReport::of(&policy);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", report.render());
+    }
+    Ok(())
+}
+
+/// Ask for `batch` on this process's path, from the terminal unless `spend_data` already said
+/// yes. `Always` is kept for the next run.
+async fn approve_spending(batch: Batch, spend_data: bool, json: bool) -> Result<Permit> {
+    use std::io::IsTerminal as _;
+
+    let admission = Admission::process();
+    let ask = !json && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let permit = network::approve(admission, batch, |asked| {
+        if spend_data {
+            return Answer::Once;
+        }
+        if !ask {
+            return Answer::NotNow;
+        }
+        let chosen = dialoguer::Select::new()
+            .with_prompt(network::question(asked))
+            .items(["Not now", "This time", "Always on this kind of connection"])
+            .default(0)
+            .interact_opt();
+        match chosen {
+            Ok(Some(1)) => Answer::Once,
+            Ok(Some(2)) => Answer::Always,
+            _ => Answer::NotNow,
+        }
+    })
+    .await
+    .map_err(|refusal| match refusal {
+        NotAdmitted::Held(HeldReason::NeedsApproval) => {
+            eyre!("{refusal}: pass --spend-data, or allow it with 'capsule network set'")
+        }
+        refusal => eyre!("{refusal}"),
+    })?;
+    network::save_policy(&cache_settings()?, &admission.policy())
+        .map_err(|e| eyre!("Failed to write the network rules: {e}"))?;
+    Ok(permit)
 }
 
 /// The CLI settings store, erroring if the config directory cannot be determined.
@@ -3025,7 +3540,7 @@ fn print_cache_plan(plan: &cache::PlanReport) {
 fn cache_sweep_library(library: &Path, json: bool) -> Result<()> {
     let base = base_cache_budget()?;
     let lib = open_library_or_err(library)?;
-    let report = cache::sweep(DesktopConnectionClass::new(), base, |budget| {
+    let report = cache::sweep(Arc::clone(Admission::process().path()), base, |budget| {
         capsule_library::library::cache_sweep(&lib.db, &lib.root, budget)
     })
     .map_err(|e| eyre!("Cache sweep failed: {e}"))?;
@@ -3057,7 +3572,10 @@ fn cache_budget(set: Option<u64>, reset: bool, json: bool) -> Result<()> {
             .set_base_budget(set)
             .map_err(|e| eyre!("Failed to write the cache budget setting: {e}"))?;
     }
-    let plan = cache::current_plan(DesktopConnectionClass::new(), base_cache_budget()?);
+    let plan = cache::current_plan(
+        Arc::clone(Admission::process().path()),
+        base_cache_budget()?,
+    );
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
@@ -3375,11 +3893,26 @@ async fn fetch_originals(
 /// `capsule cache fetch`: bring absent originals back, and fail while one asked for is absent.
 /// A run that cannot reach the server prints nothing on stdout; one with nothing to fetch asks
 /// it nothing.
-async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -> Result<()> {
+async fn cache_fetch(
+    workspace: &Workspace,
+    assets: &[uuid::Uuid],
+    spend_data: bool,
+    json: bool,
+) -> Result<()> {
     let mut report = cache::FetchReport::plan(workspace, assets);
     let wanted = report.wanted();
     if !wanted.is_empty() {
-        let fetched = fetch_originals(workspace, &wanted)
+        let batch = Batch {
+            key: "cache fetch".to_owned(),
+            class: RequestClass::Original,
+            count: wanted.len() as u64,
+            estimated_bytes: report.wanted_bytes(workspace),
+        };
+        let permit = approve_spending(batch, spend_data, json)
+            .await
+            .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
+        let fetched = permit
+            .run(fetch_originals(workspace, &wanted))
             .await?
             .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
         report.settle(&fetched);
@@ -4082,15 +4615,22 @@ async fn peer_delegate(
 /// Bind `capsule peer accept --listen`, and say on stderr where it listens (stdout stays the
 /// `--json` document).
 async fn peer_listen(
+    command: &str,
     address: std::net::SocketAddr,
     timeout: std::time::Duration,
+    advertise: bool,
 ) -> Result<peer::PeerListener> {
-    let listener = peer::PeerListener::bind(address, timeout)
+    let mut listener = peer::PeerListener::bind(address, timeout)
         .await
-        .map_err(|error| peer_run_error("Accept", &error))?;
+        .map_err(|error| peer_run_error(command, &error))?;
     let bound = listener
         .local_addr()
-        .map_err(|error| peer_run_error("Accept", &error))?;
+        .map_err(|error| peer_run_error(command, &error))?;
+    if advertise {
+        listener
+            .advertise()
+            .map_err(|error| peer_run_error(command, &error))?;
+    }
     eprintln!(
         "Listening for a peer on {bound} for up to {}s",
         timeout.as_secs()
@@ -4101,7 +4641,7 @@ async fn peer_listen(
 /// `capsule peer accept`: take the files, then upload what this device holds.
 async fn peer_accept(
     workspace: &Workspace,
-    options: &peer::AcceptOptions,
+    options: peer::AcceptOptions,
     json: bool,
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
@@ -4199,7 +4739,13 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
             println!("{}", "Nothing is handed to another device.".yellow());
         }
         for view in &summary.delegations {
-            println!("{}: {}", view.asset_id, view.status);
+            let held = view.server.as_ref().map_or_else(String::new, |server| {
+                format!(
+                    " (the server holds {} of {} blobs)",
+                    server.members_held, server.members
+                )
+            });
+            println!("{}: {}{held}", view.asset_id, view.status);
         }
         for refused in &summary.refused_acks {
             println!(
@@ -4356,6 +4902,7 @@ async fn peer_pull(
     workspace: &mut Workspace,
     listen: std::net::SocketAddr,
     timeout: std::time::Duration,
+    advertise: bool,
     json: bool,
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
@@ -4370,16 +4917,7 @@ async fn peer_pull(
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;
     let versions = peer_floor(workspace, &state, "Pull").await?;
-    let listener = peer::PeerListener::bind(listen, timeout)
-        .await
-        .map_err(|error| peer_run_error("Pull", &error))?;
-    let bound = listener
-        .local_addr()
-        .map_err(|error| peer_run_error("Pull", &error))?;
-    eprintln!(
-        "Listening for a peer on {bound} for up to {}s",
-        timeout.as_secs()
-    );
+    let listener = peer_listen("Pull", listen, timeout, advertise).await?;
     let summary = peer::pull(&remote, &store, workspace, &db, &versions, &listener)
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;

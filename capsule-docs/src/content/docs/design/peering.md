@@ -14,7 +14,9 @@ governs:
   - capsule-sdk/src/peering/discovery.rs
   - capsule-sdk/src/peering/session.rs
   - capsule-sdk/src/peering/transfer.rs
+  - capsule-sdk/src/peering/discovery/mdns.rs
   - capsule-cli/src/peer/sync.rs
+  - capsule-cli/src/peer/discover.rs
   - capsule-cli/src/peering_state.rs
 ---
 
@@ -24,10 +26,10 @@ A phone and a laptop of one user sit on the same network, and everything the pho
 
 The network is not trusted. A hotel or campus puts strangers on the same private range, who can see traffic, attempt handshakes and sit in the middle. The other device may be compromised or revoked, or may present an old directory that still lists it.
 
-Peering is an accelerator and never a replacement for the server. A copy on another device is never custody: only a server's receipt releases a local original (invariant 7 of [](/design/versioning/#system-invariants)). Three limits apply today:
+Peering is an accelerator and never a replacement for the server. A copy on another device is never custody: only a server's receipt releases a local original (invariant 7 of [](/design/versioning/#system-invariants)). Two limits apply today:
 
-- **Nothing advertises or browses.** The mDNS responder is not built, and the command line takes an address instead (:rule[D4]).
-- Anyone on the network can spend the handshake budget of their own address and learn, once advertising exists, that some Capsule device is present. They do not learn whose.
+- **Dialing names this device.** The dialer speaks first, with its device id and a proof, so whoever advertises could collect both from a device that dials every answer. No build does: the user picks the address (:rule[D4]).
+- Anyone on the network can spend the handshake budget of their own address, and learns from an advertisement that some Capsule device is listening. They do not learn whose.
 
 ## Trust Model
 
@@ -55,7 +57,9 @@ D2. An advertisement never names a user or device. It is an opaque instance name
 
 D3. Handshakes are limited per full source address, in a table of bounded size. A new source that finds the table full evicts the least recently active one and is never refused. A prefix would be the wrong key, because every IPv6 host on a link shares one. A host with more addresses than the table holds can reset budgets, but it gets a fresh budget with every address anyway.
 
-D4 (planned #1545). Devices advertise and browse over mDNS. A device stops on a network the platform reports as public or captive, and the user can turn it off per network. No answer means a silent return to ordinary sync.
+D4. The command line advertises over mDNS while it listens, unless told not to or bound to its own machine alone, and says goodbye when it stops. The advertisement holds the opaque name, a host of the same name, the port and this device's local addresses on that link: no TXT record and never the machine's name. `capsule peer discover` lists who answers and dials nobody. It drops a name that is not of the opaque shape, since it would print a stranger's text, and an address :rule[D1] refuses. Failing to advertise is said and stops nothing.
+
+D5 (planned #1814). The apps advertise and browse by themselves. A device stops on a network the platform reports as public or captive, and the user can turn it off per network. No answer means a silent return to ordinary sync.
 
 :::
 
@@ -167,12 +171,12 @@ A vanished peer equals no peer. A ranged transfer resumes, and the order of tran
 
 ## Validation
 
-Channel: `peering/tests.rs::mtls_handshake_rejects_a_revoked_device`, `peering/tests.rs::mtls_handshake_rejects_a_foreign_ik`, `peering/tests.rs::a_reflected_own_hello_is_refused`, `peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`, `peering/tests.rs::peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantined`, `peering/tests.rs::handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out` and `peering/tests.rs::only_local_network_addresses_are_lan`. Discovery: `peering/tests.rs::mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots`, over a mock. Sync: `peering/tests.rs::tombstoned_asset_is_not_resurrected`, `peering/tests.rs::partial_asset_is_not_applied`, `peering/tests.rs::stale_revival_is_quarantined_not_overwritten`, `peering/tests.rs::ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes` and `sync/tests.rs::an_unreadable_tombstone_store_refuses_the_pull`. The floor: `peering_state/tests.rs::peer_state_that_outlives_its_floor_is_refused_not_started_at_zero`. `peering/tests.rs::e2e_lan_sync_then_server_reconciliation` runs two devices and a server.
+Channel: `peering/tests.rs::mtls_handshake_rejects_a_revoked_device`, `peering/tests.rs::mtls_handshake_rejects_a_foreign_ik`, `peering/tests.rs::a_reflected_own_hello_is_refused`, `peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`, `peering/tests.rs::peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantined`, `peering/tests.rs::handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out` and `peering/tests.rs::only_local_network_addresses_are_lan`. Discovery: `peering/tests.rs::mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots`, over a mock, and over real multicast on one machine `capsule-sdk/src/peering/discovery/mdns/tests.rs::one_device_finds_another_and_forgets_it_when_it_leaves`. What is said and accepted: `a_record_says_the_opaque_name_and_nothing_of_the_machine` and `an_answer_is_a_peer_only_with_an_opaque_name_and_a_local_address` in the same file. Sync: `peering/tests.rs::tombstoned_asset_is_not_resurrected`, `peering/tests.rs::partial_asset_is_not_applied`, `peering/tests.rs::stale_revival_is_quarantined_not_overwritten`, `peering/tests.rs::ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes` and `sync/tests.rs::an_unreadable_tombstone_store_refuses_the_pull`. The floor: `peering_state/tests.rs::peer_state_that_outlives_its_floor_is_refused_not_started_at_zero`. `peering/tests.rs::e2e_lan_sync_then_server_reconciliation` runs two devices and a server.
 
 The wire format: `peering/channel/tests.rs::the_wire_format_matches_its_fixtures` and `peering/channel/tests.rs::every_fixture_decodes_and_encodes_to_the_same_bytes`.
 
-Nothing tests a real mDNS advertisement.
+Nothing tests an advertisement between two machines.
 
 ## Gaps
 
-:rule[D4].
+:rule[D5] ([#1814](https://github.com/Capsulsaurus/Capsule/issues/1814)).

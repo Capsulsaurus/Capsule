@@ -27,7 +27,8 @@ use std::path::Path;
 
 use capsule_core::cbor::{self, CanonicalError};
 pub use capsule_core::crypto::receipts::{
-    CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, verify_receipt,
+    CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection,
+    authenticate_receipt, verify_receipt,
 };
 use uuid::Uuid;
 

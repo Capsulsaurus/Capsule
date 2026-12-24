@@ -198,6 +198,11 @@ impl Workspace {
         self.create_album_with_id(album_id, name)
     }
 
+    /// The name of an album this workspace holds.
+    pub fn album_name(&self, album_id: &Uuid) -> Option<&str> {
+        self.albums.get(album_id).map(|album| album.name.as_str())
+    }
+
     /// Whether this workspace holds key material for `album_id`.
     pub fn has_album(&self, album_id: &Uuid) -> bool {
         self.albums.contains_key(album_id)
@@ -909,6 +914,7 @@ impl Workspace {
             labels = doc.labels.value().len(),
             "album label record persisted"
         );
+        self.follow_record(|asset| asset.album_id == doc.album_id);
         Ok(())
     }
 

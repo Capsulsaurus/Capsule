@@ -71,6 +71,14 @@ pub enum MediaError {
         /// The encoder's own message.
         detail: String,
     },
+    /// A still could not be encoded for an export.
+    #[error("exporting as {format} failed: {detail}")]
+    Rendition {
+        /// The file extension of the format that was being written.
+        format: &'static str,
+        /// The encoder's own message.
+        detail: String,
+    },
     /// The decoded frame has a zero dimension. Guarded rather than trusted because
     /// [`crate::lqip::Lqip::encode`] and the downscale both need a non-empty frame, and a
     /// hand-crafted header can claim one.

@@ -31,10 +31,26 @@ impl ImportCandidate {
     }
 }
 
+/// Why a file the source read did not become a candidate is reported instead (pipeline S1:
+/// every file is either imported or reported).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanNote {
+    /// An exporter's metadata sidecar that describes no file of the export.
+    SidecarWithoutPair,
+    /// An exporter's metadata sidecar that fits more than one file, or one of what may be another
+    /// export. It is given to none of them, because its caption, time and place would be signed.
+    AmbiguousSidecar,
+    /// An exporter's metadata sidecar that could not be read or parsed; carries the reason. The
+    /// file it stands beside still imports, without the sidecar's metadata.
+    UnreadableSidecar(String),
+}
+
 /// Output of Phase 1 (scan).
 #[derive(Debug, Default)]
 pub struct ScanResult {
     pub candidates: Vec<ImportCandidate>,
+    /// Files that are not candidates and are reported all the same, sorted by path.
+    pub notes: Vec<(PathBuf, ScanNote)>,
 }
 
 impl ScanResult {

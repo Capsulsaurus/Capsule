@@ -696,6 +696,7 @@ fn request(data: &[u8]) -> CreateUploadRequest {
         album_id: Nullable::Absent,
         owner_id: Nullable::Absent,
         intent_id: Nullable::Absent,
+        hand_off_id: Nullable::Absent,
     }
 }
 

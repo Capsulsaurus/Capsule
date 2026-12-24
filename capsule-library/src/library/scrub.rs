@@ -5,19 +5,21 @@ use std::time::{Duration, SystemTime};
 use capsule_core::sidecar::LibraryConfigCbor;
 
 use crate::library::error::LibraryError;
+use crate::library::paths::provisional_dir;
 
 const SCRUB_INTERVAL_SECS: i64 = 7 * 86400;
 const TMP_AGE_SECS: u64 = 5 * 60;
 
-/// Remove what an interrupted in-memory import left in `.library/staging`: plaintext copies of
-/// photos no command lists. Runs on every open and needs no age floor, because the library lock
+/// Remove what an interrupted import left in `.library/staging` and `.library/provisional`:
+/// plaintext copies and thumbnails of photos no command lists. Runs on every open and needs no age floor, because the library lock
 /// is held, so no import can be writing there. The copy is scratch: its caller holds the bytes.
 /// A failure is logged, never a failed open.
 pub(crate) fn scrub_import_staging(root: &Path) {
-    let Ok(entries) = fs::read_dir(root.join(".library").join("staging")) else {
-        return;
-    };
-    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+    let left = [root.join(".library").join("staging"), provisional_dir(root)]
+        .into_iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flatten();
+    for path in left.filter_map(Result::ok).map(|entry| entry.path()) {
         match fs::remove_file(&path) {
             Ok(()) => {
                 tracing::info!(path = %path.display(), "scrub: removed an interrupted import's plaintext copy");

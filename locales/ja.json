@@ -10559,6 +10559,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "このデバイスは、この項目をアップロードする担当ではなくなりました。",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "引き継ぎを読み取れませんでした。",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "その引き継ぎは存在しません。",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "この変更は、このアルバムで許可されていない操作を使用しています。",
     "origin": "machine",
@@ -10819,6 +10834,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} フィート",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} マイル",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "確認コード",
     "origin": "machine",
@@ -10963,6 +10998,31 @@
     "message": "ゴミ箱",
     "origin": "machine",
     "source": "c560122ac4706dcb"
+  },
+  "network.ask.not_now": {
+    "message": "今はしない",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "データセーバーがオンのままアップロードしますか？",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "モバイルデータ通信でアップロードしますか？",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "アップロード",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, other {# 個のファイル、約 {size}。}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
   },
   "no_data_available": {
     "message": "データがありません",

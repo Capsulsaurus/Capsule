@@ -67,7 +67,8 @@ use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_library::import::UploadTier;
 use capsule_library::library::{
-    BlobRole as CoreBlobRole, CustodyReceipt, ReceiptExpectations, ReceiptRejection, verify_receipt,
+    BlobRole as CoreBlobRole, CustodyReceipt, ReceiptExpectations, ReceiptRejection,
+    authenticate_receipt, verify_receipt,
 };
 use capsule_library::lifecycle::{OriginalChanged, OriginalCiphertext, UploadBundle};
 use serde::Serialize;
@@ -76,6 +77,7 @@ use tracing::instrument;
 use crate::albums::{AlbumClient, AlbumError, ProvisionedAlbum};
 use crate::client::absent_unless;
 use crate::events::{TransferEvent, TransferEvents};
+use crate::net::admission::{RequestClass, as_class};
 use crate::rest::Nullable;
 use crate::staged::{StagedAsset, StagedScheduler, TierBlob, TierSessionOutcome, remaining_tiers};
 use crate::upload::advice::ServerAdvice;
@@ -369,6 +371,7 @@ pub fn create_request(
         album_id: Nullable::Value(bundle.album_id.to_string()),
         owner_id: Nullable::Absent,
         intent_id: Nullable::Absent,
+        hand_off_id: Nullable::Absent,
     }
 }
 
@@ -701,10 +704,13 @@ async fn push_bundle_with<H: std::hash::BuildHasher + Sync>(
             content_type = %blob.content_type,
             "push: opening upload session"
         );
-        let uploaded = match gate {
-            Some(gate) => client.upload_gated(&request, &blob.bytes, gate).await,
-            None => client.upload(&request, &blob.bytes).await,
-        }
+        let uploaded = as_class(RequestClass::of_tier(tier_blob.tier), async {
+            match gate {
+                Some(gate) => client.upload_gated(&request, &blob.bytes, gate).await,
+                None => client.upload(&request, &blob.bytes).await,
+            }
+        })
+        .await
         .map_err(|error| classify_refusal(bundle, blob, error))?;
         let outcome = match uploaded {
             UploadOutcome::Completed { session_id } => {
@@ -1224,9 +1230,7 @@ fn check_receipt(
         };
         return verify_receipt(receipt, keys, &expected, now_unix);
     }
-    if !keys.iter().any(|key| receipt.verify_under(key)) {
-        return Err(ReceiptRejection::Signature);
-    }
+    authenticate_receipt(receipt, keys)?;
     let core = &receipt.core;
     if core.ciphertext_hash != hash {
         return Err(ReceiptRejection::FieldMismatch("ciphertext_hash"));
@@ -1316,8 +1320,7 @@ pub async fn verify_custody_with_events(
         asset_id: bundle.asset_id,
         blob_hashes: declared.iter().map(|(_, _, parsed)| *parsed).collect(),
     };
-    let verdict = client
-        .verify(&[query], false)
+    let verdict = as_class(RequestClass::Index, client.verify(&[query], false))
         .await?
         .into_iter()
         .find(|verdict| verdict.asset_id == bundle.asset_id)

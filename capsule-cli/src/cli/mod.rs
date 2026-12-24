@@ -6,9 +6,11 @@
 //! `/reference/cli/`.
 
 pub(crate) mod commands;
+pub(crate) mod export;
 
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
+pub(crate) use export::*;
 use serde_json::{Map, Value};
 
 /// Every field name the command-tree document uses, named once.

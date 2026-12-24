@@ -5,6 +5,7 @@ pub(crate) mod migrate;
 pub(crate) mod place_name;
 pub(crate) mod rows;
 pub(crate) mod schema;
+pub(crate) mod search;
 pub(crate) mod upload_guard;
 pub(crate) mod vector;
 

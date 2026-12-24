@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use capsule_library::import::{
-    ImportActionPlan, ImportDecision, ImportExecutionSummary, ImportOutcome, PlanCounts,
+    ImportActionPlan, ImportExecutionSummary, ImportOutcome, PlanCounts,
 };
 use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
@@ -25,6 +25,8 @@ pub enum FileImportStatus {
     Duplicate,
     /// The file could not be read or committed; `error` says why.
     Failed,
+    /// An exporter's metadata sidecar that describes no file of the export; `error` says so.
+    SidecarWithoutPair,
     /// Left out for a reason that is neither a duplicate nor an error.
     Skipped,
 }
@@ -88,6 +90,9 @@ pub struct ImportReport {
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
+    /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
+    /// missing, but a caption, favourite or location reached none.
+    pub sidecars_without_pair: usize,
     /// Imported files whose derivatives are deferred until a build has their codec.
     pub derivatives_deferred: usize,
     /// Imported files in a decodable format whose bytes did not decode.
@@ -124,11 +129,21 @@ impl ImportReport {
             imported: summary.imported_count(),
             duplicates: summary.duplicate_count(),
             errors: summary.error_count(),
+            sidecars_without_pair: summary.sidecar_without_pair_count(),
             derivatives_deferred: summary.deferred_derivative_count(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
             outcomes,
         }
+    }
+}
+
+/// Why an exporter's sidecar reached no file.
+pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
+    if ambiguous {
+        "a metadata sidecar that may be of more than one file, or of another export"
+    } else {
+        "a metadata sidecar with no file to pair"
     }
 }
 
@@ -170,33 +185,29 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::LivePhotoWithoutPair => {
             line.error = Some("a Live Photo half without its pair".to_owned());
         }
+        ImportOutcome::SidecarWithoutPair { ambiguous } => {
+            line.status = FileImportStatus::SidecarWithoutPair;
+            line.error = Some(unpaired(*ambiguous).to_owned());
+        }
     }
     line
 }
 
-/// The outcomes a plan decided without executing anything: each duplicate and each file it
-/// could not read, exactly as the executor would have reported them. A run with nothing to
+/// The outcomes a plan decided without executing anything: each duplicate, each file it
+/// could not read and each exporter sidecar the source read reports, exactly as the executor would have reported them. A run with nothing to
 /// import reports from this, so an all-unreadable source still names every file it lost.
 #[must_use]
 pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
-    let outcomes = plan
-        .actions
+    let noted = plan
+        .notes
         .iter()
-        .filter_map(|(candidate, decision)| {
-            let path = candidate.primary_path().clone();
-            match decision {
-                ImportDecision::Import => None,
-                ImportDecision::SkipDuplicate { existing_uuid } => Some((
-                    path,
-                    ImportOutcome::DuplicateSkipped {
-                        existing_uuid: existing_uuid.clone(),
-                    },
-                )),
-                ImportDecision::SkipError(reason) => {
-                    Some((path, ImportOutcome::CorruptUnreadable(reason.clone())))
-                }
-            }
-        })
+        .map(|(path, note)| (path.clone(), ImportOutcome::from(note)));
+    let outcomes = noted
+        .chain(
+            plan.actions
+                .iter()
+                .flat_map(|(candidate, decision)| decision.settled_outcomes(candidate)),
+        )
         .collect();
     ImportExecutionSummary { outcomes }
 }
@@ -210,6 +221,12 @@ pub fn summary_line(report: &ImportReport) -> String {
         "Done: {} imported, {} duplicate(s), {} error(s).",
         report.imported, report.duplicates, report.errors
     )];
+    if report.sidecars_without_pair > 0 {
+        parts.push(format!(
+            "{} metadata sidecar(s) with no file to pair.",
+            report.sidecars_without_pair
+        ));
+    }
     if report.derivatives_deferred > 0 {
         parts.push(format!(
             "{} without previews until a build has their codec.",

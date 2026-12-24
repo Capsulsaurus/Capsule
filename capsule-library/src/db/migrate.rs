@@ -430,6 +430,107 @@ const STEP_9_TO_10: Step = Step {
     )],
 };
 
+/// v10 → v11. Adds the empty search index and the list of recent searches.
+///
+/// Additive: no row of an existing table is touched. The index is filled from the sidecars and the
+/// place-name cache when the workspace next opens.
+const STEP_10_TO_11: Step = Step {
+    from: 10,
+    to: 11,
+    name: "v10_to_v11_search_index",
+    ddl: &[Ddl::Always(
+        "CREATE TABLE IF NOT EXISTS search_assets (
+             id       INTEGER PRIMARY KEY,
+             asset    BLOB    NOT NULL UNIQUE,
+             view     INTEGER NOT NULL,
+             caption  TEXT    NOT NULL,
+             captured INTEGER NOT NULL,
+             stamp    INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_search_assets_captured ON search_assets(view, captured);
+         CREATE TABLE IF NOT EXISTS search_names (
+             id      INTEGER PRIMARY KEY AUTOINCREMENT,
+             kind    INTEGER NOT NULL,
+             key     TEXT    NOT NULL,
+             name    TEXT    NOT NULL,
+             visible INTEGER NOT NULL DEFAULT 0,
+             hidden  INTEGER NOT NULL DEFAULT 0,
+             trashed INTEGER NOT NULL DEFAULT 0,
+             UNIQUE (kind, name)
+         );
+         CREATE INDEX IF NOT EXISTS idx_search_names_key ON search_names(key);
+         CREATE TABLE IF NOT EXISTS search_carriers (
+             name_id  INTEGER NOT NULL,
+             asset_id INTEGER NOT NULL,
+             PRIMARY KEY (name_id, asset_id)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS idx_search_carriers_asset ON search_carriers(asset_id);
+         CREATE TABLE IF NOT EXISTS search_recent (
+             query TEXT    PRIMARY KEY,
+             turn  INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE VIRTUAL TABLE IF NOT EXISTS search_names_fts USING fts5(
+             key, content='search_names', content_rowid='id', tokenize='trigram'
+         );
+         CREATE TRIGGER IF NOT EXISTS search_names_added AFTER INSERT ON search_names BEGIN
+             INSERT INTO search_names_fts(rowid, key) VALUES (new.id, new.key);
+         END;
+         CREATE TRIGGER IF NOT EXISTS search_names_removed AFTER DELETE ON search_names BEGIN
+             INSERT INTO search_names_fts(search_names_fts, rowid, key) VALUES ('delete', old.id, old.key);
+         END;
+         CREATE VIRTUAL TABLE IF NOT EXISTS search_captions_fts USING fts5(
+             caption, content='search_assets', content_rowid='id', tokenize='trigram'
+         );
+         CREATE TRIGGER IF NOT EXISTS search_assets_added AFTER INSERT ON search_assets BEGIN
+             INSERT INTO search_captions_fts(rowid, caption) VALUES (new.id, new.caption);
+         END;
+         CREATE TRIGGER IF NOT EXISTS search_assets_removed AFTER DELETE ON search_assets BEGIN
+             INSERT INTO search_captions_fts(search_captions_fts, rowid, caption)
+             VALUES ('delete', old.id, old.caption);
+         END;",
+    )],
+};
+
+/// v11 → v12. Lets an asset have one embedding per model generation, and names the generation that
+/// answers: the one most of a task's stored vectors have.
+///
+/// Every row is kept, under a key that holds the model too.
+const STEP_11_TO_12: Step = Step {
+    from: 11,
+    to: 12,
+    name: "v11_to_v12_embedding_generations",
+    ddl: &[Ddl::Always(
+        "CREATE TABLE embeddings_v12 (
+             asset_id      TEXT    NOT NULL,
+             task          TEXT    NOT NULL,
+             platform      TEXT    NOT NULL,
+             model_id      TEXT    NOT NULL,
+             model_version TEXT    NOT NULL,
+             vec_rowid     INTEGER NOT NULL,
+             created_at    INTEGER NOT NULL,
+             PRIMARY KEY (asset_id, task, platform, model_id, model_version)
+         );
+         INSERT INTO embeddings_v12
+             SELECT asset_id, task, platform, model_id, model_version, vec_rowid, created_at
+             FROM embeddings;
+         DROP TABLE embeddings;
+         ALTER TABLE embeddings_v12 RENAME TO embeddings;
+         CREATE INDEX IF NOT EXISTS idx_embeddings_asset ON embeddings(asset_id);
+         CREATE INDEX IF NOT EXISTS idx_embeddings_task  ON embeddings(task, platform, model_version);
+         CREATE TABLE IF NOT EXISTS embedding_generations (
+             task          TEXT NOT NULL,
+             platform      TEXT NOT NULL,
+             model_id      TEXT NOT NULL,
+             model_version TEXT NOT NULL,
+             PRIMARY KEY (task, platform)
+         ) WITHOUT ROWID;
+         INSERT OR IGNORE INTO embedding_generations(task, platform, model_id, model_version)
+             SELECT task, platform, model_id, model_version FROM embeddings
+             GROUP BY task, platform, model_id, model_version
+             ORDER BY COUNT(*) DESC, MAX(created_at) DESC;",
+    )],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_1_TO_2,
@@ -441,6 +542,8 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_7_TO_8,
     STEP_8_TO_9,
     STEP_9_TO_10,
+    STEP_10_TO_11,
+    STEP_11_TO_12,
 ];
 
 /// SHA-256 (hex) of each shipped step's canonical rendering, parallel to [`STEPS`].
@@ -468,6 +571,10 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "942b83bd1a31bbc8b49ed8d50bf97bd1cbad38dd17390cf036858610f02dfed0",
     // v9 -> v10  v9_to_v10_place_names
     "da1348960c11d7e6ae13be64448f21d952afd4e95412893def24f81d9673410a",
+    // v10 -> v11  v10_to_v11_search_index
+    "f9875845a44f3fd90a130dc9ec85a354e01bffab2c0755fbd65794a7147db0ea",
+    // v11 -> v12  v11_to_v12_embedding_generations
+    "aaafe0fc31bb78f0a783d4dc41504008d0bf1063ff72061379a057bb6f7ac794",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────

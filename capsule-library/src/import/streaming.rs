@@ -9,7 +9,7 @@
 //! 1. Import the next file onto the signed path — with source release *deferred*
 //!    ([`Workspace::import_asset_streaming`](crate::lifecycle::Workspace::import_asset_streaming)).
 //! 2. Upload its bundle via the injected [`AssetUploader`] seam.
-//! 3. Confirm durability + custody through the [`ReleaseGate`] over the injected
+//! 3. Confirm durability + custody through the [`ReleaseGate`](crate::library::ReleaseGate) over the injected
 //!    [`StorageVerifier`] seam.
 //! 4. **Release** the local original (and delete the Move-mode source) *only* on the `durable`
 //!    verdict, so the device never drops the only copy of bytes the server has not confirmed.
@@ -23,7 +23,6 @@
 
 use std::path::PathBuf;
 
-use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::domain::{ImportMode, MemberRole};
 use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
@@ -31,25 +30,27 @@ use uuid::Uuid;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::planner::{ImportActionPlan, ImportConfig, ImportDecision};
-use crate::library::{
-    ReleaseDecision, ReleaseGate, RetainReason, StorageVerifier, available_bytes,
-};
+use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, available_bytes};
 use crate::lifecycle::{StreamedImport, Workspace};
 
 // ── The injected network seam ─────────────────────────────────────────────────
 
 /// The network seam the streaming window drives to hand one just-imported asset's bundle
 /// (original + derivatives + metadata) to the [upload protocol](https://docs/design/transfer/upload/).
-/// Implemented by `capsule-sdk`/CLI over the real upload client; tests supply a deterministic
-/// mock. Kept in `capsule-core` as a trait so the streaming loop — and its release gating — is
+/// Implemented by the CLI over its push; tests supply a deterministic mock. A trait here so the streaming loop — and its release gating — is
 /// exercised without any network. Synchronous by construction: the offline data plane calls it;
-/// async callers resolve their futures before returning.
+/// async callers resolve their futures before returning. It is handed the workspace the asset was
+/// just committed to, because the bundle is read back out of it, and a refused create is
+/// re-sealed in it.
 pub trait AssetUploader {
-    /// Upload the imported asset identified by `imported.asset_id`, whose declared blob
-    /// content-addresses are `imported.blob_hashes`. Returns `Ok` when the upload session(s)
+    /// Upload the imported asset identified by `imported.asset_id` out of `workspace`. Returns `Ok` when the upload session(s)
     /// completed (or the server already held the bytes), or an [`UploadHalt`] when the window
     /// must **pause** rather than admit the next source file.
-    fn upload(&self, imported: &StreamedImport) -> Result<(), UploadHalt>;
+    fn upload(
+        &self,
+        workspace: &mut Workspace,
+        imported: &StreamedImport,
+    ) -> Result<(), UploadHalt>;
 }
 
 /// Why the streaming window must pause. A halt stops the loop from admitting further source files
@@ -352,8 +353,9 @@ where
             break;
         }
         match decision {
-            ImportDecision::Import => {
-                match stream_candidate(workspace, album_id, candidate, &opts, &on_event)? {
+            ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
+                match stream_candidate(workspace, album_id, candidate, decision, &opts, &on_event)?
+                {
                     CandidateFlow::Done(outs) => report.outcomes.extend(outs),
                     CandidateFlow::Halt(reason, outs) => {
                         report.outcomes.extend(outs);
@@ -366,11 +368,7 @@ where
                 }
             }
             ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
-                report.outcomes.push(StreamedOutcome {
-                    asset_id: None,
-                    source_path: candidate.primary_path().clone(),
-                    state: StreamedState::Skipped,
-                });
+                report.outcomes.extend(skipped(candidate, decision));
             }
         }
     }
@@ -382,6 +380,21 @@ where
         "streaming import: run complete"
     );
     Ok(report)
+}
+
+/// The planner's skips of one candidate, as window outcomes.
+fn skipped(
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+) -> impl Iterator<Item = StreamedOutcome> {
+    decision
+        .settled_outcomes(candidate)
+        .into_iter()
+        .map(|(source_path, _)| StreamedOutcome {
+            asset_id: None,
+            source_path,
+            state: StreamedState::Skipped,
+        })
 }
 
 // ── Per-candidate window step ──────────────────────────────────────────────────
@@ -403,6 +416,7 @@ fn stream_candidate<U, V>(
     workspace: &mut Workspace,
     album_id: Uuid,
     candidate: &ImportCandidate,
+    decision: &ImportDecision,
     opts: &StreamingOptions<'_, U, V>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
@@ -418,12 +432,16 @@ where
         ..
     } = *opts;
     let move_source = matches!(config.import_mode, ImportMode::Move);
-    let stack = candidate.stack_type.map(|st| (Uuid::now_v7(), st));
+    let stack = crate::import::executor::new_stack(candidate, decision);
 
-    let mut outcomes = Vec::new();
+    let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
+    let mut halted: Option<StreamHalt> = None;
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        if decision.holds(path) {
+            continue;
+        }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
 
@@ -456,14 +474,15 @@ where
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.
-        if let Err(halt) = uploader.upload(&imported) {
+        if let Err(halt) = uploader.upload(workspace, &imported) {
             tracing::warn!(asset = %imported.asset_id, ?halt, "streaming upload paused the window");
             outcomes.push(StreamedOutcome {
                 asset_id: Some(imported.asset_id),
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
             });
-            return Ok(CandidateFlow::Halt(halt.into(), outcomes));
+            halted = Some(halt.into());
+            break;
         }
 
         // 3–4. Gate on durability + custody, then release the local original (and Move source)
@@ -476,7 +495,8 @@ where
         });
     }
 
-    // Persist the stack grouping once its members exist in the index.
+    // Persist the stack grouping once its members exist in the index, whether or not the window
+    // stopped part way: the member files still to come join it on the next run.
     if let Some((stack_id, _)) = stack
         && !imported_members.is_empty()
     {
@@ -488,15 +508,26 @@ where
         )
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
+    crate::import::executor::join_held_members(
+        workspace,
+        candidate,
+        decision,
+        album_id,
+        &imported_members,
+    )
+    .map_err(|e| StreamingError::Db(e.to_string()))?;
 
-    Ok(CandidateFlow::Done(outcomes))
+    Ok(match halted {
+        Some(reason) => CandidateFlow::Halt(reason, outcomes),
+        None => CandidateFlow::Done(outcomes),
+    })
 }
 
 /// Run the release gate for a just-uploaded asset and act on it: on `Release`, delete the local
-/// original + drop its owned-original representation row (it becomes a server-only asset); on
-/// `Retain`, leave every local byte in place. A Move-mode source is released through
+/// original ([`Workspace::release_streamed_original`]), after which it is a server-only asset; on
+/// `Retain`, leave it in place and listed for the next run. A Move-mode source is released through
 /// [`Workspace::release_move_source`], which reads it and the local original back against the
-/// signed hash before the gate, so its decision is the one acted on here.
+/// signed hash before the gate; the local original then goes through the gate too.
 fn release_after_verify<V: StorageVerifier>(
     workspace: &mut Workspace,
     verifier: &V,
@@ -507,31 +538,21 @@ fn release_after_verify<V: StorageVerifier>(
     // touched: both copies are read back against the signed hash, then the gate decides, and
     // the source is deleted only on `Release`. A source that fails the read-back keeps the
     // local original too — it is then the one copy known to be intact.
-    let decision = if let Some(src) = &imported.move_source {
-        workspace
+    let source_decision = match &imported.move_source {
+        Some(src) => workspace
             .release_move_source(verifier, imported.asset_id, src)
-            .map_err(|e| StreamingError::Import(e.to_string()))?
-    } else {
-        // The crypto half of the gate: the asset self-verified on import, but re-check freshly.
-        let verify_asset_accepted = workspace
-            .verify(&imported.asset_id)
-            .is_ok_and(|o| o == VerifyOutcome::Accept);
-        ReleaseGate::new(verifier).may_release(
-            imported.asset_id,
-            &imported.blob_hashes,
-            verify_asset_accepted,
-        )
+            .map_err(|e| StreamingError::Import(e.to_string()))?,
+        None => ReleaseDecision::Release,
+    };
+    let decision = match source_decision {
+        ReleaseDecision::Release => workspace
+            .release_streamed_original(verifier, imported.asset_id)
+            .map_err(|e| StreamingError::Import(e.to_string()))?,
+        kept @ ReleaseDecision::Retain(_) => kept,
     };
 
     match decision {
         ReleaseDecision::Release => {
-            let _ = std::fs::remove_file(&imported.local_original);
-            // The owned-original representation row is keyed by the hyphenated UUID, matching
-            // `Workspace::index_original_representation` (the writer).
-            workspace
-                .db()
-                .remove_representation(&imported.asset_id.to_string(), "original")
-                .map_err(|e| StreamingError::Db(e.to_string()))?;
             on_event(StreamingEvent::Released {
                 asset_id: imported.asset_id,
             });
@@ -552,11 +573,11 @@ fn release_after_verify<V: StorageVerifier>(
 fn largest_candidate(plan: &ImportActionPlan) -> (PathBuf, u64) {
     plan.actions
         .iter()
-        .filter(|(_, d)| matches!(d, ImportDecision::Import))
-        .map(|(c, _)| {
+        .filter(|(_, d)| d.imports())
+        .map(|(c, d)| {
             (
                 c.primary_path().clone(),
-                crate::import::planner::candidate_size(c),
+                crate::import::planner::import_size(c, d),
             )
         })
         .max_by_key(|(_, b)| *b)

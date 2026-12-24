@@ -33,6 +33,13 @@ impl Drop for Scratch {
     }
 }
 
+/// What an inbox holds under an address, in memory.
+fn bytes_of(contents: io::Result<Option<Contents>>) -> Option<Vec<u8>> {
+    contents
+        .expect("reads")
+        .map(|contents| contents.read_up_to(1024).expect("reads").into())
+}
+
 fn state() -> (Scratch, PeerState) {
     let dir = Scratch::new();
     let state = PeerState::new(dir.path().join("peer"));
@@ -51,16 +58,20 @@ fn the_inbox_holds_each_hand_off_under_its_address_until_removed() {
     );
     let a = "aa".repeat(32);
     let b = "bb".repeat(32);
-    inbox.persist(&b, b"second").expect("persists");
-    inbox.persist(&a, b"first").expect("persists");
+    inbox
+        .persist(&b, &b"second".to_vec().into())
+        .expect("persists");
+    inbox
+        .persist(&a, &b"first".to_vec().into())
+        .expect("persists");
     assert_eq!(
         inbox.addresses().expect("lists"),
         vec![a.clone(), b.clone()]
     );
-    assert_eq!(inbox.load(&a).expect("reads"), Some(b"first".to_vec()));
+    assert_eq!(bytes_of(inbox.load(&a)), Some(b"first".to_vec()));
     inbox.remove(&a).expect("removes");
     inbox.remove(&a).expect("removing twice is not an error");
-    assert_eq!(inbox.load(&a).expect("reads"), None);
+    assert_eq!(bytes_of(inbox.load(&a)), None);
     assert_eq!(inbox.addresses().expect("lists"), vec![b]);
 }
 
@@ -69,7 +80,10 @@ fn the_inbox_refuses_anything_but_a_content_address_as_a_name() {
     let (_dir, state) = state();
     let inbox = state.inbox();
     for name in ["", "../escape", "a/b", "not hex"] {
-        assert!(inbox.persist(name, b"x").is_err(), "{name:?}");
+        assert!(
+            inbox.persist(name, &b"x".to_vec().into()).is_err(),
+            "{name:?}"
+        );
         assert!(inbox.load(name).is_err(), "{name:?}");
     }
 }
@@ -689,7 +703,7 @@ fn holding_one() -> (Scratch, PeerState, String) {
     let address = "ab".repeat(32);
     state
         .inbox()
-        .persist(&address, b"a held hand-off")
+        .persist(&address, &b"a held hand-off".to_vec().into())
         .expect("persists");
     (dir, state, address)
 }
@@ -719,7 +733,7 @@ fn a_permanently_refused_held_hand_off_is_quarantined_and_reported_once() {
             "no later `peer accept` retries it: {error:?}"
         );
         assert_eq!(
-            inbox.load_quarantined(&address).expect("reads"),
+            bytes_of(inbox.load_quarantined(&address)),
             Some(b"a held hand-off".to_vec()),
             "the bytes are kept: {error:?}"
         );
@@ -768,7 +782,7 @@ fn the_quarantine_survives_a_reopen_and_only_discard_deletes_it() {
     let held = "cd".repeat(32);
     state
         .inbox()
-        .persist(&held, b"still held")
+        .persist(&held, &b"still held".to_vec().into())
         .expect("persists");
     for name in [held.as_str(), "../../etc/passwd", ""] {
         assert!(
@@ -789,10 +803,7 @@ fn the_quarantine_survives_a_reopen_and_only_discard_deletes_it() {
         })
     );
     assert!(quarantined(&reopened.inbox()).expect("lists").is_empty());
-    assert_eq!(
-        reopened.inbox().load_quarantined(&address).expect("reads"),
-        None
-    );
+    assert_eq!(bytes_of(reopened.inbox().load_quarantined(&address)), None);
     assert!(matches!(
         discard(&reopened, &address),
         Err(PeerError::NotQuarantined(_))
@@ -1642,9 +1653,11 @@ fn a_refused_flush_is_written_again_once() {
         }
     };
 
-    write_durably_flushing(&path, b"bundle", refusing(2)).expect_err("the disk refuses twice");
+    write_durably_flushing(&path, |file| file.write_all(b"bundle"), refusing(2))
+        .expect_err("the disk refuses twice");
     assert_eq!(fs::read_dir(&dir.0).expect("it lists").count(), 0);
 
-    write_durably_flushing(&path, b"bundle", refusing(1)).expect("the second write lands");
+    write_durably_flushing(&path, |file| file.write_all(b"bundle"), refusing(1))
+        .expect("the second write lands");
     assert_eq!(fs::read(&path).expect("it reads"), b"bundle");
 }

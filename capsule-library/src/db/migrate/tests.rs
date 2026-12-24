@@ -311,7 +311,30 @@ const FIXTURES: &[Fixture] = &[
         stamp: 9,
         hash_column: "hash_sha256",
     },
+    Fixture {
+        label: "v10",
+        stamp: 10,
+        hash_column: "hash_sha256",
+    },
 ];
+
+/// The place-name cache v10 added.
+const PLACE_NAMES_BLOCK_V10: &str = "
+CREATE TABLE place_names (
+    level     INTEGER NOT NULL,
+    cell      INTEGER NOT NULL,
+    asset     BLOB    NOT NULL,
+    language  TEXT    NOT NULL,
+    straddles INTEGER NOT NULL,
+    label     TEXT,
+    country   TEXT,
+    admin1    TEXT,
+    city      TEXT,
+    dataset   TEXT    NOT NULL,
+    version   TEXT    NOT NULL,
+    tier      TEXT    NOT NULL,
+    PRIMARY KEY (level, cell, asset, language)
+) WITHOUT ROWID;";
 
 /// The location index v9 added.
 const LOCATIONS_BLOCK_V9: &str = "
@@ -355,6 +378,9 @@ fn fixture_ddl(f: &Fixture) -> String {
         ),
         ("v9", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}{LOCATIONS_BLOCK_V9}"
+        ),
+        ("v10", _) => format!(
+            "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}{LOCATIONS_BLOCK_V9}{PLACE_NAMES_BLOCK_V10}"
         ),
         _ => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}"
@@ -949,12 +975,12 @@ fn v9_catalog_gains_an_empty_place_name_cache_and_keeps_its_rows() {
         .unwrap();
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        [Applied {
+        outcome.applied[0],
+        Applied {
             from: 9,
             to: 10,
             name: "v9_to_v10_place_names"
-        }]
+        }
     );
     let count = |table: &str| -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -964,6 +990,60 @@ fn v9_catalog_gains_an_empty_place_name_cache_and_keeps_its_rows() {
         ["place_names", "asset_locations", "assets"].map(count),
         [0, 1, 1]
     );
+}
+
+/// The v11 step adds an empty search index, which finds what is written into it afterwards.
+#[test]
+fn v10_catalog_gains_an_empty_search_index_and_keeps_its_rows() {
+    let f = FIXTURES[11];
+    assert_eq!(f.stamp, 10);
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(
+        outcome.applied[0],
+        Applied {
+            from: 10,
+            to: 11,
+            name: "v10_to_v11_search_index"
+        }
+    );
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM assets"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM search_assets"), 0);
+    conn.execute_batch(
+        "INSERT INTO search_names (kind, key, name) VALUES (0, 'long beach', 'Long Beach');",
+    )
+    .unwrap();
+    let matches = "SELECT COUNT(*) FROM search_names_fts WHERE key MATCH '\"g be\"'";
+    assert_eq!(count(matches), 1);
+}
+
+/// The v12 step keeps every embedding, and the generation most of a task's vectors have answers.
+#[test]
+fn a_catalog_with_embeddings_keeps_them_and_names_the_one_that_answers() {
+    let conn = historical_conn(&FIXTURES[11]);
+    conn.execute_batch(
+        "INSERT INTO embeddings
+             (asset_id, task, platform, model_id, model_version, vec_rowid, created_at)
+         VALUES ('a', 'semantic_search', 'p', 'm', '1', 1, 5),
+                ('b', 'semantic_search', 'p', 'm', '1', 2, 5),
+                ('c', 'semantic_search', 'p', 'm', '2', 3, 9),
+                ('a', 'face_recognition', 'p', 'm', '2', 1, 9);",
+    )
+    .unwrap();
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(outcome.applied[1].name, "v11_to_v12_embedding_generations");
+    let kept: i64 = conn
+        .query_row("SELECT SUM(vec_rowid) FROM embeddings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 7);
+    let answering = |task: &str| -> String {
+        let sql = "SELECT model_version FROM embedding_generations WHERE task = ?1";
+        conn.query_row(sql, [task], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(answering("semantic_search"), "1");
+    assert_eq!(answering("face_recognition"), "2");
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {
@@ -1155,4 +1235,52 @@ fn a_failing_step_rolls_back_and_leaves_the_previous_version() {
         !has_column(&conn, "assets", "is_hidden").unwrap(),
         "a failed step must roll back its own DDL"
     );
+}
+
+/// A step cut off after it did part of its work leaves nothing of it, and the next open does it
+/// again: the search index of v11, whose tables come before the statement that fails, and v12,
+/// which has replaced the embeddings by then.
+#[test]
+fn an_interrupted_search_or_generation_step_is_done_again_whole() {
+    let rows = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM embeddings", [], |r| r.get(0))
+            .unwrap()
+    };
+    for (poison, blocked, stamp) in [
+        // The name an index late in the step needs.
+        (
+            "CREATE TABLE idx_search_carriers_asset (x INTEGER);",
+            "idx_search_carriers_asset",
+            10,
+        ),
+        // The table the last statement fills, without its columns.
+        (
+            "CREATE TABLE embedding_generations (x INTEGER);",
+            "embedding_generations",
+            11,
+        ),
+    ] {
+        let conn = historical_conn(&FIXTURES[11]);
+        conn.execute_batch(
+            "INSERT INTO embeddings
+                 (asset_id, task, platform, model_id, model_version, vec_rowid, created_at)
+             VALUES ('a', 'semantic_search', 'p', 'm', '1', 1, 5);",
+        )
+        .unwrap();
+        conn.execute_batch(poison).unwrap();
+        match migrate(&conn).unwrap_err() {
+            MigrationError::Step { from, .. } => assert_eq!(from, stamp),
+            other => panic!("expected Step failure, got {other:?}"),
+        }
+        assert_eq!(read_user_version(&conn).unwrap(), stamp);
+        assert_eq!(table_exists(&conn, "search_assets"), stamp > 10);
+        assert!(!table_exists(&conn, "embeddings_v12"));
+        assert_eq!(rows(&conn), 1);
+
+        conn.execute_batch(&format!("DROP TABLE {blocked};"))
+            .unwrap();
+        assert_eq!(migrate(&conn).unwrap().from, stamp);
+        assert_eq!(rows(&conn), 1);
+        assert_eq!(schema_shape(&conn), current_shape());
+    }
 }

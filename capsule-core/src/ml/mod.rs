@@ -59,8 +59,8 @@ pub use orchestrator::{
     resolve_partition, semantic_search, should_pause_for_heat,
 };
 pub use regen::{
-    DeterministicEmbedder, EmbedError, Embedder, RegenError, RegenReport, RunnerEmbedder,
-    regenerate_stale,
+    DeterministicEmbedder, EmbedError, Embedder, RegenDecision, RegenError, RegenPlan, RegenReport,
+    RunnerEmbedder, plan_regeneration, regenerate_stale,
 };
 pub use registry::{
     DistanceMetric, EmbeddingDim, FIXTURE_LINEAGE, ModelId, ModelRow, ModelVersion, Registry,

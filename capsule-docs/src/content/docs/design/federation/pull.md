@@ -175,7 +175,7 @@ I1. A breadcrumb is read from the asset's latest committed entry, so it is built
 
 I2. Only a live subscriber of the album reads it, and everyone else gets the answer for an album that does not exist.
 
-I3 (planned #1381). Viewing a remote album promotes its assets into the normal indexing pipeline. Nothing is indexed wholesale beforehand.
+I3 (planned #1770). Viewing a remote album promotes its assets into the normal indexing pipeline. Nothing is indexed wholesale beforehand.
 
 :::
 

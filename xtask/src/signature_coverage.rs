@@ -232,6 +232,31 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
+        object: "Hand-off registration and withdrawal",
+        kinds: &[
+            SignedKind::HandOffRegistration,
+            SignedKind::HandOffWithdrawal,
+        ],
+        cells: &[
+            "The origin device, which it names",
+            "The statement",
+            "",
+            "The named device in the account's directory, unrevoked",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Hand-off start",
+        kinds: &[SignedKind::HandOffStart],
+        cells: &[
+            "The courier device, which it names",
+            "The statement",
+            "",
+            "The named device in the account's directory, unrevoked, as registered",
+            "Built",
+        ],
+    },
+    Row {
         object: "Registration proof",
         kinds: &[SignedKind::Registration],
         cells: &[
@@ -536,10 +561,12 @@ fn faults(rows: &[SignedKind], signed: &BTreeSet<String>) -> Vec<String> {
     faults
 }
 
-/// The names of the kinds `source` passes to a `sign` or `sign_token` call.
+/// The names of the kinds `source` passes to a `sign` or `sign_token` call, or gives a statement
+/// as its `KIND`, which one generic call signs.
 fn kinds_signed(source: &str) -> Result<Vec<String>> {
-    let call = Regex::new(r"\bsign(?:_token)?\(\s*(?:\w+::)*SignedKind::(\w+)")
-        .context("the pattern compiles")?;
+    let call =
+        Regex::new(r"(?:\bsign(?:_token)?\(\s*|\bKIND: SignedKind = )(?:\w+::)*SignedKind::(\w+)")
+            .context("the pattern compiles")?;
     Ok(call
         .captures_iter(source)
         .map(|found| found[1].to_string())

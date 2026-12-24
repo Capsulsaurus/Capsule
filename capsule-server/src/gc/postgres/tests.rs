@@ -119,6 +119,13 @@ mod postgres_conformance {
             Some("an asset's blobs, which the asset holds, and the record in shares.metadata"),
         ),
         ("shares", "metadata", None),
+        (
+            "upload_hand_offs",
+            "address",
+            Some(
+                "the digest of a bundle, which is never stored; its members are held by their asset",
+            ),
+        ),
         ("upload_sessions", "blob_role", Some("not an address")),
         ("upload_sessions", "expected_hash", None),
     ];

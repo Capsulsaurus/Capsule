@@ -34,7 +34,7 @@ use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::derivatives::{PreparedStill, StillSource};
+use super::derivatives::{PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -502,6 +502,16 @@ impl capsule_core::drop::DropAdopter for Workspace {
         // path and no EXIF yet, so the source is labelled by drop id for logs and carries an
         // empty extract (dimensions then come from decoded pixels or not at all).
         let source_label = std::path::PathBuf::from(format!("drop:{}", drop.0));
+        let decoded = decode_still(
+            &StillSource {
+                plaintext: &still,
+                size: canonical.plaintext_size,
+                ext: &ext,
+                src: &source_label,
+                exif: &ExifExtract::default(),
+            },
+            file_id,
+        );
         let PreparedStill {
             format,
             dimensions,
@@ -510,20 +520,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             deferred_formats,
             status: derivative_status,
         } = self
-            .prepare_still(
-                &StillSource {
-                    plaintext: &still,
-                    size: canonical.plaintext_size,
-                    ext: &ext,
-                    src: &source_label,
-                    exif: &ExifExtract::default(),
-                },
-                file_id,
-                album_id,
-                capture_utc,
-                &amk,
-                &canonical,
-            )
+            .prepare_still(decoded, file_id, album_id, capture_utc, &amk, &canonical)
             .map_err(|e| {
                 tracing::error!(
                     asset_id = %file_id,

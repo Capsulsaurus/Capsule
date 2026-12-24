@@ -11,6 +11,8 @@ governs:
   - capsule-library/src/lifecycle/sync_apply.rs
   - capsule-sdk/src/net
   - capsule-cli/src/show.rs
+  - capsule-cli/src/info.rs
+  - capsule-core/src/sidecar/info.rs
   - capsule-cli/src/tui
   - capsule-web/src
   - capsule-swift
@@ -196,7 +198,7 @@ Each standard has a core half, exported once, and a native half that only draws.
 
 :::rules[Native shell]{complete}
 
-N1 (planned #1379). The shell reports the system's path, power and thermal state to the session ([](/design/networking-admission/#path-snapshot)).
+N1 (planned #1799). The shell reports the system's path, power and thermal state to the session ([](/design/networking-admission/#path-snapshot)).
 
 N2 (planned #1392). Native code sends no request of its own. A system transfer daemon may run only request specifications the core built ([](/design/networking/#one-http-stack)). The Apple app still contains a telemetry uploader.
 
@@ -208,15 +210,15 @@ N3. No client states the protocol date. It comes from the core ([](/design/versi
 
 Four clients that each read EXIF show four answers about one photo, and only one of them was signed.
 
-:::rules[One projection]{complete planned="#1446"}
+:::rules[One projection]{complete}
 
-I1. The core computes one projection from the sidecar and the catalog, and every client renders it. No client parses EXIF or the sidecar itself.
+I1. The core computes one projection from the sidecar and the catalog, and a client that shows an info page renders it. No client parses EXIF or the sidecar itself. The Apple app does not render it yet (planned #1801), nor Android (planned #1332).
 
 I2. It has sections in a fixed order: caption, capture, camera, location, organization, library. Where a correction overrides an imported value, both are shown.
 
 I3. No row is hidden for being empty. A field the user may set reads _not set_, and one the source never recorded reads _not recorded_.
 
-I4. Values are typed (instants, rationals, coordinates). Each platform formats them for the user's region ([](/design/i18n/#language-and-region)).
+I4. Values are typed (instants, rationals, coordinates). `--json` prints them as they are. Each platform formats them for the user's region ([](/design/i18n/#language-and-region)).
 
 I5. The page is complete offline with no original on the device, so its camera rows come from fields recorded at import ([](/design/metadata/#capture-settings), [](/design/metadata/#video-info), [](/design/metadata/#original-file-name)).
 
@@ -240,7 +242,7 @@ K4. Apple uses MapKit, Android the Google Maps SDK in v1 and MapLibre later, and
 
 ### Metered Prompt
 
-:::rules[Asking to spend data]{complete planned="#1458"}
+:::rules[Asking to spend data]{complete planned="#1799"}
 
 Q1. An `ApprovalRequired` event is shown as the platform's standard dialog ([](/design/networking/#admission-and-priority)), naming the work, its estimated size, and the data saver if it is on.
 
@@ -278,6 +280,8 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 
 - Verification: `capsule-core/src/crypto/verify_asset/tests.rs::reject_forged_chain_stale_prior`, `capsule-core/src/crypto/verify_asset/tests.rs::reject_reader_signed_no_write_capability`, `capsule-library/src/lifecycle/sync_apply/tests.rs::tampered_entries_quarantine_with_named_reasons`.
 - Newer state: :rule[E1]: `capsule-library/src/lifecycle/newer/tests.rs::an_older_backup_or_peer_copy_never_replaces_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::a_feed_record_is_not_adopted_over_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::no_writer_of_an_assets_files_replaces_what_a_newer_version_wrote`, `capsule-cli/src/remote/tests.rs::a_resync_keeps_what_is_held_from_a_newer_version`, `capsule-cli/src/syncstore/tests.rs::what_a_newer_version_made_is_let_go_only_by_what_follows_it`. :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/newer/tests.rs::a_readable_asset_of_a_later_protocol_is_shown_and_not_edited`, `capsule-library/src/lifecycle/newer/tests.rs::an_unreadable_asset_of_a_newer_version_is_named_and_not_damage`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-cli/src/tui/library/catalogue/tests.rs::an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited`. Also `capsule-library/src/lifecycle/sync_apply/tests.rs::a_manifest_of_a_newer_schema_is_held_not_applied`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_fields_are_preserved_and_signed`, `capsule-sdk/src/albums/tests.rs::album_writes_under_a_latched_floor_never_leave`.
+- Newer state: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_manifest_of_a_newer_schema_is_held_not_applied`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_fields_are_preserved_and_signed`, `capsule-sdk/src/albums/tests.rs::album_writes_under_a_latched_floor_never_leave`.
+- Info page: `capsule-core/src/sidecar/info/tests.rs::every_asset_has_every_row_in_one_order`, `capsule-core/src/sidecar/info/tests.rs::an_empty_row_says_whose_silence_it_is`, `capsule-cli/tests/show_and_repair.rs::show_is_complete_without_the_original`.
 - Decoding: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_panicking_decoder_is_caught_at_the_boundary`, and the `media_decode` fuzz target.
 - Response: `capsule-cli/src/tui/driver/tests.rs::every_press_that_sends_an_action_changes_the_next_frame`.
 - Benchmark: `xtask/src/bench_apps/tests.rs::another_device_platform_or_library_size_is_refused`, `xtask/src/bench_apps/tests.rs::a_baselined_metric_that_disappears_fails_the_gate`.
@@ -285,4 +289,4 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 
 ## Gaps
 
-Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Info page in the apps [#1801](https://github.com/Capsulsaurus/Capsule/issues/1801) and [#1332](https://github.com/Capsulsaurus/Capsule/issues/1332), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt and path reports [#1799](https://github.com/Capsulsaurus/Capsule/issues/1799), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

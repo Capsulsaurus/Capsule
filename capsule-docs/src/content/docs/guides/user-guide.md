@@ -44,6 +44,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   carries on. The command exits non-zero if any asset failed, and `--json` lists each asset's
   outcome.
 - `capsule import --push` does both in one step.
+- `capsule import --stream` is for an import that does not fit on this machine. It imports one file,
+  uploads it, and deletes the library's local copy once the server confirms it holds the file. You
+  must be signed in first. If the connection drops, the run stops; run the same command again.
+  Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only
@@ -51,31 +55,53 @@ CLI reference ([](/reference/cli/)) lists them all.
   later `import --move --push` over the same files releases them.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
+- `capsule export run --library ./photos --out ./leaving` writes photos as ordinary files in a ZIP, for
+  somebody else: named by date, with no metadata files beside them. **The photos themselves still hold what
+  the camera wrote, the place included**; `--as jpeg` writes copies without it. `--preset archive` is for
+  taking your own library elsewhere: the imported names, a folder per album, and the metadata as XMP and
+  JSON. Choose photos with `--asset`, `--album`, `--search` or `--from` and `--to`, and look first
+  with `--dry-run`. A run that was cut off goes on with `capsule export resume`. It is not a backup:
+  Capsule cannot restore from it.
 - `capsule library check --content` re-reads every photo in the library and reports files that were
   damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
   record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
-  all of them, photos in the trash included. A backup needs every original in the library, so run it
-  first.
+  all of them, photos in the trash included. A computer cannot tell what its connection costs, so say so with
+  `--path-cost metered`, or `--path-cost constrained` to save data. It then asks first, or refuses in a script
+  without `--spend-data`. `capsule push` keeps previews and originals back there, and sends them with
+  `--spend-data`. `capsule network policy` shows what may be sent on such a connection, and
+  `capsule network set` changes it. A backup needs every original in the library, so fetch them first.
 
 ## Organize
 
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
-  labels, location, capture time, camera, exposure and original file name.
+  labels, location, capture time, camera, exposure and original file name. A field you have not set reads
+  `(not set)`, and one the file never recorded `(not recorded)`. Heights and distances follow the region of your
+  terminal (`LC_MEASUREMENT` or `LANG`); `--json` is always metric.
 - `capsule places names --library ./photos` names the places your photos were taken, on this machine
   and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
   language, for both commands. The built-in data knows countries and their regions. For cities,
   `capsule places fetch` downloads more data after asking, and `--region CA` adds a country in full
   detail. It asks public mirrors for those files, which tells them this machine's address and the
   countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
+- `capsule search query "beach -#work after:2023 is:pick" --library ./photos` finds photos by what they are
+  labelled, their caption, place, album, camera, date and rating. It runs on this machine and sends nothing.
+  `in:`, `near:`, `camera:`, `rating:>=4` and `has:location` narrow it, `OR` joins alternatives, and
+  `capsule search explain` prints how a query was read. A misspelt word finds the closest name and says so.
+  Hidden photos and the trash are searched only with `--view hidden` or `--view trash`. The last 20
+  searches are kept in the library's local catalog, which is not encrypted, until `capsule search clear`.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
   time zone, which earlier versions dated by the import. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
+- `capsule metadata time shift -2h --from 2021-07-04 --to 2021-07-18` corrects a whole trip whose camera clock
+  was wrong, and `capsule metadata time zone Asia/Tokyo` one whose time zone was. Choose the photos by
+  `--asset`, `--album` or the dates on the photos, and look first with `--dry-run`. `capsule metadata time undo`
+  gives them their earlier times back.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance
 history. An edit made on one device against an older version than the server holds is refused, and stays on

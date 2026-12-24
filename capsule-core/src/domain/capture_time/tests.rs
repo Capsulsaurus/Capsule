@@ -45,3 +45,49 @@ fn what_is_no_date_and_time_is_refused() {
         assert!(text.parse::<CaptureTime>().is_err(), "{text:?}");
     }
 }
+
+fn time(text: &str) -> CaptureTime {
+    text.parse().unwrap()
+}
+
+/// A shift moves the clock and keeps what is known of it.
+#[test]
+fn a_shift_keeps_the_offset_or_its_absence() {
+    let hour_back = SignedDuration::from_mins(-90);
+    for (before, after) in [
+        ("2021-07-04T01:00:00+05:30", "2021-07-03T23:30:00+05:30"),
+        ("2021-07-04T01:00:00Z", "2021-07-03T23:30:00Z"),
+        ("2021-07-04T01:00:00", "2021-07-03T23:30:00"),
+    ] {
+        assert_eq!(time(before).shifted(hour_back).unwrap().to_string(), after);
+    }
+    assert_eq!(
+        time("2021-07-04T01:00:00Z").shifted(SignedDuration::MAX),
+        None
+    );
+}
+
+/// Setting a zone keeps the wall clock, except where the moment is all that is known.
+#[test]
+fn a_zone_keeps_the_wall_clock() {
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    for (before, after) in [
+        // The camera was left on Tokyo's clock.
+        ("2021-07-04T18:30:00+09:00", "2021-07-04T18:30:00+02:00"),
+        ("2021-01-04T18:30:00", "2021-01-04T18:30:00+01:00"),
+        ("2021-07-04T18:30:00Z", "2021-07-04T20:30:00+02:00"),
+        // 02:30 came twice, and never.
+        ("2021-10-31T02:30:00", "2021-10-31T02:30:00+02:00"),
+        ("2021-03-28T02:30:00", "2021-03-28T03:30:00+02:00"),
+    ] {
+        assert_eq!(time(before).in_zone(&berlin).unwrap().to_string(), after);
+    }
+    let fixed = TimeZone::fixed(Offset::constant(-7));
+    assert_eq!(
+        time("2021-07-04T18:30:00+09:00")
+            .in_zone(&fixed)
+            .unwrap()
+            .to_string(),
+        "2021-07-04T18:30:00-07:00"
+    );
+}

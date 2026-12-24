@@ -963,7 +963,8 @@ impl Ports for LocalPorts {
                 &remote,
                 &store,
                 &mut workspace,
-                crate::push_options(false, false, false, crate::cli::PathArgs::default()),
+                crate::push_options(false, false, false, crate::cli::PathArgs::default())
+                    .map_err(|e| e.to_string())?,
                 run,
             )
             .await;

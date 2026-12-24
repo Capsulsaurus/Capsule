@@ -203,9 +203,14 @@ fn the_early_data_refusal_is_declared_on_every_write_and_no_read() {
     );
 }
 
-/// The document carries the shared contract as its description.
+/// The document carries the shared contract as its description, and is dated by the protocol it
+/// describes.
 #[test]
 fn the_document_describes_the_shared_contract() {
+    assert_eq!(
+        document().info.version,
+        capsule_core::crypto::primitives::PROTOCOL_VERSION
+    );
     assert_eq!(
         document().info.description.as_deref(),
         Some(CONTRACT.trim_end())

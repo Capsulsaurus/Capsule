@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">Questo file supera il limite di dimensione del server.</string>
     <string name="error_upload_finalize_in_progress">Questo caricamento è già in fase di finalizzazione.</string>
     <string name="error_upload_forbidden">Non hai accesso a questo caricamento.</string>
+    <string name="error_upload_handoff_closed">Questo dispositivo non è più quello che carica questo elemento.</string>
+    <string name="error_upload_handoff_invalid">Impossibile leggere il passaggio.</string>
+    <string name="error_upload_handoff_not_found">Questo passaggio non esiste.</string>
     <string name="error_upload_invalid_action">Questa modifica usa un\'azione che l\'album non consente.</string>
     <string name="error_upload_invalid_hash">L\'hash del contenuto dichiarato per il caricamento non è valido.</string>
     <string name="error_upload_invalid_size">La dimensione dichiarata per il caricamento non è valida.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">Gli elementi nel cestino verranno eliminati definitivamente dopo 30 giorni.</string>
     <string name="library_trash_empty">Il cestino è vuoto</string>
     <string name="library_trash_empty_button">Svuota cestino</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Codice di verifica</string>
     <string name="mfa_totp_confirm">Conferma</string>
     <string name="mfa_totp_invalid_code">Codice non valido. Riprova.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">Codice sorgente</string>
     <string name="nav_storage_usage">15 GB utilizzati su 2 TB</string>
     <string name="nav_trash">Cestino</string>
+    <string name="network_ask_not_now">Non ora</string>
+    <string name="network_ask_title_data_saver">Caricare con il risparmio dati attivo?</string>
+    <string name="network_ask_title_metered">Caricare usando i dati mobili?</string>
+    <string name="network_ask_upload">Carica</string>
     <string name="no_data_available">Nessun dato disponibile</string>
     <string name="notification_channel_description">Promemoria sulla tua libreria che richiedono attenzione, come una sincronizzazione rimasta indietro o un controllo di ripristino in scadenza.</string>
     <string name="notification_channel_name">Avvisi della libreria</string>
@@ -2386,6 +2397,11 @@
         <item quantity="one">Carica %d file</item>
         <item quantity="many">Carica %d di file</item>
         <item quantity="other">Carica %d file</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d file, circa %2$s.</item>
+        <item quantity="many">%1$d di file, circa %2$s.</item>
+        <item quantity="other">%1$d file, circa %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d drop ospite è in attesa della tua revisione.</item>

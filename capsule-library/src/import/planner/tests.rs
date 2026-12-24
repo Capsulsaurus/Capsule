@@ -335,3 +335,56 @@ fn recorded_resolution_is_deterministic_across_runs() {
         assert_eq!(plan(&scan, &db, &config).unwrap().album, first);
     }
 }
+
+/// Pipeline O2: the newest file first, then the shallower, then the smaller; never scan order.
+#[test]
+fn candidates_run_newest_first_then_shallowest_then_smallest() {
+    use std::time::{Duration, SystemTime};
+
+    let tmp = TempDir::new().unwrap();
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let new = old + Duration::from_secs(60);
+    fs::create_dir_all(tmp.path().join("deep/er")).unwrap();
+    for (name, size, modified) in [
+        ("a-old-large.jpg", 30, old),
+        ("deep/er/b-old-tiny.jpg", 1, old),
+        ("c-old-small.pdf", 10, old),
+        ("deep/er/z-newest.mp4", 99, new),
+    ] {
+        let path = tmp.path().join(name);
+        // Distinct bytes, so none is a duplicate of another.
+        fs::write(&path, name.repeat(size)).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    let plan = plan(
+        &scan(&[tmp.path().to_path_buf()]).unwrap(),
+        &make_db(),
+        &ImportConfig::default(),
+    )
+    .unwrap();
+    let order: Vec<String> = plan
+        .actions
+        .iter()
+        .map(|(c, _)| {
+            c.primary_path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "z-newest.mp4",
+            "c-old-small.pdf",
+            "a-old-large.jpg",
+            "b-old-tiny.jpg"
+        ]
+    );
+}

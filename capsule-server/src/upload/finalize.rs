@@ -547,6 +547,15 @@ async fn drive(
     match run_claimed(context, attestation, upload, record).await {
         Ok((placement, minted)) => {
             complete(context, record).await?;
+            if let Ok(address) = ContentAddress::parse(&record.expected_hash) {
+                super::hand_off::member_held(
+                    context,
+                    &record.upload_user_id,
+                    &record.asset_id,
+                    &address,
+                )
+                .await;
+            }
             tracing::info!(
                 %upload,
                 asset_id = %record.asset_id,

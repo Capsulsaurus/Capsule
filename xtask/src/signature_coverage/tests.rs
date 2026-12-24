@@ -35,8 +35,12 @@ fn a_kind_nothing_signs_is_a_fault() {
 fn a_signing_call_is_found_in_every_layout() {
     let source = "a.sign(SignedKind::Sidecar, x);\n\
                   b\n    .sign(\n        signed_kind::SignedKind::AlbumDoc,\n        x)\n\
-                  c.verify(SignedKind::StackDoc, x, y);\n";
-    assert_eq!(kinds_signed(source).unwrap(), ["Sidecar", "AlbumDoc"]);
+                  c.verify(SignedKind::StackDoc, x, y);\n\
+                  const KIND: SignedKind = SignedKind::HandOffStart;\n";
+    assert_eq!(
+        kinds_signed(source).unwrap(),
+        ["Sidecar", "AlbumDoc", "HandOffStart"]
+    );
 }
 
 #[test]

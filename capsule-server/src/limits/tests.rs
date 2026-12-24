@@ -97,6 +97,10 @@ fn every_route_bound_under_the_bounded_cap_stays_reachable() {
         ),
         ("escrow", crate::escrow::MAX_ESCROW_BYTES as u64 + 1),
         (
+            "hand-off statement",
+            capsule_core::crypto::hand_off::MAX_STATEMENT_BYTES as u64 + 1,
+        ),
+        (
             "upgrade intent",
             crate::routes::upgrade::MAX_INTENT_BYTES as u64 + 1,
         ),

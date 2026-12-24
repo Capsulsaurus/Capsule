@@ -2094,6 +2094,9 @@
     <string name="error_upload_file_too_large">Этот файл превышает ограничение сервера по размеру.</string>
     <string name="error_upload_finalize_in_progress">Эта загрузка уже завершается.</string>
     <string name="error_upload_forbidden">У вас нет доступа к этой загрузке.</string>
+    <string name="error_upload_handoff_closed">Это устройство больше не загружает этот объект.</string>
+    <string name="error_upload_handoff_invalid">Не удалось прочитать данные передачи.</string>
+    <string name="error_upload_handoff_not_found">Такой передачи нет.</string>
     <string name="error_upload_invalid_action">Это изменение использует действие, которое альбом не разрешает.</string>
     <string name="error_upload_invalid_hash">Заявленный хеш содержимого загрузки недействителен.</string>
     <string name="error_upload_invalid_size">Заявленный размер загрузки недействителен.</string>
@@ -2146,6 +2149,10 @@
     <string name="library_trash_description">Объекты в корзине будут окончательно удалены через 30 дней.</string>
     <string name="library_trash_empty">Корзина пуста</string>
     <string name="library_trash_empty_button">Очистить корзину</string>
+    <string name="measure_length_feet">%s фт</string>
+    <string name="measure_length_kilometres">%s км</string>
+    <string name="measure_length_metres">%s м</string>
+    <string name="measure_length_miles">%s мили</string>
     <string name="mfa_totp_code_label">Код подтверждения</string>
     <string name="mfa_totp_confirm">Подтвердить</string>
     <string name="mfa_totp_invalid_code">Неверный код. Повторите попытку.</string>
@@ -2175,6 +2182,10 @@
     <string name="nav_source_code">Исходный код</string>
     <string name="nav_storage_usage">Использовано 15 ГБ из 2 ТБ</string>
     <string name="nav_trash">Корзина</string>
+    <string name="network_ask_not_now">Не сейчас</string>
+    <string name="network_ask_title_data_saver">Загрузить при включённой экономии трафика?</string>
+    <string name="network_ask_title_metered">Загрузить через мобильный интернет?</string>
+    <string name="network_ask_upload">Загрузить</string>
     <string name="no_data_available">Нет доступных данных</string>
     <string name="notification_channel_description">Напоминания о медиатеке, требующие вашего внимания, например отстающая синхронизация или запланированная проверка восстановления.</string>
     <string name="notification_channel_name">Оповещения медиатеки</string>
@@ -2404,6 +2415,12 @@
         <item quantity="few">Загрузить %d файла</item>
         <item quantity="many">Загрузить %d файлов</item>
         <item quantity="other">Загрузить %d файла</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d файл, около %2$s.</item>
+        <item quantity="few">%1$d файла, около %2$s.</item>
+        <item quantity="many">%1$d файлов, около %2$s.</item>
+        <item quantity="other">%1$d файла, около %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d гостевая загрузка ожидает вашей проверки.</item>

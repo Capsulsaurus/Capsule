@@ -69,7 +69,9 @@ use std::sync::{Arc, Mutex};
 use capsule_core::crypto::attestation_keys::attestation_key_id;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{HybridSignature, HybridSigningKey};
-use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
+use capsule_core::crypto::receipts::{
+    CustodyReceipt, CustodyReceiptCore, RECEIPT_VERSION, RECEIPT_VERSION_V1,
+};
 use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::storage_attestation::{
     AttestationNonce, AttestedAsset, STORAGE_ATTESTATION_VERSION, StorageAttestation,
@@ -79,15 +81,12 @@ use jiff::Timestamp;
 
 use crate::store::{AssetId, OwnerId, StoreError, StoreFuture, UploadId};
 
-/// The schema version every receipt this server issues carries.
-pub const RECEIPT_VERSION: &str = "custody-receipt/v2";
-
 /// The version number a receipt is filed under, from its signed version.
 ///
 /// `None` for a version this server never issued.
 pub(crate) fn version_number(receipt: &CustodyReceipt) -> Option<i16> {
     match receipt.core.version.as_str() {
-        "custody-receipt/v1" => Some(1),
+        RECEIPT_VERSION_V1 => Some(1),
         RECEIPT_VERSION => Some(2),
         _ => None,
     }

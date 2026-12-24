@@ -2,6 +2,7 @@ pub(crate) mod album_doc;
 pub(crate) mod capture_facts;
 pub(crate) mod export;
 pub mod gps_capture;
+pub mod info;
 pub(crate) mod label;
 pub(crate) mod library_config;
 pub mod library_version;
@@ -37,5 +38,5 @@ pub use sidecar_v1::{
     StackMembership, StackRole,
 };
 pub use signed_doc::{DocError, Merged, SeenVersions};
-pub use smart_album::{GpsTerm, LabelContext, LabelLevel};
+pub use smart_album::{GpsTerm, LabelContext, LabelLevel, Predicate, predicate};
 pub use stack_doc::{STACK_DOC_SCHEMA_V1, StackDocV1};
