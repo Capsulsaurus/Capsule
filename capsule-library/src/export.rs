@@ -13,6 +13,7 @@ mod document;
 mod job;
 mod names;
 mod options;
+mod place;
 mod plan;
 mod run;
 

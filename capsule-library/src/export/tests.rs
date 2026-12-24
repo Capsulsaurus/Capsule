@@ -779,6 +779,13 @@ fn a_search_that_was_read_otherwise_is_said_so_in_the_plan() {
     let (all, said) = remarks("-#privat");
     assert!(all > 3, "the misspelt label excludes nothing");
     assert_eq!(said.len(), 1);
+    // The report says so as well, and after a resume too.
+    let out = TempDir::new().unwrap();
+    let options = ExportOptions::archive(Selection::Search("-#privat".into()));
+    let searched = plan(&lib.ws, options, out.path());
+    cut_off(&lib.ws, &searched, 1);
+    let kept = lib.ws.export_plan(&searched.id).unwrap();
+    assert_eq!(run(&lib.ws, &kept).search_remarks, said);
     assert!(
         said[0].contains("privat") && said[0].contains("did you mean"),
         "{said:?}"
@@ -881,4 +888,95 @@ fn a_cancelled_export_is_forgotten_and_its_files_stay() {
     assert!(lib.ws.export_jobs().unwrap().is_empty());
     assert!(lib.ws.cancel_export(&plan.id).is_err());
     assert_eq!(tree(out.path()).len(), 1);
+}
+
+/// How many of the files under `root` are another name of one of them, or a temporary one.
+fn strays(root: &Path) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let files = walkdir::WalkDir::new(root).into_iter().map(Result::unwrap);
+    files
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| {
+            #[cfg(unix)]
+            let new = {
+                use std::os::unix::fs::MetadataExt as _;
+                seen.insert(entry.metadata().unwrap().ino())
+            };
+            #[cfg(not(unix))]
+            let new = seen.insert(entry.path().to_owned());
+            !new || entry.path().to_string_lossy().contains("partial")
+        })
+        .map(|entry| entry.path().display().to_string())
+        .collect()
+}
+
+/// Rule R2 and R3: a run can be killed at each step of writing any file, whichever way of moving
+/// one the file system has. The next run ends with what an undisturbed one writes.
+#[test]
+fn a_run_killed_at_any_step_resumes_to_the_same_files() {
+    let lib = library(&["a.png", "b.png", "c.png"]);
+    for (container, parts) in [(Container::Folder, 1), (Container::Zip, 3)] {
+        let mut options = ExportOptions::archive(Selection::Library);
+        options.container = container;
+        // Each photo in a part of its own.
+        options.split = (container == Container::Zip).then_some(1);
+        let whole = TempDir::new().unwrap();
+        let undisturbed = plan(&lib.ws, options, whole.path());
+        assert_eq!(undisturbed.parts.len(), parts);
+        assert!(run(&lib.ws, &undisturbed).is_complete());
+        let expected = tree(whole.path());
+
+        for skipped in 0..3 {
+            let mut kills = 0;
+            loop {
+                let out = TempDir::new().unwrap();
+                let plan = Plan {
+                    id: Uuid::now_v7(),
+                    destination: out.path().to_owned(),
+                    ..undisturbed.clone()
+                };
+                let at = kills;
+                let first = place::kill::killed_at(at, skipped, || run(&lib.ws, &plan));
+                if first.is_some() {
+                    break;
+                }
+                // Killed once more on its way, at the same distance.
+                let second = place::kill::killed_at(at, skipped, || run(&lib.ws, &plan));
+                let report = second.unwrap_or_else(|| run(&lib.ws, &plan));
+                assert!(report.is_complete(), "{container:?} {skipped} {at}");
+                assert_eq!(strays(out.path()), [""; 0], "{container:?} {skipped} {at}");
+                assert!(
+                    tree(out.path()) == expected,
+                    "{container:?} {skipped} {at}: the files differ"
+                );
+                kills += 1;
+            }
+            assert!(kills >= 4 * expected.len(), "{container:?}: {kills} steps");
+            assert_eq!(lib.ws.export_jobs().unwrap(), []);
+        }
+    }
+}
+
+/// The checksums a killed run had begun with are the export's own, although the next run, which
+/// has one more photo, writes others.
+#[test]
+fn what_a_killed_run_wrote_last_does_not_block_the_next() {
+    let lib = library(&["a.png", "b.png"]);
+    let out = TempDir::new().unwrap();
+    let mut options = ExportOptions::archive(Selection::Library);
+    options.container = Container::Folder;
+    let plan = plan(&lib.ws, options, out.path());
+    let original = lib.ws.original_path(&lib.photos[1]).unwrap();
+    let away = original.with_extension("away");
+    fs::rename(&original, &away).unwrap();
+    let mut at = 0;
+    while !out.path().join("SHA256SUMS").exists() {
+        let ended = place::kill::killed_at(at, 0, || run(&lib.ws, &plan));
+        assert!(ended.is_none(), "killed before it ended");
+        at += 1;
+    }
+    fs::rename(&away, &original).unwrap();
+    let report = run(&lib.ws, &plan);
+    assert_eq!((report.files, report.is_complete()), (6, true));
+    assert_sums(&tree(out.path()));
 }

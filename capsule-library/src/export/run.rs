@@ -24,6 +24,7 @@ use super::document::{self, Stripped};
 use super::job::{FinishedPart, Job, Written};
 use super::names::{MANIFEST, SUMS, local_time};
 use super::options::Container;
+use super::place::{begin, digest, discard, move_to_free_name, starts_with, step};
 use super::plan::{Entry, Part, Plan, Refusal, Role};
 use crate::lifecycle::{AssetState, LifecycleError, Workspace};
 
@@ -157,6 +158,9 @@ pub struct ExportReport {
     pub parts: Vec<PartReport>,
     /// How many files lack each thing that was stripped.
     pub stripped: BTreeMap<Stripped, usize>,
+    /// What the reader of the search that chose the photos has to know: a part of it that matched
+    /// nothing or was read as something else, and a scan that stopped early.
+    pub search_remarks: Vec<String>,
     /// How many originals hold the place their camera wrote into them.
     pub with_embedded_location: usize,
     /// How many videos may hold one too, which nothing looked for.
@@ -217,11 +221,8 @@ fn partial(plan: &Plan) -> PathBuf {
 }
 
 pub(super) fn remove_partial(plan: &Plan) {
-    match fs::remove_file(partial(plan)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!(%error, "export: the unfinished file was not removed");
-        }
-        _ => {}
+    if let Err(error) = discard(&partial(plan)) {
+        tracing::warn!(%error, "export: the unfinished file was not removed");
     }
 }
 
@@ -390,6 +391,8 @@ impl Workspace {
         }
         fs::create_dir_all(&plan.destination).map_err(RunError::Destination)?;
         let mut job = Job::open(self.root(), plan).map_err(RunError::Job)?;
+        // A run that was killed leaves one, and it can be another name of a finished file.
+        discard(&partial(plan)).map_err(RunError::Destination)?;
         let mut run = Run {
             workspace: self,
             plan,
@@ -415,6 +418,7 @@ impl Workspace {
             files: 0,
             parts: Vec::new(),
             stripped: BTreeMap::new(),
+            search_remarks: plan.search_remarks.clone(),
             with_embedded_location: plan.with_embedded_location,
             videos_unexamined: plan.videos_unexamined,
             refused: plan.refused.clone(),
@@ -642,7 +646,7 @@ impl Run<'_, '_> {
             });
             // Only now is it known to be the photo that was signed.
             let written = written.and_then(|written| {
-                name(&temporary, &path)?;
+                name(job, &temporary, &entry.path, &written.sha256)?;
                 Ok(written)
             });
             match written {
@@ -670,7 +674,8 @@ impl Run<'_, '_> {
                 file.write_all(&bytes)
             })
             .map_err(Fault::Destination)?;
-            name(&temporary, &root.join(last))?;
+            let sha256 = hex::encode(Sha256::digest(&bytes));
+            name(job, &temporary, last, &sha256)?;
         }
         Ok(())
     }
@@ -692,7 +697,7 @@ impl Run<'_, '_> {
                 let mut left_out = BTreeMap::new();
                 let done = loop {
                     // What could not be taken back is known now, and is not begun again.
-                    match self.archive(at, part, &path, &mut left_out) {
+                    match self.archive(job, at, part, name, &mut left_out) {
                         Err(Fault::Asset(failure)) => {
                             left_out.insert(failure.asset, failure);
                         }
@@ -725,14 +730,15 @@ impl Run<'_, '_> {
     /// before any of their bytes are written.
     fn archive(
         &mut self,
+        job: &mut Job,
         at: usize,
         part: &Part,
-        path: &Path,
+        called: &str,
         left_out: &mut BTreeMap<Uuid, Failure>,
     ) -> Result<FinishedPart, Fault> {
         let plan = self.plan;
         let temporary = partial(plan);
-        let file = File::create(&temporary).map_err(Fault::Destination)?;
+        let file = begin(&temporary).map_err(Fault::Destination)?;
         let to = Digesting::new(BufWriter::new(file));
         let mut archive = match plan.options.container {
             Container::Tar => Archive::tar(to),
@@ -786,12 +792,13 @@ impl Run<'_, '_> {
             .map_err(|error| Fault::Destination(error.into_error()))?;
         file.sync_all().map_err(Fault::Destination)?;
         drop(file);
-        name(&temporary, path)?;
+        let sha256 = hex::encode(digest);
+        name(job, &temporary, called, &sha256)?;
         let mut stripped = BTreeMap::new();
         count(&entries, &mut stripped);
         Ok(FinishedPart {
             size,
-            sha256: hex::encode(digest),
+            sha256,
             files: entries.len(),
             stripped,
             failed: left_out.values().cloned().collect(),
@@ -830,7 +837,7 @@ fn fill(
     modified: Option<Timestamp>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut file = File::create(temporary)?;
+    let mut file = begin(temporary)?;
     write(&mut file)?;
     if let Some(modified) = modified
         && let Err(error) = file.set_modified(system_time(modified))
@@ -840,52 +847,42 @@ fn fill(
     file.sync_all()
 }
 
-/// Give a whole file its own name, which nothing else may have: not a file the user put there
-/// while the export was stopped, nor another export's.
+/// Give the whole file at `temporary` its own name, which nothing else may have: not a file the
+/// user put there while the export was stopped, nor another export's.
 ///
-/// One case is not that. A run that was killed can leave this very file, whole or cut short and
-/// not in the journal, and that one is replaced because every byte of it is in the new one.
-fn name(temporary: &Path, path: &Path) -> Result<(), Fault> {
+/// A run that was killed can leave a file there that is the export's own and not in the journal
+/// as finished. That is one with the digest the journal announced, or one whose every byte is the
+/// start of the new one. It is replaced.
+fn name(job: &mut Job, temporary: &Path, name: &str, sha256: &str) -> Result<(), Fault> {
+    let path = &job.destination.join(name);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(Fault::Destination)?;
     }
-    // A link never replaces what is there, and a rename does.
-    match fs::hard_link(temporary, path) {
-        Ok(()) => return fs::remove_file(temporary).map_err(Fault::Destination),
-        // Not every file system has links.
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-            tracing::trace!(%error, "export: no link to the finished file; it is renamed");
+    step();
+    let announced = job.announce(name, sha256).map_err(Fault::Job)?;
+    step();
+    match move_to_free_name(temporary, path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        ended => {
+            step();
+            return ended.map_err(Fault::Destination);
         }
-        Err(_) => {}
     }
-    let free = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(error) => return Err(Fault::Destination(error)),
-        Ok(there) => there.is_file() && starts_with(temporary, path).map_err(Fault::Destination)?,
-    };
-    if !free {
+    let there = fs::symlink_metadata(path).map_err(Fault::Destination)?;
+    let own = there.is_file()
+        && (starts_with(temporary, path).map_err(Fault::Destination)?
+            || (!announced.is_empty()
+                && announced.contains(&digest(path).map_err(Fault::Destination)?)));
+    if !own {
         tracing::warn!("export: a file that is not the export's is in the way");
-        return Err(Fault::Occupied(path.to_owned()));
+        return Err(Fault::Occupied(path.clone()));
     }
-    fs::rename(temporary, path).map_err(Fault::Destination)
-}
-
-/// Whether the file `whole` starts with every byte of the file `start`.
-fn starts_with(whole: &Path, start: &Path) -> io::Result<bool> {
-    let (mut whole, mut start) = (File::open(whole)?, File::open(start)?);
-    let mut left = start.metadata()?.len();
-    if left > whole.metadata()?.len() {
-        return Ok(false);
-    }
-    let (mut ours, mut theirs) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
-    while left > 0 {
-        let next = usize::try_from(left).map_or(ours.len(), |left| left.min(ours.len()));
-        whole.read_exact(&mut ours[..next])?;
-        start.read_exact(&mut theirs[..next])?;
-        if ours[..next] != theirs[..next] {
-            return Ok(false);
-        }
-        left -= next as u64;
-    }
-    Ok(true)
+    fs::remove_file(path).map_err(Fault::Destination)?;
+    step();
+    move_to_free_name(temporary, path).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => Fault::Occupied(path.clone()),
+        _ => Fault::Destination(error),
+    })?;
+    step();
+    Ok(())
 }

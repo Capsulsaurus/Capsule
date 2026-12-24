@@ -268,6 +268,9 @@ pub fn render(report: &ExportReport) -> String {
     for part in &report.parts {
         let _ = writeln!(out, "{}  {}", part.sha256, part.name);
     }
+    for remark in &report.search_remarks {
+        let _ = writeln!(out, "About the search: {remark}.");
+    }
     for refusal in &report.refused {
         let _ = writeln!(out, "Left out: {}: {}.", refusal.asset, refusal.reason);
     }

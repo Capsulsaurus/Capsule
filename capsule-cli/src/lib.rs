@@ -2635,6 +2635,11 @@ async fn export_command(command: ExportCommands) -> Result<()> {
         ExportCommands::Resume { job, library, run } => {
             let ws = open_workspace(&library.library, library.passphrase_stdin)?;
             let plan = ws.export_plan(&job)?;
+            let existing = plan.destination.ancestors().find(|path| path.is_dir());
+            let free = existing.and_then(|path| available_bytes(path).ok());
+            for warning in export::warnings(&plan, free) {
+                eprintln!("{}", warning.yellow());
+            }
             run_export(&ws, &plan, &library, run).await
         }
         ExportCommands::List { library } => {

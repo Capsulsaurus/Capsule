@@ -175,8 +175,9 @@ pub(crate) struct ExportRunArgs {
 /// What an export takes and how it is written.
 #[derive(Args, Debug)]
 pub(crate) struct ExportWhatArgs {
-    /// The folder the export is written to, which is made when it is missing. Nothing in it is
-    /// ever written over
+    /// The folder the export is written to, which is made when it is missing. A file that is in
+    /// it is not written over. On a drive without hard links, as some exFAT ones, do not add files
+    /// while the export runs
     #[arg(long, value_name = "DIR")]
     pub(crate) out: PathBuf,
     /// What the options below start from

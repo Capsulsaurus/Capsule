@@ -173,7 +173,7 @@ M3. Both are the last entries of each part. In a folder they are written last, t
 
 R1. A run is a job with a UUIDv7, kept in the library with its plan, options and a journal of finished entries. It can be listed, resumed and cancelled, and is deleted when finished or cancelled.
 
-R2. A folder export writes through a temporary name. Resume skips each journaled file whose size still matches, and removes stray temporaries.
+R2. A folder export writes through a temporary name, always into a new file. Resume skips each journaled file whose size still matches. It first removes the temporary an earlier run left, which can be a second name of a finished file.
 
 R3. An archive resumes by part. A finished part whose size still matches is never rewritten. An unfinished one is written again from its start, so at most one part is lost. A journal entry that this version does not know refuses the resume, and listing jobs changes none.
 
@@ -193,7 +193,7 @@ R10. Stopping, by an interrupt or by the caller, leaves the job resumable. Cance
 
 R11. A full destination stops the run in a resumable state.
 
-R12. An export writes over no file, on its first run or a resumed one. One in the way stops it in a resumable state. The only file it replaces is one whose every byte begins the file it writes, which is what a killed run leaves.
+R12. An export writes over no file, on its first run or a resumed one. One in the way stops it in a resumable state. The only file it replaces is its own, which a killed run left: one whose digest the journal announced before the file got its name, or whose every byte begins the file it writes. A finished file gets its name in one step that fails when the name is taken. A file system with neither such a rename nor hard links, as some exFAT and network drives, has no such step: there a file that appears between the look and the rename is replaced.
 
 :::
 

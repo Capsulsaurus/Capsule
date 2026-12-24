@@ -1,7 +1,7 @@
 //! An export that can be cut off: its plan and what it has finished, kept in the library until it
 //! ends (rules R1 to R3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -46,7 +46,16 @@ pub(super) struct FinishedPart {
 #[serde(rename_all = "snake_case")]
 enum Line {
     File(Written),
-    Part { at: usize, part: FinishedPart },
+    Part {
+        at: usize,
+        part: FinishedPart,
+    },
+    /// A whole file is about to get its name. Should the run be killed before it says that the file
+    /// is finished, this is how the next one knows it for the export's own.
+    Naming {
+        name: String,
+        sha256: String,
+    },
 }
 
 /// A job as a list shows it.
@@ -69,6 +78,7 @@ pub struct JobSummary {
 struct Finished {
     files: BTreeMap<String, Written>,
     parts: BTreeMap<usize, FinishedPart>,
+    announced: BTreeMap<String, BTreeSet<String>>,
     /// How many bytes of the journal are whole lines. The last line may be cut off, and what it
     /// was about is written again.
     whole: u64,
@@ -99,6 +109,9 @@ impl Finished {
                 Ok(Line::Part { at, part }) => {
                     found.parts.insert(at, part);
                 }
+                Ok(Line::Naming { name, sha256 }) => {
+                    found.announced.entry(name).or_default().insert(sha256);
+                }
                 Err(error) => {
                     tracing::warn!(%error, "export: a journal entry is not known to this version");
                     found.unknown += 1;
@@ -113,6 +126,10 @@ impl Finished {
 pub(super) struct Job {
     directory: PathBuf,
     journal: File,
+    /// The digests of what was given each name, or was about to be.
+    announced: BTreeMap<String, BTreeSet<String>>,
+    /// Where the export is written.
+    pub destination: PathBuf,
     /// Files in a folder, by path.
     pub files: BTreeMap<String, Written>,
     /// Archives, by their place in the plan.
@@ -145,6 +162,7 @@ impl Job {
         let Finished {
             files,
             parts,
+            announced,
             whole,
             unknown,
         } = Finished::read(&path)?;
@@ -166,6 +184,8 @@ impl Job {
         Ok(Self {
             directory,
             journal,
+            announced,
+            destination: plan.destination.clone(),
             files,
             parts,
         })
@@ -174,14 +194,28 @@ impl Job {
     fn append(&mut self, line: &Line) -> io::Result<()> {
         let mut bytes = serde_json::to_vec(line)?;
         bytes.push(b'\n');
-        self.journal.write_all(&bytes)?;
-        self.journal.sync_data()
+        self.journal.write_all(&bytes)
+    }
+
+    /// Say that a file with this digest is about to be called `name`, and give the digests that
+    /// were said of it before. Not synced: after a power cut that lost it, the file is in the way
+    /// and is kept.
+    pub(super) fn announce(&mut self, name: &str, sha256: &str) -> io::Result<BTreeSet<String>> {
+        self.append(&Line::Naming {
+            name: name.to_owned(),
+            sha256: sha256.to_owned(),
+        })?;
+        let all = self.announced.entry(name.to_owned()).or_default();
+        let before = all.clone();
+        all.insert(sha256.to_owned());
+        Ok(before)
     }
 
     pub(super) fn file_done(&mut self, written: Written) -> io::Result<()> {
         let path = written.path.clone();
         let line = Line::File(written);
         self.append(&line)?;
+        self.journal.sync_data()?;
         if let Line::File(written) = line {
             self.files.insert(path, written);
         }
@@ -193,6 +227,7 @@ impl Job {
             at,
             part: part.clone(),
         })?;
+        self.journal.sync_data()?;
         self.parts.insert(at, part.clone());
         Ok(())
     }
