@@ -9,9 +9,10 @@ use colored::*;
 use dialoguer::{Confirm, Password};
 use eyre::{Result, eyre};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::cli::commands::DeviceCommands;
-use crate::remote::devices::{self, Comparison, DeviceAdded, JoinCode};
+use crate::remote::devices::{self, Comparison, DeviceAdded, JoinCode, ListedDevice};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{
     NOT_AUTHENTICATED, as_capsule_cli, describe_remote_error, open_workspace, read_password,
@@ -31,7 +32,7 @@ enum Event<'a> {
     /// This device joined.
     Joined {
         /// This device.
-        device_id: uuid::Uuid,
+        device_id: Uuid,
     },
 }
 
@@ -49,6 +50,18 @@ pub(crate) async fn run(command: DeviceCommands) -> Result<()> {
             passphrase_stdin,
             json,
         } => join(&code, &library, passphrase_stdin, json).await,
+        DeviceCommands::List {
+            library,
+            passphrase_stdin,
+            json,
+        } => list(&library, passphrase_stdin, json).await,
+        DeviceCommands::Remove {
+            device_id,
+            library,
+            passphrase_stdin,
+            yes,
+            json,
+        } => remove(device_id, &library, passphrase_stdin, yes, json).await,
     }
 }
 
@@ -180,7 +193,77 @@ async fn join(code: &str, library: &Path, passphrase_stdin: bool, json: bool) ->
     Ok(())
 }
 
-/// Why a ceremony stopped, in words for the person at one of the two devices.
+async fn list(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
+    let workspace = open_workspace(library, passphrase_stdin)?;
+    let listed = devices::device_list(&RemoteConfig::from_env(), &session_store()?, &workspace)
+        .await
+        .map_err(|error| eyre!("The devices could not be listed: {}", reason(&error)))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&listed)?);
+        return Ok(());
+    }
+    for device in &listed {
+        println!("{}", device_line(device));
+    }
+    Ok(())
+}
+
+/// One line of `capsule device list`.
+fn device_line(device: &ListedDevice) -> String {
+    let state = match (&device.removed_at, device.this_device) {
+        (Some(at), _) => format!("removed {at}"),
+        (None, true) => "this device".to_owned(),
+        (None, false) => "active".to_owned(),
+    };
+    format!("{}  added {}  {state}", device.device_id, device.added_at)
+}
+
+async fn remove(
+    device_id: Uuid,
+    library: &Path,
+    passphrase_stdin: bool,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let mut workspace = open_workspace(library, passphrase_stdin)?;
+    let confirmed = yes
+        || Confirm::new()
+            .with_prompt("What that device has not pushed stays only there. Remove it?")
+            .default(false)
+            .interact()?;
+    if !confirmed {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    let done = devices::device_remove(
+        &RemoteConfig::from_env(),
+        &session_store()?,
+        &mut workspace,
+        device_id,
+    )
+    .await
+    .map_err(|error| eyre!("The device was not removed: {}", reason(&error)))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&done)?);
+        return Ok(());
+    }
+    if done.removed {
+        println!("{}", "The device is removed from your account.".green());
+        if done.new_album_keys {
+            println!("Run 'capsule push' to give your albums new keys.");
+        }
+    } else {
+        println!("That device was removed before.");
+    }
+    println!("{}", NOT_LOCKED_OUT.yellow());
+    Ok(())
+}
+
+/// What removing a device does not do.
+const NOT_LOCKED_OUT: &str = "If somebody else has that device or a copy of it, they still have \
+                              your account's keys. Run 'capsule auth rotate-keys' to replace them.";
+
+/// Why a command stopped, in words for the person at one of the two devices.
 fn reason(error: &RemoteError) -> String {
     match error {
         RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),

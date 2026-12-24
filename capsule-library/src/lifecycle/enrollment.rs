@@ -11,6 +11,7 @@ use capsule_core::crypto::keys::{Account, DekPublic, DeviceDirectory, DeviceEntr
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::rng;
 pub use capsule_core::enrollment::*;
+use uuid::Uuid;
 
 use super::{LifecycleError, Result, Workspace, now_rfc3339};
 
@@ -146,6 +147,42 @@ impl Workspace {
             tracing::warn!(error = %e, "enrollment: cross-sign refused");
         })?;
         Ok(core.sign(&self.account.user_ik))
+    }
+
+    /// The directory that follows `published`, the account's, with `device_id` revoked. Its entry
+    /// stays, so what the device signed before still verifies. `None` when it is revoked already.
+    /// Publish the result, then take it with
+    /// [`extend_account_directory`](Self::extend_account_directory).
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::UntrustedDirectory`] when `published` is not this account's,
+    /// [`LifecycleError::NotFound`] when it does not list the device, and
+    /// [`LifecycleError::OwnDevice`] for this one, whose library could not go on.
+    pub fn directory_without_device(
+        &self,
+        published: &DeviceDirectory,
+        device_id: &Uuid,
+    ) -> Result<Option<DeviceDirectory>> {
+        self.require_own_directory(published)?;
+        if *device_id == self.device_id() {
+            return Err(LifecycleError::OwnDevice);
+        }
+        let mut core = published.core.clone();
+        let entry = core
+            .devices
+            .iter_mut()
+            .find(|entry| entry.device_id == *device_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("device {device_id}")))?;
+        if entry.revoked_at.is_some() {
+            return Ok(None);
+        }
+        let now = now_rfc3339();
+        entry.revoked_at = Some(now.clone());
+        core.directory_version += 1;
+        core.updated_at = now;
+        tracing::info!(%device_id, directory_version = core.directory_version, "device revoked in the next directory");
+        Ok(Some(core.sign(&self.account.user_ik)))
     }
 
     /// **Cross-sign** a new device into this account's directory: append `entry` at the next

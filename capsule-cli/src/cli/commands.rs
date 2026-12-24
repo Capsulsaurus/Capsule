@@ -45,7 +45,7 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
-    /// Add this account's devices to each other
+    /// Add, list and remove the devices of this account
     Device {
         #[command(subcommand)]
         command: DeviceCommands,
@@ -1640,6 +1640,39 @@ pub(crate) enum DeviceCommands {
         /// Print each step as one JSON document per line, and read the safety code the other
         /// device shows from the next line of stdin
         #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+    /// List the account's devices, removed ones included
+    List {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the devices as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a device from the account
+    ///
+    /// From then on the server refuses what it uploads. For a device you still have, or that is
+    /// broken. It does not lock out somebody who took or copied the device: for that, run
+    /// 'capsule auth rotate-keys'.
+    Remove {
+        /// The device's id, from 'capsule device list'
+        device_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
         json: bool,
     },
     /// Make this machine a device of the signed-in account, with the code another device shows

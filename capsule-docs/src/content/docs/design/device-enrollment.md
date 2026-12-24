@@ -195,7 +195,7 @@ Recovery from another device reuses the channel and the key transfer, but replac
 | ------------------------------------------------ | ------------------------------------------------------------------------ |
 | Abandoned midway                                 | The code expires and nothing is persisted                                |
 | Safety codes differ                              | Abort, nothing signed                                                    |
-| A stops between publishing and handing over      | B is listed and has no keys. The user adds it again under a new id       |
+| A stops between publishing and handing over      | B is listed and has no keys. `capsule device remove` takes it off again  |
 | Stolen session token                             | Cannot issue a code                                                      |
 | Counter store unreachable at redemption          | Refused; B retries later                                                 |
 | Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                   |

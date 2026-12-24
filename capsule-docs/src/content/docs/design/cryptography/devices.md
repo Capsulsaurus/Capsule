@@ -32,7 +32,7 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 
 - **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
 - **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
-- **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
+- **Removing a device does not cut off a thief.** It had the account's root keys, and removal takes none back (:rule[V5]).
 - **A first look cannot tell an old directory.** A device that never saw a newer one takes what the server serves (:rule[D4]).
 - **Every device holds the root keys.** Enrollment hands them over, so one compromised device is the account (:adr[0050]).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
@@ -152,7 +152,7 @@ E4. The account's keys cross the channel sealed to the new device's encryption k
 
 :::rules[Removing a device]{complete}
 
-V1 (planned #1579). A client removes a device by publishing a directory with the entry's `revoked_at` set, then removing the device's leaves from every group. The remaining devices open a new epoch in each album the device held.
+V1. A client removes a device by publishing a directory with the entry's `revoked_at` set. It makes every album due for a new epoch before that, so a run that stops leaves nothing undone. The next push opens the epochs once the account has one device left. With more, they wait until a new epoch can be delivered to the others ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)), and so does removing the device's leaf from the groups.
 
 V2. A revoked entry is kept and never deleted, and it still reserves its id and signing key.
 
@@ -160,9 +160,11 @@ V3. Nothing is encapsulated to a revoked device.
 
 V4. A revoked device cannot attest an album roster, propose an album upgrade, or have a manifest admitted by the server.
 
+V5. A client that removes a device says that this does not lock out whoever has it or a copy of it, and names the command that does. It removes any device but the one it runs on.
+
 :::
 
-Revoking a device does not undo what it holds. It had the master key, so a lost device calls for [](/design/cryptography/keys/#master-key-compromise) and not only for removal.
+Revoking a device does not undo what it holds. It had the master key and the identity key, so whoever has it can open every album escrow, sign a directory that lists a device of theirs, and go on with the session if it still lives. A device that is lost or was copied therefore calls for [](/design/cryptography/keys/#master-key-compromise). Removal is for a device its owner gave away wiped, or that broke.
 
 An operator who restores the server from an old backup brings an old directory back. Each device then refuses it and says so, until a device whose own copy is newer publishes again.
 
@@ -184,6 +186,7 @@ An operator who restores the server from an old backup brings an old directory b
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`.
+- Removing a device: `capsule-e2e/tests/case_20_add_device.rs::e2e_case_20_a_removed_device_adds_nothing_more`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
 - What a directory says about a manifest: `capsule-server/src/upload/authority/tests.rs`, `capsule-server/src/album/tests.rs::a_revoked_device_may_not_sign_new_manifests`, `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`, `capsule-core/src/crypto/verify_derivative/tests.rs::accepts_a_derivative_dated_before_its_device_was_added`.
 - Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.

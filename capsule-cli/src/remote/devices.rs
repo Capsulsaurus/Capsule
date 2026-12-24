@@ -267,6 +267,108 @@ async fn take_part(
     }
 }
 
+/// A device of the account, as its published directory lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListedDevice {
+    /// Its id.
+    pub device_id: Uuid,
+    /// Whether it is the one asking.
+    pub this_device: bool,
+    /// When it was added, by the clock of the device that added it, RFC 3339.
+    pub added_at: String,
+    /// When it was removed, or `null`.
+    pub removed_at: Option<String>,
+}
+
+/// The account's devices, removed ones included, in the order they were added.
+///
+/// # Errors
+///
+/// [`RemoteError::Directory`] when the directory cannot be fetched, and [`RemoteError::Lifecycle`]
+/// when it is older than one this library has seen.
+#[instrument(skip_all, fields(user_id = %workspace.user_id()))]
+pub async fn device_list(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+) -> Result<Vec<ListedDevice>, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = async {
+        let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
+        let published = directory
+            .fetch(workspace.user_id(), &workspace.user_ik_public())
+            .await?;
+        workspace.note_published_directory(&published)?;
+        let own = workspace.device_id();
+        Ok(published
+            .core
+            .devices
+            .into_iter()
+            .map(|device| ListedDevice {
+                device_id: device.device_id,
+                this_device: device.device_id == own,
+                added_at: device.added_at,
+                removed_at: device.revoked_at,
+            })
+            .collect())
+    }
+    .await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+/// What `capsule device remove` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DeviceRemoved {
+    /// The device.
+    pub device_id: Uuid,
+    /// Whether this run removed it. `false` when it was removed before.
+    pub removed: bool,
+    /// Whether the albums get new keys with the next push. They do not while the account has
+    /// another device besides this one.
+    pub new_album_keys: bool,
+}
+
+/// Remove the device `device_id` from the account: the server and every reader refuse what it signs
+/// from then on. The albums are made due for new keys first, so a run that stops leaves nothing
+/// undone that the next one would skip.
+///
+/// This does not cut off somebody who has the device's keys: it holds the account's own, with which
+/// it can open the backup of every album and add itself again. [`super::new_keys`] is for that.
+///
+/// # Errors
+///
+/// [`RemoteError::Lifecycle`] for this very device or one the account never had, and
+/// [`RemoteError::Directory`] when the directory cannot be fetched or published.
+#[instrument(skip_all, fields(user_id = %workspace.user_id(), %device_id))]
+pub async fn device_remove(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &mut Workspace,
+    device_id: Uuid,
+) -> Result<DeviceRemoved, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = async {
+        let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
+        join_account_directory(&directory, workspace).await?;
+        let published = workspace.device_directory().clone();
+        let next = workspace.directory_without_device(&published, &device_id)?;
+        if let Some(next) = &next {
+            workspace.make_albums_due()?;
+            directory.publish(next, &workspace.user_ik_public()).await?;
+            workspace.extend_account_directory(next)?;
+        }
+        Ok(DeviceRemoved {
+            device_id,
+            removed: next.is_some(),
+            new_album_keys: !workspace.has_another_device(),
+        })
+    }
+    .await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
 /// Give a new device's library the account's albums and newest directory.
 async fn complete(
     remote: &RemoteConfig,

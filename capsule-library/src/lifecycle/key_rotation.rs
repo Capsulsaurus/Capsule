@@ -332,11 +332,8 @@ impl Workspace {
     /// [`LifecycleError::Io`] when a file cannot be written. The replacement is then unfinished.
     pub fn finish_key_replacement(&mut self) -> Result<()> {
         self.reseal_local()?;
-        // Whoever has the old keys has every album's, so each is due a new epoch at once.
-        for album in self.albums.values_mut() {
-            album.epoch_opened_at = Some(0);
-        }
-        self.persist_albums()?;
+        // Whoever has the old keys has every album's.
+        self.make_albums_due()?;
         let before = self.account.replaced.unfinished.take();
         let mut file = self.account_file()?;
         file.reseal_identity(&self.account);

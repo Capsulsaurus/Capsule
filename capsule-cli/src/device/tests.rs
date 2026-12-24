@@ -1,5 +1,3 @@
-use uuid::Uuid;
-
 use super::*;
 
 #[test]
@@ -37,4 +35,17 @@ fn the_events_of_a_ceremony_are_pinned() {
         })),
         r#"{"event":"added","device_id":"00000000-0000-0000-0000-000000000000","joined":true}"#
     );
+}
+
+#[test]
+fn a_listed_device_says_whether_it_is_this_one_or_gone() {
+    let device = |this_device, removed_at: Option<&str>| ListedDevice {
+        device_id: Uuid::nil(),
+        this_device,
+        added_at: "2026-01-01T00:00:00Z".into(),
+        removed_at: removed_at.map(str::to_owned),
+    };
+    assert!(device_line(&device(true, None)).ends_with("this device"));
+    assert!(device_line(&device(false, None)).ends_with("active"));
+    assert!(device_line(&device(false, Some("then"))).ends_with("removed then"));
 }

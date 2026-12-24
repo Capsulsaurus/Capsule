@@ -2,12 +2,16 @@
 //! own code: `capsule device add` and `capsule device join`, at the same time, over the server's
 //! relay. The new device ends with a library that opens the account's photos.
 //!
+//! It is then listed, and removed again (#1579).
+//!
 //! Case 12 covers the relay itself and a relay that swaps the keys.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use capsule_cli::remote::devices::{Comparison, DeviceAdded, JoinCode, device_add, device_join};
+use capsule_cli::remote::devices::{
+    Comparison, DeviceAdded, JoinCode, device_add, device_join, device_list, device_remove,
+};
 use capsule_cli::remote::{self, PushOptions, RemoteConfig, RemoteError};
 use capsule_cli::restore::{RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope};
 use capsule_cli::session::SessionStore;
@@ -241,4 +245,58 @@ async fn e2e_case_20_a_code_of_another_account_is_refused_before_anything_is_rev
     assert!(matches!(error, RemoteError::OtherAccount), "{error:?}");
     assert_eq!(scene.published_devices().await, before);
     assert!(!scene.new_root().exists());
+}
+
+/// The server refuses what a removed device adds, keeps what it added, and the account goes on.
+#[tokio::test]
+async fn e2e_case_20_a_removed_device_adds_nothing_more() {
+    let mut scene = Box::pin(Scene::set()).await;
+    let (added, joined, _) = scene.ceremony((true, true), |code| code.code.clone()).await;
+    let device_id = added.expect("the device is added").device_id;
+    let mut library = joined.expect("the device joins");
+    let import = |library: &mut Workspace, name: &str| {
+        let staged = scene.home.path().join(name);
+        std::fs::write(&staged, capsule_e2e::fixtures::synthetic_jpeg()).expect("a fixture");
+        let album = library.default_album_id();
+        library.import_asset(album, &staged).expect("an import");
+    };
+    import(&mut library, "before.jpg");
+    let options = PushOptions::default;
+    let pushed = remote::push(&scene.remote, &scene.new_store, &mut library, options())
+        .await
+        .expect("a push before the removal");
+    assert_eq!(pushed.verified_assets, 1, "{pushed:#?}");
+
+    let owner = &mut scene.owner.workspace;
+    let own = owner.device_id();
+    let refused = device_remove(&scene.remote, &scene.owner_store, owner, own).await;
+    assert!(refused.is_err(), "a device does not remove itself");
+    for removed in [true, false] {
+        let done = device_remove(&scene.remote, &scene.owner_store, owner, device_id)
+            .await
+            .expect("the device is removed");
+        assert_eq!(done.removed, removed);
+    }
+    let listed = device_list(&scene.remote, &scene.owner_store, owner)
+        .await
+        .expect("the devices");
+    let gone: Vec<_> = listed
+        .iter()
+        .filter(|device| device.removed_at.is_some())
+        .map(|device| device.device_id)
+        .collect();
+    assert_eq!(gone, [device_id], "its entry stays: {listed:?}");
+
+    import(&mut library, "after.jpg");
+    let refused = remote::push(&scene.remote, &scene.new_store, &mut library, options()).await;
+    let nothing_landed = refused.as_ref().map_or(true, |summary| {
+        summary.uploaded_blobs == 0 && summary.indexed_assets == 0 && summary.failures().count() > 0
+    });
+    assert!(nothing_landed, "{refused:#?}");
+
+    import(owner, "owner.jpg");
+    let pushed = remote::push(&scene.remote, &scene.owner_store, owner, options())
+        .await
+        .expect("the owner goes on");
+    assert_eq!(pushed.failures().count(), 0, "{pushed:#?}");
 }
