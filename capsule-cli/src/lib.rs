@@ -2350,7 +2350,7 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
         "{}",
         format!(
             "{} asset(s) did not verify; `capsule list` does not show them.",
-            unverified.len()
+            syncstore::assets(unverified, |_| true)
         )
         .yellow()
     );
@@ -2365,6 +2365,7 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
     }
     for line in syncstore::server_behind_advice(unverified)
         .into_iter()
+        .chain(syncstore::newer_version_advice(unverified))
         .chain(syncstore::overdue_advice(unverified))
     {
         println!("{}", line.yellow());
@@ -4058,7 +4059,7 @@ fn listed_lines(
 ) -> Vec<String> {
     let mut newer: std::collections::BTreeSet<&str> = unverified
         .iter()
-        .filter(|held| held.is_newer_version())
+        .filter(|held| held.newer_version)
         .map(|held| held.asset.as_str())
         .collect();
     let mut lines: Vec<String> = rows

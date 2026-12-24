@@ -3,13 +3,14 @@
 //! `capsule-sdk`'s [`SyncState`] is the *pure* anti-rewind state
 //! machine; it is network-free and, by itself, in-memory. This
 //! module is the CLI's durable backing for it: it rehydrates a `SyncState` from the
-//! CLI's SQLite (the opaque cursor plus the per-album high-water marks, the latter
-//! *derived* from `MAX(sync_seq)` so every applied entry re-establishes the mark),
+//! CLI's SQLite (the opaque cursor plus the per-album high-water marks, which every
+//! landed page raises),
 //! and it lands each validated [`SyncPage`] into the `synced_assets` table that
 //! `capsule list` queries client-side.
 //!
 //! Only an asset whose records verified is listed ([`crate::syncverify`]). Any other entry is kept in
-//! `synced_held` with the reason, and changes nothing that was verified for its asset.
+//! `synced_held` with the reason, and changes nothing that was verified for its asset. [`held`] says
+//! what each event does to them.
 //!
 //! Persistence is validate-then-apply, mirroring the SDK: the caller applies a page
 //! to the in-memory `SyncState` first (which enforces anti-rewind), and only a page
@@ -34,7 +35,11 @@ use uuid::Uuid;
 
 use crate::db::{DbError, LocalDb};
 use crate::peering_state::{feed_asset_uuid, record_purged};
-use crate::syncverify::{Claim, Hold, HoldState, newer_version};
+use crate::syncverify::{Hold, HoldState};
+
+mod held;
+use held::HeldRow;
+pub(crate) use held::{Which, judge_held, newer_held};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;
@@ -95,10 +100,7 @@ pub async fn load_sync_state(db: &LocalDb) -> Result<SyncState, SyncStoreError> 
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let mut stmt = conn.prepare(
-                "SELECT album_id, sync_seq FROM synced_assets \
-                 UNION ALL SELECT album_id, sync_seq FROM synced_held",
-            )?;
+            let mut stmt = conn.prepare("SELECT album_id, sync_seq FROM sync_marks")?;
             let albums = stmt
                 .query_map([], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -114,15 +116,10 @@ pub async fn load_sync_state(db: &LocalDb) -> Result<SyncState, SyncStoreError> 
         SyncCursor::from_bytes(cursor)
     });
 
-    // The per-album high-water mark is MAX(sync_seq) — every applied entry was
-    // recorded, so this reconstructs the anti-rewind floor exactly.
-    let mut high_water: HashMap<Vec<u8>, u64> = HashMap::new();
-    for (album_id, sync_seq) in albums {
-        let album = decode_id(&album_id)?;
-        let seq = sync_seq as u64;
-        let slot = high_water.entry(album).or_insert(0);
-        *slot = (*slot).max(seq);
-    }
+    let high_water = albums
+        .into_iter()
+        .map(|(album_id, sync_seq)| Ok((decode_id(&album_id)?, sync_seq as u64)))
+        .collect::<Result<HashMap<Vec<u8>, u64>, SyncStoreError>>()?;
 
     Ok(SyncState::restore(cursor, high_water).in_epoch(epoch))
 }
@@ -132,7 +129,7 @@ pub async fn load_sync_state(db: &LocalDb) -> Result<SyncState, SyncStoreError> 
 /// synced asset's `sync_seq` is zeroed, in one transaction.
 ///
 /// The rows stay, and so does each asset's head: the anti-rewind floor [`load_sync_state`]
-/// derives goes, because the rebuilt numbering may sit below it, and what the resync delivers is
+/// reads goes, because the rebuilt numbering may sit below it, and what the resync delivers is
 /// judged against the heads instead ([`held_heads`]). The mark outlives a run that stops half
 /// way, so the pages after the break are judged the same way ([`finish_resync`] clears it).
 pub async fn begin_resync(db: &LocalDb, epoch: u64) -> Result<(), SyncStoreError> {
@@ -145,6 +142,7 @@ pub async fn begin_resync(db: &LocalDb, epoch: u64) -> Result<(), SyncStoreError
         )?;
         txn.execute("UPDATE synced_assets SET sync_seq = 0", [])?;
         txn.execute("UPDATE synced_held SET sync_seq = 0", [])?;
+        txn.execute("UPDATE sync_marks SET sync_seq = 0", [])?;
         txn.commit()
     })
     .await?;
@@ -157,17 +155,7 @@ pub async fn begin_resync(db: &LocalDb, epoch: u64) -> Result<(), SyncStoreError
 
 /// Whether a resync has begun and not yet reached the feed's head.
 pub async fn is_resyncing(db: &LocalDb) -> Result<bool, SyncStoreError> {
-    Ok(db
-        .call(|conn| {
-            conn.query_row(
-                "SELECT resyncing FROM sync_cursor WHERE id = ?1",
-                [CURSOR_ROW_ID],
-                |row| row.get(0),
-            )
-            .optional()
-        })
-        .await?
-        .unwrap_or(false))
+    Ok(db.call(|conn| resyncing(conn)).await?)
 }
 
 /// Record that the resync reached the feed's head.
@@ -327,14 +315,11 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 /// Any other entry clears the deadline, which is how a restore takes the asset out of the sweep.
 /// An entry whose asset is in `kept` moves only the asset's position: what is held for it stands,
 /// because the entry does not descend from it ([`continuity`](capsule_sdk::sync::continuity)).
-/// An entry in `held` did not verify: it is kept with its reason, and it too moves only the
-/// position. Every other entry that serves a record becomes the asset's head, verified. A purge
-/// serves none: it tombstones the asset and leaves whether it was verified as it was.
-///
-/// What is held from a newer version of Capsule is let go only by the server's purge, or by an
-/// entry that is its record, follows it, or comes from a newer version too. Any other may be what
-/// a rebuilt server went back to, and this build cannot say: it lands as above beside what is held,
-/// which a later version judges.
+/// An entry in `held` is not settled: it is kept with its reason beside what is held already, and
+/// moves only the position too. It may be in `kept` as well, when whether it descends could not be
+/// told. Every other entry that serves a record becomes the asset's head, verified. A purge serves
+/// none: it tombstones the asset and leaves whether it was verified as it was. What either does to
+/// the entries held for the asset is the table of [`held`].
 ///
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
@@ -361,20 +346,10 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
             verified: !is_bare_purge(entry),
         })
         .collect();
-    // The records each entry is known to stand at or past: its own and the one that names. `None`
-    // is the server's purge, which stands past any.
-    let supersedes: HashMap<String, Option<[Option<Hash32>; 2]>> = page
+    let priors: Vec<Option<Hash32>> = page
         .entries
         .iter()
-        .map(|entry| {
-            let records = (!is_bare_purge(entry)).then(|| {
-                let prior = ProvenanceRecord::decode(&entry.manifest_cbor)
-                    .ok()
-                    .and_then(|record| record.prior_provenance_hash);
-                [Some(hash_bytes(&entry.manifest_cbor)), prior]
-            });
-            (encode_id(&entry.asset_id), records)
-        })
+        .map(|entry| prior_of(&entry.manifest_cbor))
         .collect();
     let cursor = page.next_cursor.as_bytes().to_vec();
     let epoch = page.sync_epoch as i64;
@@ -398,53 +373,30 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
             let mut keep = txn.prepare(
                 "UPDATE synced_assets SET album_id = ?2, sync_seq = ?3 WHERE asset_id = ?1",
             )?;
-            let mut release = txn.prepare("DELETE FROM synced_held WHERE asset_id = ?1")?;
-            let mut stay = txn.prepare(
-                "UPDATE synced_held SET album_id = ?2, sync_seq = ?3 WHERE asset_id = ?1",
+            let mut mark = txn.prepare(
+                "INSERT INTO sync_marks (album_id, sync_seq) VALUES (?1, ?2) \
+                 ON CONFLICT (album_id) DO UPDATE SET \
+                 sync_seq = MAX(sync_marks.sync_seq, excluded.sync_seq)",
             )?;
-            for row in &rows {
-                let newer = newer_record_held(&txn, &row.asset_id)?;
-                if let Some((entry, hold)) = held.get(&row.asset_id) {
-                    match newer.filter(|_| hold.reason != Hold::NEWER) {
-                        None => entry.hold(&txn, &row.asset_id, hold)?,
-                        // The app was updated and reads the one held, but could not judge this one:
-                        // an edit would still fork the asset.
-                        Some(record)
-                            if hold.state == HoldState::Pending
-                                && newer_version(&record).is_none() =>
-                        {
-                            entry.hold(&txn, &row.asset_id, &hold.still_newer())?;
-                        }
-                        Some(_) => {
-                            stay.execute(rusqlite::params![
-                                row.asset_id,
-                                row.album_id,
-                                row.sync_seq
-                            ])?;
-                        }
-                    }
-                    continue;
-                }
-                let stays = newer.is_some_and(|record| {
-                    kept.contains(&row.asset_id)
-                        || !supersedes[&row.asset_id]
-                            .is_none_or(|records| records.contains(&Some(hash_bytes(&record))))
-                });
-                if stays {
-                    tracing::info!(
-                        asset = %row.asset_id,
-                        "sync: what a newer version wrote stays held; this entry does not follow it"
-                    );
-                    stay.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
-                } else {
-                    // What was held for it is older than this entry.
-                    release.execute([&row.asset_id])?;
-                }
+            // An entry that lands outside a resync was served after everything held.
+            let after_all = !resyncing(&txn)?;
+            for (row, prior) in rows.iter().zip(priors) {
+                mark.execute(rusqlite::params![row.album_id, row.sync_seq])?;
                 if kept.contains(&row.asset_id) {
                     keep.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
-                    continue;
                 }
-                row.upsert(&txn)?;
+                if let Some((entry, hold)) = held.get(&row.asset_id) {
+                    entry.land(&txn, &row.asset_id, hold)?;
+                } else if kept.contains(&row.asset_id) {
+                    held::drop_refused(&txn, &row.asset_id)?;
+                } else {
+                    if row.verified {
+                        held::settle(&txn, row, prior, after_all)?;
+                    } else {
+                        held::purge(&txn, &row.asset_id)?;
+                    }
+                    row.upsert(&txn)?;
+                }
             }
         }
         txn.execute(
@@ -460,17 +412,17 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
 
 /// Record as purged every asset in trash whose retention deadline has passed at `at`, and return
 /// how many there are. Only a delete that verified counts, or a purge the server states. A delete
-/// with a record from a newer version of Capsule held beside it does not: that record may be the
-/// restore. The server refuses a `trash-restore` at or after the deadline, by its own clock, and a purge ends the asset, so once the deadline has passed nothing brings the asset
-/// back and no peer may ([`record_purged`]). An asset whose id is not a UUID is skipped: no peer
-/// can name it. A swept row's deadline is cleared once its tombstone is written, so each purge is
-/// recorded once; recording an asset again would keep its first record anyway, so the sweep is
-/// safe to repeat. A sync run runs it once the drain has reached the feed's head, and only
-/// then: a delete on one page may be restored on a later one, and the restore clears the
-/// deadline only when that page lands. `at` is the latest server `changed_at` the drain saw
-/// ([`latest_changed_at`]), so a run that landed no entry has no reading to judge by and does
-/// not sweep: a window the server's clock has closed is recorded by the next drain that lands
-/// one, and a late record loses nothing.
+/// with an entry held beside it that is not judged yet does not: that entry may be the restore. The
+/// server refuses a `trash-restore` at or after the deadline, by its own clock, and a purge ends
+/// the asset, so once the deadline has passed nothing brings the asset back and no peer may
+/// ([`record_purged`]). An asset whose id is not a UUID is skipped: no peer can name it. A swept
+/// row's deadline is cleared once its tombstone is written, so each purge is recorded once;
+/// recording an asset again would keep its first record anyway, so the sweep is safe to repeat. A
+/// sync run runs it once the drain has reached the feed's head, and only then: a delete on one page
+/// may be restored on a later one, and the restore clears the deadline only when that page lands.
+/// `at` is the latest server `changed_at` the drain saw ([`latest_changed_at`]), so a run that
+/// landed no entry has no reading to judge by and does not sweep: a window the server's clock has
+/// closed is recorded by the next drain that lands one, and a late record loses nothing.
 ///
 /// # Errors
 ///
@@ -485,10 +437,10 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
                 "SELECT asset_id FROM synced_assets \
                  WHERE tombstoned = 1 AND retention_until <= ?1 \
                  AND (retention_until = ?2 OR (verified = 1 AND asset_id NOT IN \
-                 (SELECT asset_id FROM synced_held WHERE reason = ?3)))",
+                 (SELECT asset_id FROM synced_held WHERE state = ?3)))",
             )?;
             stmt.query_map(
-                rusqlite::params![judged_at, PURGED_DEADLINE, Hold::NEWER],
+                rusqlite::params![judged_at, PURGED_DEADLINE, HoldState::Pending.as_str()],
                 |row| row.get(0),
             )?
             .collect::<Result<Vec<_>, _>>()
@@ -516,8 +468,8 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
                 "UPDATE synced_assets SET retention_until = NULL \
                  WHERE tombstoned = 1 AND retention_until <= ?1 \
                  AND (retention_until = ?2 OR (verified = 1 AND asset_id NOT IN \
-                 (SELECT asset_id FROM synced_held WHERE reason = ?3)))",
-                rusqlite::params![judged_at, PURGED_DEADLINE, Hold::NEWER],
+                 (SELECT asset_id FROM synced_held WHERE state = ?3)))",
+                rusqlite::params![judged_at, PURGED_DEADLINE, HoldState::Pending.as_str()],
             )
         })
         .await?;
@@ -530,14 +482,21 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
     Ok(elapsed.len())
 }
 
-/// The record held for the asset stored as `asset_id`, when a newer version of Capsule wrote it.
-fn newer_record_held(
-    conn: &rusqlite::Connection,
-    asset_id: &str,
-) -> rusqlite::Result<Option<Vec<u8>>> {
-    conn.prepare_cached("SELECT record FROM synced_held WHERE asset_id = ?1 AND reason = ?2")?
-        .query_row([asset_id, Hold::NEWER], |row| row.get(0))
-        .optional()
+/// The record the record `cbor` names as the one before it.
+fn prior_of(cbor: &[u8]) -> Option<Hash32> {
+    ProvenanceRecord::decode(cbor).ok()?.prior_provenance_hash
+}
+
+/// Whether a resync has begun and not yet reached the feed's head, by `conn`.
+fn resyncing(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    let resyncing = conn
+        .query_row(
+            "SELECT resyncing FROM sync_cursor WHERE id = ?1",
+            [CURSOR_ROW_ID],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(resyncing.unwrap_or(false))
 }
 
 /// What the record `cbor` binds of a wrapped file key, as stored beside the head it is.
@@ -678,109 +637,22 @@ pub(crate) fn is_bare_purge(entry: &FeedEntry) -> bool {
     entry.kind == ChangeKind::Deleted && entry.purged && entry.manifest_cbor.is_empty()
 }
 
-/// An entry kept because it did not verify, as stored.
-#[derive(Debug, Clone)]
-struct HeldRow {
-    claim: Claim,
-    sync_seq: i64,
-    kind: String,
-    original_held: bool,
-}
-
-impl HeldRow {
-    fn new(entry: &FeedEntry) -> Self {
-        Self {
-            claim: Claim::of(entry),
-            sync_seq: entry.sync_seq as i64,
-            kind: kind_label(entry.kind).to_owned(),
-            original_held: entry.original_held,
-        }
-    }
-
-    /// Keep it under `asset_id` for `hold`, in place of what was kept before.
-    fn hold(
-        &self,
-        conn: &rusqlite::Connection,
-        asset_id: &str,
-        hold: &Hold,
-    ) -> rusqlite::Result<()> {
-        // Nothing says what a row from before entries were verified is, once an entry for it does
-        // not verify. A purge the server stated stays.
-        conn.execute(
-            "DELETE FROM synced_assets WHERE asset_id = ?1 AND verified = 0 \
-             AND (tombstoned = 0 OR head IS NOT NULL)",
-            [asset_id],
-        )?;
-        // The wait goes on through a sync that judged nothing of the entry. Any other reason than a
-        // missing key ends it.
-        let waits = hold.waits_for_a_key();
-        let waiting_since: Option<i64> = if waits || hold.judged_nothing() {
-            conn.query_row(
-                "SELECT waiting_since FROM synced_held WHERE asset_id = ?1",
-                [asset_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten()
-            .or_else(|| waits.then(|| Timestamp::now().as_second()))
-        } else {
-            None
-        };
-        conn.execute(
-            "INSERT OR REPLACE INTO synced_held \
-             (asset_id, album_id, sync_seq, kind, original_held, original, record, \
-              state, reason, detail, waiting_since) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            rusqlite::params![
-                asset_id,
-                encode_id(&self.claim.album),
-                self.sync_seq,
-                self.kind,
-                self.original_held,
-                self.claim.original.map(|hash| hash.as_bytes().to_vec()),
-                self.claim.record,
-                hold.state.as_str(),
-                hold.reason,
-                hold.detail,
-                waiting_since,
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// The row it becomes once its record verified.
-    fn verified(&self, asset_id: &str) -> SyncedAssetRow {
-        let retention = if self.claim.deleted {
-            deadline_of(&self.claim.record, &self.claim.asset)
-        } else {
-            Retention::Open
-        };
-        SyncedAssetRow {
-            asset_id: asset_id.to_owned(),
-            album_id: encode_id(&self.claim.album),
-            sync_seq: self.sync_seq,
-            kind: self.kind.clone(),
-            original_held: self.original_held,
-            tombstoned: self.claim.deleted,
-            retention_until: retention.stored(),
-            head: Some(hash_bytes(&self.claim.record).as_bytes().to_vec()),
-            wrapped_key: wrapped_key_of(&self.claim.record),
-            verified: true,
-        }
-    }
-}
-
-/// An asset the feed named that is not listed, and why.
+/// An entry of the feed that is not settled, and why. An asset may have several.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Unverified {
     /// The asset's id, as the feed gives it.
     pub asset: String,
+    /// The hash of the entry's record in hex. `None` for an asset with no entry held.
+    pub entry: Option<String>,
     /// Whether it may still verify as it is.
     pub state: HoldState,
     /// The stable name of the reason.
     pub reason: String,
     /// What was found, in English.
     pub detail: String,
+    /// Whether a newer version of Capsule made it and this one has not judged it since, whatever it
+    /// waits for now. The asset is then listed with a notice, and neither edited nor purged.
+    pub newer_version: bool,
     /// When it was first found to wait for its album's key (RFC 3339), while it waits for one.
     pub waiting_since: Option<String>,
     /// Whether it has waited longer than [`KEY_WAIT_LIMIT`].
@@ -793,17 +665,19 @@ impl Unverified {
     pub fn new(asset: &[u8], hold: &Hold) -> Self {
         Self {
             asset: String::from_utf8_lossy(asset).into_owned(),
+            entry: None,
             state: hold.state,
             reason: hold.reason.to_owned(),
             detail: hold.detail.clone(),
+            newer_version: hold.reason == Hold::NEWER,
             waiting_since: None,
             overdue: false,
         }
     }
 
-    /// Whether a newer version of Capsule wrote it: it is listed, with a notice, and not edited.
+    /// Whether this version of Capsule cannot read it, so that only an update helps.
     #[must_use]
-    pub fn is_newer_version(&self) -> bool {
+    pub fn needs_an_update(&self) -> bool {
         self.reason == Hold::NEWER
     }
 
@@ -816,16 +690,26 @@ impl Unverified {
     }
 }
 
+/// How many assets have an entry in `unverified` that `is` holds for.
+pub(crate) fn assets(unverified: &[Unverified], is: impl Fn(&Unverified) -> bool) -> usize {
+    let named: HashSet<&str> = unverified
+        .iter()
+        .filter(|entry| is(entry))
+        .map(|entry| entry.asset.as_str())
+        .collect();
+    named.len()
+}
+
 /// What to do about the assets in `unverified`, a line for each way out.
 #[must_use]
 pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
-    let judged =
-        |asset: &&Unverified| asset.reason != Hold::SERVER_BEHIND && !asset.is_newer_version();
-    let others = unverified.iter().filter(judged).count();
+    let others = assets(unverified, |entry| {
+        entry.reason != Hold::SERVER_BEHIND && !entry.needs_an_update()
+    });
     let verify = (others > 0).then(|| {
         format!(
-            "{others} synced asset(s) did not verify and are not shown. Run `capsule sync \
-             --library PATH` to verify them."
+            "{others} synced asset(s) did not verify. What did not verify is not shown. Run \
+             `capsule sync --library PATH` to verify them."
         )
     });
     verify
@@ -839,7 +723,7 @@ pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
 /// What to do about those of `unverified` a newer version of Capsule wrote.
 #[must_use]
 pub fn newer_version_advice(unverified: &[Unverified]) -> Option<String> {
-    let newer = unverified.iter().filter(|a| a.is_newer_version()).count();
+    let newer = assets(unverified, Unverified::needs_an_update);
     (newer > 0).then(|| {
         format!(
             "{newer} synced asset(s) were {}. They are kept as they are, and this version cannot \
@@ -853,7 +737,7 @@ pub fn newer_version_advice(unverified: &[Unverified]) -> Option<String> {
 /// [`KEY_WAIT_LIMIT`].
 #[must_use]
 pub fn overdue_advice(unverified: &[Unverified]) -> Option<String> {
-    let overdue = unverified.iter().filter(|asset| asset.overdue).count();
+    let overdue = assets(unverified, |entry| entry.overdue);
     (overdue > 0).then(|| {
         format!(
             "{overdue} synced asset(s) have waited more than {} days for the key of their album. \
@@ -864,45 +748,10 @@ pub fn overdue_advice(unverified: &[Unverified]) -> Option<String> {
     })
 }
 
-/// The assets the local store at `path` holds from a newer version of Capsule, for a library
-/// opened beside it to refuse their edits.
-///
-/// Read-only, and nothing is created or migrated: a library also opens where nothing ever synced.
-/// A store that cannot be read names none, with a warning: the edit then forks the asset, which
-/// loses nothing.
-#[must_use]
-pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
-    let read = || -> rusqlite::Result<Vec<String>> {
-        let conn = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
-        conn.prepare("SELECT asset_id FROM synced_held WHERE reason = ?1")?
-            .query_map([Hold::NEWER], |row| row.get(0))?
-            .collect()
-    };
-    if !path.is_file() {
-        return Vec::new();
-    }
-    match read() {
-        Ok(ids) => ids
-            .iter()
-            .filter_map(|id| String::from_utf8(decode_id(id).ok()?).ok()?.parse().ok())
-            .collect(),
-        Err(error) => {
-            tracing::warn!(%error, "sync: which assets a newer version wrote is unknown");
-            Vec::new()
-        }
-    }
-}
-
 /// What to do about those of `unverified` that no sync can verify, because the server is behind.
 #[must_use]
 pub fn server_behind_advice(unverified: &[Unverified]) -> Option<String> {
-    let behind = unverified
-        .iter()
-        .filter(|asset| asset.reason == Hold::SERVER_BEHIND)
-        .count();
+    let behind = assets(unverified, |entry| entry.reason == Hold::SERVER_BEHIND);
     (behind > 0).then(|| {
         format!(
             "{behind} synced asset(s) are not shown, because the server's copy is behind the one \
@@ -912,8 +761,8 @@ pub fn server_behind_advice(unverified: &[Unverified]) -> Option<String> {
     })
 }
 
-/// Every asset with an entry that did not verify, by id: one held, or one synced by a build that
-/// did not verify.
+/// Every entry that is not settled, by the id of its asset: one held, or an asset synced by a build
+/// that did not verify.
 ///
 /// # Errors
 ///
@@ -930,7 +779,10 @@ pub(crate) async fn unverified_at(
     let (held, older, resyncing) = db
         .call(|conn| {
             let held = conn
-                .prepare("SELECT asset_id, state, reason, detail, waiting_since FROM synced_held")?
+                .prepare(
+                    "SELECT asset_id, state, reason, detail, waiting_since, newer, record \
+                     FROM synced_held ORDER BY sync_seq, rowid",
+                )?
                 .query_map([], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -938,6 +790,8 @@ pub(crate) async fn unverified_at(
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
                         row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, bool>(5)?,
+                        row.get::<_, Vec<u8>>(6)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -961,12 +815,14 @@ pub(crate) async fn unverified_at(
         })
         .await?;
     let mut assets = Vec::with_capacity(held.len() + older.len());
-    for (asset, state, reason, detail, since) in held {
+    for (asset, state, reason, detail, since, newer_version, record) in held {
         let held = Unverified {
             asset: String::from_utf8_lossy(&decode_id(&asset)?).into_owned(),
+            entry: Some(hash_bytes(&record).to_hex()),
             state: HoldState::from_name(&state),
             reason,
             detail,
+            newer_version,
             waiting_since: None,
             overdue: false,
         };
@@ -982,94 +838,6 @@ pub(crate) async fn unverified_at(
     }
     assets.sort_by(|a, b| a.asset.cmp(&b.asset));
     Ok(assets)
-}
-
-/// An entry to judge again.
-#[derive(Debug)]
-pub(crate) struct Unjudged {
-    /// The asset's stored id.
-    id: String,
-    held: HeldRow,
-}
-
-impl Unjudged {
-    /// What it claims.
-    pub(crate) fn claim(&self) -> &Claim {
-        &self.held.claim
-    }
-}
-
-/// Every entry held because it did not verify.
-pub(crate) async fn unjudged(db: &LocalDb) -> Result<Vec<Unjudged>, SyncStoreError> {
-    let held = db
-        .call(|conn| {
-            conn.prepare(
-                "SELECT asset_id, album_id, sync_seq, kind, original_held, original, record \
-                 FROM synced_held ORDER BY asset_id",
-            )?
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, bool>(4)?,
-                    row.get::<_, Option<[u8; 32]>>(5)?,
-                    row.get::<_, Vec<u8>>(6)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()
-        })
-        .await?;
-    held.into_iter()
-        .map(
-            |(id, album, sync_seq, kind, original_held, original, record)| {
-                let claim = Claim {
-                    asset: decode_id(&id)?,
-                    album: decode_id(&album)?,
-                    record,
-                    original: original.map(Hash32::from_bytes),
-                    deleted: kind == kind_label(ChangeKind::Deleted),
-                };
-                Ok(Unjudged {
-                    id,
-                    held: HeldRow {
-                        claim,
-                        sync_seq,
-                        kind,
-                        original_held,
-                    },
-                })
-            },
-        )
-        .collect()
-}
-
-/// Record the verdict on `entry`: verified and listed, or held for the reason given.
-pub(crate) async fn record_verdict(
-    db: &LocalDb,
-    entry: Unjudged,
-    verdict: Result<(), Hold>,
-) -> Result<(), SyncStoreError> {
-    db.call(move |conn| {
-        let txn = conn.transaction()?;
-        match verdict {
-            Ok(()) => {
-                txn.execute("DELETE FROM synced_held WHERE asset_id = ?1", [&entry.id])?;
-                entry.held.verified(&entry.id).upsert(&txn)?;
-            }
-            Err(hold) => {
-                // Not judged after all: what is known of it is still that a newer version made it.
-                let newer = hold.state == HoldState::Pending
-                    && newer_record_held(&txn, &entry.id)?.is_some();
-                let hold = if newer { hold.still_newer() } else { hold };
-                entry.held.hold(&txn, &entry.id, &hold)?;
-            }
-        }
-        txn.commit()
-    })
-    .await?;
-    Ok(())
 }
 
 /// What is remembered of the head of every asset that verified, by the feed's own id bytes.

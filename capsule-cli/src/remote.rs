@@ -55,8 +55,8 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
-use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified};
-use crate::syncverify::{Claim, Judge, newer_version};
+use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified, Which};
+use crate::syncverify::{Claim, Hold, Judge, newer_version};
 use crate::verify::{self, VerifyOptions, VerifySummary};
 
 /// The default sync page size (matches the server's `DEFAULT_PAGE_SIZE`).
@@ -1208,7 +1208,7 @@ async fn sync_with(
         fetcher: &fetcher,
     };
     if library.is_some() && !dry_run {
-        judge_again(db, &judge).await?;
+        judge_again(db, &judge, Which::All).await?;
     }
     let mut albums = std::collections::HashSet::new();
     let mut resynced = false;
@@ -1247,16 +1247,16 @@ async fn sync_with(
         for entry in &page.entries {
             albums.insert(entry.album_id.clone());
         }
-        let kept = if resyncing {
+        let (kept, unwalked) = if resyncing {
             held_against(db, &chains, &page).await?
         } else {
-            HashSet::new()
+            (HashSet::new(), HashMap::new())
         };
         summary.held.extend(
             kept.iter()
                 .map(|asset| String::from_utf8_lossy(asset).into_owned()),
         );
-        let unverified = judge_page(db, &judge, &page, &kept).await?;
+        let mut unverified = judge_page(db, &judge, &page, &kept).await?;
         if dry_run {
             summary.applied += page.entries.len() - kept.len() - unverified.len();
             summary.unverified.extend(
@@ -1265,12 +1265,16 @@ async fn sync_with(
                     .map(|(asset, hold)| Unverified::new(asset, hold)),
             );
         } else {
+            unverified.extend(unwalked);
             summary.applied += syncstore::persist_page(db, &page, &kept, &unverified).await?;
             server_clock = server_clock.max(syncstore::latest_changed_at(&page));
         }
         summary.pages += 1;
     }
     if !dry_run {
+        if library.is_some() {
+            judge_again(db, &judge, Which::Passed).await?;
+        }
         // Only here, at the feed's head: a delete landed on one page may be restored on a later
         // one, and sweeping before that page lands would tombstone a restored asset for good.
         // Judged by the server's clock as the drain saw it, never this device's: a run that
@@ -1361,13 +1365,11 @@ async fn refresh_directory(
 }
 
 /// Judge again what no earlier run verified, now that the library is open.
-async fn judge_again(db: &LocalDb, judge: &Judge<'_>) -> Result<(), RemoteError> {
-    let mut verified = syncstore::verified_heads(db).await?;
-    for entry in syncstore::unjudged(db).await? {
-        let from = verified.remove(&entry.claim().asset);
-        let verdict = judge.judge(entry.claim(), from).await;
-        syncstore::record_verdict(db, entry, verdict).await?;
-    }
+async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<(), RemoteError> {
+    syncstore::judge_held(db, which, async |claim, head| {
+        judge.judge(claim, head).await
+    })
+    .await?;
     Ok(())
 }
 
@@ -1409,14 +1411,18 @@ async fn judge_page(
 ///
 /// One a newer version of Capsule wrote is not among them: this build cannot say what it descends
 /// from. It is judged like any other, which holds it, and what was verified stands beside it.
+///
+/// The second answer holds those whose chain could not be read, so that nothing says whether they
+/// descend. Each is kept to be judged again, though what is held stands for now.
 async fn held_against(
     db: &LocalDb,
     chains: &HttpBlobSource,
     page: &SyncPage,
-) -> Result<HashSet<Vec<u8>>, RemoteError> {
+) -> Result<(HashSet<Vec<u8>>, HashMap<Vec<u8>, Hold>), RemoteError> {
     let heads = syncstore::held_heads(db).await?;
     let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
     let mut kept = HashSet::new();
+    let mut unwalked = HashMap::new();
     for entry in &page.entries {
         if newer_version(&entry.manifest_cbor).is_some() {
             continue;
@@ -1425,7 +1431,14 @@ async fn held_against(
         match (continuity(held, entry), held) {
             (Continuity::New | Continuity::Same | Continuity::Extends, _) | (_, None) => {}
             (Continuity::Unproven, Some(held)) => {
-                if !descends(&fetcher, chains, held, entry).await {
+                let descends = descends(&fetcher, chains, held, entry)
+                    .await
+                    .unwrap_or_else(|error| {
+                        let hold = Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string());
+                        unwalked.insert(entry.asset_id.clone(), hold);
+                        false
+                    });
+                if !descends {
                     tracing::warn!(
                         asset = %String::from_utf8_lossy(&entry.asset_id),
                         held = %held.hash.to_hex(),
@@ -1437,7 +1450,7 @@ async fn held_against(
             }
         }
     }
-    Ok(kept)
+    Ok((kept, unwalked))
 }
 
 // ─── Push ────────────────────────────────────────────────────────────

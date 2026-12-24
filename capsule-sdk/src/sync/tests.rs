@@ -832,10 +832,23 @@ async fn a_longer_stretch_is_proven_by_walking_it() {
     let (_other, other) = real_chain();
     let deleted = serving(&chain[3], ChangeKind::Deleted);
     let source = Blobs::new(chain.clone());
-    assert!(descends(&fetcher(), &source, &held_at(&chain[0], false), &deleted).await);
-    assert!(!descends(&fetcher(), &source, &held_at(&other[1], false), &deleted).await);
+    assert!(matches!(
+        descends(&fetcher(), &source, &held_at(&chain[0], false), &deleted).await,
+        Ok(true)
+    ));
+    assert!(matches!(
+        descends(&fetcher(), &source, &held_at(&other[1], false), &deleted).await,
+        Ok(false)
+    ));
     // The entry's own head is not its ancestor.
-    assert!(!descends(&fetcher(), &source, &held_at(&chain[3], true), &deleted).await);
+    assert!(matches!(
+        descends(&fetcher(), &source, &held_at(&chain[3], true), &deleted).await,
+        Ok(false)
+    ));
     let broken = Blobs::new([chain[0].clone()]);
-    assert!(!descends(&fetcher(), &broken, &held_at(&chain[0], false), &deleted).await);
+    assert!(
+        descends(&fetcher(), &broken, &held_at(&chain[0], false), &deleted)
+            .await
+            .is_err()
+    );
 }

@@ -83,7 +83,7 @@ E3. A device that cannot drain the feed, or has no server, does not purge on exp
 
 E4. A delete the server has not indexed never expires on the device, since no window is running for it. Only the user's own purge removes that asset.
 
-E5. An asset a newer version of Capsule wrote, in the library or in the feed, is never purged by an older one, whether its window has closed or the user asks. The delete the older one can read may not be the last word: the newer record may be the restore. The asset stays in the trash until the app is updated, and a late purge loses nothing. The server's own purge still counts.
+E5. An asset a newer version of Capsule wrote, in the library or in the feed, is never purged by an older one, whether its window has closed or the user asks. The delete the older one can read may not be the last word: the newer record may be the restore. The asset stays in the trash until an updated app has judged the newer record, and a late purge loses nothing. For the same reason the command-line client records no purge from an elapsed window while it holds any entry of the asset that is not judged yet. The server's own purge still counts.
 
 :::
 

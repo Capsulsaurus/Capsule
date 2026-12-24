@@ -65,7 +65,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    fn pending(reason: &'static str, detail: impl Into<String>) -> Self {
+    pub(crate) fn pending(reason: &'static str, detail: impl Into<String>) -> Self {
         Self {
             state: HoldState::Pending,
             reason,
@@ -91,13 +91,6 @@ impl Hold {
     /// again after an update.
     fn newer_version(newer: NewerVersion) -> Self {
         Self::pending(Self::NEWER, newer.to_string())
-    }
-
-    /// This hold, of an entry that could not be judged and takes the place of one a newer version
-    /// made. The asset stays closed to edits until one of them verifies.
-    #[must_use]
-    pub(crate) fn still_newer(&self) -> Self {
-        Self::pending(Self::NEWER, self.detail.clone())
     }
 
     /// The reason of an entry a newer version of Capsule made.
@@ -144,9 +137,24 @@ impl Hold {
         .contains(&self.reason)
     }
 
+    /// Whether the entry was found to follow the head it was judged from, and waits for something
+    /// else.
+    pub(crate) fn follows_the_head(&self) -> bool {
+        self.state == HoldState::Pending
+            && self.reason != Self::NEWER
+            && (!self.judged_nothing() || self.reason == Self::LIBRARY_UNREADABLE)
+    }
+
+    /// Whether the entry gives way to a later one of its asset that verified: it was refused, or
+    /// the server has nothing left to show that it follows that one.
+    pub(crate) fn gives_way(&self) -> bool {
+        self.state == HoldState::Quarantined
+            || [Self::NO_RECORD, Self::HISTORY_UNAVAILABLE].contains(&self.reason)
+    }
+
     const NO_LIBRARY: &'static str = "library_not_open";
     const NO_RECORD: &'static str = "no_record";
-    const HISTORY_UNAVAILABLE: &'static str = "history_unavailable";
+    pub(crate) const HISTORY_UNAVAILABLE: &'static str = "history_unavailable";
     const LIBRARY_UNREADABLE: &'static str = "library_unreadable";
 
     /// The reason of [`server_behind`](Self::server_behind).

@@ -530,31 +530,34 @@ pub fn continuity(held: Option<&HeldHead>, entry: &FeedEntry) -> Continuity {
 /// Whether `entry` descends from `held` through records it does not carry: its chain, walked back
 /// through `source` ([`fetch_history`]), holds the held head.
 ///
-/// `false` for a chain that cannot be walked: what is not proven to be newer does not replace
-/// what is held.
+/// An entry with no record of its asset descends from nothing.
+///
+/// # Errors
+///
+/// [`HistoryError`] for a chain that cannot be walked. What is not proven to be newer does not
+/// replace what is held, and is not proven to be older either.
 pub async fn descends<B, S, C>(
     fetcher: &crate::fetch::RangedFetcher<S, C>,
     source: &B,
     held: &HeldHead,
     entry: &FeedEntry,
-) -> bool
+) -> Result<bool, HistoryError>
 where
     B: crate::fetch::BlobSource,
     S: Sleeper,
     C: crate::net::MonotonicClock,
 {
     if served_head(entry).is_none() {
-        return false;
+        return Ok(false);
     }
-    match fetch_history(fetcher, source, &entry.manifest_cbor).await {
-        Ok(history) => history
-            .iter()
-            .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash),
-        Err(error) => {
+    let history = fetch_history(fetcher, source, &entry.manifest_cbor)
+        .await
+        .inspect_err(|error| {
             tracing::warn!(asset = %lossy(&entry.asset_id), %error, "a resynced entry's chain could not be walked; what is held stands");
-            false
-        }
-    }
+        })?;
+    Ok(history
+        .iter()
+        .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash))
 }
 
 // ─── REST consumer ───────────────────────────────────────────────────────────

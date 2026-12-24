@@ -3809,13 +3809,190 @@ async fn a_resync_keeps_what_is_held_from_a_newer_version() {
 
             assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
             let kept: Vec<u8> = db
-                .call(|conn| conn.query_row("SELECT record FROM synced_held", [], |row| row.get(0)))
+                .call(|conn| {
+                    let newer = "SELECT record FROM synced_held WHERE newer = 1";
+                    conn.query_row(newer, [], |row| row.get(0))
+                })
                 .await
                 .expect("held");
             assert_eq!(kept, bytes, "{case}: kept byte for byte");
             let rows = syncstore::list_assets(&db, true).await.expect("rows");
             assert_eq!(rows.len(), 1, "{case}: what verified stands");
         }
+    }
+}
+
+/// A feed in sync epoch `epoch` serving `entries` on its first page, and no earlier record.
+async fn feed_in_epoch(epoch: u64, entries: Vec<serde_json::Value>) -> (RemoteConfig, Session) {
+    remote_at(
+        &serve_mock(move |line| {
+            let Some((status, kind, body)) = feed_answer(line, &entries) else {
+                return (404, "application/json", "{}".to_owned());
+            };
+            let mut page: serde_json::Value = serde_json::from_str(&body).expect("a page");
+            page["sync_epoch"] = epoch.into();
+            (status, kind, page.to_string())
+        })
+        .await,
+    )
+}
+
+/// `entry` at position `seq` of the feed.
+fn at_seq(mut entry: serde_json::Value, seq: u64) -> serde_json::Value {
+    entry["sync_seq"] = seq.into();
+    entry
+}
+
+/// The hash of the head verified for `asset`.
+async fn verified_head(
+    db: &crate::db::LocalDb,
+    asset: &Uuid,
+) -> Option<capsule_core::crypto::hash::Hash32> {
+    let heads = syncstore::verified_heads(db).await.expect("reads");
+    heads
+        .get(asset.to_string().as_bytes())
+        .map(|head| head.record)
+}
+
+/// D8: an entry served while a newer version's is held, and no library is open to judge it, is
+/// judged by the next sync that has one. The newer version's stays held beside it.
+#[tokio::test]
+async fn an_entry_served_beside_a_newer_versions_is_judged_later() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let path = scratch.0.join("sync.sqlite");
+    let db = crate::db::test_support::open(&path).await;
+    land_head(&db, &ws, &asset).await;
+    ws.tag_add(&asset, "coast").expect("tagged");
+    ws.tag_add(&asset, "harbour").expect("tagged");
+    let (later, _) = from_a_later_protocol(listed(&ws, &asset, 2));
+    let sync_with_library = async |feed: Vec<serde_json::Value>, library, epoch| {
+        let (remote, session) = feed_in_epoch(epoch, feed).await;
+        sync_with(&remote, &db, session, library, 10, false, true)
+            .await
+            .expect("the sync")
+    };
+    sync_with_library(vec![at_seq(later, 5)], Some(&ws), 0).await;
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+
+    syncstore::begin_resync(&db, 1).await.expect("begins");
+    sync_with_library(vec![at_seq(listed(&ws, &asset, 1), 2)], None, 1).await;
+    sync_with_library(Vec::new(), Some(&ws), 1).await;
+
+    let edited = ws.asset(&asset).expect("held").chain.records()[1].record_hash();
+    assert_eq!(verified_head(&db, &asset).await, Some(edited));
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+}
+
+/// Mark what is held as a newer version's, as it stands after an update that can read it.
+async fn after_an_update(db: &crate::db::LocalDb) {
+    db.call(|conn| conn.execute("UPDATE synced_held SET newer = 1", []))
+        .await
+        .expect("writes");
+}
+
+/// D9: once this build reads what a newer version made, a later entry that verifies lets it go if
+/// the server cannot show what it follows, and does not if it follows that entry. One this build
+/// cannot read stays whatever verifies.
+#[tokio::test]
+async fn a_newer_versions_entry_gives_way_only_where_it_is_read_and_unproven() {
+    // The record held, whether it is read, and the record that is the head in the end.
+    let cases = [
+        ("its history is lost", 3, true, 1, false),
+        ("it follows the later entry", 2, true, 2, false),
+        ("it is not read", 3, false, 1, true),
+    ];
+    for (case, at, read, expected, stays) in cases {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let path = scratch.0.join("sync.sqlite");
+        let db = crate::db::test_support::open(&path).await;
+        land_head(&db, &ws, &asset).await;
+        for tag in ["one", "two", "three"] {
+            ws.tag_add(&asset, tag).expect("tagged");
+        }
+        let mut newer = listed(&ws, &asset, at);
+        if !read {
+            newer = from_a_later_protocol(newer).0;
+        }
+        let sync_once = async |entry| {
+            let (remote, session) = feed_of(vec![entry]).await;
+            sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+                .await
+                .expect("the sync")
+        };
+        sync_once(at_seq(newer, 5)).await;
+        after_an_update(&db).await;
+        assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+        // The verified head served again is no later entry.
+        sync_once(at_seq(listed(&ws, &asset, 0), 6)).await;
+        assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+        sync_once(at_seq(listed(&ws, &asset, 1), 7)).await;
+        let records = ws.asset(&asset).expect("held").chain.records();
+        let head = verified_head(&db, &asset).await;
+        assert_eq!(head, Some(records[expected].record_hash()), "{case}");
+        assert_eq!(!syncstore::newer_held(&path).is_empty(), stays, "{case}");
+    }
+}
+
+/// D10: an asset that waits for its album's key says so after an update, and its wait begins. It
+/// stays closed to edits.
+#[tokio::test]
+async fn an_updated_client_says_what_a_newer_versions_entry_waits_for() {
+    let (theirs, mine) = (Scratch::new(), Scratch::new());
+    let (other_ws, asset) = trash_library(&theirs);
+    let (ws, _) = trash_library(&mine);
+    let path = mine.0.join("sync.sqlite");
+    let db = crate::db::test_support::open(&path).await;
+    let (remote, session) = feed_of(vec![listed(&other_ws, &asset, 0)]).await;
+    sync_with(&remote, &db, session, None, 10, false, true)
+        .await
+        .expect("the sync");
+    after_an_update(&db).await;
+
+    let (remote, session) = feed_of(Vec::new()).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    let [held] = &summary.unverified[..] else {
+        panic!("{summary:?}");
+    };
+    assert_eq!(held.reason, "unknown_album");
+    assert!(held.newer_version && held.waiting_since.is_some());
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+    let advice = syncstore::unverified_advice(&summary.unverified).join("\n");
+    assert!(!advice.contains("Update Capsule"), "{advice}");
+}
+
+/// A resynced entry whose chain the server cannot serve is reported and replaces nothing, and it is
+/// judged again: here it proves to follow what is held once the entry between them came.
+#[tokio::test]
+async fn a_resynced_entry_with_no_history_is_judged_again() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    ws.tag_add(&asset, "one").expect("tagged");
+    ws.tag_add(&asset, "two").expect("tagged");
+    let head = async |at: usize| {
+        let records = ws.asset(&asset).expect("held").chain.records();
+        assert_eq!(
+            verified_head(&db, &asset).await,
+            Some(records[at].record_hash())
+        );
+    };
+    syncstore::begin_resync(&db, 1).await.expect("begins");
+    for (at, seq, expected) in [(2, 1, 0), (1, 2, 2)] {
+        let entry = at_seq(listed(&ws, &asset, at), seq);
+        let (remote, session) = feed_in_epoch(1, vec![entry]).await;
+        let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+            .await
+            .expect("the sync");
+        assert_eq!(summary.held.len(), usize::from(at == 2), "{summary:?}");
+        assert_eq!(summary.unverified.len(), usize::from(at == 2));
+        head(expected).await;
     }
 }
 
@@ -3989,6 +4166,7 @@ async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
     db.call(|conn| {
         conn.execute_batch(
             "UPDATE synced_assets SET verified = 0, sync_seq = 0; \
+             UPDATE sync_marks SET sync_seq = 0; \
              UPDATE sync_cursor SET cursor = x'', resyncing = 1;",
         )
     })

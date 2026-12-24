@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -222,8 +222,63 @@ const STEP_3_TO_4: Step = Step {
     ddl: &[Ddl::Always(KEY_WAIT)],
 };
 
+/// Every entry of an asset that is not settled, a row for each record the feed served, where there
+/// was one row for the asset ([`crate::syncstore`]). `newer` says that a newer version of Capsule made
+/// it, which until now was its reason, so that the reason can say what it waits for. `passed` says
+/// that a later entry of the asset verified.
+///
+/// The high-water marks move to a table of their own. They were the highest position of any row, so
+/// dropping a held entry could have lowered one.
+const HELD_ENTRIES: &str = "
+CREATE TABLE sync_marks (
+    album_id TEXT NOT NULL PRIMARY KEY,
+    sync_seq BIGINT NOT NULL
+);
+INSERT INTO sync_marks (album_id, sync_seq)
+    SELECT album_id, MAX(sync_seq) FROM (
+        SELECT album_id, sync_seq FROM synced_assets
+        UNION ALL SELECT album_id, sync_seq FROM synced_held
+    ) GROUP BY album_id;
+CREATE TABLE synced_held_entries (
+    asset_id TEXT NOT NULL,
+    album_id TEXT NOT NULL,
+    sync_seq BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    original_held BOOLEAN NOT NULL,
+    original BLOB,
+    record BLOB NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    waiting_since BIGINT,
+    newer BOOLEAN NOT NULL,
+    passed BOOLEAN NOT NULL,
+    PRIMARY KEY (asset_id, record)
+);
+INSERT INTO synced_held_entries
+    SELECT asset_id, album_id, sync_seq, kind, original_held, original, record, state, reason,
+           detail, waiting_since, reason = 'newer_version', 0
+    FROM synced_held;
+DROP TABLE synced_held;
+ALTER TABLE synced_held_entries RENAME TO synced_held;
+";
+
+/// v4 → v5: every unsettled entry of an asset is held, and the marks stand on their own.
+const STEP_4_TO_5: Step = Step {
+    from: 4,
+    to: 5,
+    name: "v4_to_v5_held_entries",
+    ddl: &[Ddl::Always(HELD_ENTRIES)],
+};
+
 /// Every shipped step, in ascending order. Append only.
-pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2, STEP_2_TO_3, STEP_3_TO_4];
+pub(crate) const STEPS: &[Step] = &[
+    STEP_0_TO_1,
+    STEP_1_TO_2,
+    STEP_2_TO_3,
+    STEP_3_TO_4,
+    STEP_4_TO_5,
+];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that
 /// must still be there. The first created only the dormant tables adoption drops; the last added
