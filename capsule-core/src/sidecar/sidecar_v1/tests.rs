@@ -1168,7 +1168,7 @@ mod published {
         let Some(t) = find(d, ty) else {
             let scalar = match ty {
                 "String" | "RFC3339" => v.is_text(),
-                "bytes" | "bytes[32]" | "UUIDv4" | "UUIDv7" => v.is_bytes(),
+                "bytes" | "bytes[32]" | "UUIDv4" | "UUIDv5" | "UUIDv7" => v.is_bytes(),
                 "bool" => v.is_bool(),
                 "f32" | "f64" => v.is_float(),
                 _ if ty.starts_with('[') => v.is_array(),
@@ -1213,6 +1213,11 @@ mod published {
         let d = describe().expect("described");
         let mut s = populated();
         s.unknown.clear();
+        s.copied_from = Some(CopiedFrom {
+            link: Uuid::from_u128(0x11),
+            taken: [Hash32([0xCD; 32])].into(),
+            unknown: Unknown::default(),
+        });
         let live: Vec<FieldDoc> = sidecar_fields(&d)
             .into_iter()
             .filter(|f| f.status == Status::Live)
