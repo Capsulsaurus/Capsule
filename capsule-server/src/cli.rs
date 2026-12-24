@@ -435,7 +435,7 @@ pub enum PeerAction {
         peer: String,
 
         /// The peer's `signing_key`, exactly as its `/.well-known/capsule/server-info` publishes
-        /// it: the raw Ed25519 public key, base64. Read it out of band; pinning is the decision
+        /// it: Ed25519 ‖ ML-DSA-65, base64. Read it out of band; pinning is the decision
         /// to trust it.
         #[arg(value_name = "SIGNING_KEY")]
         key: String,
@@ -1350,11 +1350,11 @@ impl std::fmt::Display for RenderedPeer<'_> {
             return writeln!(f, "peer not recorded: {}", self.peer);
         };
         writeln!(f, "peer {}", self.peer)?;
-        match record.signing_key {
+        match &record.signing_key {
             Some(key) => writeln!(
                 f,
                 "  signing key: {}",
-                base64::engine::general_purpose::STANDARD.encode(key)
+                base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
             )?,
             None => writeln!(f, "  signing key: none pinned")?,
         }

@@ -68,24 +68,24 @@ The table is closed. `original` writes the imported time and place, `current` th
 
 A rendition keeps the photo's own colour profile. TIFF and conversion to sRGB are not offered yet ([#1811](https://github.com/Capsulsaurus/Capsule/issues/1811)), and JPEG XL refuses a photo with another profile than sRGB.
 
-| Option                | Values                                                                          | Default                      |
-| --------------------- | ------------------------------------------------------------------------------- | ---------------------------- |
-| Scope                 | assets, albums, a smart album or search result, a date range, the whole library | the selection                |
-| Version               | `original`, `current`                                                           | `current`                    |
-| Kind                  | `original`, `jpeg`, `png`, `jxl`                                                | `original`                   |
-| Quality (JPEG, JXL)   | low, medium, high, maximum                                                      | high                         |
-| Size (renditions)     | full; at most a width, a height or a long edge, in pixels       | full                         |
-| Video                 | `original`                                                                      | `original`                   |
-| Paired files          | together, still only                                                            | together                     |
-| Stacks                | all members, primary only                                                       | all members                  |
-| Hidden assets         | excluded, included                                                              | excluded                     |
-| File names            | `original`, `title`, `sequential` with a prefix, `id`                           | `original`                   |
+| Option                | Values                                                                             | Default                      |
+| --------------------- | ---------------------------------------------------------------------------------- | ---------------------------- |
+| Scope                 | assets, albums, a smart album or search result, a date range, the whole library    | the selection                |
+| Version               | `original`, `current`                                                              | `current`                    |
+| Kind                  | `original`, `jpeg`, `png`, `jxl`                                                   | `original`                   |
+| Quality (JPEG, JXL)   | low, medium, high, maximum                                                         | high                         |
+| Size (renditions)     | full; at most a width, a height or a long edge, in pixels                          | full                         |
+| Video                 | `original`                                                                         | `original`                   |
+| Paired files          | together, still only                                                               | together                     |
+| Stacks                | all members, primary only                                                          | all members                  |
+| Hidden assets         | excluded, included                                                                 | excluded                     |
+| File names            | `original`, `title`, `sequential` with a prefix, `id`                              | `original`                   |
 | Subfolders            | `none`, `album`, `month` (`YYYY/MM`), `day` (`YYYY-MM-DD`), or an album and a date | `none`                       |
-| Sidecars              | none, XMP, JSON, both                                                           | none                         |
-| Metadata fields       | title and caption, labels, rating, people (regions)                             | all but people               |
-| Location              | strip, coarse (1,000 metres), full                                              | coarse                       |
-| Container             | folder, `zip`, `tar` (POSIX pax), `tgz`                                         | `zip` for more than one file |
-| Split size (archives) | none, or any size in MB or GB                                                           | 4 GB                         |
+| Sidecars              | none, XMP, JSON, both                                                              | none                         |
+| Metadata fields       | title and caption, labels, rating, people (regions)                                | all but people               |
+| Location              | strip, coarse (1,000 metres), full                                                 | coarse                       |
+| Container             | folder, `zip`, `tar` (POSIX pax), `tgz`                                            | `zip` for more than one file |
+| Split size (archives) | none, or any size in MB or GB                                                      | 4 GB                         |
 
 :::rules[Options]{complete}
 
@@ -117,7 +117,7 @@ N3. `title` is the first line of the caption, or else `original`. `sequential` i
 
 N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped, and a stem or folder is cut to 220 bytes at a character boundary, so that a counter and extensions still fit the 255 a file system takes. No name is absolute, contains `..` or is a link.
 
-N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains ` (2)`, then ` (3)`, shared by a file group.
+N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains a space and `(2)`, then `(3)`, shared by a file group.
 
 N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset has one album, so it is written once.
 

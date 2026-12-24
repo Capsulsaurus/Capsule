@@ -47,7 +47,7 @@ fn index(
 /// The decision of a user who agreed to regenerate everything that is stale now.
 fn decide(db: &DatabaseDriver, registry: &Registry, platform: &str) -> RegenDecision {
     plan_regeneration(db, registry, sem(), platform)
-        .unwrap()
+        .expect("the plan is read")
         .expect("something is stale")
         .confirm()
 }

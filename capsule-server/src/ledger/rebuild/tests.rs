@@ -79,6 +79,7 @@ fn manifest(asset: &AssetId, metadata: &ContentAddress) -> Vec<u8> {
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: Some(Hash32::from_hex(metadata.as_str()).expect("a digest")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: SIGNER,
@@ -937,7 +938,7 @@ async fn a_record_from_a_newer_client_is_reported_and_never_quarantined() {
     .expect("a pass");
     assert!(matches!(
         report.owners[0].unusable_manifests.as_slice(),
-        [(_, held, ManifestFault::NewerVersion { .. })] if *held == address
+        [(_, held, ManifestFault::NewerVersion(_))] if *held == address
     ));
     assert!(
         server

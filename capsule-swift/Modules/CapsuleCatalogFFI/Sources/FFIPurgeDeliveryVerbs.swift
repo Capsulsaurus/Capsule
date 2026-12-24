@@ -12,8 +12,9 @@ import Foundation
 /// Narrowed to a protocol so the delivery is tested over a scripted feed and
 /// outcomes rather than a live session.
 protocol FFIPurgeDeliveryVerbs: Sendable {
-    /// One page of the sync feed after `cursor` (empty for the feed's start).
-    func syncPull(cursor: Data, pageSize: UInt32) async throws -> FfiSyncPage
+    /// One page of the sync feed after `state`, the `nextState` of the page
+    /// before (empty for the feed's start).
+    func syncPull(state: Data, pageSize: UInt32) async throws -> FfiSyncPage
     /// Send what the server lacks of the purged asset's kept chain, given the
     /// record hash of the head the feed lists (empty for an entry that
     /// carries none, `nil` for an asset it does not list).
@@ -44,8 +45,8 @@ struct FFISessionPurgeVerbs: FFIPurgeDeliveryVerbs {
     let workspace: FfiWorkspace
     let apiBaseURL: String
 
-    func syncPull(cursor: Data, pageSize: UInt32) async throws -> FfiSyncPage {
-        try await session.syncPull(apiBaseUrl: apiBaseURL, cursor: cursor, pageSize: pageSize)
+    func syncPull(state: Data, pageSize: UInt32) async throws -> FfiSyncPage {
+        try await session.syncPull(apiBaseUrl: apiBaseURL, state: state, pageSize: pageSize)
     }
 
     func deliverPurge(assetId: String, serverHeadHash: Data?) async throws -> FfiLifecycleOpOutcome {

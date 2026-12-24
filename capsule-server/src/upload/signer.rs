@@ -30,8 +30,8 @@
 //! 2. The signed core says what the session's envelope said: asset, album, author, device,
 //!    action, chain position, epoch and the bundle it commits to. Otherwise a valid signature
 //!    over one manifest would carry an envelope describing another.
-//! 3. The device it names is in the uploader's published directory, not revoked, added no later
-//!    than it claims to have signed, and its key verifies `device_sig`
+//! 3. The device it names is in the uploader's published directory, not revoked, and its key
+//!    verifies `device_sig`
 //!    ([`verify_device_signature`], the same check a rebuild makes).
 //!
 //! A device of another account fails 2 or 3 (its manifest names another `created_by_user`, or a
@@ -46,6 +46,7 @@ use capsule_core::crypto::provenance::{AssetManifest, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::verify_device_signature;
 use uuid::Uuid;
 
+use super::authority::{DeviceFault, DeviceInForce};
 use super::envelope::{GateReject, ManifestEnvelope};
 use crate::ledger::manifest::{ManifestFault, parse_valid};
 use crate::store::UserId;
@@ -75,8 +76,8 @@ pub enum SignerReject {
     /// The device the manifest names is revoked in the uploader's directory.
     #[error("the signing device is revoked")]
     Revoked,
-    /// The signer is not a device of the uploader's directory, was added after it claims to
-    /// have signed, or its key does not verify the signature.
+    /// The signer is not a device of the uploader's directory, or its key does not verify the
+    /// signature.
     #[error("the device signature does not verify under the uploader's directory")]
     BadSignature,
 }
@@ -130,9 +131,8 @@ pub fn check_signed_manifest(
         return Err(SignerReject::EnvelopeDisagrees("created_by_user"));
     }
     let directory = directory.ok_or(SignerReject::NoDirectory)?;
-    if directory
-        .device(&manifest.core.created_by_device)
-        .is_some_and(|entry| entry.revoked_at.is_some())
+    if DeviceInForce::judge(Some(directory), manifest.core.created_by_device)
+        == Err(DeviceFault::Revoked)
     {
         return Err(SignerReject::Revoked);
     }

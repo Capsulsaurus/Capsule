@@ -10,7 +10,7 @@ use capsule_cli::remote::{self, PushOptions, RemoteConfig};
 use capsule_cli::session::SessionStore;
 use capsule_cli::verify::VerifyOptions;
 use capsule_e2e::fixtures::synthetic_jpeg;
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 
 #[tokio::test]
 async fn e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server() {
@@ -27,7 +27,6 @@ async fn e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server() {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let push = async |device: &mut Device| {
         let pushed = remote::push(

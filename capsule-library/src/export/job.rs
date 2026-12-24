@@ -81,12 +81,12 @@ fn jobs(root: &Path) -> PathBuf {
 
 impl Job {
     /// Whether the library keeps this job already.
-    pub fn exists(root: &Path, id: Uuid) -> bool {
+    pub(super) fn exists(root: &Path, id: Uuid) -> bool {
         jobs(root).join(id.to_string()).join(PLAN).is_file()
     }
 
     /// Keep `plan`, or go on with it when it is kept already.
-    pub fn open(root: &Path, plan: &Plan) -> io::Result<Self> {
+    pub(super) fn open(root: &Path, plan: &Plan) -> io::Result<Self> {
         let directory = jobs(root).join(plan.id.to_string());
         fs::create_dir_all(&directory)?;
         let kept = directory.join(PLAN);
@@ -145,7 +145,7 @@ impl Job {
         self.journal.sync_data()
     }
 
-    pub fn file_done(&mut self, written: Written) -> io::Result<()> {
+    pub(super) fn file_done(&mut self, written: Written) -> io::Result<()> {
         let path = written.path.clone();
         let line = Line::File(written);
         self.append(&line)?;
@@ -155,7 +155,7 @@ impl Job {
         Ok(())
     }
 
-    pub fn part_done(&mut self, at: usize, part: &FinishedPart) -> io::Result<()> {
+    pub(super) fn part_done(&mut self, at: usize, part: &FinishedPart) -> io::Result<()> {
         self.append(&Line::Part {
             at,
             part: part.clone(),
@@ -165,7 +165,7 @@ impl Job {
     }
 
     /// Forget the job.
-    pub fn remove(self) -> io::Result<()> {
+    pub(super) fn remove(self) -> io::Result<()> {
         drop(self.journal);
         remove(&self.directory)
     }

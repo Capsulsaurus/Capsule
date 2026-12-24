@@ -2,7 +2,8 @@
 import Foundation
 
 /// The builders the ``FFISyncDriver`` suites script their feeds and drivers
-/// with: entries, tombstones, pages, facts, and the driver under test.
+/// with: entries, tombstones, pages, facts, the driver under test, and the
+/// catalog double it writes to.
 extension FFISyncDriverFixture {
     /// The metadata an opened entry carries.
     static let metadataFacts = FfiAssetMetadata(
@@ -101,8 +102,13 @@ extension FFISyncDriverFixture {
         original: FfiBlobRef(ciphertextHash: liveOriginalHash, role: "original", size: 80)
     )
 
-    static func page(_ entries: [FfiFeedEntry], next: Data, more: Bool = false) -> FfiSyncPage {
-        FfiSyncPage(entries: entries, nextCursor: next, hasMore: more)
+    static func page(
+        _ entries: [FfiFeedEntry],
+        next: Data,
+        more: Bool = false,
+        resyncing: Bool = false
+    ) -> FfiSyncPage {
+        FfiSyncPage(entries: entries, nextState: next, hasMore: more, resyncing: resyncing)
     }
 
     static func stagingDirectory() -> URL {
@@ -122,5 +128,49 @@ extension FFISyncDriverFixture {
     /// The files left in `directory`, hidden ones included.
     static func leftovers(in directory: URL) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    }
+}
+
+extension FFISyncDriverFixture {
+    /// One write the catalog double was handed, with what the staged plaintext
+    /// held at that moment.
+    struct CatalogCall: Equatable {
+        let action: String
+        let hasMetadata: Bool
+        /// The plaintext's bytes, `nil` when no original was handed over.
+        let original: Data?
+        let originalPath: URL?
+    }
+
+    /// A catalog writer double: records each write and answers it as scripted,
+    /// throwing for the asset ids it is told to.
+    final class RecordingCatalog: FFISyncCatalogWriting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls: [CatalogCall] = []
+        private let failing: Set<String>
+
+        init(failing: Set<String> = []) {
+            self.failing = failing
+        }
+
+        var writes: [CatalogCall] {
+            lock.withLock { calls }
+        }
+
+        func write(_ facts: FfiAssetFacts, original: URL?) throws -> FFISyncCatalogWrite {
+            let bytes = try original.map { try Data(contentsOf: $0) }
+            lock.withLock {
+                calls.append(CatalogCall(
+                    action: facts.action,
+                    hasMetadata: facts.metadata != nil,
+                    original: bytes,
+                    originalPath: original
+                ))
+            }
+            if failing.contains(facts.assetId) {
+                throw FfiError.Workspace(detail: "catalog write refused")
+            }
+            return facts.metadata == nil ? .unwritten : .upserted(placedOriginal: original != nil)
+        }
     }
 }

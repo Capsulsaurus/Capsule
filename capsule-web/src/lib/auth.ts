@@ -20,7 +20,9 @@ export type TokenPair = TokenResponse;
 export function saveTokens(tokens: TokenPair): void {
     localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
     localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
-    localStorage.setItem(TOKEN_EXPIRY_KEY, String(tokens.expires_by));
+    // A length, counted from its arrival on this browser's own clock.
+    const expiry = Math.floor(Date.now() / 1000) + tokens.expires_in;
+    localStorage.setItem(TOKEN_EXPIRY_KEY, String(expiry));
     if (tokens.device_token) {
         localStorage.setItem(DEVICE_TOKEN_KEY, tokens.device_token);
     }
@@ -42,6 +44,23 @@ export function clearTokens(): void {
 
 export function getAccessToken(): string | null {
     return localStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+/**
+ * The account this browser is signed in to: the subject of the access token, or `null` when there is
+ * no token to read one from. This page ships with the server that writes the token, so the two agree
+ * on its shape. Nothing is verified here: it says whose cached state to use, not what is allowed.
+ */
+export function getAccountId(): string | null {
+    const payload = getAccessToken()?.split('.')[1];
+    if (!payload) return null;
+    try {
+        const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+        const subject: unknown = JSON.parse(json).sub;
+        return typeof subject === 'string' && subject !== '' ? subject : null;
+    } catch {
+        return null;
+    }
 }
 
 export function getRefreshToken(): string | null {

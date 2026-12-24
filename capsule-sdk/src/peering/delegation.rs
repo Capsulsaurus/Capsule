@@ -79,6 +79,7 @@ use capsule_core::cbor;
 use capsule_core::crypto::encryption::{BlobHeader, DescribedBlob, HEADER_LEN};
 use capsule_core::crypto::hand_off::{MAX_WINDOW_SECS, Registration, Start};
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_core::crypto::provenance::{DerivativeManifest, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::verify_device_signature;
 use capsule_library::import::UploadTier;
@@ -842,9 +843,10 @@ impl OriginLedger {
             return false;
         };
         let closed = match standing.map(|status| status.state) {
-            Some(HandOffState::Registered | HandOffState::Started) => false,
-            // Its custody is what releases it, and is about to be asked for.
-            Some(HandOffState::Completed) => false,
+            // The custody of a completed one is what releases it, and is about to be asked for.
+            Some(HandOffState::Registered | HandOffState::Started | HandOffState::Completed) => {
+                false
+            }
             Some(HandOffState::Forfeited | HandOffState::Withdrawn) | None => true,
         };
         if closed {
@@ -1056,8 +1058,8 @@ fn begins_as(blob: &Contents, described: &DescribedBlob) -> Result<(), Delegatio
 /// Verify a hand-off addressed to `delegate_device`, all or nothing.
 ///
 /// `trust` is the account's directory as this device pins it (admitted against `versions`, so a
-/// stale directory cannot readmit a revoked origin); `max_protocol` is the newest upload
-/// protocol this delegate speaks.
+/// stale directory cannot readmit a revoked origin). A bundle of a later protocol date than
+/// this build speaks is refused.
 ///
 /// # Errors
 ///
@@ -1068,7 +1070,6 @@ pub fn verify_hand_off(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
 ) -> Result<VerifiedHandOff, DelegationError> {
     admit_directory(trust, versions)?;
     let hand_off = HandOff::decode(contents)?;
@@ -1078,15 +1079,15 @@ pub fn verify_hand_off(
             addressed: header.delegate_device,
         });
     }
-    if header.protocol_version.as_str() > max_protocol {
+    if header.protocol_version.as_str() > PROTOCOL_VERSION {
         tracing::info!(
             bundle = %header.protocol_version,
-            ours = max_protocol,
+            ours = PROTOCOL_VERSION,
             "delegation: refusing a bundle newer than this device speaks"
         );
         return Err(DelegationError::ProtocolUnsupported {
             bundle: header.protocol_version.clone(),
-            ours: max_protocol.to_owned(),
+            ours: PROTOCOL_VERSION.to_owned(),
         });
     }
     let origin = admit_device(trust, header.origin_device)?;
@@ -1411,10 +1412,9 @@ pub fn accept_hand_off(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
 ) -> Result<(VerifiedHandOff, HandOffAck), DelegationError> {
-    let verified = verify_hand_off(contents, trust, versions, delegate_device, max_protocol)?;
+    let verified = verify_hand_off(contents, trust, versions, delegate_device)?;
     persist_and_acknowledge(verified, contents, delegate_device, inbox)
 }
 
@@ -1432,10 +1432,9 @@ pub fn accept_hand_off_from(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
 ) -> Result<(VerifiedHandOff, HandOffAck), DelegationError> {
-    let verified = verify_hand_off(contents, trust, versions, delegate_device, max_protocol)?;
+    let verified = verify_hand_off(contents, trust, versions, delegate_device)?;
     let origin = verified.hand_off.header.origin_device;
     if origin != peer {
         tracing::warn!(%origin, %peer, "delegation: a peer served a hand-off it did not seal");
@@ -1552,7 +1551,6 @@ pub async fn take_hand_offs(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
     incoming: &Path,
 ) -> TakenHandOffs {
@@ -1603,15 +1601,8 @@ pub async fn take_hand_offs(
                 }
             }
         };
-        let accepted = accept_hand_off_from(
-            &contents,
-            peer,
-            trust,
-            versions,
-            delegate_device,
-            max_protocol,
-            inbox,
-        );
+        let accepted =
+            accept_hand_off_from(&contents, peer, trust, versions, delegate_device, inbox);
         drop(contents);
         // The inbox has its own copy, or has taken this one, or the hand-off was refused.
         if let Err(error) = std::fs::remove_file(&pulled)

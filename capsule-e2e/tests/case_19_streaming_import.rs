@@ -12,7 +12,7 @@ use capsule_cli::remote::{self, PushOptions, RemoteConfig};
 use capsule_cli::restore::{RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope};
 use capsule_cli::session::SessionStore;
 use capsule_core::domain::ImportMode;
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 use capsule_library::import::{ImportConfig, SourceMetadataIndex, plan, scan_paths};
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::net::ConnectionClass;
@@ -23,7 +23,6 @@ fn remote_for(server: &Server) -> RemoteConfig {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     }
 }
 

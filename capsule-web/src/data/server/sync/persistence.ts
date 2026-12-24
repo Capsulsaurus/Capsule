@@ -7,7 +7,7 @@
 
 import type { SyncSnapshot } from './store';
 
-/** Load/save the whole sync snapshot atomically (one row keyed by the library id). */
+/** Load/save the whole sync snapshot of one account atomically. */
 export interface SyncPersistence {
     load(): Promise<SyncSnapshot | null>;
     save(snapshot: SyncSnapshot): Promise<void>;
@@ -29,8 +29,11 @@ const STORE_NAME = 'snapshot';
  * costs one catch-up. That is the one case where discarding client state is right — it holds no
  * user data that is not re-derivable, which is exactly what `versioning.md`'s client-catalog
  * clause distinguishes from the local library.
+ *
+ * Bumped to 3 when the snapshot began to keep the sync epoch and each asset's chain head: an
+ * older one has neither, and one pass over the feed gives both.
  */
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 /**
  * IndexedDB-backed persistence. The connection opens lazily on first use, so constructing
@@ -39,8 +42,11 @@ const DB_VERSION = 2;
 export class IndexedDbPersistence implements SyncPersistence {
     private db: Promise<IDBDatabase> | null = null;
 
-    /** @param key snapshot row key — one per logical library (defaults to `default`). */
-    constructor(private readonly key: string = 'default') {}
+    /**
+     * @param account the row's key. Accounts that share a browser share no cursor, epoch or
+     * high-water mark: another library's would refuse this one's feed as a rewind.
+     */
+    constructor(private readonly account: string) {}
 
     private open(): Promise<IDBDatabase> {
         if (this.db) {
@@ -67,7 +73,7 @@ export class IndexedDbPersistence implements SyncPersistence {
         const db = await this.open();
         return new Promise<SyncSnapshot | null>((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readonly');
-            const request = tx.objectStore(STORE_NAME).get(this.key);
+            const request = tx.objectStore(STORE_NAME).get(this.account);
             request.onsuccess = () =>
                 resolve((request.result as SyncSnapshot | undefined) ?? null);
             request.onerror = () => reject(request.error);
@@ -78,7 +84,7 @@ export class IndexedDbPersistence implements SyncPersistence {
         const db = await this.open();
         return new Promise<void>((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
-            tx.objectStore(STORE_NAME).put(snapshot, this.key);
+            tx.objectStore(STORE_NAME).put(snapshot, this.account);
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
         });

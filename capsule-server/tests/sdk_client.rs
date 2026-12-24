@@ -40,9 +40,6 @@ use capsule_server::upload::{UploadContext, UploadPolicy};
 use jiff::Timestamp;
 use support::{EMAIL, Fixture, PASSWORD, PROTOCOL_VERSION, album, owner};
 
-/// A client ceiling above every seeded entry's pin, so nothing is forward-version refused.
-const CLIENT_MAX_PROTOCOL: &str = "2099-12-31";
-
 /// Bind the fixture's own context to an ephemeral port and return its base URL.
 ///
 /// The listener serves the **same** context the fixture holds handles on, so an asset seeded
@@ -106,6 +103,16 @@ async fn store(fixture: &Fixture, bytes: &[u8]) -> ContentAddress {
 }
 
 async fn record(fixture: &Fixture, asset: &AssetId, role: BlobRole, address: &ContentAddress) {
+    record_sized(fixture, asset, role, address, 32).await;
+}
+
+async fn record_sized(
+    fixture: &Fixture,
+    asset: &AssetId,
+    role: BlobRole,
+    address: &ContentAddress,
+    size: u64,
+) {
     fixture
         .index
         .record_blob(
@@ -113,7 +120,7 @@ async fn record(fixture: &Fixture, asset: &AssetId, role: BlobRole, address: &Co
             BlobRecord {
                 role,
                 address: address.clone(),
-                size: 32,
+                size,
                 manifest_sha256: None,
                 named: None,
                 amk_version: None,
@@ -150,7 +157,7 @@ async fn the_generated_client_round_trips_the_feed_over_a_socket() {
 
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
 
     // One entry at a time, so the cursor is exercised rather than skipped.
     let page = consumer.pull_into(&mut state, 1).await.expect("page one");
@@ -221,7 +228,7 @@ async fn after_an_epoch_bump_the_sdk_sees_a_stale_cursor_and_resyncs_from_zero()
     let base_url = serve(&fixture).await;
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     consumer
         .pull_into(&mut state, 10)
         .await
@@ -270,7 +277,7 @@ async fn after_an_epoch_change_the_sdk_reannounces_what_the_feed_lost_and_the_in
     let base_url = serve(&fixture).await;
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     consumer
         .pull_into(&mut state, 10)
         .await
@@ -989,8 +996,8 @@ async fn the_sdk_proposes_an_album_upgrade_over_a_socket() {
     assert_eq!(phase.to_protocol_version.as_deref(), Some("2030-01-01"));
     assert_eq!(phase.in_flight, 0, "nothing is draining on a fresh album");
     assert!(
-        phase.expires_at.is_some(),
-        "the deadline is the server's to set, and it must reach the client as an instant"
+        phase.expires_in.is_some(),
+        "the deadline is the server's to set, and it must reach the client"
     );
 
     // A second ceremony under a different id is refused with the live one — and with the code
@@ -1226,12 +1233,9 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
         &AlbumId::new(album_id.to_string()),
         PROTOCOL_VERSION,
     );
-    // Admitted at the epoch, so the device predates every manifest this library writes.
-    fixture.authority.add_device(
-        &library_user,
-        bundle.created_by_device,
-        Timestamp::UNIX_EPOCH,
-    );
+    fixture
+        .authority
+        .add_device(&library_user, bundle.created_by_device);
     // The key the library signs with, as its directory publishes it: finalization verifies the
     // provenance blob's device signature under it.
     fixture.authority.set_device_key(
@@ -1265,7 +1269,6 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
     let uploads = UploadClient::new(UploadTransport::with_session(
         live.clone(),
         format!("{base_url}/v1/upload"),
-        PROTOCOL_VERSION,
     ));
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
@@ -1293,7 +1296,7 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
 
     // ── The feed the push was supposed to reach ───────────────────────────────────────────
     let consumer = SyncConsumer::with_session(&base_url, live).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     let page = consumer.pull_into(&mut state, 10).await.expect("a page");
     let entry = page
         .entries
@@ -1417,15 +1420,14 @@ async fn rebuild_matches(fixture: &Fixture, owner: &capsule_server::store::UserI
 }
 
 /// The peer server's operational key, as the SDK's puller signs with it.
-struct PeerKey(ring::signature::Ed25519KeyPair);
+struct PeerKey(capsule_server::auth::OperationalKey);
 
 impl capsule_sdk::federation::RequestSigner for PeerKey {
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.0
-            .sign(message)
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 signature is sixty-four bytes")
+    fn sign_request(&self, signed: &[u8]) -> capsule_core::crypto::keys::HybridSignature {
+        self.0.sign(
+            capsule_core::crypto::signed_kind::SignedKind::FederationRequest,
+            signed,
+        )
     }
 }
 
@@ -1435,12 +1437,16 @@ impl capsule_sdk::federation::RequestSigner for PeerKey {
 /// **one** `bearer` component the generated client attaches credentials by — the whole reason
 /// the second scheme registers under the same name — the album-scoped page and its opaque
 /// cursor round-trip through JSON, the blob comes back through the generated byte-serving
-/// operation and verifies against its own address, and a revocation the home server publishes
+/// operation and verifies against its own address, the hashes of a file's chunks come through
+/// their own signed path and make the signed root, and a revocation the home server publishes
 /// stops the pull on the client's own fail-closed rule rather than on a refusal it stumbles
 /// into.
 #[tokio::test]
 async fn e2e_case_4_a_peer_pulls_a_shared_album_through_the_sdk_over_a_socket() {
-    use capsule_sdk::federation::{FederationError, FederationPull};
+    use capsule_core::crypto::encryption::{PLAINTEXT_CHUNK, encrypt_asset_vec_full};
+    use capsule_sdk::federation::{CapabilityBlobSource, FederationError, FederationPull};
+    use capsule_sdk::fetch::RangedFetcher;
+    use capsule_sdk::net::ConnectionClass;
     use capsule_server::federation::{
         CapabilityRecord, CapabilityStore as _, MintRequest, PeerId, Scope,
     };
@@ -1477,6 +1483,17 @@ async fn e2e_case_4_a_peer_pulls_a_shared_album_through_the_sdk_over_a_socket() 
     publish(&fixture, "case-4-one").await;
     let manifest = publish(&fixture, "case-4-two").await;
     let address = support::checksum(&manifest);
+    let plaintext = vec![7; 2 * PLAINTEXT_CHUNK + 9];
+    let (sealed, file) = encrypt_asset_vec_full(&[3; 32], 1, &plaintext);
+    let original = store(&fixture, &file).await;
+    record_sized(
+        &fixture,
+        &AssetId::new("case-4-two"),
+        BlobRole::Original,
+        &original,
+        file.len() as u64,
+    )
+    .await;
     fixture
         .members
         .apply_roster(
@@ -1556,6 +1573,25 @@ async fn e2e_case_4_a_peer_pulls_a_shared_album_through_the_sdk_over_a_socket() 
         .await
         .expect("the blob is served");
     assert_eq!(fetched, manifest);
+
+    // The hashes of a file's chunks, which have a path of their own and so a signature of their
+    // own: one made over the file's path is refused.
+    let source = CapabilityBlobSource::new(
+        &base_url,
+        minted.token.clone(),
+        std::sync::Arc::new(PeerKey(support::request_keypair().0)),
+    )
+    .expect("the base url is a url");
+    let hashes = RangedFetcher::new(ConnectionClass::Unmetered)
+        .fetch_chunk_hashes(
+            &source,
+            original.as_str(),
+            plaintext.len() as u64,
+            &sealed.chunk_root,
+        )
+        .await
+        .expect("the home server accepts the signed request");
+    assert_eq!(hashes.count(), 3);
 
     // A revocation the home server publishes stops the pull on the client's own rule: the
     // snapshot is re-read because the fixture's list publishes a zero staleness bound only when

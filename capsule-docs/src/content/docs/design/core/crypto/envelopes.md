@@ -133,6 +133,5 @@ Not tested: an old escrow served as the newest, which nothing detects.
 
 ## Gaps
 
-- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): the write-tier private half is not sealed per writer.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes carry no signature, generation or time lock.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel.

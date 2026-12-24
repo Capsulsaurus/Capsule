@@ -149,7 +149,6 @@ impl Fixture {
             &self.trust(),
             &MemoryDirectoryVersions::default(),
             self.delegate,
-            &self.bundle.protocol_version,
         )
     }
 }
@@ -465,14 +464,14 @@ fn a_member_that_does_not_begin_with_its_signed_header_is_refused() {
 
 #[test]
 fn an_older_delegate_refuses_a_bundle_newer_than_it_speaks() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    fixture.bundle.protocol_version = "2999-01-01".to_owned();
     let sealed = fixture.sealed();
     let refused = verify_hand_off(
         &sealed.contents,
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        "2000-01-01",
     );
     assert!(matches!(
         refused,
@@ -489,7 +488,6 @@ fn a_hand_off_for_another_delegate_is_refused() {
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         Uuid::from_u128(99),
-        &fixture.bundle.protocol_version,
     );
     assert!(matches!(
         refused,
@@ -502,13 +500,7 @@ fn an_origin_the_pinned_directory_does_not_admit_is_refused() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     let verify_under = |trust: PinnedTrust, versions: &MemoryDirectoryVersions| {
-        verify_hand_off(
-            &sealed.contents,
-            &trust,
-            versions,
-            fixture.delegate,
-            &fixture.bundle.protocol_version,
-        )
+        verify_hand_off(&sealed.contents, &trust, versions, fixture.delegate)
     };
     // Another account's directory: the origin is not one of its devices.
     let foreign = fixture.trust_of(fixture.directory(5, vec![fixture.delegate_entry(false)]));
@@ -586,7 +578,6 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
         &fixture.trust(),
         &versions,
         fixture.delegate,
-        &fixture.bundle.protocol_version,
         &inbox,
     )
     .expect("accepted");
@@ -610,7 +601,6 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
             &fixture.trust(),
             &versions,
             fixture.delegate,
-            &fixture.bundle.protocol_version,
             &FullDisk,
         ),
         Err(DelegationError::Inbox(_))
@@ -624,7 +614,6 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
             &fixture.trust(),
             &versions,
             fixture.delegate,
-            &fixture.bundle.protocol_version,
             &empty,
         )
         .is_err()
@@ -1083,7 +1072,6 @@ fn accepted(fixture: &Fixture, inbox: &MemoryInbox) -> VerifiedHandOff {
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
         inbox,
     )
     .expect("accepted")
@@ -1096,7 +1084,7 @@ async fn the_delegate_uploads_every_request_verbatim_then_deletes_its_copy_on_cu
     let inbox = MemoryInbox::default();
     let hand_off = accepted(&fixture, &inbox);
     let (state, server) = courier(&fixture).await;
-    let client = server.client(&fixture.bundle.protocol_version);
+    let client = server.client();
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -1144,7 +1132,7 @@ async fn the_delegate_follows_its_own_metering_policy_and_keeps_what_it_deferred
     let inbox = MemoryInbox::default();
     let hand_off = accepted(&fixture, &inbox);
     let (state, server) = courier(&fixture).await;
-    let client = server.client(&fixture.bundle.protocol_version);
+    let client = server.client();
     // The delegate is on a metered link: its own staged policy defers the original tier.
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Staged,
@@ -1215,7 +1203,6 @@ async fn refusing_server(status: u16, reason: &'static str, code: &'static str) 
 
 /// Upload the accepted hand-off through `server` and dispose of the failure.
 async fn upload_and_dispose(
-    fixture: &Fixture,
     inbox: &MemoryInbox,
     hand_off: &VerifiedHandOff,
     server: &MockServer,
@@ -1224,13 +1211,9 @@ async fn upload_and_dispose(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
     );
-    let error = upload_hand_off(
-        &server.client(&fixture.bundle.protocol_version),
-        &scheduler,
-        hand_off,
-    )
-    .await
-    .expect_err("the server refuses the upload");
+    let error = upload_hand_off(&server.client(), &scheduler, hand_off)
+        .await
+        .expect_err("the server refuses the upload");
     let disposed = dispose_failure(
         inbox,
         &hand_off.address,
@@ -1342,7 +1325,6 @@ fn a_held_hand_off_whose_origin_was_revoked_after_acceptance_is_quarantined_not_
         &revoked,
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
     )
     .expect_err("a revoked origin's hand-off no longer verifies");
     assert!(matches!(
@@ -1424,7 +1406,6 @@ fn a_held_hand_off_this_device_cannot_judge_now_is_kept() {
         &fixture.trust(),
         &MemoryDirectoryVersions::starting_at(6),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
     )
     .expect_err("a rolled-back directory is refused");
     assert_eq!(
@@ -1456,7 +1437,7 @@ async fn a_hand_off_the_server_refuses_for_good_is_quarantined() {
         capsule_i18n::error_codes::UPLOAD_ENVELOPE_REJECTED,
     )
     .await;
-    let (error, disposed) = upload_and_dispose(&fixture, &inbox, &hand_off, &server).await;
+    let (error, disposed) = upload_and_dispose(&inbox, &hand_off, &server).await;
     assert_eq!(
         error.error_code(),
         Some(capsule_i18n::error_codes::UPLOAD_ENVELOPE_REJECTED)
@@ -1506,7 +1487,7 @@ async fn a_create_time_refusal_no_retry_can_change_is_classified_as_its_finalize
         let hand_off = accepted(&fixture, &inbox);
         let held = inbox.load(&hand_off.address).expect("reads").expect("held");
         let server = refusing_create(status, reason, code).await;
-        let (error, disposed) = upload_and_dispose(&fixture, &inbox, &hand_off, &server).await;
+        let (error, disposed) = upload_and_dispose(&inbox, &hand_off, &server).await;
         assert_eq!(error.error_code(), Some(code));
         assert!(error.is_permanent(), "{code}");
         assert_eq!(disposed, HeldFailure::Quarantined, "{code}");
@@ -1527,7 +1508,7 @@ async fn a_hand_off_the_server_refuses_for_now_is_kept() {
     let inbox = MemoryInbox::default();
     let hand_off = accepted(&fixture, &inbox);
     let server = refusing_server(403, "Forbidden", capsule_i18n::error_codes::QUOTA_EXCEEDED).await;
-    let (error, disposed) = upload_and_dispose(&fixture, &inbox, &hand_off, &server).await;
+    let (error, disposed) = upload_and_dispose(&inbox, &hand_off, &server).await;
     assert_eq!(
         error.error_code(),
         Some(capsule_i18n::error_codes::QUOTA_EXCEEDED)
@@ -1594,7 +1575,6 @@ async fn take(
         trust,
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
         inbox,
         &fixture.incoming(),
     )
@@ -1958,7 +1938,7 @@ async fn an_upload_the_server_closed_is_told_from_one_it_refused() {
         capsule_i18n::error_codes::UPLOAD_HANDOFF_CLOSED,
     )
     .await;
-    let (error, disposed) = upload_and_dispose(&fixture, &inbox, &hand_off, &server).await;
+    let (error, disposed) = upload_and_dispose(&inbox, &hand_off, &server).await;
     assert!(error.is_closed(), "{error}");
     assert_eq!(disposed, HeldFailure::Kept, "until custody is seen");
 }
@@ -1996,7 +1976,6 @@ fn a_hand_off_a_peer_did_not_seal_itself_is_refused_before_it_is_persisted() {
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
         &inbox,
     );
     assert!(matches!(
@@ -2010,7 +1989,6 @@ fn a_hand_off_a_peer_did_not_seal_itself_is_refused_before_it_is_persisted() {
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
-        &fixture.bundle.protocol_version,
         &inbox,
     )
     .expect("the origin's own hand-off is taken");

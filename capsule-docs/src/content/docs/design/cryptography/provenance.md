@@ -45,6 +45,8 @@ M5. `prior_provenance_hash` is null on a `create` and on no other action. `reten
 
 M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` introduces ([](/design/web-upload/#why-adopt-in-place)). A continuation that names the same ciphertext repeats both fields unchanged. A `replace` is never `wrapped`, and a chain that breaks either is refused.
 
+M9. An action that keeps the file is signed at the album's current epoch, like any other, and seals its metadata there. `key_epoch` then names the epoch the file key comes from, since the file is not sealed again. It is written only where the two differ, and never by a `create` or a `replace`. A chain in which the epoch of the file key changes while the file stays is refused.
+
 M7. The signed bytes are the served bytes. No surface re-encodes a manifest from a projection: the projection has no signature, and a signature covers one encoding.
 
 M8. The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
@@ -59,7 +61,7 @@ A key that is present and null signs differently from one that is absent. The ru
 
 W1. `prior_provenance_hash` and `retention_until` encode as a present `null` when unset. So do a derivative's `model_id` and `model_version`, and its `prior_provenance_hash`.
 
-W2. `key_mode`, `wrapped_file_key`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version` and `protocol_version`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
+W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version` and `protocol_version`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
 
 W3. A key the reader does not know is kept verbatim, re-emitted canonically beside the known ones, and covered by both signatures. A record that only adds a key verifies on an older reader, and stripping the key breaks it ([](/design/versioning/#system-invariants), 2).
 
@@ -188,7 +190,7 @@ D7 (planned #1363). The server verifies a derivative manifest's device signature
 ## Validation
 
 - Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `a_replace_never_carries_a_wrapped_file_key`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
-- Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `only_the_create_introduces_a_wrapped_file_key`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`. A synced chain that changes its file key (:rule[M6]): `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_chain_that_changes_its_file_key_is_refused`.
+- Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `only_the_create_introduces_a_wrapped_file_key`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`. A synced chain that changes its file key (:rule[M6]): `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_chain_that_changes_its_file_key_is_refused`. The epoch of the file key (:rule[M9]): `provenance/record/tests.rs::a_later_record_keeps_the_epoch_of_the_file_key`, `capsule-library/src/lifecycle/provenance/tests.rs::an_older_asset_is_still_changed_after_a_rotation`, `capsule-library/src/lifecycle/sharing/tests.rs::a_link_opens_a_file_whose_record_is_of_a_later_epoch`.
 - Unknown keys: `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
 - Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`.
 - Legacy: `verify_asset/tests.rs::a_forged_device_sig_is_not_diagnosed_as_legacy`.

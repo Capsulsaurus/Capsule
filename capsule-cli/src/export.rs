@@ -106,7 +106,11 @@ impl<'a> DryRun<'a> {
         Self {
             destination: &plan.destination,
             files: plan.entries().count(),
-            bytes: plan.parts.iter().map(|part| part.bytes()).sum(),
+            bytes: plan
+                .parts
+                .iter()
+                .map(capsule_library::export::Part::bytes)
+                .sum(),
             parts: plan.parts.iter().map(part).collect(),
             refused: &plan.refused,
             warnings,
@@ -163,7 +167,11 @@ pub fn warnings(plan: &Plan, free: Option<u64>) -> Vec<String> {
             "{name} is larger than the split size, because its files belong together."
         ));
     }
-    let bytes = plan.parts.iter().map(|part| part.bytes()).sum::<u64>();
+    let bytes = plan
+        .parts
+        .iter()
+        .map(capsule_library::export::Part::bytes)
+        .sum::<u64>();
     if let Some(free) = free.filter(|free| *free < bytes) {
         said.push(format!(
             "The destination has {} left, and the export takes about {}.",

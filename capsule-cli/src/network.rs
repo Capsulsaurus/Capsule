@@ -5,6 +5,7 @@
 //! `settings.json`, reports the path the flags describe, and answers the one question a run can
 //! raise, from the terminal or from `--spend-data`.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use capsule_sdk::net::admission::{
@@ -112,9 +113,9 @@ impl PolicyReport {
                 };
                 format!("{name}{}", if row.changed { " *" } else { "" })
             };
-            out.push_str(&format!("{:<16}", rows[0].rule.class.name()));
+            let _ = write!(out, "{:<16}", rows[0].rule.class.name());
             for row in rows {
-                out.push_str(&format!("{:<12}", cell(row)));
+                let _ = write!(out, "{:<12}", cell(row));
             }
             out.push('\n');
         }

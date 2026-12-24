@@ -91,23 +91,23 @@ S5. The map is read whole, and its header and checksum are checked before it is 
 
 ### Budgets
 
-| Measure                                           | Target, 1,000,000 assets | Measured                | Target, 5,000,000 assets |
-| ------------------------------------------------- | ------------------------ | ----------------------- | ------------------------ |
-| Index on disk                                     | < 64 MiB                 | **206 MiB**             | < 320 MiB                |
-| Heap beyond mapped pages                          | < 8 MiB                  | < 1 MiB                 | < 16 MiB                 |
-| One suggestion lookup (p95, warm)                 | < 16 ms                  | 8.4 ms                  | < 16 ms                  |
-| First page of results (p95, warm; cold within 2×) | < 200 ms                 | see below               | < 200 ms                 |
-| Full rebuild from the catalog                     | < 60 s                   | **449 s**               | < 5 min                  |
+| Measure                                           | Target, 1,000,000 assets | Measured    | Target, 5,000,000 assets |
+| ------------------------------------------------- | ------------------------ | ----------- | ------------------------ |
+| Index on disk                                     | < 64 MiB                 | **206 MiB** | < 320 MiB                |
+| Heap beyond mapped pages                          | < 8 MiB                  | < 1 MiB     | < 16 MiB                 |
+| One suggestion lookup (p95, warm)                 | < 16 ms                  | 8.4 ms      | < 16 ms                  |
+| First page of results (p95, warm; cold within 2×) | < 200 ms                 | see below   | < 200 ms                 |
+| Full rebuild from the catalog                     | < 60 s                   | **449 s**   | < 5 min                  |
 
 The first page depends on how much a query finds, because every hit is confirmed and sorted before a page is cut.
 
-| First page, warm                               | Hits, mean | p50, 100,000 assets | p95, 100,000 assets | p50, 1,000,000 assets | p95, 1,000,000 assets |
-| ---------------------------------------------- | ---------- | ------------------- | ------------------- | --------------------- | --------------------- |
-| A label                                        | 158        | 5.9 ms              | 6.7 ms              | 52 ms                 | 108 ms                |
-| A misspelled label                             | 727        | 11 ms               | 12 ms               | 82 ms                 | 175 ms                |
-| Two labels                                     | 0          | 11 ms               | 17 ms               | 96 ms                 | 162 ms                |
-| One of the five commonest labels               | 104,276    | 18 ms               | 32 ms               | 233 ms                | **383 ms**            |
-| Two characters, which cannot use the index (:rule[F3]) | 329,622 | 95 ms              | **266 ms**          | 1,731 ms              | **4,408 ms**          |
+| First page, warm                                       | Hits, mean | p50, 100,000 assets | p95, 100,000 assets | p50, 1,000,000 assets | p95, 1,000,000 assets |
+| ------------------------------------------------------ | ---------- | ------------------- | ------------------- | --------------------- | --------------------- |
+| A label                                                | 158        | 5.9 ms              | 6.7 ms              | 52 ms                 | 108 ms                |
+| A misspelled label                                     | 727        | 11 ms               | 12 ms               | 82 ms                 | 175 ms                |
+| Two labels                                             | 0          | 11 ms               | 17 ms               | 96 ms                 | 162 ms                |
+| One of the five commonest labels                       | 104,276    | 18 ms               | 32 ms               | 233 ms                | **383 ms**            |
+| Two characters, which cannot use the index (:rule[F3]) | 329,622    | 95 ms               | **266 ms**          | 1,731 ms              | **4,408 ms**          |
 
 Hits are those at 1,000,000 assets, and bold is a missed target. The misses are [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819). The harness is `capsule-library/src/lifecycle/search/tests/scale.rs`, over a synthetic library with 20,000 distinct labels and 200 samples a row (40 for two characters, 20 for the commonest). It ran as a release build on a desktop with a Ryzen 9 7900X, under a load of 10 to 25 from other builds, so an idle machine is faster. 5,000,000 assets were not run: the sidecars alone would hold about 40 GB of memory, at 8 KiB each. A phone has not been measured, nor a cold cache.
 
@@ -129,17 +129,17 @@ E4 (planned #1770). A remote album contributes only its breadcrumbs until it is 
 
 Each axis reads the effective value: the user's if set, else the imported one. People, AI tags and recognised text have nothing to index yet.
 
-| Axis                      | Source                                                                                      | Index                                  |
-| ------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Labels                    | asset, live region, stack and album labels ([](/design/organization/#labels))               | vocabulary                             |
-| AI tags                   | `tags_ai`, current generation                                                               | vocabulary                             |
-| People                    | named people ([](/design/people/)); until then, labels                               | vocabulary                             |
-| Place names               | the place-name cache ([](/design/places/#the-cache))                                        | vocabulary                             |
-| Captions, recognised text | `caption`; text recognition of the current model ([](/design/ai/#text-recognition))         | full text                              |
-| Albums, camera, lens      | the container album; `camera_id`, `capture_settings`                                        | vocabulary                             |
-| Capture time              | effective capture time, as local wall-clock time                                            | B-tree                                 |
-| Kind, rating, cull, ISO   | `content_type` and Live Photo stacks, `rating`, `cull`, `capture_settings`                  | none                                   |
-| Location                  | effective `gps`                                                                             | [](/design/places/#the-location-index) |
+| Axis                      | Source                                                                              | Index                                  |
+| ------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------- |
+| Labels                    | asset, live region, stack and album labels ([](/design/organization/#labels))       | vocabulary                             |
+| AI tags                   | `tags_ai`, current generation                                                       | vocabulary                             |
+| People                    | named people ([](/design/people/)); until then, labels                              | vocabulary                             |
+| Place names               | the place-name cache ([](/design/places/#the-cache))                                | vocabulary                             |
+| Captions, recognised text | `caption`; text recognition of the current model ([](/design/ai/#text-recognition)) | full text                              |
+| Albums, camera, lens      | the container album; `camera_id`, `capture_settings`                                | vocabulary                             |
+| Capture time              | effective capture time, as local wall-clock time                                    | B-tree                                 |
+| Kind, rating, cull, ISO   | `content_type` and Live Photo stacks, `rating`, `cull`, `capture_settings`          | none                                   |
+| Location                  | effective `gps`                                                                     | [](/design/places/#the-location-index) |
 
 :::rules[Axes]{complete}
 

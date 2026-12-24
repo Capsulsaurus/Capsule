@@ -3,6 +3,7 @@
 //! - `action` — the closed lifecycle-action and derivative-role enums.
 //! - `manifest` — [`AssetManifest`] / [`DerivativeManifest`] with their canonical signing
 //!   bytes and two hybrid signatures.
+//! - [`continuity`] — how a resynced feed entry stands to the chain head a client holds.
 //! - `record` — [`ProvenanceRecord`] and the hash-chained [`ProvenanceChain`].
 //!
 //! Verification of all of this flows through the single [`verify_asset`] chokepoint.
@@ -11,7 +12,9 @@
 //! [Cryptography — Provenance]: https://docs/design/cryptography/provenance/
 
 mod action;
+pub mod continuity;
 mod manifest;
+mod newer;
 mod record;
 
 pub use action::{Action, DerivativeRole};
@@ -19,6 +22,7 @@ pub use manifest::{
     ASSET_MANIFEST_SCHEMA, ASSET_MANIFEST_VERSION, AssetManifest, DERIVATIVE_MANIFEST_VERSION,
     DerivativeCore, DerivativeManifest, KeyMode, ManifestCore, ManifestSchema, WrappedFileKey,
 };
+pub use newer::NewerVersion;
 pub use record::{
     ChainError, PROVENANCE_RECORD_VERSION, ProvenanceChain, ProvenanceRecord, RecordDecodeError,
     sealing_manifest,

@@ -161,15 +161,20 @@ fn document(home: &Path, library: &str, args: &[&str]) -> serde_json::Value {
 
 /// A home with an empty library in it, and a folder of `n` files to import.
 fn library_and_photos(home: &Path, n: u8) -> (String, String) {
-    let library = home.join("library").to_str().unwrap().to_owned();
+    let library = home
+        .join("library")
+        .to_str()
+        .expect("a UTF-8 path")
+        .to_owned();
     let init = offline(home, &["library", "init", &library]);
     assert!(init.status.success(), "{init:?}");
     let photos = home.join("photos");
-    std::fs::create_dir(&photos).unwrap();
+    std::fs::create_dir(&photos).expect("make the folder");
     for i in 0..n {
-        std::fs::write(photos.join(format!("{i}.jpg")), [0xFF, 0xD8, 0xFF, i]).unwrap();
+        std::fs::write(photos.join(format!("{i}.jpg")), [0xFF, 0xD8, 0xFF, i])
+            .expect("write a photo");
     }
-    (library, photos.to_str().unwrap().to_owned())
+    (library, photos.to_str().expect("a UTF-8 path").to_owned())
 }
 
 fn found(home: &Path, library: &str, query: &str) -> Vec<String> {

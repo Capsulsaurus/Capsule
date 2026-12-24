@@ -151,4 +151,4 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 ## Gaps
 
-The planned rules above, and [#1471](https://github.com/Capsulsaurus/Capsule/issues/1471).
+The planned rules above.

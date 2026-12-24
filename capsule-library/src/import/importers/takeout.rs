@@ -419,7 +419,9 @@ impl ExportWalk {
     /// than imported as one opaque original, which is what the user would find much later.
     fn absorb_named_file(&mut self, path: &Path) -> Result<(), AdapterError> {
         let name = file_name_lower(path);
-        if name.ends_with(".tgz") || name.ends_with(".tar.gz") {
+        // The name is already lower case.
+        let gzipped = Path::new(&name).extension().is_some_and(|ext| ext == "tgz");
+        if gzipped || name.ends_with(".tar.gz") {
             return Err(AdapterError::Archive {
                 archive: path.display().to_string(),
                 reason: "it is a .tgz. Request the export as .zip, or extract it first".to_owned(),

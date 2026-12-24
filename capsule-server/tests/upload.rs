@@ -517,9 +517,7 @@ async fn a_manifest_signed_by_another_device_of_the_account_is_admitted_on_its_s
     // because the device it names signed it under the key the directory publishes for it.
     let fixture = Fixture::working();
     let origin = Uuid::parse_str("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e7a").expect("a uuid");
-    fixture
-        .authority
-        .add_device(&user(), origin, jiff::Timestamp::UNIX_EPOCH);
+    fixture.authority.add_device(&user(), origin);
     let bearer = fixture.bearer().await;
     let (request, whole) = provenance_upload(&fixture.clock, |request| {
         request["manifest_envelope"]["created_by_device"] = origin.to_string().into();
@@ -4099,11 +4097,7 @@ fn bobs_request(fixture: &Fixture, bytes: &[u8]) -> serde_json::Value {
 async fn with_bob(role: Option<capsule_server::membership::MemberRole>) -> (Fixture, String) {
     let fixture = Fixture::working();
     let bob = capsule_server::store::UserId::new(BOB);
-    fixture.authority.add_device(
-        &bob,
-        bobs_device(),
-        capsule_server::store::Clock::now(&*fixture.clock),
-    );
+    fixture.authority.add_device(&bob, bobs_device());
     if let Some(role) = role {
         fixture.authority.share(&album(), &bob, role);
     }

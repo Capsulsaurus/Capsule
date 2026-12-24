@@ -251,7 +251,7 @@ fn measures_the_search_and_place_budgets() {
             let (id, lat, lon) = places[mix.below(assets) as usize];
             time(|| {
                 db.replace_location(&id, Some(&row(lat + 0.01, lon)))
-                    .unwrap()
+                    .unwrap();
             })
             .0
         })

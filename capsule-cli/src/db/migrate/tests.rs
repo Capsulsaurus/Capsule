@@ -12,6 +12,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226",
     "6d8664762888e8677fd8801a3c2d537847e176fb2dfe68b2371ab7d4066ffb00",
     "57c48ee34e6023aca54a0550f97e39ad789ff7cebfae02e2eef7c67b08ea6bcf",
+    "ca7d549aa6770971ea8e2dc8cc84f1d4cdd9d85c6154e5e2afb61804f1d5d049",
+    "654ddc54c5e30c5d574f35518de795884f0574870e3d840e2cc1e310dfbd6b39",
 ];
 
 fn render(step: &Step) -> String {
@@ -92,6 +94,7 @@ const CURRENT_TABLES: &[&str] = &[
     "peering_floor",
     "peering_tombstones",
     "sync_cursor",
+    "sync_marks",
     "synced_assets",
     "synced_held",
 ];
@@ -143,7 +146,7 @@ fn a_fresh_database_gets_the_current_schema_and_stamp() {
             from: 0,
             to: SCHEMA_VERSION,
             adopted: false,
-            applied: vec![STEP_0_TO_1.name, STEP_1_TO_2.name, STEP_2_TO_3.name],
+            applied: STEPS.iter().map(|step| step.name).collect(),
         }
     );
     assert_eq!(read_user_version(&conn).expect("reads"), SCHEMA_VERSION);
@@ -188,7 +191,10 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
     )
     .expect("writes version 1 rows");
     let outcome = migrate(&mut conn).expect("migrates");
-    assert_eq!(outcome.applied, [STEP_1_TO_2.name, STEP_2_TO_3.name]);
+    assert_eq!(
+        outcome.applied,
+        STEPS[1..].iter().map(|step| step.name).collect::<Vec<_>>()
+    );
     let cursor: (Vec<u8>, Option<i64>, bool) = conn
         .query_row(
             "SELECT cursor, epoch, resyncing FROM sync_cursor",
@@ -213,6 +219,57 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
         .query_row("SELECT verified FROM synced_assets", [], |row| row.get(0))
         .expect("reads");
     assert!(!verified, "nothing verified it, so it is not listed");
+}
+
+/// A version-4 database keeps its held entry, marked where a newer version made it, and the highest
+/// position of each album.
+#[test]
+fn a_version_four_held_entry_and_the_marks_are_kept() {
+    for (reason, newer) in [("newer_version", true), ("awaiting_keys", false)] {
+        let mut conn = memory();
+        for step in &STEPS[..4] {
+            let tx = conn.transaction().expect("begins");
+            apply_step(&tx, step).expect("applies");
+            tx.commit().expect("commits");
+        }
+        conn.execute(
+            "INSERT INTO synced_assets (asset_id, album_id, sync_seq, kind, original_held, tombstoned) \
+             VALUES ('YQ==', 'Yg==', 7, 'created', 1, 0)",
+            [],
+        )
+        .expect("writes");
+        conn.execute(
+            "INSERT INTO synced_held VALUES ('YQ==', 'Yg==', 9, 'created', 1, NULL, x'0a', \
+             'pending', ?1, 'why', 5)",
+            [reason],
+        )
+        .expect("writes");
+        conn.execute_batch("PRAGMA user_version = 4;")
+            .expect("stamps");
+        migrate(&mut conn).expect("migrates");
+        let held: (Vec<u8>, String, Option<i64>, bool, bool) = conn
+            .query_row(
+                "SELECT record, reason, waiting_since, newer, passed FROM synced_held",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("reads");
+        assert_eq!(held, (vec![0x0a], reason.to_owned(), Some(5), newer, false));
+        let mark: (String, i64) = conn
+            .query_row("SELECT album_id, sync_seq FROM sync_marks", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .expect("reads");
+        assert_eq!(mark, ("Yg==".to_owned(), 9));
+    }
 }
 
 /// The shape the sea-orm migrations left, as their SQLite DDL rendered it, with data in every

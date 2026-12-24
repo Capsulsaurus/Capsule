@@ -37,7 +37,8 @@ use http_body_util::BodyExt as _;
 use reqwest::Url;
 use tracing::instrument;
 
-use super::signer::{RequestSigner, fresh_nonce, signature_header};
+use super::signer::{fresh_nonce, signature_header};
+use crate::auth::OperationalKey;
 use crate::federation::PeerId;
 use crate::federation::hints::HintClaim;
 use crate::store::{AlbumId, Clock};
@@ -394,7 +395,7 @@ pub enum RemoteError {
 pub struct PeerClient {
     transport: Arc<PeerTransport>,
     base: String,
-    signer: Arc<dyn RequestSigner>,
+    signer: Arc<OperationalKey>,
     clock: Arc<dyn Clock>,
     gate: tokio::sync::Mutex<()>,
 }
@@ -405,7 +406,7 @@ impl PeerClient {
     pub fn new(
         backend: Arc<dyn rest::HttpBackend>,
         origin: Url,
-        signer: Arc<dyn RequestSigner>,
+        signer: Arc<OperationalKey>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         let base = origin.as_str().trim_end_matches('/').to_owned();
@@ -603,11 +604,11 @@ impl PeerClient {
     #[instrument(skip(self, claim), fields(base = %self.base, album = %claim.album_id))]
     pub async fn hint(&self, claim: HintClaim, limit: u64) -> Result<(), RemoteError> {
         let _gate = self.gate.lock().await;
-        let bytes = claim
-            .signing_bytes()
+        let signature = claim
+            .sign(&self.signer)
             .map_err(|error| RemoteError::Malformed(error.to_string()))?;
         let request = rest::types::PullHintRequest {
-            signature: BASE64.encode(self.signer.sign(&bytes)),
+            signature: BASE64.encode(signature.to_bytes()),
             home_server: claim.home_server,
             recipient_server: claim.recipient_server,
             nonce: claim.nonce,

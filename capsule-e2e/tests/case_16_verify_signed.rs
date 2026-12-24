@@ -16,7 +16,7 @@ use capsule_cli::remote::{self, PushOptions, RemoteConfig};
 use capsule_cli::session::SessionStore;
 use capsule_cli::verify::{AssetVerifyStatus, VerifyOptions};
 use capsule_e2e::fixtures::synthetic_jpeg;
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 use capsule_library::library::load_attestations;
 use capsule_sdk::verify::{StorageVerifyClient, VerifyTransport};
 
@@ -37,7 +37,6 @@ async fn e2e_case_16_signed_verify_keeps_a_verified_attestation_beside_the_recei
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
 
     let pushed = remote::push(

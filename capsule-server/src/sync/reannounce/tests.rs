@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
+use capsule_core::crypto::keys::{AmkVersion, DeviceDirectory, HybridSigningKey};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceRecord,
 };
@@ -25,7 +25,9 @@ use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{InMemoryLedger, OwnerLedger as _};
 use crate::quota::InMemoryQuota;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
-use crate::upload::{AuthorityError, AuthorityFuture, UploadPolicy, WriteAuthority, WriteRole};
+use crate::upload::{
+    AuthorityError, AuthorityFuture, DeviceInForce, UploadPolicy, WriteAuthority, WriteRole,
+};
 
 const ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e70";
 const OTHER_ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e71";
@@ -52,8 +54,8 @@ fn device() -> Uuid {
 struct Authority {
     /// `(caller, album)` pairs that may write, with the album's pin.
     writable: Mutex<BTreeMap<(String, String), String>>,
-    /// `(user, device)` → added at.
-    devices: Mutex<BTreeMap<(String, Uuid), Timestamp>>,
+    /// `(user, device)` → when it was revoked.
+    devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// Whether every question fails, as an unreachable database would.
     down: std::sync::atomic::AtomicBool,
 }
@@ -86,27 +88,41 @@ impl WriteAuthority for Authority {
         })
     }
 
-    fn device_added_at<'a>(
-        &'a self,
-        user: &'a UserId,
-        device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
-        Box::pin(async move {
-            let devices = self
-                .devices
-                .lock()
-                .map_err(|_| AuthorityError::unavailable("poisoned"))?;
-            Ok(devices.get(&(user.as_str().to_owned(), device)).copied())
-        })
-    }
-
     fn device_directory<'a>(
         &'a self,
-        _user: &'a UserId,
-    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
-        // Re-announcement re-indexes manifests through its own checks and never finalizes an
-        // upload, so the signer check that reads this is never reached here.
-        Box::pin(async move { Ok(None) })
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<DeviceDirectory>> {
+        Box::pin(async move { Ok(self.directory(user)) })
+    }
+}
+
+impl Authority {
+    /// `user`'s directory in force, as the devices recorded for them make it.
+    fn directory(&self, user: &UserId) -> Option<DeviceDirectory> {
+        let devices = self.devices.lock().expect("no case panics holding it");
+        let listed: Vec<_> = devices
+            .iter()
+            .filter(|((holder, _), _)| holder == user.as_str())
+            .map(|((_, device), revoked_at)| {
+                crate::ledger::directory::tests::device(
+                    *device,
+                    &HybridSigningKey::from_seed64(&[1; 64]),
+                    // Later than every manifest here, so nothing passes by reading it.
+                    "2999-01-01T00:00:00Z",
+                    revoked_at.as_deref(),
+                )
+            })
+            .collect();
+        if listed.is_empty() {
+            return None;
+        }
+        let document = crate::ledger::directory::tests::document(
+            &HybridSigningKey::from_seed64(&[3; 64]),
+            Uuid::parse_str(user.as_str()).expect("a uuid"),
+            1,
+            listed,
+        );
+        Some(capsule_core::cbor::from_slice(&document).expect("a directory decodes"))
     }
 }
 
@@ -118,10 +134,13 @@ impl AuthorityFacts for Authority {
         write: &mut dyn FnMut(Result<(), AuthorityFault>),
     ) -> Result<(), crate::store::StoreError> {
         let writable = self.writable.lock().expect("no case panics holding it");
-        let devices = self.devices.lock().expect("no case panics holding it");
+        let device = DeviceInForce::judge(
+            self.directory(&authority.uploader).as_ref(),
+            authority.device,
+        );
         let uploader = authority.uploader.as_str().to_owned();
         let album = (uploader.clone(), authority.album.as_str().to_owned());
-        write(if !devices.contains_key(&(uploader, authority.device)) {
+        write(if device.is_err() {
             Err(AuthorityFault::DeviceNotAuthorized)
         } else if writable.get(&album) != Some(&authority.protocol_pin) {
             Err(AuthorityFault::AlbumNotWritable)
@@ -195,7 +214,7 @@ impl Server {
             directory_ledgered: std::sync::atomic::AtomicBool::new(false),
         };
         server.writable(alice(), ALBUM);
-        server.publish_device(alice(), device(), Timestamp::UNIX_EPOCH);
+        server.publish_device(alice(), device());
         server
     }
 
@@ -207,12 +226,12 @@ impl Server {
             .insert((user.to_string(), album.to_owned()), PIN.to_owned());
     }
 
-    fn publish_device(&self, user: Uuid, device: Uuid, added_at: Timestamp) {
+    fn publish_device(&self, user: Uuid, device: Uuid) {
         self.authority
             .devices
             .lock()
             .expect("unpoisoned")
-            .insert((user.to_string(), device), added_at);
+            .insert((user.to_string(), device), None);
     }
 
     /// Ledger Alice's published directory once, before anything of hers, as her publish did: a
@@ -355,6 +374,7 @@ impl Asset {
             chunk_root: Hash32([0; 32]),
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
+            key_epoch: None,
             metadata_blob_hash: binds.then(|| hash_bytes(&self.metadata)),
             metadata_key_commitment: binds
                 .then(|| hash_bytes(&self.metadata))
@@ -751,6 +771,44 @@ async fn missing_blobs_are_named_and_nothing_is_restored() {
     );
 }
 
+/// A manifest may name an address its signer only read somewhere. Bytes that another owner's asset
+/// holds are answered as bytes the store lacks, and nothing is restored (#1785).
+#[tokio::test]
+async fn a_blob_filed_under_another_owner_is_answered_as_missing() {
+    // The row a restore builds, refiled under Bob in another server's index.
+    let theirs = Asset::new("bobs");
+    let elsewhere = Server::new();
+    theirs.hold(&elsewhere).await;
+    let theirs_create = theirs.create();
+    elsewhere.store(&theirs_create).await;
+    elsewhere.reannounce(alice(), &theirs_create).await;
+    let mut row = elsewhere
+        .index
+        .read(&theirs.asset_id())
+        .await
+        .expect("read")
+        .expect("restored");
+    row.owner_id = OwnerId::new(bob().to_string());
+    row.album_id = AlbumId::new(OTHER_ALBUM);
+
+    let server = Server::new();
+    theirs.hold(&server).await;
+    server.index.restore(row).await.expect("Bob's row is filed");
+
+    let mut mine = Asset::new("alices");
+    server.store(&mine.metadata).await;
+    mine.original = theirs.original.clone();
+    let create = mine.create();
+    server.store(&create).await;
+    assert_eq!(
+        server.reannounce(alice(), &create).await,
+        Answer::MissingBlobs {
+            asset: mine.asset_id(),
+            missing: vec![address(&theirs.original)],
+        }
+    );
+}
+
 #[tokio::test]
 async fn a_head_whose_predecessor_the_store_lacks_names_it() {
     let server = Server::new();
@@ -778,11 +836,73 @@ async fn a_head_whose_predecessor_the_store_lacks_names_it() {
     );
 }
 
+/// A record may chain onto any address its signer writes down. Whatever the store has there that is
+/// not a manifest of this asset, or is filed under somebody else, is answered as an absent one is,
+/// for an asset the index lacks and for one it holds behind the head (#1785).
+#[tokio::test]
+async fn what_the_store_holds_at_a_named_predecessor_is_not_told() {
+    let theirs = Asset::new("bobs");
+    let elsewhere = Server::new();
+    theirs.hold(&elsewhere).await;
+    let theirs_create = theirs.create();
+    elsewhere.store(&theirs_create).await;
+    elsewhere.reannounce(alice(), &theirs_create).await;
+    let mut row = elsewhere
+        .index
+        .read(&theirs.asset_id())
+        .await
+        .expect("read")
+        .expect("restored");
+    row.owner_id = OwnerId::new(bob().to_string());
+    row.album_id = AlbumId::new(OTHER_ALBUM);
+
+    let mine = Asset::new("alices");
+    // A manifest of the caller's own asset, which somebody else's row also names.
+    let filed = mine.after(b"nothing here", Action::DerivativeAdd);
+    // A manifest of another asset, which no row names.
+    let unfiled = Asset::new("another").create();
+    for indexed in [false, true] {
+        let server = Server::new();
+        server.store(&unfiled).await;
+        theirs.hold(&server).await;
+        server.store(&theirs_create).await;
+        server.store(&filed).await;
+        let mut theirs_row = row.clone();
+        theirs_row.superseded.push(address(&filed));
+        server.index.restore(theirs_row).await.expect("Bob's row");
+        server.store(b"not a manifest").await;
+        mine.hold(&server).await;
+        if indexed {
+            let create = mine.create();
+            server.store(&create).await;
+            server.reannounce(alice(), &create).await;
+        }
+
+        for prior in [
+            &b"absent"[..],
+            b"not a manifest",
+            &theirs_create,
+            &filed,
+            &unfiled,
+        ] {
+            let head = mine.after(prior, Action::DerivativeAdd);
+            assert_eq!(
+                server.reannounce(alice(), &head).await,
+                Answer::MissingBlobs {
+                    asset: mine.asset_id(),
+                    missing: vec![address(prior)],
+                },
+                "{indexed}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_manifest_another_account_signed_is_refused() {
     let server = Server::new();
     server.writable(bob(), ALBUM);
-    server.publish_device(bob(), device(), Timestamp::UNIX_EPOCH);
+    server.publish_device(bob(), device());
     let asset = Asset::new("alices");
     asset.hold(&server).await;
     let create = asset.create();
@@ -859,12 +979,11 @@ async fn write_authority_is_decided_as_an_upload_decides_it() {
         }
     ));
 
-    // The device was added after the manifest was signed.
+    // The device is revoked in the directory in force now, whatever the manifest's own time says.
     let server = Server::new();
-    server.publish_device(
-        alice(),
-        device(),
-        at() + jiff::SignedDuration::from_hours(1),
+    server.authority.devices.lock().expect("unpoisoned").insert(
+        (alice().to_string(), device()),
+        Some("2999-01-01T00:00:00Z".to_owned()),
     );
     assert!(matches!(
         server.reannounce(alice(), &create).await,

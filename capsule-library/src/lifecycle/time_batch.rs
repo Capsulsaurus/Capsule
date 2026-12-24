@@ -1,7 +1,7 @@
 //! Correcting the capture time of many assets at once (design/metadata § Batch Time Corrections).
 //!
 //! A batch is planned, shown, and then written: every asset's signed update commits in one act
-//! ([`Workspace::commit_states`]), so a crash or a refusal leaves none of them changed. What each
+//! (`Workspace::commit_states`), so a crash or a refusal leaves none of them changed. What each
 //! asset was dated before is kept under `.library/time-batches/`, and undoing a batch is one more
 //! batch that writes those values back.
 

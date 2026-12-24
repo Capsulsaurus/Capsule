@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::federation::pull::signer::Ed25519RequestSigner;
+use crate::auth::OperationalKey;
 use crate::federation::scheme::{REQUEST_SIGNATURE_HEADER, RequestClaim, RequestSignature};
 use crate::store::SystemClock;
 
@@ -94,13 +94,11 @@ impl rest::HttpBackend for Scripted {
     }
 }
 
-fn signer() -> Arc<Ed25519RequestSigner> {
-    let random = ring::rand::SystemRandom::new();
-    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&random).expect("a key");
-    Arc::new(Ed25519RequestSigner::from_pkcs8(pkcs8.as_ref()).expect("it reads"))
+fn signer() -> Arc<OperationalKey> {
+    Arc::new(OperationalKey::from_seed(&[3; 32]))
 }
 
-fn client_over(peer: &Arc<Scripted>, signer: Arc<Ed25519RequestSigner>) -> PeerClient {
+fn client_over(peer: &Arc<Scripted>, signer: Arc<OperationalKey>) -> PeerClient {
     let origin = origin_of(&PeerId::new("home.test")).expect("an origin");
     PeerClient::new(peer.clone(), origin, signer, Arc::new(SystemClock))
 }
@@ -160,7 +158,7 @@ async fn a_page_is_fetched_signed_and_presented() {
     let parsed = RequestSignature::parse(signature.as_deref().expect("signed")).expect("parses");
     let claim = RequestClaim::new("GET", "/v1/sync", TOKEN, parsed.signed_at, &parsed.nonce);
     parsed
-        .verify(&claim, &signer.public_key())
+        .verify(&claim, &signer.verifying_key())
         .expect("the issuer's verifier admits it");
 }
 
@@ -308,7 +306,7 @@ async fn a_blob_is_fetched_by_its_signed_path() {
         &parsed.nonce,
     );
     parsed
-        .verify(&claim, &signer.public_key())
+        .verify(&claim, &signer.verifying_key())
         .expect("verifies");
 }
 
@@ -354,8 +352,8 @@ async fn a_refresh_is_signed_over_its_own_path() {
         &serde_json::json!({
             "token": "successor",
             "jti": "j2",
-            "expires_at": "2026-11-03T00:00:00Z",
-            "not_after": "2026-12-01T00:00:00Z",
+            "expires_in": 21600,
+            "grant_expires_in": 86400,
             "replayed": false,
         }),
     ));
@@ -380,7 +378,7 @@ async fn a_refresh_is_signed_over_its_own_path() {
         &parsed.nonce,
     );
     parsed
-        .verify(&claim, &signer.public_key())
+        .verify(&claim, &signer.verifying_key())
         .expect("verifies");
 }
 

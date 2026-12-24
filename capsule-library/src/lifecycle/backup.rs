@@ -15,7 +15,7 @@ use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
-use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey, Signer};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
@@ -23,7 +23,7 @@ use capsule_core::crypto::provenance::{
     AssetManifest, ProvenanceChain, ProvenanceRecord, sealing_manifest,
 };
 use capsule_core::crypto::pwkdf::WrappedSecret;
-use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
+use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome};
 use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
@@ -210,9 +210,8 @@ impl Workspace {
     fn backup_input(&self) -> Result<BackupInput> {
         let PeerExport { assets, mut amks } = self.backup_assets()?;
 
-        // Each exported album's public authority. Only the reference ledger travels: an MLS
-        // authority's exported state holds the group's private secrets, which a backup must not
-        // escrow, so such an album exports unverifiable until its ledger has a public form.
+        // Each exported album's public ledger. The album's MLS group stays behind: its state holds
+        // this device's leaf secrets.
         let mut authorities = BTreeMap::new();
         for album_id in amks.keys().map(|(album, _)| *album) {
             match self.authorities.get(&album_id) {
@@ -284,8 +283,29 @@ impl Workspace {
                 .manifest
                 .core;
             let original = self.verified_original(asset, album, head)?;
-            let epoch = head.amk_version.0;
-            amks.insert((asset.album_id, epoch), album.amks[&epoch]);
+            // The head's own epoch, the one its file key comes from, and the one that sealed the
+            // metadata blob, which a later delete does not seal again.
+            let sealed_in = asset
+                .chain
+                .records()
+                .iter()
+                .rev()
+                .map(|record| &record.manifest.core)
+                .find(|core| core.action.binds_metadata_blob())
+                .map(|core| core.amk_version);
+            for epoch in [
+                Some(head.amk_version),
+                Some(head.file_key_epoch()),
+                sealed_in,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let amk = album.amks.get(&epoch.0).ok_or_else(|| {
+                    LifecycleError::NotFound(format!("album epoch {} key", epoch.0))
+                })?;
+                amks.insert((asset.album_id, epoch.0), *amk);
+            }
             // The asset's evidence logs — custody receipts and signed storage attestations — if
             // the client has persisted them beside the chain. A log that exists and cannot be
             // read fails the export: an artifact silently missing its evidence is the loss the
@@ -632,12 +652,16 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::RestoredChain`] naming the first record that does not stand.
+    /// [`LifecycleError::NewerVersion`] when a newer version wrote the asset's files here, which a
+    /// restore would replace, and [`LifecycleError::RestoredChain`] naming the first record that
+    /// does not stand.
     fn restored_stands(
         &self,
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
     ) -> Result<()> {
+        // Before anything of the asset is written, its evidence logs included.
+        self.ensure_replaceable(&restored.asset_id)?;
         self.chain_stands(
             restored.asset_id,
             restored.album_id,
@@ -670,10 +694,6 @@ impl Workspace {
             why,
             pending: false,
         };
-        let authority = self.authority(&album_id).map_err(|error| ChainFault {
-            why: error.to_string(),
-            pending: true,
-        })?;
         let last = records.len();
         let head_epoch = records
             .last()
@@ -687,13 +707,18 @@ impl Workspace {
             {
                 return Err(refuse(format!("record {position} is not one of its chain")));
             }
-            let outcome = verify_asset_hashed(
-                &record.manifest,
-                &core.ciphertext_hash,
-                directory,
-                authority,
-                head,
-            );
+            let outcome = self
+                .judge_record(
+                    &album_id,
+                    &record.manifest,
+                    &core.ciphertext_hash,
+                    directory,
+                    head,
+                )
+                .map_err(|error| ChainFault {
+                    why: error.to_string(),
+                    pending: true,
+                })?;
             match outcome {
                 VerifyOutcome::Accept => {}
                 // Reached only once every signature and the placement have verified, so all that
@@ -744,6 +769,7 @@ impl Workspace {
     ///
     /// [`LifecycleError::Purged`] for an asset this workspace purged,
     /// [`LifecycleError::NotFound`] when the album or its epoch is not held,
+    /// [`LifecycleError::NewerVersion`] when a newer version wrote the asset's files here,
     /// [`LifecycleError::RestoredChain`] when a record of its chain does not verify, and
     /// [`LifecycleError::RestoredMetadata`] when the sealed metadata does not stand (nothing is
     /// written in any of these), or the I/O, chain or index failure that stopped the write.
@@ -885,6 +911,7 @@ impl Workspace {
             OriginalOwner::Device,
         )?;
         self.assets.insert(restored.asset_id, asset);
+        self.admit_if_late(&restored.asset_id)?;
         if let Some(superseded) = &superseded {
             self.settle_replaced(superseded, fetched)?;
         }
@@ -1012,8 +1039,14 @@ impl Workspace {
                 .get(&album_id)
                 .map(|ledger| PersistedAuthority::Reference(Box::new(ledger.clone())));
             let carried_authority = carried.is_some();
-            let (added, authority_adopted) =
-                merge_album(&mut store, album_id, &name, rows, carried)?;
+            let (added, authority_adopted) = merge_album(
+                &mut store,
+                album_id,
+                &name,
+                rows,
+                carried,
+                &self.device_signer,
+            )?;
             recovered_epochs += added;
             tracing::info!(
                 album_id = %album_id,
@@ -1234,6 +1267,7 @@ fn merge_album(
     name: &str,
     rows: Vec<AmkRow>,
     carried: Option<PersistedAuthority>,
+    dsk: &Arc<dyn Signer>,
 ) -> Result<(usize, bool)> {
     let had_authority = store.get(&album_id).is_some_and(|a| a.authority.is_some());
     let carried_authority = carried.is_some();
@@ -1244,7 +1278,7 @@ fn merge_album(
             .get(&album_id)
             .expect("merge_amks leaves the album in the store");
         if let Some(authority) = &persisted.authority {
-            authority.restore(album_id, &persisted.held_epochs())?;
+            authority.restore(album_id, &persisted.held_epochs(), dsk)?;
         }
     }
     Ok((added, adopted))

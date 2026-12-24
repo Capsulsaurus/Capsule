@@ -1365,15 +1365,8 @@ async fn accept_with(
         let taken = Contents::open(file)
             .map_err(|error| PeerFailure::new(&subject, "read", error.to_string()))
             .and_then(|contents| {
-                accept_hand_off(
-                    &contents,
-                    &trust,
-                    versions,
-                    device,
-                    &remote.protocol_version,
-                    &inbox,
-                )
-                .map_err(|error| PeerFailure::delegation(&subject, &error))
+                accept_hand_off(&contents, &trust, versions, device, &inbox)
+                    .map_err(|error| PeerFailure::delegation(&subject, &error))
             });
         match taken {
             Ok((_, ack)) => {
@@ -1403,21 +1396,13 @@ async fn accept_with(
             trust: &trust,
             versions,
         };
-        listen(
-            listener,
-            local,
-            &remote.protocol_version,
-            &inbox,
-            &mut summary,
-        )
-        .await;
+        listen(listener, local, &inbox, &mut summary).await;
     }
 
     let hand_offs = HandOffClient::new(session.clone(), &remote.auth_endpoint);
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ))
     .with_connection_class(options.connection);
     let scheduler = StagedScheduler::new(options.policy, options.connection);
@@ -1432,7 +1417,6 @@ async fn accept_with(
         trust: &trust,
         versions,
         workspace,
-        max_protocol: &remote.protocol_version,
         server: hand_offs,
         upload,
         scheduler,
@@ -1468,7 +1452,6 @@ async fn accept_with(
 async fn listen(
     listener: &PeerListener,
     local: LocalPeer<'_>,
-    max_protocol: &str,
     inbox: &FileInbox,
     summary: &mut AcceptSummary,
 ) {
@@ -1529,7 +1512,6 @@ async fn listen(
             local.trust,
             local.versions,
             local.device_id,
-            max_protocol,
             inbox,
             &incoming,
         )
@@ -1747,7 +1729,6 @@ struct CourierLeg<'a> {
     trust: &'a PinnedTrust,
     versions: &'a dyn DirectoryVersions,
     workspace: &'a Workspace,
-    max_protocol: &'a str,
     server: HandOffClient,
     upload: UploadClient,
     scheduler: StagedScheduler,
@@ -1779,7 +1760,6 @@ impl CourierLeg<'_> {
             self.trust,
             self.versions,
             self.workspace.device_id(),
-            self.max_protocol,
         ) {
             Ok(verified) => verified,
             Err(error) => {

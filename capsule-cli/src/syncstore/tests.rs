@@ -50,6 +50,7 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0xB1),
@@ -115,7 +116,7 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
     let album_b = b"album-b".to_vec();
 
     // A fresh store starts at the sentinel with no high-water marks.
-    let mut state = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let mut state = load_sync_state(&db).await.unwrap();
     assert!(state.cursor().is_start());
 
     let page1 = page(
@@ -138,7 +139,7 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
     assert_eq!(written, 3);
 
     // Simulate a restart: reload the state from disk.
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.cursor().as_bytes(), &[0x11u8; 41]);
     assert_eq!(reloaded.high_water(&album_a), Some(2));
     assert_eq!(reloaded.high_water(&album_b), Some(7));
@@ -175,7 +176,7 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
     begin_resync(&db, 1).await.unwrap();
     assert!(is_resyncing(&db).await.unwrap());
 
-    let mut reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let mut reloaded = load_sync_state(&db).await.unwrap();
     assert!(reloaded.cursor().is_start());
     assert_eq!(reloaded.high_water(&album), Some(0));
     assert_eq!(list_assets(&db, true).await.unwrap().len(), 2);
@@ -194,7 +195,7 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
     )
     .await
     .unwrap();
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
     assert_eq!(reloaded.epoch(), Some(1), "the epoch survives a restart");
     assert!(
@@ -246,7 +247,7 @@ async fn upsert_advances_and_delete_tombstones() {
         "tombstoned assets are still present when requested"
     );
     // The high-water mark still reflects the delete's sequence.
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
 
     let _ = std::fs::remove_file(path);
@@ -834,6 +835,187 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The store holds `asset` from a newer version, over `verified`, an entry it had applied.
+async fn hold_newer(db: &LocalDb, verified: FeedEntry, newer: FeedEntry) {
+    let hold = Hold::pending(Hold::NEWER, "a newer version made it");
+    let held = HashMap::from([(newer.asset_id.clone(), hold)]);
+    for (entry, held) in [(verified, HashMap::new()), (newer, held)] {
+        persist_page(db, &page(vec![entry], 0x41), &HashSet::new(), &held)
+            .await
+            .unwrap();
+    }
+}
+
+/// The records held, in the order they were served.
+async fn held_records(db: &LocalDb) -> Vec<Vec<u8>> {
+    db.call(|conn| {
+        conn.prepare("SELECT record FROM synced_held ORDER BY sync_seq, rowid")?
+            .query_map([], |row| row.get(0))?
+            .collect()
+    })
+    .await
+    .unwrap()
+}
+
+/// What a newer version made is let go by an entry that follows it and by the server's purge, and
+/// by no other page. An entry that did not verify is held beside it, and the asset stays closed to
+/// edits.
+#[tokio::test]
+async fn what_a_newer_version_made_is_let_go_only_by_what_follows_it() {
+    let asset = Uuid::from_u128(0x55);
+    let id = asset.as_bytes().to_vec();
+    let with = |seq, manifest_cbor: Vec<u8>| FeedEntry {
+        manifest_cbor,
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    let prior_of = |prior: &[u8]| {
+        let mut core = core(asset, Action::MetadataUpdate, None);
+        core.prior_provenance_hash = Some(hash_bytes(prior));
+        capsule_core::cbor::to_canonical_vec(&signed(core)).unwrap()
+    };
+    let first = record(asset, Action::MetadataUpdate, None);
+    let mut later = core(asset, Action::MetadataUpdate, None);
+    later.protocol_version = "2999-01-01".into();
+    let unread = capsule_core::cbor::to_canonical_vec(&signed(later)).unwrap();
+    let read = prior_of(&first);
+    let refused = Hold {
+        state: HoldState::Quarantined,
+        reason: "wrong_change",
+        detail: String::new(),
+    };
+
+    let purge = FeedEntry {
+        purged: true,
+        ..delete(asset, 3, Vec::new(), "2026-02-02T00:00:00Z")
+    };
+    let other = with(3, prior_of(b"another"));
+    let none = Hold::no_library;
+    // What is held, the entry after it, its verdict, and the records then held.
+    let cases = [
+        (
+            "applied, unrelated",
+            &unread,
+            other.clone(),
+            None,
+            vec![&unread],
+        ),
+        (
+            "applied, following",
+            &unread,
+            with(3, prior_of(&unread)),
+            None,
+            Vec::new(),
+        ),
+        ("purged", &unread, purge, None, Vec::new()),
+        (
+            "unjudged",
+            &unread,
+            other.clone(),
+            Some(none()),
+            vec![&unread, &other.manifest_cbor],
+        ),
+        (
+            "unjudged, read",
+            &read,
+            other.clone(),
+            Some(none()),
+            vec![&read, &other.manifest_cbor],
+        ),
+        (
+            "refused",
+            &read,
+            other.clone(),
+            Some(refused),
+            vec![&read, &other.manifest_cbor],
+        ),
+    ];
+    for (case, held, next, verdict, expected) in cases {
+        let (db, path) = temp_db().await;
+        hold_newer(&db, with(1, first.clone()), with(2, held.clone())).await;
+        let verdicts: HashMap<_, _> = verdict.map(|hold| (id.clone(), hold)).into_iter().collect();
+        persist_page(&db, &page(vec![next], 0x42), &HashSet::new(), &verdicts)
+            .await
+            .unwrap();
+        let now = held_records(&db).await;
+        assert_eq!(now.iter().collect::<Vec<_>>(), expected, "{case}");
+        let held = unverified(&db).await.unwrap();
+        let newer = held.iter().filter(|entry| entry.newer_version).count();
+        assert_eq!(newer, usize::from(!expected.is_empty()), "{case}");
+        let state = load_sync_state(&db).await.unwrap();
+        assert_eq!(state.high_water(b"album"), Some(3), "{case}");
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// An entry this version can read after an update, but cannot verify yet, stays a newer version's.
+#[tokio::test]
+async fn a_newer_versions_entry_says_what_it_waits_for() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x56);
+    let made = |seq| FeedEntry {
+        manifest_cbor: record(asset, Action::MetadataUpdate, None),
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    hold_newer(&db, made(1), made(2)).await;
+    // D10: the reason says what it waits for, and the wait for a key begins.
+    let hold = Hold::pending(Hold::AWAITING_KEYS, "");
+    judge_held(&db, Which::All, async |_, _| Err(hold.clone()))
+        .await
+        .unwrap();
+    let held = unverified(&db).await.unwrap().remove(0);
+    assert!(held.newer_version && held.waiting_since.is_some());
+    assert_eq!(held.reason, Hold::AWAITING_KEYS);
+    let advice = unverified_advice(&[held]).join("\n");
+    assert!(!advice.contains("Update Capsule"), "{advice}");
+
+    judge_held(&db, Which::All, async |_, _| Ok(()))
+        .await
+        .unwrap();
+    assert!(unverified(&db).await.unwrap().is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+/// The window of a verified delete has closed, and a newer version's record is held beside it: it
+/// may be the restore, so no purge is recorded, until the server states one.
+#[tokio::test]
+async fn an_elapsed_window_is_no_purge_while_a_newer_record_is_held() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x57);
+    let until = Some("2026-03-01T00:00:00Z");
+    let deletion = delete(
+        asset,
+        1,
+        record(asset, Action::Delete, until),
+        "2026-02-01T00:00:00Z",
+    );
+    let newer = entry(b"album", asset.as_bytes(), 2, ChangeKind::Updated);
+    hold_newer(&db, deletion, newer).await;
+    // The same for an entry this version reads and has not judged: it may be the restore too.
+    let hold = Hold::no_library();
+    judge_held(&db, Which::All, async |_, _| Err(hold.clone()))
+        .await
+        .unwrap();
+    let at = ts("2026-04-01T00:00:00Z");
+    assert_eq!(record_elapsed_purges(&db, at).await.unwrap(), 0);
+    assert!(load_tombstones(&db).await.unwrap().is_empty());
+    assert!(retention_stored(&synced_rows(&db).await, asset).is_some());
+
+    let purge = FeedEntry {
+        purged: true,
+        ..delete(asset, 3, Vec::new(), "2026-04-01T00:00:00Z")
+    };
+    persist_page(
+        &db,
+        &page(vec![purge], 0x43),
+        &HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record_elapsed_purges(&db, at).await.unwrap(), 1);
+    let _ = std::fs::remove_file(path);
+}
+
 /// A verified head is remembered with the wrapped key it binds, so that the record after it can be
 /// held to M6. A replace that leaves the wrapped key leaves its binding too.
 #[tokio::test]
@@ -873,3 +1055,56 @@ async fn a_verified_head_is_remembered_with_its_wrapped_key() {
     }
     let _ = std::fs::remove_file(path);
 }
+
+/// The user drops one held entry by its hash. What verified, the marks and the other entries stay,
+/// and an asset with several is asked which.
+#[tokio::test]
+async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x58).to_string();
+    let with = |seq, manifest_cbor: Vec<u8>| FeedEntry {
+        manifest_cbor,
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    assert!(matches!(
+        forget(&db, &asset, None).await,
+        Err(ForgetError::NothingHeld(_))
+    ));
+    let verified = with(1, record(Uuid::from_u128(0x58), Action::Create, None));
+    let (first, second) = (with(2, b"one".to_vec()), with(3, b"two".to_vec()));
+    hold_newer(&db, verified.clone(), first.clone()).await;
+    let hold = HashMap::from([(second.asset_id.clone(), Hold::no_library())]);
+    persist_page(
+        &db,
+        &page(vec![second.clone()], 0x42),
+        &HashSet::new(),
+        &hold,
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        forget(&db, &asset, None).await,
+        Err(ForgetError::SeveralHeld { .. })
+    ));
+    let head = hash_bytes(&verified.manifest_cbor).to_hex();
+    assert!(matches!(
+        forget(&db, &asset, Some(&head)).await,
+        Err(ForgetError::NoSuchEntry { .. })
+    ));
+    let last = hash_bytes(&second.manifest_cbor).to_hex();
+    let forgotten = forget(&db, &asset, Some(&last)).await.unwrap();
+    assert_eq!((forgotten.entry, forgotten.left), (last, 1));
+    assert_eq!(held_records(&db).await, [first.manifest_cbor]);
+    assert_eq!(forget(&db, &asset, None).await.unwrap().reason, Hold::NEWER);
+
+    assert!(held_records(&db).await.is_empty());
+    let rows = synced_rows(&db).await;
+    assert!(rows.len() == 1 && rows[0].verified && rows[0].sync_seq == 1);
+    // The position of a dropped entry is still a floor.
+    let state = load_sync_state(&db).await.unwrap();
+    assert_eq!(state.high_water(b"album"), Some(3));
+    let _ = std::fs::remove_file(path);
+}
+
+mod model;

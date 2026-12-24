@@ -46,7 +46,7 @@ async fn server_info_is_public_and_names_this_server() {
     assert_eq!(body["server_id"], SERVER_ORIGIN);
     assert_eq!(body["api_base_url"], "https://capsule.test/v1");
     assert_eq!(body["protocol_version"]["max"], PROTOCOL_VERSION);
-    assert_eq!(body["signing_algorithm"], "ed25519");
+    assert_eq!(body["signing_algorithm"], "hybrid-ed25519-mldsa65");
 }
 
 #[tokio::test]
@@ -67,7 +67,7 @@ async fn server_info_publishes_the_key_its_own_tokens_verify_under() {
         .expect("the published key is base64");
 
     assert_eq!(published, fixture.tokens.public_key());
-    assert_eq!(published.len(), 32, "a raw Ed25519 public key");
+    assert_eq!(published.len(), 32 + 1952, "both halves of the key");
 }
 
 #[tokio::test]
@@ -147,7 +147,7 @@ async fn the_revocation_list_publishes_what_was_revoked_and_says_how_stale_it_ma
     let revoked = body["revoked"].as_array().expect("revoked is an array");
     assert_eq!(revoked.len(), 1);
     assert_eq!(revoked[0]["jti"], "01937b7c-0000-7000-8000-0000000000aa");
-    assert_eq!(revoked[0]["expires_at"], expires_at.to_string());
+    assert_eq!(revoked[0]["expires_in"], 2 * 3600);
 }
 
 #[tokio::test]
@@ -249,23 +249,23 @@ async fn a_peer_that_cannot_refresh_the_list_stops_honoring_tokens() {
 /// the store noticing.
 async fn fetch_list(fixture: &Fixture) -> PublishedRevocations {
     let body = record(fixture, "/.well-known/capsule/revoked-jti").await;
+    let generated_at = body["generated_at"]
+        .as_str()
+        .expect("generated_at is a string")
+        .parse::<Timestamp>()
+        .expect("generated_at is RFC 3339");
     PublishedRevocations {
-        generated_at: body["generated_at"]
-            .as_str()
-            .expect("generated_at is a string")
-            .parse::<Timestamp>()
-            .expect("generated_at is RFC 3339"),
+        generated_at,
         revoked: body["revoked"]
             .as_array()
             .expect("revoked is an array")
             .iter()
             .map(|entry| RevokedToken {
                 jti: entry["jti"].as_str().expect("jti is a string").to_owned(),
-                expires_at: entry["expires_at"]
-                    .as_str()
-                    .expect("expires_at is a string")
-                    .parse::<Timestamp>()
-                    .expect("expires_at is RFC 3339"),
+                expires_at: generated_at
+                    + SignedDuration::from_secs(
+                        entry["expires_in"].as_i64().expect("expires_in is seconds"),
+                    ),
             })
             .collect(),
     }

@@ -10985,7 +10985,7 @@
     "source": "865e89de78d94c74"
   },
   "network.ask.upload_body": {
-    "message": "{count, plural, zero {# ملف، حوالي {size}.} one {ملف واحد، حوالي {size}.} two {ملفان، حوالي {size}.} few {# ملفات، حوالي {size}.} many {# ملفًا، حوالي {size}.} other {# ملف، حوالي {size}.}}",
+    "message": "{count, plural, zero {# ملف، حوالي {size}.} one {# ملف، حوالي {size}.} two {# ملف، حوالي {size}.} few {# ملفات، حوالي {size}.} many {# ملفًا، حوالي {size}.} other {# ملف، حوالي {size}.}}",
     "origin": "machine",
     "source": "a8566574761708a5"
   },

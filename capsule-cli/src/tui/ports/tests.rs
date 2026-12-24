@@ -385,10 +385,10 @@ async fn import_and_push_effects_come_back_as_their_screens_actions() {
     };
     assert_eq!(
         perform(&Pushing, Effect::Push(PushEffect::Run(retry))).await,
-        Action::Push(PushAction::Finished(Ok(PushSummary {
+        Action::Push(PushAction::Finished(Ok(Box::new(PushSummary {
             assets: 1,
             ..PushSummary::default()
-        })))
+        }))))
     );
     assert_eq!(
         perform(&Pushing, Effect::Push(PushEffect::Watch)).await,
@@ -995,12 +995,11 @@ impl crate::oidc::Ceremony for ScriptedBrowser {
         &self,
         redirect_uri: &str,
     ) -> Result<capsule_sdk::auth::OidcAuthorization, remote::RemoteError> {
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(capsule_sdk::auth::OidcAuthorization {
             authorization_url: format!("https://idp.test/authorize?redirect_uri={redirect_uri}"),
             state: secrecy::SecretString::from(BROWSER_STATE),
             binding: secrecy::SecretString::from("binding"),
-            expires_by: now + 600,
+            expires_in: 600,
         })
     }
 

@@ -5,6 +5,7 @@
 //! An archive cannot take an entry back, so when one fails the part is written again without it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write as _};
 use std::ops::ControlFlow;
@@ -333,10 +334,10 @@ fn closing(plan: &Plan, at: usize, entries: &[Written]) -> [(&'static str, Vec<u
     manifest.push(b'\n');
     let mut sums = String::new();
     for entry in entries {
-        sums.push_str(&format!("{}  {}\n", entry.sha256, entry.path));
+        let _ = writeln!(sums, "{}  {}", entry.sha256, entry.path);
     }
     let digest: [u8; 32] = Sha256::digest(&manifest).into();
-    sums.push_str(&format!("{}  {MANIFEST}\n", hex::encode(digest)));
+    let _ = writeln!(sums, "{}  {MANIFEST}", hex::encode(digest));
     [(MANIFEST, manifest), (SUMS, sums.into_bytes())]
 }
 
@@ -654,27 +655,26 @@ impl Run<'_, '_> {
                 .parts
                 .get(&at)
                 .filter(|done| path.metadata().is_ok_and(|meta| meta.len() == done.size));
-            let done = match kept.cloned() {
-                Some(done) => done,
-                None => {
-                    let mut left_out = BTreeMap::new();
-                    let done = loop {
-                        // What could not be taken back is known now, and is not begun again.
-                        match self.archive(at, part, &path, &mut left_out) {
-                            Err(Fault::Asset(failure)) => {
-                                left_out.insert(failure.asset, failure);
-                            }
-                            other => break other?,
+            let done = if let Some(done) = kept.cloned() {
+                done
+            } else {
+                let mut left_out = BTreeMap::new();
+                let done = loop {
+                    // What could not be taken back is known now, and is not begun again.
+                    match self.archive(at, part, &path, &mut left_out) {
+                        Err(Fault::Asset(failure)) => {
+                            left_out.insert(failure.asset, failure);
                         }
-                    };
-                    job.part_done(at, &done).map_err(Fault::Job)?;
-                    self.progress.say(Event::PartFinished {
-                        name,
-                        bytes: done.size,
-                        sha256: &done.sha256,
-                    });
-                    done
-                }
+                        other => break other?,
+                    }
+                };
+                job.part_done(at, &done).map_err(Fault::Job)?;
+                self.progress.say(Event::PartFinished {
+                    name,
+                    bytes: done.size,
+                    sha256: &done.sha256,
+                });
+                done
             };
             report.files += done.files;
             for (what, count) in done.stripped {

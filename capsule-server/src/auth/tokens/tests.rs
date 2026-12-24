@@ -185,8 +185,7 @@ fn a_token_from_another_issuer_is_unreadable() {
         address: None,
         lineage: None,
     };
-    let token = jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &foreign, &tokens.signing)
-        .expect("signing succeeds");
+    let token = tokens.sign_claims(&foreign).expect("signing succeeds");
 
     assert!(matches!(
         tokens.verify(&token, TokenKind::Access),

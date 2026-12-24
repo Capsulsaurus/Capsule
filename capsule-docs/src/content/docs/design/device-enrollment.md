@@ -146,7 +146,7 @@ A4 (planned #1582). B verifies the directory it receives under the identity key 
 
 A5 (planned #1514). A sends B its keys by encapsulating to B's device encryption key, which is hybrid, and sealing them under the shared secret with the ceremony's nonces and both device ids as context. The safety code already covers that key (:rule[A2]), so a relay cannot substitute its own. An ephemeral X25519 exchange alone is not enough: whoever recorded it could open the master key once X25519 falls.
 
-A6 (planned #1359). B joins every album of the account ([](/design/cryptography/mls/)). Where the account is a reader, A only proposes B's leaf, and an owner or writer commits it.
+A6 (planned #1787). B joins every album of the account ([](/design/cryptography/mls/)). Where the account is a reader, A only proposes B's leaf, and an owner or writer commits it.
 
 :::
 
@@ -177,4 +177,4 @@ Nothing tests crash recovery during the bootstrap, the recovery secret or the ma
 
 ## Gaps
 
-[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359).
+[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).

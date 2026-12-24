@@ -84,6 +84,7 @@ status: 0
   "location_imported_capture": null,
   "lqip": false,
   "media_subtype": null,
+  "newer_version": false,
   "original_filename": "photo-0.jpg",
   "original_here": true,
   "place": null,

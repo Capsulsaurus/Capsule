@@ -252,7 +252,7 @@ impl ImportActionPlan {
 
 /// Phase 2 — decide what to do with each candidate from the scan.
 ///
-/// The candidates run in the order [`import_priority`] gives, whatever order the scan listed them
+/// The candidates run in the order `import_priority` gives, whatever order the scan listed them
 /// in. A Move of anything inside an archive is refused whole ([`MoveFromArchive`]).
 /// SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
 pub fn plan(

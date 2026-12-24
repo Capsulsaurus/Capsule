@@ -16,7 +16,9 @@ import Foundation
 public enum MockSidecarFactory {
     /// The primitive bundle these records claim to have been written under.
     static let cryptoSuiteID: UInt16 = 1
-    static let protocolVersion = "2026-05-01"
+    /// The protocol date of the mock world's records. A fixture: what a build
+    /// speaks comes from the core.
+    public static let protocolVersion = "2026-05-01"
     static let clientVersion = "capsule-ios/0.1.0"
     static let ownerHandle = "avery@capsule.example"
 

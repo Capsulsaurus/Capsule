@@ -132,18 +132,12 @@ class ServerSessions(
     }
 
     companion object {
-        /**
-         * The protocol date this app speaks, which every upload request names. It moves with
-         * the core's `PROTOCOL_VERSION`, as the web client's pin does.
-         */
-        const val PROTOCOL_VERSION = "2026-05-31"
-
         private val log: Logger = Logger.getLogger("capsule.workspace")
 
         private fun ffiClient(
             server: ServerAddress,
             deviceToken: String?,
-        ): FfiCapsuleClientInterface = FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, PROTOCOL_VERSION, null, deviceToken)
+        ): FfiCapsuleClientInterface = FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, null, deviceToken)
     }
 }
 

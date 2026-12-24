@@ -118,7 +118,7 @@ pub struct ServerInfoResponse {
     pub federation_url: Option<String>,
     /// The `protocol_version` range accepted for writes today, both ends inclusive.
     pub protocol_version: ProtocolWindowResponse,
-    /// The raw Ed25519 public key this server's tokens verify under, base64.
+    /// The hybrid public key this server's tokens verify under, base64 (Ed25519 ‖ ML-DSA-65).
     pub signing_key: String,
     /// The signature algorithm that key is used with.
     pub signing_algorithm: String,
@@ -208,16 +208,10 @@ pub struct RevokedJtiResponse {
 pub struct RevokedTokenResponse {
     /// The token's `jti` claim.
     pub jti: String,
-    /// The token's own `exp`, RFC 3339. After this the entry is pruned.
-    pub expires_at: String,
+    /// How long after `generated_at` the token's own `exp` falls, in seconds. The entry is pruned
+    /// then.
+    pub expires_in: u64,
 }
-
-/// The algorithm the server's operational signature is published under.
-///
-/// Classical Ed25519, not the hybrid the attestation key uses — the operational-signature
-/// carve-out in design/cryptography/primitives.md, and what a federated peer verifies a
-/// capability token against offline.
-const SIGNING_ALGORITHM: &str = "ed25519";
 
 /// Serve this server's public, server-scoped facts.
 ///
@@ -254,7 +248,7 @@ pub async fn server_info(Inject(discovery): Inject<DiscoveryContext>) -> Json<Se
             max: info.protocol().max.clone(),
         },
         signing_key: BASE64.encode(info.signing_key()),
-        signing_algorithm: SIGNING_ALGORITHM.to_owned(),
+        signing_algorithm: crate::auth::operational::ALGORITHM.to_owned(),
         deprecations: info.deprecations().iter().map(announcement).collect(),
     })
 }
@@ -320,7 +314,7 @@ pub async fn revoked_jti(
             .into_iter()
             .map(|token| RevokedTokenResponse {
                 jti: token.jti,
-                expires_at: token.expires_at.to_string(),
+                expires_in: crate::store::seconds_until(token.expires_at, published.generated_at),
             })
             .collect(),
     }))

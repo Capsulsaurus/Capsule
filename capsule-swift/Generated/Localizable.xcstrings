@@ -183467,7 +183467,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "ملف واحد، حوالي %2$@."
+                  "value": "%1$lld ملف، حوالي %2$@."
                 }
               },
               "other": {
@@ -183479,7 +183479,7 @@
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "ملفان، حوالي %2$@."
+                  "value": "%1$lld ملف، حوالي %2$@."
                 }
               },
               "zero": {

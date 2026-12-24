@@ -17,11 +17,10 @@
 //! publish. Every verb reaches `capsule-core` for its crypto; what is under test here
 //! is the wiring, the shapes, and the verdicts.
 //!
-//! `sync_pull` itself rides the generated `GET /v1/sync` operation (there is no gRPC
-//! feed) and is exercised over a socket in `capsule-server/tests/sdk_client.rs` against the
-//! real router; its Rust-side shape is compiled here (the surface builds) but not behaviorally
-//! driven — the sync-apply test below feeds `apply_sync_entry` the exact three byte strings a
-//! feed entry carries, which is the half the workspace verbs own.
+//! `sync_pull` rides the generated `GET /v1/sync` operation. The real router is exercised in
+//! `capsule-server/tests/sdk_client.rs`; the state it hands back is driven in [`sync`]. The
+//! sync-apply test below feeds `apply_sync_entry` the exact three byte strings a feed entry
+//! carries, which is the half the workspace verbs own.
 
 use std::sync::Arc;
 
@@ -41,6 +40,7 @@ use crate::net::ConnectionClass;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
 mod custody;
+mod sync;
 
 /// The session handle from a login that finished.
 ///
@@ -55,20 +55,16 @@ fn finished(outcome: FfiLoginOutcome) -> Arc<FfiSession> {
     }
 }
 
-const PROTOCOL: &str = "2026-07-10";
+const PROTOCOL: &str = capsule_core::crypto::primitives::PROTOCOL_VERSION;
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
-
-fn far_future() -> i64 {
-    jiff::Timestamp::now().as_second() + 3600
-}
 
 fn token_json() -> String {
     serde_json::json!({
         "access_token": "access-1",
         "refresh_token": "refresh-1",
         "token_type": "Bearer",
-        "expires_by": far_future(),
+        "expires_in": 3600,
     })
     .to_string()
 }
@@ -110,6 +106,66 @@ fn ffi_request(size: u64) -> FfiUploadRequest {
 
 // ─── The FFI-exposed flow: login → upload → status ───────────────────────────
 
+/// An app states no protocol date: it reads the one its core speaks, and every request a session
+/// makes carries that one.
+#[tokio::test]
+async fn the_app_reads_the_date_every_request_carries() {
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&sent);
+    let server = MockServer::start(move |req: &MockRequest| {
+        seen.lock().unwrap().push((
+            req.path.clone(),
+            req.header("X-Capsule-Protocol").map(str::to_owned),
+        ));
+        match req.path.as_str() {
+            "/v1/auth/login" => MockResponse::new(200, "OK").json_body(token_json()),
+            _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
+        }
+    })
+    .await;
+    let client = FfiCapsuleClient::new(
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
+        None,
+        None,
+    )
+    .unwrap();
+    let session = finished(
+        client
+            .login("a@example.com".into(), "pw".into())
+            .await
+            .unwrap(),
+    );
+    // An upload waits until the app has said that the path costs nothing.
+    session.set_path(FfiPathSnapshot {
+        cost: FfiPathCost::Unmetered,
+        reachable: true,
+        interface: FfiPathInterface::Other,
+        power: FfiPowerState::External,
+        thermal: FfiThermalState::Nominal,
+        background_deadline_ms: None,
+    });
+    assert!(session.upload(ffi_request(1), vec![7]).await.is_err());
+    assert!(
+        session
+            .sync_pull(server.base_url(), Vec::new(), 1)
+            .await
+            .is_err()
+    );
+
+    assert_eq!(
+        core_protocol_version(),
+        capsule_core::crypto::primitives::PROTOCOL_VERSION
+    );
+    let sent = sent.lock().unwrap();
+    for path in ["/v1/auth/login", "/v1/upload", "/v1/sync"] {
+        assert!(sent.iter().any(|(at, _)| at.starts_with(path)), "{sent:?}");
+    }
+    for (path, date) in sent.iter() {
+        assert_eq!(date.as_deref(), Some(PROTOCOL), "{path}");
+    }
+}
+
 /// The whole Done-when host-verifiable half: build the FFI client, `login` through
 /// the exported entry point to get a session **handle**, `upload` a blob through the
 /// handle, then `upload_status` (HEAD) — all against one mock server replaying the
@@ -149,7 +205,6 @@ async fn ffi_login_upload_status_round_trip() {
     let client = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -246,7 +301,6 @@ async fn ffi_upload_surfaces_duplicate_blob_merge() {
     let client = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -298,7 +352,6 @@ async fn ffi_login_invalid_credentials_carries_catalog_code() {
     let client = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -320,13 +373,7 @@ async fn ffi_login_invalid_credentials_carries_catalog_code() {
 fn ffi_client_rejects_invalid_base_url() {
     // `Arc<FfiCapsuleClient>` (the Ok type) is not Debug, so match rather than
     // `unwrap_err`.
-    match FfiCapsuleClient::new(
-        "not a url".into(),
-        "also bad".into(),
-        PROTOCOL.to_string(),
-        None,
-        None,
-    ) {
+    match FfiCapsuleClient::new("not a url".into(), "also bad".into(), None, None) {
         Err(FfiError::InvalidArgument { .. }) => {}
         Err(other) => panic!("expected InvalidArgument, got {other:?}"),
         Ok(_) => panic!("expected an invalid-base-url rejection"),
@@ -575,7 +622,6 @@ async fn ffi_enroll_album_seal_upload_sync_apply_round_trip() {
     let session = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -748,7 +794,7 @@ async fn ffi_sync_apply_quarantines_a_tampered_entry() {
     }
 }
 
-/// A record from a newer writer reaches the app as the stable `UnsupportedRecordVersion`
+/// A record from a newer writer reaches the app as the stable `NewerVersion`
 /// code with both versions in the detail, never as `MalformedManifest` and never applied.
 #[tokio::test]
 async fn ffi_sync_apply_quarantines_a_newer_record_version() {
@@ -790,7 +836,7 @@ async fn ffi_sync_apply_quarantines_a_newer_record_version() {
         .unwrap();
     match outcome {
         FfiSyncApplyOutcome::Quarantined { reason, detail } => {
-            assert_eq!(reason, "UnsupportedRecordVersion");
+            assert_eq!(reason, "NewerVersion");
             assert_eq!(
                 detail.as_deref(),
                 Some(
@@ -864,7 +910,6 @@ async fn login(server: &MockServer) -> Arc<FfiSession> {
     FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -2331,7 +2376,6 @@ async fn ffi_escrow_and_device_directory_round_trip() {
     let session = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )

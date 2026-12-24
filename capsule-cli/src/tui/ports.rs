@@ -291,9 +291,9 @@ pub async fn perform<P: Ports>(ports: &P, effect: Effect) -> Action {
         Effect::Import(ImportEffect::Run(request)) => {
             Action::Import(ImportAction::Finished(ports.import(request).await))
         }
-        Effect::Push(PushEffect::Run(request)) => {
-            Action::Push(PushAction::Finished(ports.push(request).await))
-        }
+        Effect::Push(PushEffect::Run(request)) => Action::Push(PushAction::Finished(
+            ports.push(request).await.map(Box::new),
+        )),
         Effect::Push(PushEffect::Watch) => {
             Action::Push(PushAction::Progress(ports.push_progress().await))
         }
@@ -957,6 +957,7 @@ impl Ports for LocalPorts {
                 events,
                 observer: Some(&mut observe),
                 delegated: crate::peer::delegated_for_push(workspace.device_id()),
+                ..remote::PushRun::default()
             };
             let pushed = remote::push_run(
                 &remote,

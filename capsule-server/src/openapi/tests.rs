@@ -1,5 +1,7 @@
 //! The document says what the server sends.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// The document, as the committed contract is generated from it.
@@ -255,4 +257,93 @@ fn the_contract_lists_every_operation_the_protocol_gate_exempts() {
         }
     }
     assert!(exempt > 0, "the exempt operations were checked");
+}
+
+/// Every instant the contract carries, each a thing that happened or a claim somebody signed.
+///
+/// A deadline is never one of them (design/filesystem/operations.md, CK1): it is a number of
+/// seconds, which a client with a wrong clock reads like any other. A new row here is a decision
+/// that the field is no deadline.
+const INSTANTS: &[(&str, &str)] = &[
+    ("ActivityEventView", "at"),
+    ("AssetReceipt", "received_at"),
+    ("CohortView", "first_seen"),
+    ("CohortView", "last_seen"),
+    ("DeprecationResponse", "announced_at"),
+    // A date the operator announces. The negotiation window is what refuses a version, so nothing
+    // judges this against a clock.
+    ("DeprecationResponse", "cutoff"),
+    ("DropPassphraseProof", "sent_at"),
+    ("EscrowedAlbumKeys", "stored_at"),
+    ("FederatedReportRequest", "reported_at"),
+    ("FederatedReportResponse", "received_at"),
+    ("InboxEntryResponse", "received_at"),
+    // The signed manifest's own field, which the server checks against the signed bytes.
+    ("ManifestEnvelope", "retention_until"),
+    ("ManifestEnvelope", "timestamp"),
+    ("MintedCapabilityResponse", "issued_at"),
+    ("ModerationEventResponse", "at"),
+    ("ModerationRecordResponse", "suspended_since"),
+    ("ProfileResponse", "created_at"),
+    ("PublishedKeyResponse", "active_from"),
+    ("PullHintRequest", "sent_at"),
+    ("PullHintResponse", "received_at"),
+    ("PulledAssetView", "timestamp"),
+    ("ReauthenticateResponse", "authenticated_at"),
+    ("RevokedJtiResponse", "generated_at"),
+    ("SessionSummary", "created_at"),
+    ("SessionSummary", "last_progress_at"),
+    ("SessionView", "authenticated_at"),
+    ("SessionView", "created_at"),
+    ("SessionView", "last_active_at"),
+    ("StorageVerdictResponse", "checked_at"),
+    ("StoreAlbumKeysResponse", "stored_at"),
+    ("StoreEscrowResponse", "stored_at"),
+    ("StoreSealedIdentityResponse", "stored_at"),
+    ("SubscriptionView", "failing_since"),
+    ("SubscriptionView", "issued_at"),
+    ("SubscriptionView", "subscribed_at"),
+    ("SyncEntry", "changed_at"),
+    ("UploadLinkResponse", "created_at"),
+    ("UploadLinkResponse", "revoked_at"),
+];
+
+/// A field that names or describes an instant is one of [`INSTANTS`], and what expires is a whole
+/// number of seconds.
+#[test]
+fn no_deadline_crosses_the_wire_as_an_instant() {
+    let json = serde_json::to_value(document()).expect("a document serializes");
+    let schemas = json["components"]["schemas"]
+        .as_object()
+        .expect("the document has schemas");
+    let mut instants = BTreeSet::new();
+    let mut durations = 0;
+    for (schema, body) in schemas {
+        let Some(properties) = body["properties"].as_object() else {
+            continue;
+        };
+        for (field, property) in properties {
+            let described = property["description"].as_str().unwrap_or_default();
+            let names_an_instant = ["_at", "_by", "_until", "_since", "not_after", "timestamp"]
+                .iter()
+                .any(|suffix| field.ends_with(suffix));
+            let says_an_instant = ["RFC 3339", "Unix", "instant"]
+                .iter()
+                .any(|word| described.contains(word));
+            if says_an_instant || names_an_instant {
+                instants.insert((schema.as_str(), field.as_str()));
+            }
+            if field.ends_with("expires_in") {
+                durations += 1;
+                assert!(
+                    property["type"].to_string().contains("integer"),
+                    "{schema}.{field}"
+                );
+                assert!(described.contains("seconds"), "{schema}.{field}");
+            }
+        }
+    }
+    let expected: BTreeSet<_> = INSTANTS.iter().copied().collect();
+    assert_eq!(instants, expected);
+    assert!(durations > 10, "{durations} deadlines were read");
 }

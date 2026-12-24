@@ -109,8 +109,8 @@ pub enum FfiLifecycleOpOutcome {
         permanent: bool,
         /// On a stale chain, the head the server holds (hex SHA-256).
         chain_head: Option<String>,
-        /// On a closed retention window, the signed floor the server judged (RFC 3339).
-        retention_until: Option<String>,
+        /// On a closed retention window, how many seconds ago it had closed, as the server judged it.
+        retention_elapsed_for: Option<u64>,
         /// English detail (developer/log message).
         detail: String,
     },
@@ -130,7 +130,7 @@ impl FfiLifecycleOpOutcome {
 /// The outcome of a lifecycle op the server did not apply, or the [`FfiError::Auth`] a session
 /// it refused is, so the app signs in again rather than retrying.
 fn failed(error: LifecycleOpError) -> Result<FfiLifecycleOpOutcome, FfiError> {
-    let (chain_head, retention_until) = match &error {
+    let (chain_head, retention_elapsed_for) = match &error {
         LifecycleOpError::Refused {
             status: 401, code, ..
         } => {
@@ -141,9 +141,9 @@ fn failed(error: LifecycleOpError) -> Result<FfiLifecycleOpOutcome, FfiError> {
         }
         LifecycleOpError::Refused {
             chain_head,
-            retention_until,
+            retention_elapsed_for,
             ..
-        } => (chain_head.clone(), retention_until.clone()),
+        } => (chain_head.clone(), *retention_elapsed_for),
         _ => (None, None),
     };
     Ok(FfiLifecycleOpOutcome::Failed {
@@ -151,7 +151,7 @@ fn failed(error: LifecycleOpError) -> Result<FfiLifecycleOpOutcome, FfiError> {
         code: error.error_code().map(str::to_owned),
         permanent: error.is_permanent(),
         chain_head,
-        retention_until,
+        retention_elapsed_for,
         detail: error.to_string(),
     })
 }

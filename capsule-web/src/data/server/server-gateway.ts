@@ -20,8 +20,9 @@
  */
 
 import type { Album, Asset } from '@/domain';
-import { getAccessToken } from '@/lib/auth';
+import { getAccessToken, getAccountId } from '@/lib/auth';
 import type { CapsuleGateway } from '../gateway';
+import { type ChainReader, WasmChainReader } from './sync/chain';
 import { IndexedDbPersistence, type SyncPersistence } from './sync/persistence';
 import { type AlbumSummary, type AssetRecord, SyncStore } from './sync/store';
 import {
@@ -29,6 +30,7 @@ import {
     type SyncTransport,
     SyncTransportError,
 } from './sync/transport';
+import type { SyncEntry, SyncResponse } from './sync/wire';
 
 /**
  * The API origin. The transport appends `/v1/sync`.
@@ -40,6 +42,8 @@ import {
  * the path, where a person reading a request log can see it.
  */
 const API_BASE = import.meta.env.PUBLIC_API_URL ?? 'http://localhost:3000';
+/** What the server answers a cursor from before the library's sync epoch moved. */
+const CURSOR_STALE = 'error.sync.cursor_stale';
 /** Page size requested from the feed (the server clamps to its own max). */
 const PAGE_SIZE = 256;
 /** Bound the initial catch-up so a hostile/huge feed cannot spin forever in one pass. */
@@ -50,12 +54,14 @@ export interface ServerGatewayDeps {
     transport: SyncTransport;
     store: SyncStore;
     persistence: SyncPersistence;
+    chain: ChainReader;
 }
 
 export class ServerGateway implements CapsuleGateway {
     private readonly transport: SyncTransport;
     private readonly store: SyncStore;
     private readonly persistence: SyncPersistence;
+    private readonly chain: ChainReader;
     /** Cached hydrate + first-sync pass, so concurrent reads share one bring-up. */
     private ready: Promise<void> | null = null;
 
@@ -63,6 +69,7 @@ export class ServerGateway implements CapsuleGateway {
         this.transport = deps.transport;
         this.store = deps.store;
         this.persistence = deps.persistence;
+        this.chain = deps.chain;
     }
 
     async listAssets(): Promise<Asset[]> {
@@ -117,21 +124,78 @@ export class ServerGateway implements CapsuleGateway {
         await this.sync();
     }
 
+    /**
+     * The page after the store's cursor. When the server moved the library to a higher sync
+     * epoch, whether it refuses the cursor or answers in that epoch, the store starts over and
+     * this is the feed's first page.
+     */
+    private async pull(): Promise<SyncResponse> {
+        try {
+            const page = await this.transport.sync({
+                cursor: this.store.cursor,
+                pageSize: PAGE_SIZE,
+            });
+            if (!this.store.isBehind(page.syncEpoch)) {
+                return page;
+            }
+        } catch (error) {
+            const stale =
+                error instanceof SyncTransportError &&
+                error.errorCode === CURSOR_STALE;
+            if (!stale) {
+                throw error;
+            }
+        }
+        const first = await this.transport.sync({
+            cursor: '',
+            pageSize: PAGE_SIZE,
+        });
+        this.store.beginResync(first.syncEpoch);
+        console.warn(
+            `sync: the library moved to epoch ${first.syncEpoch}; reading the feed again`,
+        );
+        return first;
+    }
+
+    /**
+     * The chain head each entry serves, and the assets whose entry must not replace what is held.
+     * Only a resync has any of those: outside one the high-water marks order the feed.
+     */
+    private async judge(
+        entries: SyncEntry[],
+    ): Promise<{ heads: Map<string, string>; kept: Set<string> }> {
+        const heads = new Map<string, string>();
+        const kept = new Set<string>();
+        for (const entry of entries) {
+            const head = await this.chain.head(entry);
+            if (head !== undefined) {
+                heads.set(entry.assetId, head);
+            }
+            const held = this.store.heldHead(entry.assetId);
+            if (
+                this.store.isResyncing &&
+                held &&
+                !(await this.chain.follows(entry, held))
+            ) {
+                console.warn(
+                    `sync: the served entry of ${entry.assetId} does not follow what is held; it is kept out`,
+                );
+                kept.add(entry.assetId);
+            }
+        }
+        return { heads, kept };
+    }
+
     /** Pull feed pages from the persisted cursor until caught up, applying + persisting. */
     private async sync(): Promise<void> {
         try {
             for (let page = 0; page < MAX_PAGES_PER_SYNC; page++) {
-                const response = await this.transport.sync({
-                    cursor: this.store.cursor,
-                    pageSize: PAGE_SIZE,
-                });
-                if (response.entries.length === 0) {
-                    break;
-                }
-                // Throws on rewind / forward-version / structural — leaves the store intact.
-                this.store.applyPage(response.entries, response.nextCursor);
+                const response = await this.pull();
+                const { heads, kept } = await this.judge(response.entries);
+                // Throws on rewind / structural — leaves the store intact.
+                this.store.applyPage(response, heads, kept);
                 await this.persistence.save(this.store.snapshot());
-                if (response.entries.length < PAGE_SIZE) {
+                if (!response.hasMore) {
                     break;
                 }
             }
@@ -142,10 +206,55 @@ export class ServerGateway implements CapsuleGateway {
                 );
                 return;
             }
-            // Validation failures (rewind / forward-version / structural) are surfaced: they
+            // Validation failures (rewind / structural) are surfaced: they
             // indicate a malicious or buggy server, per the sync doc's client rules.
             console.error('sync feed rejected a page', err);
         }
+    }
+}
+
+/**
+ * The gateway of whichever account is signed in, one {@link ServerGateway} each.
+ *
+ * What a gateway holds is what its account's feed may not go back on, so no account reads or writes
+ * another's, and signing out clears none of it: the account that comes back is held to the epoch and
+ * the marks it left. With nobody signed in there is nothing to show and nothing is asked.
+ */
+export class AccountGateway implements CapsuleGateway {
+    private readonly gateways = new Map<string, ServerGateway>();
+
+    constructor(
+        private readonly account: () => string | null,
+        private readonly open: (account: string) => ServerGateway,
+    ) {}
+
+    async listAssets(): Promise<Asset[]> {
+        return (await this.current()?.listAssets()) ?? [];
+    }
+
+    async listAlbums(): Promise<Album[]> {
+        return (await this.current()?.listAlbums()) ?? [];
+    }
+
+    async getAlbum(id: string): Promise<Album | null> {
+        return (await this.current()?.getAlbum(id)) ?? null;
+    }
+
+    async getAlbumAssets(albumId: string): Promise<Asset[]> {
+        return (await this.current()?.getAlbumAssets(albumId)) ?? [];
+    }
+
+    private current(): ServerGateway | undefined {
+        const account = this.account();
+        if (account === null) {
+            return undefined;
+        }
+        let gateway = this.gateways.get(account);
+        if (!gateway) {
+            gateway = this.open(account);
+            this.gateways.set(account, gateway);
+        }
+        return gateway;
     }
 }
 
@@ -205,17 +314,23 @@ function protocolDate(protocolVersion: string): Date {
 
 /**
  * Build the browser-backed gateway: REST transport → in-memory store → IndexedDB
- * persistence, with the bearer token pulled from the auth token store. Called from
- * `../index.ts`; all DOM/network access is lazy, so import + construction are side-effect
- * free.
+ * persistence, one of each per account, with the bearer token pulled from the auth token store.
+ * Called from `../index.ts`; all DOM/network access is lazy, so import + construction are
+ * side-effect free.
  */
-export function createBrowserServerGateway(): ServerGateway {
-    return new ServerGateway({
-        transport: new RestSyncTransport({
-            baseUrl: API_BASE,
-            accessToken: getAccessToken,
-        }),
-        store: new SyncStore(),
-        persistence: new IndexedDbPersistence(),
+export function createBrowserServerGateway(): CapsuleGateway {
+    return new AccountGateway(getAccountId, (account) => {
+        // A pull still running when another account signs in must not go on with its token.
+        const accessToken = () =>
+            getAccountId() === account ? getAccessToken() : null;
+        return new ServerGateway({
+            transport: new RestSyncTransport({
+                baseUrl: API_BASE,
+                accessToken,
+            }),
+            store: new SyncStore(),
+            persistence: new IndexedDbPersistence(account),
+            chain: new WasmChainReader(API_BASE, accessToken),
+        });
     });
 }

@@ -7,7 +7,7 @@
 //! in its register) contributes nothing, and neither does a stack record the asset is not a
 //! current member of.
 //!
-//! Labels compare after [`fold`](crate::search::fold), so `paris` finds `Paris`. [`Predicate`] is
+//! Labels compare after [`fold`], so `paris` finds `Paris`. [`Predicate`] is
 //! the whole grammar: its `tags_user` term is evaluated here and its location terms by
 //! [`GpsTerm::matches`].
 //!

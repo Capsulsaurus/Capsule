@@ -29,8 +29,7 @@ struct Case {
 impl Case {
     async fn new() -> Self {
         let fixture = Fixture::working();
-        let added = "1970-01-01T00:00:00Z".parse().expect("an instant");
-        fixture.authority.add_device(&user(), COURIER, added);
+        fixture.authority.add_device(&user(), COURIER);
         let bearer = fixture.bearer().await;
         let whole = payload(b'h', 8192);
         let registration = Registration {

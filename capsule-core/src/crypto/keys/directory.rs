@@ -8,10 +8,10 @@
 //! signed by the IK": it is what lets a peer trust a device key it has never seen, for
 //! *encryption* ([`DeviceEntry::encapsulate`]) as much as for verification.
 //!
-//! `verify_asset` reads the directory to resolve the `created_by_device` of a manifest and to
-//! enforce that a device's `added_at` precedes the manifest timestamp. The monotonic
-//! `directory_version` lets readers refuse a rolled-back directory (a server hiding a
-//! revocation).
+//! `verify_asset` reads the directory to resolve the `created_by_device` of a manifest. It does not
+//! read `added_at`, which says when an entry was made and nothing about a manifest whose signer
+//! wrote its own time. The monotonic `directory_version` lets readers refuse a rolled-back
+//! directory (a server hiding a revocation).
 //!
 //! ## Wire presence is signature-visible here
 //!
@@ -261,6 +261,9 @@ pub enum DirectoryError {
     /// `directory_version` is at its ceiling, so no later version can be signed.
     #[error("directory_version cannot advance past {0}")]
     VersionExhausted(u64),
+    /// The account's identity key did not sign the directory.
+    #[error("the directory of account {0} is not signed by its identity key")]
+    Unverified(Uuid),
 }
 
 /// A master/IK-signed device directory.
@@ -427,6 +430,53 @@ impl DeviceDirectory {
     /// Look up a device entry by id.
     pub fn device(&self, device_id: &Uuid) -> Option<&DeviceEntry> {
         self.core.devices.iter().find(|d| &d.device_id == device_id)
+    }
+}
+
+/// The device directories a caller has verified, one per account.
+///
+/// [`insert`](Self::insert) is the only way in, so a function that takes this set cannot be handed
+/// a directory whose signature nobody checked. The caller supplies the account's identity key: one
+/// it holds, or one it pinned at first contact, never one that came with the directory.
+#[derive(Debug, Clone, Default)]
+pub struct VerifiedDirectories(BTreeMap<Uuid, DeviceDirectory>);
+
+impl VerifiedDirectories {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Verify `directory` under its account's identity key and take it. Of two directories of one
+    /// account the newer stays, so the order they are added in does not matter.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::Unverified`] when the identity key did not sign it.
+    pub fn insert(
+        &mut self,
+        directory: DeviceDirectory,
+        ik_public: &HybridVerifyingKey,
+    ) -> Result<(), DirectoryError> {
+        let user_id = directory.core.user_id;
+        if !directory.verify(ik_public) {
+            tracing::warn!(%user_id, "directory: not signed by the account's identity key; refused");
+            return Err(DirectoryError::Unverified(user_id));
+        }
+        match self.0.get(&user_id) {
+            Some(held) if held.core.directory_version >= directory.core.directory_version => {}
+            _ => {
+                self.0.insert(user_id, directory);
+            }
+        }
+        Ok(())
+    }
+
+    /// The directory of `user_id`, when the set holds one.
+    #[must_use]
+    pub fn get(&self, user_id: &Uuid) -> Option<&DeviceDirectory> {
+        self.0.get(user_id)
     }
 }
 

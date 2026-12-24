@@ -260,7 +260,7 @@ fn free_name(taken: &BTreeMap<PathBuf, Entry>, name: PathBuf) -> PathBuf {
     let ext = name
         .extension()
         .map_or_default(|e| format!(".{}", e.to_string_lossy()));
-    (2u32..)
+    (2..=u32::MAX)
         .map(|n| name.with_file_name(format!("{stem} ({n}){ext}")))
         .find(|candidate| !taken.contains_key(candidate))
         .unwrap_or_else(|| name.clone())

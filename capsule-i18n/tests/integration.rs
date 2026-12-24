@@ -108,7 +108,9 @@ fn every_plural_renders_in_every_locale() {
                 "{locale}/{key}: unexpected plural selector in `{source}`"
             );
             for n in COUNTS {
-                let rendered = bundle.format(&key, &[("count", Value::Int(*n))]);
+                // The one other argument a plural takes today.
+                let args = [("count", Value::Int(*n)), ("size", Value::Str("42 MB"))];
+                let rendered = bundle.format(&key, &args);
                 assert!(
                     !rendered.contains('{')
                         && !rendered.contains('}')

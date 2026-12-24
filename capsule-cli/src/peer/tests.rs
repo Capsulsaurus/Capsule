@@ -1040,7 +1040,6 @@ fn unreachable_server() -> (RemoteConfig, Session) {
         sync_endpoint: "http://127.0.0.1:9".to_owned(),
         upload_endpoint: "http://127.0.0.1:9/v1/upload".to_owned(),
         albums_endpoint: "http://127.0.0.1:9/v1/albums".to_owned(),
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     };
     let session = capsule_sdk::auth::AuthClient::new(&remote.auth_endpoint)
         .expect("a base url")

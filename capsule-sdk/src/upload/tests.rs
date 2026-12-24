@@ -238,7 +238,7 @@ fn checksum_is_lowercase_hex_sha256() {
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
-const PROTOCOL: &str = "2026-07-10";
+const PROTOCOL: &str = capsule_core::crypto::primitives::PROTOCOL_VERSION;
 
 fn envelope() -> ManifestEnvelope {
     ManifestEnvelope {
@@ -338,7 +338,7 @@ async fn the_advice_chunk_seeds_the_first_chunk() {
 
     let size = 600 * KB;
     let data = vec![5u8; size as usize];
-    let outcome = server.client(PROTOCOL).upload(&request(size), &data).await;
+    let outcome = server.client().upload(&request(size), &data).await;
 
     assert!(matches!(outcome, Ok(UploadOutcome::Completed { .. })));
     assert_eq!(*offsets.lock().unwrap(), vec![0, advised]);
@@ -356,7 +356,7 @@ async fn absent_advice_falls_back_to_the_bodys_suggestion() {
     let data = vec![6u8; size as usize];
     // One range at a time, so the recorded offsets are the chunk sizes in order.
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(1)
         .upload(&request(size), &data)
         .await;
@@ -380,7 +380,7 @@ async fn unusable_advice_is_clamped_rather_than_refused() {
     let data = vec![4u8; size as usize];
     // One range at a time, so the recorded offsets are the chunk sizes in order.
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(1)
         .upload(&request(size), &data)
         .await;
@@ -408,7 +408,7 @@ async fn create_and_head_surface_advice_and_relative_expiry() {
         other => panic!("unexpected {other:?}"),
     })
     .await;
-    let client = server.client(PROTOCOL);
+    let client = server.client();
 
     let CreateOutcome::Created { advice, expiry, .. } =
         client.create_session(&request(8192)).await.unwrap()
@@ -469,7 +469,7 @@ async fn happy_path_single_chunk_round_trip() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![7u8; 4096];
     let outcome = client.upload(&request(4096), &data).await.unwrap();
 
@@ -496,7 +496,7 @@ async fn happy_path_multi_chunk_sequential_offsets() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     // 300 KiB → 256 KiB aligned chunk + 44 KiB final chunk.
     let size = 300 * 1024;
     let data = vec![3u8; size as usize];
@@ -534,7 +534,7 @@ async fn create_existing_session_resumes_from_advertised_offset() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let size = 300 * 1024;
     let data = vec![8u8; size as usize];
     let outcome = client.upload(&request(size), &data).await.unwrap();
@@ -581,7 +581,7 @@ async fn session_composed_upload_injects_the_session_bearer() {
         })
         .expect("resume session");
     let base = server.base_url();
-    let transport = UploadTransport::with_session(session, format!("{base}/v1/upload"), PROTOCOL);
+    let transport = UploadTransport::with_session(session, format!("{base}/v1/upload"));
     let client = UploadClient::new(transport);
 
     let data = vec![11u8; 4096];
@@ -623,7 +623,7 @@ async fn recovery_offset_mismatch_realigns_via_header() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let size = 300 * 1024;
     let data = vec![1u8; size as usize];
     let outcome = client.upload(&request(size), &data).await.unwrap();
@@ -669,7 +669,7 @@ async fn recovery_offset_mismatch_realigns_via_head_when_header_absent() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let size = 300 * 1024;
     let data = vec![1u8; size as usize];
     let outcome = client.upload(&request(size), &data).await.unwrap();
@@ -730,7 +730,7 @@ async fn recovery_a_server_asked_wait_resumes_from_head() {
         })
         .await;
 
-        let client = server.client(PROTOCOL);
+        let client = server.client();
         let data = vec![9u8; 4096];
         let outcome = client.upload(&request(4096), &data).await.unwrap();
 
@@ -878,7 +878,7 @@ async fn a_server_error_on_any_upload_request_is_waited_out() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let outcome = client.upload(&request(4096), &[9u8; 4096]).await.unwrap();
 
     assert!(
@@ -938,7 +938,7 @@ async fn a_completing_chunk_answered_storage_inconsistent_settles_from_head() {
         })
         .await;
 
-        let client = server.client(PROTOCOL);
+        let client = server.client();
         let outcome = client.upload(&request(4096), &[9u8; 4096]).await;
 
         assert_eq!(patches.load(Ordering::SeqCst), 1, "{status}: never re-sent");
@@ -980,7 +980,7 @@ async fn giving_up_on_a_coded_server_error_keeps_its_code() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let err = client
         .upload(&request(4096), &[9u8; 4096])
         .await
@@ -1025,7 +1025,7 @@ async fn a_server_that_always_errs_exhausts_the_budget() {
     .await;
 
     let lane = LaneRetries::new(10);
-    let client = server.client(PROTOCOL).with_lane_retries(lane.clone());
+    let client = server.client().with_lane_retries(lane.clone());
     let err = client
         .upload(&request(4096), &[9u8; 4096])
         .await
@@ -1088,7 +1088,7 @@ async fn recovery_a_head_asked_to_wait_waits_again() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let outcome = client.upload(&request(4096), &[9u8; 4096]).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
@@ -1128,7 +1128,7 @@ async fn recovery_a_create_asked_to_wait_is_waited_out() {
         })
         .await;
 
-        let client = server.client(PROTOCOL);
+        let client = server.client();
         let outcome = client.upload(&request(4096), &[9u8; 4096]).await.unwrap();
 
         assert!(matches!(outcome, UploadOutcome::Completed { .. }), "{code}");
@@ -1176,7 +1176,7 @@ async fn recovery_a_recreate_asked_to_wait_is_waited_out() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let outcome = client.upload(&request(4096), &[9u8; 4096]).await.unwrap();
 
     match outcome {
@@ -1207,7 +1207,7 @@ async fn a_create_that_never_stops_waiting_exhausts_the_budget() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let err = client
         .upload(&request(4096), &[9u8; 4096])
         .await
@@ -1259,7 +1259,7 @@ async fn recovery_session_not_found_recreates() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![9u8; 4096];
     let outcome = client.upload(&request(4096), &data).await.unwrap();
 
@@ -1289,7 +1289,7 @@ async fn recovery_duplicate_blob_merges() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![5u8; 4096];
     let outcome = client.upload(&request(4096), &data).await.unwrap();
 
@@ -1330,7 +1330,7 @@ async fn recovery_checksum_mismatch_resends_same_chunk() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![4u8; 4096];
     let outcome = client.upload(&request(4096), &data).await.unwrap();
 
@@ -1410,7 +1410,7 @@ async fn recovery_chunk_timeout_resends_shorter_at_the_same_offset() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let outcome = client.upload(&request(size), &Zeroes(size)).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
@@ -1443,7 +1443,7 @@ async fn a_chunk_that_always_times_out_exhausts_the_budget() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![1u8; 1024 * 1024];
     let err = client
         .upload(&request(data.len() as u64), &data)
@@ -1486,7 +1486,7 @@ async fn shrinking_cuts_between_accepted_chunks_do_not_spend_the_per_transfer_bu
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![2u8; 2 * 1024 * 1024];
     let outcome = client
         .upload(&request(data.len() as u64), &data)
@@ -1611,7 +1611,7 @@ async fn a_request_that_is_never_answered_is_cut_and_resent() {
     })
     .await;
 
-    let client = server.client(PROTOCOL).with_request_bounds(short_bounds());
+    let client = server.client().with_request_bounds(short_bounds());
     let data = vec![3u8; 64 * 1024];
     let started = std::time::Instant::now();
     let outcome = tokio::time::timeout(
@@ -1665,7 +1665,7 @@ async fn a_chunk_too_slow_to_drain_inside_the_response_wait_is_resent_shorter() 
     })
     .await;
 
-    let client = server.client(PROTOCOL).with_request_bounds(short_bounds());
+    let client = server.client().with_request_bounds(short_bounds());
     let data = vec![4u8; CHUNK_SIZE_256KB as usize];
     let outcome = tokio::time::timeout(
         Duration::from_secs(30),
@@ -1740,7 +1740,7 @@ async fn a_ceiling_chunk_on_a_link_that_falls_to_a_crawl_shrinks_past_the_reset_
     })
     .await;
 
-    let client = server.client(PROTOCOL).with_request_bounds(short_bounds());
+    let client = server.client().with_request_bounds(short_bounds());
     // The 16 MiB ceiling is the >= 100 MiB tier's.
     let data = vec![6u8; SIZE as usize];
     let outcome = tokio::time::timeout(
@@ -1792,12 +1792,10 @@ async fn a_slow_answer_inside_the_response_wait_is_not_cut() {
     .await;
 
     // The answer takes 300 ms: past the 100 ms stall bound, inside the 2 s response wait.
-    let client = server
-        .client(PROTOCOL)
-        .with_request_bounds(RequestBounds::new(
-            Duration::from_millis(100),
-            Duration::from_secs(2),
-        ));
+    let client = server.client().with_request_bounds(RequestBounds::new(
+        Duration::from_millis(100),
+        Duration::from_secs(2),
+    ));
     let data = vec![5u8; 64 * 1024];
     let outcome = client
         .upload(&request(data.len() as u64), &data)
@@ -1824,7 +1822,7 @@ async fn upgrade_required_aborts_at_create_with_the_advertised_window() {
     .await;
 
     // This client speaks a version past the server's window.
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![0u8; 4096];
     let err = client.upload(&request(4096), &data).await.unwrap_err();
 
@@ -1853,7 +1851,7 @@ async fn upgrade_required_aborts_mid_stream() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![0u8; 4096];
     let err = client.upload(&request(4096), &data).await.unwrap_err();
     assert!(matches!(err, UploadError::UpgradeRequired { .. }));
@@ -1880,7 +1878,7 @@ async fn resume_does_not_resend_bytes_the_server_already_has() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let size = 300 * 1024;
     let data = vec![2u8; size as usize];
     let outcome = client
@@ -1906,7 +1904,7 @@ async fn resume_recreates_when_session_is_gone() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let data = vec![6u8; 4096];
     let outcome = client
         .upload_resuming("sess-gone", &request(4096), &data)
@@ -1949,7 +1947,7 @@ async fn resume_seeds_the_first_chunk_from_heads_advice() {
 
     let data = vec![3u8; size as usize];
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .upload_resuming("sess-HA", &request(size), &data)
         .await;
 
@@ -1995,7 +1993,7 @@ async fn a_mid_drive_recreate_seeds_the_first_chunk_from_the_new_advice() {
     .await;
 
     let data = vec![8u8; size as usize];
-    let outcome = server.client(PROTOCOL).upload(&request(size), &data).await;
+    let outcome = server.client().upload(&request(size), &data).await;
 
     assert!(matches!(outcome, Ok(UploadOutcome::Completed { .. })));
     assert_eq!(
@@ -2066,11 +2064,7 @@ async fn a_waiting_completion_polls_head_until_the_session_completes() {
     let server = MockServer::start(handler).await;
 
     let data = vec![1u8; 8192];
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(8192), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(8192), &data).await.unwrap();
 
     match outcome {
         UploadOutcome::Completed { session_id } => assert_eq!(session_id, "sess-fin"),
@@ -2099,7 +2093,7 @@ async fn a_failed_finalization_is_the_rejection_head_names() {
 
     let data = vec![2u8; 8192];
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("a refused finalization fails the upload");
@@ -2166,7 +2160,7 @@ async fn a_refused_hash_of_an_unchanged_source_recreates_the_session_once() {
 
     let data = ChangingSource::new(vec![2u8; 8192], None);
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("a second refusal fails the upload");
@@ -2224,7 +2218,7 @@ async fn a_session_lost_to_a_storage_failure_is_recreated_and_sent_again() {
 
     let data = vec![2u8; 8192];
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect("the second session lands");
@@ -2256,7 +2250,7 @@ async fn a_finalization_that_failed_for_now_is_tried_again() {
         .await;
 
         let outcome = server
-            .client(PROTOCOL)
+            .client()
             .upload(&request(8192), &vec![2u8; 8192])
             .await
             .unwrap_or_else(|error| panic!("{code}: the second session lands: {error}"));
@@ -2276,7 +2270,7 @@ async fn a_server_that_keeps_failing_to_store_ends_the_transfer() {
     let server = MockServer::start(handler).await;
 
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &vec![2u8; 8192])
         .await
         .expect_err("the budget runs out");
@@ -2306,7 +2300,7 @@ async fn a_refused_hash_of_a_changed_source_is_the_typed_source_change() {
     // The check before the only window passes; the one after the refusal finds the change.
     let data = ChangingSource::new(vec![2u8; 8192], Some(2));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("a changed source fails the upload");
@@ -2346,7 +2340,7 @@ async fn a_refused_hash_of_a_source_that_cannot_affirm_its_identity_sends_nothin
     let data = Unaffirmed(8192);
     assert_eq!(data.check_unchanged(), Ok(SourceIdentity::Unknown));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("the refusal ends the upload");
@@ -2406,7 +2400,7 @@ async fn a_server_that_keeps_losing_ranges_exhausts_the_recovery_budget() {
 
     let data = vec![3u8; 8192];
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("a server that never keeps the blob ends the upload");
@@ -2460,7 +2454,7 @@ async fn a_head_below_what_the_server_acknowledged_exhausts_the_recovery_budget(
     })
     .await;
 
-    let client = server.client(PROTOCOL).with_request_bounds(short_bounds());
+    let client = server.client().with_request_bounds(short_bounds());
     let data = vec![8u8; SIZE as usize];
     let error = tokio::time::timeout(
         Duration::from_hours(1),
@@ -2514,7 +2508,7 @@ async fn a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_ses
     let size = 3 * CHUNK_SIZE_256KB;
     let data = ChangingSource::new(vec![9u8; size as usize], Some(2));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(size), &data)
         .await
         .expect_err("a changed source fails the upload");
@@ -2552,7 +2546,7 @@ async fn a_read_refused_as_a_source_change_is_typed() {
     .await;
 
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &TagMismatch)
         .await
         .expect_err("a refused read fails the upload");
@@ -2589,11 +2583,7 @@ async fn a_resumed_full_session_waiting_for_processing_is_polled_not_resent() {
     .await;
 
     let data = vec![3u8; 8192];
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(8192), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(8192), &data).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
     assert_eq!(heads.load(Ordering::SeqCst), 1);
@@ -2613,11 +2603,7 @@ async fn a_server_that_sends_no_state_is_not_polled() {
     .await;
 
     let data = vec![4u8; 4096];
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(4096), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(4096), &data).await.unwrap();
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
 }
 
@@ -2647,7 +2633,7 @@ async fn the_finalization_poll_backs_off_and_is_bounded() {
 
     let data = vec![5u8; 8192];
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(8192), &data)
         .await
         .expect_err("a finalization that never ends fails the upload");
@@ -2706,7 +2692,7 @@ async fn head_reports_offset_and_status() {
     })
     .await;
 
-    let info = server.client(PROTOCOL).head("s1").await.unwrap().unwrap();
+    let info = server.client().head("s1").await.unwrap().unwrap();
     assert_eq!(info.offset, 100);
     assert_eq!(info.total_size, Some(200));
     assert_eq!(info.status, "uploading");
@@ -2724,7 +2710,7 @@ async fn head_reports_a_failed_sessions_error_code() {
     })
     .await;
 
-    let info = server.client(PROTOCOL).head("s1").await.unwrap().unwrap();
+    let info = server.client().head("s1").await.unwrap().unwrap();
     assert_eq!(info.status, "failed_processing");
     assert_eq!(
         info.error_code.as_deref(),
@@ -2735,7 +2721,7 @@ async fn head_reports_a_failed_sessions_error_code() {
 #[tokio::test]
 async fn head_returns_none_on_404() {
     let server = MockServer::start(move |_req| MockResponse::new(404, "Not Found")).await;
-    let info = server.client(PROTOCOL).head("missing").await.unwrap();
+    let info = server.client().head("missing").await.unwrap();
     assert!(info.is_none());
 }
 
@@ -2749,7 +2735,7 @@ async fn list_sessions_parses_rows() {
     })
     .await;
 
-    let rows = server.client(PROTOCOL).list_sessions().await.unwrap();
+    let rows = server.client().list_sessions().await.unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, "s1");
     assert_eq!(rows[0].received_bytes, 100);
@@ -2771,7 +2757,7 @@ async fn delete_is_ok_on_204_and_on_404() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     client.delete("present").await.unwrap();
     client.delete("gone").await.unwrap();
 }
@@ -2788,11 +2774,7 @@ async fn delete_during_finalization_surfaces_the_conflict() {
     })
     .await;
 
-    let err = server
-        .client(PROTOCOL)
-        .delete("finalizing")
-        .await
-        .unwrap_err();
+    let err = server.client().delete("finalizing").await.unwrap_err();
     match err {
         UploadError::Rejected { status, code, .. } => {
             assert_eq!(status, 409);
@@ -2854,7 +2836,7 @@ async fn upload_reads_the_source_one_chunk_window_at_a_time() {
     })
     .await;
 
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let size = 600 * 1024;
     let source = ComputedSource::new(0);
     let outcome = client.upload(&request(size), &source).await.unwrap();
@@ -2891,7 +2873,7 @@ async fn a_short_source_read_fails_the_upload() {
         other => panic!("nothing is sent from a short read: {other:?}"),
     })
     .await;
-    let client = server.client(PROTOCOL);
+    let client = server.client();
     let source = ComputedSource::new(1);
     let err = client.upload(&request(4096), &source).await.unwrap_err();
     assert!(matches!(err, UploadError::Io(_)), "{err:?}");
@@ -2934,7 +2916,7 @@ async fn floored_server(floor: &'static str) -> (MockServer, Arc<Mutex<Vec<Strin
 #[tokio::test]
 async fn a_latched_build_floor_refuses_an_upload_before_it_leaves() {
     let (server, seen) = floored_server("999.0.0").await;
-    let client = server.client(PROTOCOL);
+    let client = server.client();
 
     assert!(
         client.head("absent").await.unwrap().is_none(),
@@ -2969,7 +2951,7 @@ async fn a_latched_build_floor_refuses_an_upload_before_it_leaves() {
 #[tokio::test]
 async fn a_build_floor_this_build_meets_refuses_nothing() {
     let (server, seen) = floored_server("0.0.0").await;
-    let client = server.client(PROTOCOL);
+    let client = server.client();
 
     assert!(client.head("absent").await.unwrap().is_none());
     let created = client.create_session(&request(4096)).await.unwrap();
@@ -2999,7 +2981,7 @@ async fn an_upload_426_names_the_bound_it_broke() {
     })
     .await;
     let err = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(4096), &[0u8; 4096])
         .await
         .unwrap_err();
@@ -3043,7 +3025,7 @@ async fn transfers_to_one_server_share_its_lane_retry_budget() {
     .await;
 
     let lane = LaneRetries::new(3);
-    let client = server.client(PROTOCOL).with_lane_retries(lane.clone());
+    let client = server.client().with_lane_retries(lane.clone());
     assert!(client.lane_retries().same_as(&lane));
     let first = client.upload(&request(4096), &[9u8; 4096]).await;
     let first = first.unwrap_err();
@@ -3081,7 +3063,7 @@ async fn accepted_chunks_earn_the_lane_budget_back() {
     let lane = LaneRetries::new(2);
     assert!(lane.try_spend());
     assert!(lane.try_spend());
-    let client = server.client(PROTOCOL).with_lane_retries(lane.clone());
+    let client = server.client().with_lane_retries(lane.clone());
     // An answered create and four chunks of 256 KiB: two earned retries at one per two
     // successes.
     let size = 4 * CHUNK_SIZE_256KB;
@@ -3121,7 +3103,7 @@ async fn answered_creates_earn_the_lane_budget_back() {
     .await;
 
     let lane = LaneRetries::new(1);
-    let client = server.client(PROTOCOL).with_lane_retries(lane.clone());
+    let client = server.client().with_lane_retries(lane.clone());
     for item in 0..10 {
         let outcome = client.upload(&request(4096), &[9u8; 4096]).await;
         assert!(
@@ -3210,7 +3192,7 @@ async fn a_gated_transfer_reserves_each_range_while_it_is_in_flight() {
     let size = 300 * 1024;
     let data = vec![4u8; size as usize];
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .upload_gated(&request(size), &data, &gate)
         .await
         .unwrap();
@@ -3249,7 +3231,7 @@ async fn a_refused_range_gives_its_reservation_back() {
     .await;
     let gate = RecordingGate::new();
     let err = server
-        .client(PROTOCOL)
+        .client()
         .upload_gated(&request(4096), &[0u8; 4096], &gate)
         .await
         .unwrap_err();
@@ -3397,7 +3379,7 @@ async fn a_window_of_four_sends_the_four_lowest_ranges_at_once() {
     let server = grid_server(&grid).await;
     let data = vec![1u8; size as usize];
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(4)
         .upload(&request(size), &data)
         .await
@@ -3433,7 +3415,7 @@ async fn the_sessions_advertised_ranges_narrow_the_window() {
     let server = grid_server(&grid).await;
     let data = vec![1u8; size as usize];
     server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(4)
         .upload(&request(size), &data)
         .await
@@ -3454,7 +3436,6 @@ fn the_client_window_is_clamped_into_the_protocol_bounds() {
     let transport = UploadTransport::with_static_token(
         reqwest::Client::new(),
         "http://localhost",
-        PROTOCOL,
         StaticToken("t".into()),
     );
     let client = UploadClient::new(transport);
@@ -3481,11 +3462,7 @@ async fn the_default_window_sends_a_verifying_source_in_parallel() {
     let server = grid_server(&grid).await;
     let data = vec![1u8; size as usize];
     assert!(data.verifies_rederived());
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     let patches = grid.patches.lock().unwrap().clone();
     assert_eq!(patches.len(), 8, "every range once: {patches:?}");
@@ -3524,7 +3501,7 @@ async fn a_source_that_does_not_verify_rederived_bytes_is_sent_one_range_at_a_ti
     let data = UnverifiedBytes(vec![1u8; size as usize]);
     assert!(!data.verifies_rederived());
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(4)
         .upload(&request(size), &data)
         .await
@@ -3568,11 +3545,7 @@ async fn a_range_conflict_carrying_the_committed_set_replans_without_head() {
     );
     let server = grid_server(&grid).await;
     let data = vec![2u8; size as usize];
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     assert_eq!(grid.offsets(), vec![0, C, 2 * C]);
     assert_eq!(grid.heads(), 1, "only the finalization poll");
@@ -3600,11 +3573,7 @@ async fn a_range_conflict_without_a_committed_set_replans_from_head() {
     );
     let server = grid_server(&grid).await;
     let data = vec![2u8; size as usize];
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     assert_eq!(grid.offsets(), vec![0, C, 2 * C]);
     assert_eq!(
@@ -3638,11 +3607,7 @@ async fn a_range_conflict_with_retry_after_is_waited_out() {
     );
     let server = grid_server(&grid).await;
     let data = vec![2u8; size as usize];
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     let patches = grid.patches.lock().unwrap().clone();
     assert_eq!(patches.len(), 2);
@@ -3677,7 +3642,7 @@ async fn too_fragmented_lets_the_ranges_in_flight_finish_then_replans() {
     let server = grid_server(&grid).await;
     let data = vec![3u8; size as usize];
     server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(2)
         .upload(&request(size), &data)
         .await
@@ -3716,7 +3681,7 @@ async fn too_many_in_flight_narrows_the_window() {
     let server = grid_server(&grid).await;
     let data = vec![4u8; size as usize];
     server
-        .client(PROTOCOL)
+        .client()
         .with_ranges_window(2)
         .upload(&request(size), &data)
         .await
@@ -3751,11 +3716,7 @@ async fn a_lost_answer_reads_head_and_sends_nothing_already_committed() {
     );
     let server = grid_server(&grid).await;
     let data = vec![5u8; size as usize];
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     assert_eq!(grid.offsets(), vec![0, C, 2 * C], "nothing re-sent");
     assert_eq!(
@@ -3783,11 +3744,7 @@ async fn the_committed_set_a_chunk_answer_carries_is_planned_from() {
     );
     let server = grid_server(&grid).await;
     let data = vec![6u8; size as usize];
-    server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    server.client().upload(&request(size), &data).await.unwrap();
 
     assert_eq!(grid.offsets(), vec![0, C], "the held range is never sent");
 }
@@ -3816,11 +3773,7 @@ async fn a_range_the_server_lost_is_sent_again_before_completion() {
     );
     let server = grid_server(&grid).await;
     let data = vec![7u8; size as usize];
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(size), &data).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
     assert_eq!(
@@ -3851,11 +3804,7 @@ async fn a_lost_answer_re_sends_from_a_source_that_affirms_it_is_unchanged() {
     );
     let server = grid_server(&grid).await;
     let data = ChangingSource::new(vec![5u8; size as usize], None);
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(size), &data).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
     assert_eq!(grid.offsets(), vec![0, 0, C], "the lost range once more");
@@ -3877,7 +3826,7 @@ async fn a_lost_answer_of_a_source_changed_since_is_never_re_sent() {
     // The check before the first window passes; the one before its re-send finds the change.
     let data = ChangingSource::new(vec![5u8; size as usize], Some(2));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(size), &data)
         .await
         .expect_err("a changed source ends the transfer");
@@ -3907,7 +3856,7 @@ async fn a_lost_answer_of_a_source_that_cannot_affirm_its_identity_is_never_re_s
     );
     let server = grid_server(&grid).await;
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(size), &Unaffirmed(size))
         .await
         .expect_err("an unaffirmed re-send ends the transfer");
@@ -3943,7 +3892,7 @@ async fn a_lost_range_record_of_a_changed_source_is_never_re_sent() {
     // Two windows pass their checks; the third, before the lost range is read again, fails.
     let data = ChangingSource::new(vec![7u8; size as usize], Some(3));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(size), &data)
         .await
         .expect_err("a changed source ends the transfer");
@@ -3987,7 +3936,7 @@ async fn a_resume_of_a_changed_source_sends_nothing() {
     let size = 300 * 1024;
     let data = ChangingSource::new(vec![2u8; size as usize], Some(1));
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload_resuming("sess-R", &request(size), &data)
         .await
         .expect_err("a changed source ends the resume");
@@ -4026,7 +3975,7 @@ async fn a_resume_of_a_source_that_cannot_affirm_its_identity_sends_nothing() {
     .await;
 
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload_resuming("sess-R", &request(8192), &Unaffirmed(8192))
         .await
         .expect_err("an unaffirmed resume ends the transfer");
@@ -4132,11 +4081,7 @@ async fn an_unchanged_library_original_is_re_sent_after_a_lost_answer() {
     let data = crate::push::BlobBytes::Original(&bundle.original);
     let size = bundle.original.size();
     let (server, methods) = lost_first_answer_server(size, || {}).await;
-    let outcome = server
-        .client(PROTOCOL)
-        .upload(&request(size), &data)
-        .await
-        .unwrap();
+    let outcome = server.client().upload(&request(size), &data).await.unwrap();
 
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
     let methods = methods.lock().unwrap();
@@ -4167,7 +4112,7 @@ async fn a_library_original_edited_mid_upload_is_never_re_sent() {
     })
     .await;
     let error = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(size), &data)
         .await
         .expect_err("an edited original ends the transfer");
@@ -4199,7 +4144,7 @@ async fn a_duplicate_blob_is_merged_onto_its_structured_existing_asset() {
     })
     .await;
     let outcome = server
-        .client(PROTOCOL)
+        .client()
         .upload(&request(4096), &[0u8; 4096])
         .await
         .unwrap();

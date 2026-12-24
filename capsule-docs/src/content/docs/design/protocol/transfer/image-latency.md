@@ -42,13 +42,13 @@ Goals, all **to measure**: p95, on the device a run names, with the rung held by
 
 ## Ladder
 
-| Rung          | Long edge (proposed) | Serves                              | Today             |
-| ------------- | -------------------- | ----------------------------------- | ----------------- |
-| LQIP          | —                    | First frame, anything under 200 px  | Built             |
-| Thumbnail 320 | 320                  | Dense grids                         | 256 px            |
-| Thumbnail 640 | 640                  | Large tiles                         | Absent            |
-| Preview       | 3072                 | The open photo, the first zoom step | CLI: source size  |
-| Original      | Source               | Zoom past the preview, export       | Built             |
+| Rung          | Long edge (proposed) | Serves                              | Today            |
+| ------------- | -------------------- | ----------------------------------- | ---------------- |
+| LQIP          | —                    | First frame, anything under 200 px  | Built            |
+| Thumbnail 320 | 320                  | Dense grids                         | 256 px           |
+| Thumbnail 640 | 640                  | Large tiles                         | Absent           |
+| Preview       | 3072                 | The open photo, the first zoom step | CLI: source size |
+| Original      | Source               | Zoom past the preview, export       | Built            |
 
 Rungs follow from what is drawn: a phone's three-column grid at 3x needs about 532 px, a five-column one 316, a phone viewer 2622. Today's 256 px is below every grid assumed here. A rung that measurement does not show winning is dropped.
 

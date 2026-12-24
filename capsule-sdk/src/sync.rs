@@ -10,20 +10,21 @@
 //! a `.proto` and every other in an OpenAPI document. Nothing below the transport moved:
 //! [`SyncState`] and its two rules were never about gRPC.
 //!
-//! [`SyncState`] is the **client-side anti-rewind + forward-version layer**, split
+//! [`SyncState`] is the **client-side anti-rewind layer**, split
 //! out as a pure, network-free state machine so every rejection rule is a
 //! deterministic unit test (sync doc, "Cursor Authenticity and Anti-Rewind"):
 //!
-//! - **Forward-version rejection.** A feed entry whose `protocol_version` is above
-//!   the client's max known is rejected *without partial application* — the whole
-//!   page is validated before any high-water mark advances (the tightened Postel's
-//!   Law).
 //! - **Rewind rejection.** The client holds a per-album `sync_seq` high-water mark;
 //!   a page whose `sync_seq` regresses against it is surfaced, not applied. This is
 //!   the independent anti-rewind layer that the server's cursor MAC cannot provide:
 //!   a malicious server can always hand back one of its own *older*, validly-MAC'd
 //!   cursors, and only the client-held high-water mark defeats that
 //!   ([Download & Sync — cursor authenticity]).
+//!
+//! A feed entry's `protocol_version` decides nothing here. Nobody signed it, so a server could stop
+//! a whole feed by raising it on one entry. The signed date inside the record is judged with the
+//! record, by [`verify_asset`](capsule_core::crypto::verify_asset::verify_asset), and holds that one
+//! entry.
 //!
 //! Blob bytes never ride this surface; on-demand ranged blob fetch is [`crate::fetch`].
 //!
@@ -50,6 +51,7 @@ use crate::federation::RequestSigner;
 use crate::net::{RetryClass, RetryDecision, RetryEngine, Sleeper, TokioSleeper};
 use crate::rest;
 
+pub mod position;
 pub mod reannounce;
 
 // ─── Cursor ──────────────────────────────────────────────────────────────────
@@ -244,19 +246,6 @@ pub struct SyncPage {
 /// the stable `error.*` catalog code where one applies.
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
-    /// A feed entry's `protocol_version` is above the client's max known — the
-    /// forward-version rejection. The whole page is refused with no partial apply.
-    #[error(
-        "feed entry protocol {entry_version} exceeds the client's max known {max_known} (album {album})"
-    )]
-    ForwardVersion {
-        /// The offending album (lossy UTF-8 of the id bytes).
-        album: String,
-        /// The entry's protocol version.
-        entry_version: String,
-        /// The client's max known protocol version.
-        max_known: String,
-    },
     /// A feed entry's `sync_seq` regresses against the locally-seen high-water mark
     /// for its album — a malicious/buggy server attempting to rewind the client.
     #[error(
@@ -270,9 +259,6 @@ pub enum SyncError {
         /// The high-water mark the client already applied for the album.
         high_water: u64,
     },
-    /// A feed entry carried a `protocol_version` that is not a `YYYY-MM-DD` date.
-    #[error("malformed feed entry protocol version {0:?}")]
-    MalformedProtocol(String),
     /// A feed entry's `manifest_cbor`, or one of its `derivative_manifests`, is not base64.
     ///
     /// The feed is JSON and a manifest is CBOR, so the signed bytes ride base64. A body that
@@ -298,7 +284,7 @@ pub enum SyncError {
         /// The epoch the server named.
         served: u64,
     },
-    /// The server rejected the call (cursor invalid, forward-version, auth, …).
+    /// The server rejected the call (cursor invalid, auth, …).
     /// Carries the stable `error.*` code when the server supplied one.
     #[error("sync rejected (code {code:?}): {message}")]
     Rejected {
@@ -320,7 +306,6 @@ impl SyncError {
     #[must_use]
     pub fn error_code(&self) -> Option<&str> {
         match self {
-            Self::ForwardVersion { .. } => Some(error_codes::PROTOCOL_VERSION_UNSUPPORTED),
             Self::StaleCursor { .. } => Some(error_codes::SYNC_CURSOR_STALE),
             Self::Rejected { code, .. } => code.as_deref(),
             _ => None,
@@ -343,12 +328,11 @@ impl SyncError {
 // ─── Reconciliation state (pure) ─────────────────────────────────────────────
 
 /// The client-side reconciliation state: the per-album `sync_seq` high-water
-/// marks, the max-known protocol version, and the opaque cursor. Pure and
-/// network-free — [`SyncState::apply_page`] is the whole anti-rewind /
-/// forward-version contract in one testable function.
-#[derive(Debug, Clone)]
+/// marks, the sync epoch they belong to, and the opaque cursor. Pure and
+/// network-free — [`SyncState::apply_page`] is the whole anti-rewind contract in one
+/// testable function.
+#[derive(Debug, Clone, Default)]
 pub struct SyncState {
-    max_known_protocol: String,
     high_water: HashMap<Vec<u8>, u64>,
     cursor: SyncCursor,
     /// The sync epoch the cursor and the marks belong to; `None` before the first page.
@@ -356,34 +340,24 @@ pub struct SyncState {
 }
 
 impl SyncState {
-    /// A fresh state pinned to the client's max-known protocol version.
+    /// A state that has seen nothing.
     #[must_use]
-    pub fn new(max_known_protocol: impl Into<String>) -> Self {
-        Self {
-            max_known_protocol: max_known_protocol.into(),
-            high_water: HashMap::new(),
-            cursor: SyncCursor::start(),
-            epoch: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Rehydrate a state from a durably-persisted cursor and per-album high-water
-    /// marks (the client's store loaded at startup), pinned to the client's
-    /// current max-known protocol. The inverse of [`SyncState::cursor`] +
+    /// marks (the client's store loaded at startup). The inverse of [`SyncState::cursor`] +
     /// [`SyncState::high_water_marks`]: a client persists those two after every
     /// [`apply_page`](SyncState::apply_page) and restores here on the next run so
     /// the anti-rewind high-water mark survives process restarts (the CLI's
-    /// `capsule sync`). `max_known_protocol` is intentionally *not*
-    /// persisted — it is the running build's own ceiling, so a client that
-    /// upgraded raises it here rather than restoring a stale one.
+    /// `capsule sync`).
     #[must_use]
     pub fn restore(
-        max_known_protocol: impl Into<String>,
         cursor: SyncCursor,
         high_water: impl IntoIterator<Item = (Vec<u8>, u64)>,
     ) -> Self {
         Self {
-            max_known_protocol: max_known_protocol.into(),
             high_water: high_water.into_iter().collect(),
             cursor,
             epoch: None,
@@ -458,8 +432,8 @@ impl SyncState {
         self.high_water.get(album_id).copied()
     }
 
-    /// Validate and apply a page: check every entry (forward-version, then
-    /// per-album `sync_seq` monotonicity against the high-water mark) **before**
+    /// Validate and apply a page: check every entry's
+    /// per-album `sync_seq` against the high-water mark **before**
     /// mutating any state, then advance the high-water marks and the cursor.
     ///
     /// On any rejection nothing is applied — no high-water mark moves and the
@@ -504,17 +478,6 @@ impl SyncState {
         // within the page too).
         let mut seen: HashMap<&[u8], u64> = HashMap::new();
         for entry in &page.entries {
-            if !is_protocol_date(&entry.protocol_version) {
-                return Err(SyncError::MalformedProtocol(entry.protocol_version.clone()));
-            }
-            // Forward-version: refuse any entry beyond the client's max known.
-            if entry.protocol_version.as_str() > self.max_known_protocol.as_str() {
-                return Err(SyncError::ForwardVersion {
-                    album: lossy(&entry.album_id),
-                    entry_version: entry.protocol_version.clone(),
-                    max_known: self.max_known_protocol.clone(),
-                });
-            }
             // Rewind: the sequence must strictly exceed the album's floor.
             let floor = seen
                 .get(entry.album_id.as_slice())
@@ -537,103 +500,64 @@ impl SyncState {
 
 // ─── Continuity across a resync (pure) ───────────────────────────────────────
 
-/// What a client holds for one asset, as far as a resync is judged by it: the chain head and
-/// whether that head deleted the asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HeldHead {
-    /// The SHA-256 of the head's provenance record, as the feed served it.
-    pub hash: capsule_core::crypto::hash::Hash32,
-    /// Whether the asset is deleted here.
-    pub deleted: bool,
-}
+pub use capsule_core::crypto::provenance::continuity::{Continuity, HeldHead};
 
-/// How an entry of a resync stands to the head a client holds for its asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Continuity {
-    /// Nothing is held for the asset: the entry applies.
-    New,
-    /// The entry is the held head, deleted or live as it is held: there is nothing to apply.
-    Same,
-    /// The entry's record names the held head as its predecessor: it applies.
-    Extends,
-    /// The entry is neither. It may descend from the held head through records it does not
-    /// carry, which [`descends`] establishes; until then what is held stands.
-    Unproven,
+impl FeedEntry {
+    /// The entry as its place in the chain is judged.
+    fn served(&self) -> capsule_core::crypto::provenance::continuity::ServedEntry<'_> {
+        capsule_core::crypto::provenance::continuity::ServedEntry {
+            asset_id: &self.asset_id,
+            record: &self.manifest_cbor,
+            deleted: self.kind == ChangeKind::Deleted,
+            purged: self.purged,
+        }
+    }
 }
 
 /// The chain head `entry` serves: its record's hash, when the record decodes and is one of the
 /// asset the entry names.
 #[must_use]
 pub fn served_head(entry: &FeedEntry) -> Option<capsule_core::crypto::hash::Hash32> {
-    let record =
-        capsule_core::crypto::provenance::ProvenanceRecord::decode(&entry.manifest_cbor).ok()?;
-    let named = String::from_utf8_lossy(&entry.asset_id);
-    (named == record.asset_id.to_string() || entry.asset_id == record.asset_id.as_bytes())
-        .then(|| capsule_core::crypto::hash::hash_bytes(&entry.manifest_cbor))
+    entry.served().head()
 }
 
 /// Judge one entry of a resync against what is held for its asset.
-///
-/// The server's word that the numbering was rebuilt resets the marks, so during a resync they
-/// order nothing. The chain does: every record names its predecessor, so an entry is newer than
-/// what is held exactly when it descends from it, whatever number it was given. A purge carries
-/// no record; it ends an asset already deleted here and takes back nothing else.
 #[must_use]
 pub fn continuity(held: Option<&HeldHead>, entry: &FeedEntry) -> Continuity {
-    let Some(held) = held else {
-        return Continuity::New;
-    };
-    let Some(served) = served_head(entry) else {
-        let purges = entry.kind == ChangeKind::Deleted && entry.purged && held.deleted;
-        return if purges {
-            Continuity::Extends
-        } else {
-            Continuity::Unproven
-        };
-    };
-    if served == held.hash {
-        // A delete can land with no record of its own, so the head alone does not say that the
-        // asset is live: one entry's word for that is not a restore.
-        return if (entry.kind == ChangeKind::Deleted) == held.deleted {
-            Continuity::Same
-        } else {
-            Continuity::Unproven
-        };
-    }
-    match prior_of(&entry.manifest_cbor, "head") {
-        Ok(Some(prior)) if prior == held.hash => Continuity::Extends,
-        _ => Continuity::Unproven,
-    }
+    entry.served().continuity(held)
 }
 
 /// Whether `entry` descends from `held` through records it does not carry: its chain, walked back
 /// through `source` ([`fetch_history`]), holds the held head.
 ///
-/// `false` for a chain that cannot be walked: what is not proven to be newer does not replace
-/// what is held.
+/// An entry with no record of its asset descends from nothing.
+///
+/// # Errors
+///
+/// [`HistoryError`] for a chain that cannot be walked. What is not proven to be newer does not
+/// replace what is held, and is not proven to be older either.
 pub async fn descends<B, S, C>(
     fetcher: &crate::fetch::RangedFetcher<S, C>,
     source: &B,
     held: &HeldHead,
     entry: &FeedEntry,
-) -> bool
+) -> Result<bool, HistoryError>
 where
     B: crate::fetch::BlobSource,
     S: Sleeper,
     C: crate::net::MonotonicClock,
 {
     if served_head(entry).is_none() {
-        return false;
+        return Ok(false);
     }
-    match fetch_history(fetcher, source, &entry.manifest_cbor).await {
-        Ok(history) => history
-            .iter()
-            .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash),
-        Err(error) => {
+    let history = fetch_history(fetcher, source, &entry.manifest_cbor)
+        .await
+        .inspect_err(|error| {
             tracing::warn!(asset = %lossy(&entry.asset_id), %error, "a resynced entry's chain could not be walked; what is held stands");
-            false
-        }
-    }
+        })?;
+    Ok(history
+        .iter()
+        .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash))
 }
 
 // ─── REST consumer ───────────────────────────────────────────────────────────
@@ -667,9 +591,8 @@ const FEED_PATH: &str = "/v1/sync";
 /// It used to drive `capsule.sync.v1.SyncService` over tonic. The feed is `GET /v1/sync` now and
 /// is a generated operation like every other, which removes the SDK's second transport and, with
 /// it, the second place a wire contract could be described. What did **not** change is
-/// everything below the transport: [`SyncState`], the anti-rewind high-water marks and the
-/// forward-version rule are the same pure state machine, because none of them was ever about
-/// gRPC.
+/// everything below the transport: [`SyncState`] and its anti-rewind high-water marks are the
+/// same pure state machine, because neither was ever about gRPC.
 #[derive(Clone)]
 pub struct SyncConsumer {
     client: rest::Client,
@@ -1077,10 +1000,7 @@ fn role_str(role: &rest::types::WireBlobRole) -> &'static str {
 
 // ─── Provenance history ──────────────────────────────────────────────────────
 
-/// The most records [`fetch_history`] walks back from a head: a chain longer than this is
-/// refused ([`HistoryError::TooLong`]) rather than held in memory without bound. Every record of
-/// a chain is one lifecycle write of one asset, so a real chain is far shorter.
-pub const MAX_HISTORY_RECORDS: usize = 4096;
+pub use capsule_core::crypto::provenance::continuity::MAX_HISTORY_RECORDS;
 
 /// The largest provenance record [`fetch_history`] accepts (1 MiB). A record is a signed
 /// manifest and its chain link, a few KiB; anything past this is not one.
@@ -1326,20 +1246,6 @@ fn prior_of(
 /// Lossy UTF-8 of an id byte string, for error display only.
 fn lossy(id: &[u8]) -> String {
     String::from_utf8_lossy(id).into_owned()
-}
-
-/// True if `v` is a well-formed `YYYY-MM-DD` date (the only grammar
-/// `protocol_version` accepts). Lexicographic comparison of valid values equals
-/// chronological order — mirrors `capsule_core::validation::protocol`'s server-side
-/// gate on the client side.
-fn is_protocol_date(v: &str) -> bool {
-    let b = v.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..].iter().all(u8::is_ascii_digit)
 }
 
 #[cfg(test)]

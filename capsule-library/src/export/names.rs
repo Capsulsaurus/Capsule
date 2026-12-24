@@ -24,9 +24,9 @@ pub(super) fn component(text: &str) -> Option<String> {
         .trim()
         .nfc()
         .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
             // Turning text around would show one extension and have another.
-            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '_',
+            | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '_',
             c if c.is_control() => '_',
             c => c,
         })
@@ -151,7 +151,7 @@ pub(super) struct Taken {
 
 impl Taken {
     /// The path prefix of `folder`, as the first photo in it spelled it.
-    pub fn folder(&mut self, folder: &[String]) -> String {
+    pub(super) fn folder(&mut self, folder: &[String]) -> String {
         let mut path = String::new();
         for name in folder {
             path.push_str(name);
@@ -166,7 +166,7 @@ impl Taken {
 
     /// A stem no other photo in `folder` has, whatever its files are, so that two files of one
     /// stem are always one photo. The first of a name keeps it, the next is `name (2)`.
-    pub fn stem(&mut self, folder: &str, wanted: &str) -> String {
+    pub(super) fn stem(&mut self, folder: &str, wanted: &str) -> String {
         let path = key(&format!("{folder}{wanted}"));
         let counter = self.next.entry(path).or_insert(1);
         loop {

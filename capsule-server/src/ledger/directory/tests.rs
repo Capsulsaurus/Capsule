@@ -103,6 +103,7 @@ fn manifest(user: Uuid, device: Uuid, key: &HybridSigningKey, timestamp: &str) -
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: Some(hash_bytes(b"metadata")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: user,
@@ -297,7 +298,7 @@ async fn a_manifest_signed_by_a_device_the_directory_later_revoked_still_verifie
 }
 
 #[tokio::test]
-async fn a_forged_signature_and_a_device_added_after_its_timestamp_are_refused() {
+async fn a_forged_signature_is_refused_and_a_backdated_timestamp_decides_nothing() {
     let fixture = Fixture::new();
     let ik = HybridSigningKey::generate();
     let key = HybridSigningKey::generate();
@@ -317,7 +318,8 @@ async fn a_forged_signature_and_a_device_added_after_its_timestamp_are_refused()
     let backdated = manifest(USER, a, &key, "2025-12-01T00:00:00Z");
     assert_eq!(
         history.verify(&backdated, position(&owner, seq)),
-        Err(Refusal::Device(RejectReason::DeviceAddedAfter))
+        Ok(()),
+        "the ledger position says which directory was in force, not the signer's own time"
     );
 }
 
@@ -577,7 +579,6 @@ fn every_refusal_reads_as_a_sentence() {
         Refusal::DirectoryUnavailable { directory_seq: 4 },
         Refusal::Revoked,
         Refusal::Device(RejectReason::UnknownDevice),
-        Refusal::Device(RejectReason::DeviceAddedAfter),
         Refusal::Device(RejectReason::BadTimestamp),
         Refusal::Device(RejectReason::BadDeviceSig),
         Refusal::Device(RejectReason::WrongEpoch),

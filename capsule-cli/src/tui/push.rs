@@ -113,7 +113,7 @@ pub enum PushAction {
     /// [`PushEffect::Watch`] answered with this batch.
     Progress(Vec<PushProgress>),
     /// [`PushEffect::Run`] finished: the run's summary, or why it could not run.
-    Finished(Result<PushSummary, String>),
+    Finished(Result<Box<PushSummary>, String>),
 }
 
 /// The work the push screen asks the ports for.
@@ -397,7 +397,7 @@ impl PushScreen {
                     }
                 }
                 self.run = Some(match result {
-                    Ok(summary) => Loadable::Ready(summary),
+                    Ok(summary) => Loadable::Ready(*summary),
                     Err(reason) => Loadable::Failed(reason),
                 });
                 Vec::new()

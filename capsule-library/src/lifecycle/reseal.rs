@@ -140,6 +140,7 @@ impl Workspace {
                 reason,
             }
         };
+        self.ensure_editable(asset_id)?;
         let asset = self
             .assets
             .get(asset_id)

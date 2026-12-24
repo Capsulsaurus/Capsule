@@ -55,8 +55,8 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
-use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified};
-use crate::syncverify::{Claim, Judge};
+use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified, Which};
+use crate::syncverify::{Claim, Hold, Judge, newer_version};
 use crate::verify::{self, VerifyOptions, VerifySummary};
 
 /// The default sync page size (matches the server's `DEFAULT_PAGE_SIZE`).
@@ -76,15 +76,6 @@ pub struct RemoteConfig {
     /// there, and the lifecycle-write surface hangs under
     /// `{albums_endpoint}/{album_id}/ops`.
     pub albums_endpoint: String,
-    /// The client's max-known protocol version (`YYYY-MM-DD`), sent on the
-    /// handshake and used as the forward-version ceiling.
-    ///
-    /// [`RemoteConfig::from_env`] sets it to `capsule-core`'s
-    /// [`PROTOCOL_VERSION`](capsule_core::crypto::primitives::PROTOCOL_VERSION) and nothing
-    /// else: a binary sends one protocol version on every request (system invariant 8), and
-    /// the SDK's transport already sends that one as a default header. Only a test pins another
-    /// value, to play a client outside the server's window.
-    pub protocol_version: String,
 }
 
 /// The default server origin — one host, one port, matching `mise run serve-memory`.
@@ -119,7 +110,6 @@ impl RemoteConfig {
             albums_endpoint: std::env::var("CAPSULE_ALBUMS_ENDPOINT")
                 .unwrap_or_else(|_| Self::albums_endpoint_for(&base)),
             sync_endpoint: std::env::var("CAPSULE_SYNC_ENDPOINT").unwrap_or(base),
-            protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
         }
     }
 
@@ -1149,6 +1139,9 @@ pub async fn sync(
     let mut replaced = None;
     if let Some(library) = library.as_deref_mut() {
         replaced = refresh_directory(remote, session.clone(), library, dry_run).await?;
+        if !dry_run {
+            take_newer_epochs(remote, session.clone(), library).await;
+        }
     }
     let outcome = sync_with(
         remote,
@@ -1184,7 +1177,7 @@ async fn sync_with(
     let chains_session = session.clone();
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
 
-    let mut state = syncstore::load_sync_state(db, &remote.protocol_version).await?;
+    let mut state = syncstore::load_sync_state(db).await?;
     if from_start {
         tracing::info!("sync --force: re-draining the feed from the start of the cursor");
         // Rebuild with a start cursor but the SAME high-water marks: the cursor is only a
@@ -1195,8 +1188,7 @@ async fn sync_with(
             .map(|(album, seq)| (album.to_vec(), seq))
             .collect();
         let epoch = state.epoch();
-        state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), high_water)
-            .in_epoch(epoch);
+        state = SyncState::restore(SyncCursor::start(), high_water).in_epoch(epoch);
     }
 
     let mut summary = SyncSummary {
@@ -1216,7 +1208,7 @@ async fn sync_with(
         fetcher: &fetcher,
     };
     if library.is_some() && !dry_run {
-        judge_again(db, &judge).await?;
+        judge_again(db, &judge, Which::All).await?;
     }
     let mut albums = std::collections::HashSet::new();
     let mut resynced = false;
@@ -1226,7 +1218,7 @@ async fn sync_with(
 
     loop {
         // `pull_into` validates the page against the in-memory `SyncState`
-        // (forward-version + anti-rewind) and advances its cursor before returning.
+        // (anti-rewind) and advances its cursor before returning.
         let page = match consumer.pull_into(&mut state, page_size).await {
             Ok(page) => page,
             // The server rebuilt this library's index and moved it to a new sync epoch (#697):
@@ -1255,16 +1247,16 @@ async fn sync_with(
         for entry in &page.entries {
             albums.insert(entry.album_id.clone());
         }
-        let kept = if resyncing {
+        let (kept, unwalked) = if resyncing {
             held_against(db, &chains, &page).await?
         } else {
-            HashSet::new()
+            (HashSet::new(), HashMap::new())
         };
         summary.held.extend(
             kept.iter()
                 .map(|asset| String::from_utf8_lossy(asset).into_owned()),
         );
-        let unverified = judge_page(db, &judge, &page, &kept).await?;
+        let mut unverified = judge_page(db, &judge, &page, &kept).await?;
         if dry_run {
             summary.applied += page.entries.len() - kept.len() - unverified.len();
             summary.unverified.extend(
@@ -1273,12 +1265,16 @@ async fn sync_with(
                     .map(|(asset, hold)| Unverified::new(asset, hold)),
             );
         } else {
+            unverified.extend(unwalked);
             summary.applied += syncstore::persist_page(db, &page, &kept, &unverified).await?;
             server_clock = server_clock.max(syncstore::latest_changed_at(&page));
         }
         summary.pages += 1;
     }
     if !dry_run {
+        if library.is_some() {
+            judge_again(db, &judge, Which::Passed).await?;
+        }
         // Only here, at the feed's head: a delete landed on one page may be restored on a later
         // one, and sweeping before that page lands would tombstone a restored asset for good.
         // Judged by the server's clock as the drain saw it, never this device's: a run that
@@ -1309,6 +1305,29 @@ async fn sync_with(
         "sync drained the feed"
     );
     Ok(summary)
+}
+
+/// Take the album epochs another device of the account opened and escrowed, so the assets it sealed
+/// since open here. A sync goes on without them: what waits for a key is held and judged again.
+async fn take_newer_epochs(remote: &RemoteConfig, session: Session, library: &mut Workspace) {
+    let taken = async {
+        let recovery = RecoveryClient::new(session, &remote.sync_endpoint)?;
+        let escrowed = recovery.list_album_keys().await?;
+        let escrowed = escrowed
+            .into_iter()
+            .map(|album| (album.album_id, album.blob))
+            .collect();
+        Ok::<_, RemoteError>(library.take_newer_epochs(&escrowed)?)
+    };
+    match taken.await {
+        Ok(albums) => tracing::debug!(
+            albums = albums.len(),
+            "sync: the album key escrows were read"
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "sync: the album key escrows could not be read; newer epochs wait");
+        }
+    }
 }
 
 /// Bring `library`'s device directory up to the account's published one, so a record a device
@@ -1346,13 +1365,11 @@ async fn refresh_directory(
 }
 
 /// Judge again what no earlier run verified, now that the library is open.
-async fn judge_again(db: &LocalDb, judge: &Judge<'_>) -> Result<(), RemoteError> {
-    let mut verified = syncstore::verified_heads(db).await?;
-    for entry in syncstore::unjudged(db).await? {
-        let from = verified.remove(&entry.claim().asset);
-        let verdict = judge.judge(entry.claim(), from).await;
-        syncstore::record_verdict(db, entry, verdict).await?;
-    }
+async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<(), RemoteError> {
+    syncstore::judge_held(db, which, async |claim, head| {
+        judge.judge(claim, head).await
+    })
+    .await?;
     Ok(())
 }
 
@@ -1391,20 +1408,37 @@ async fn judge_page(
 /// An entry that is the held head is applied, which changes nothing but its position and whether
 /// its original is held. One whose record names the held head applies. Any other is applied only
 /// once its chain, walked back through the server's own records, is found to hold the held head.
+///
+/// One a newer version of Capsule wrote is not among them: this build cannot say what it descends
+/// from. It is judged like any other, which holds it, and what was verified stands beside it.
+///
+/// The second answer holds those whose chain could not be read, so that nothing says whether they
+/// descend. Each is kept to be judged again, though what is held stands for now.
 async fn held_against(
     db: &LocalDb,
     chains: &HttpBlobSource,
     page: &SyncPage,
-) -> Result<HashSet<Vec<u8>>, RemoteError> {
+) -> Result<(HashSet<Vec<u8>>, HashMap<Vec<u8>, Hold>), RemoteError> {
     let heads = syncstore::held_heads(db).await?;
     let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
     let mut kept = HashSet::new();
+    let mut unwalked = HashMap::new();
     for entry in &page.entries {
+        if newer_version(&entry.manifest_cbor).is_some() {
+            continue;
+        }
         let held = heads.get(&entry.asset_id);
         match (continuity(held, entry), held) {
             (Continuity::New | Continuity::Same | Continuity::Extends, _) | (_, None) => {}
             (Continuity::Unproven, Some(held)) => {
-                if !descends(&fetcher, chains, held, entry).await {
+                let descends = descends(&fetcher, chains, held, entry)
+                    .await
+                    .unwrap_or_else(|error| {
+                        let hold = Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string());
+                        unwalked.insert(entry.asset_id.clone(), hold);
+                        false
+                    });
+                if !descends {
                     tracing::warn!(
                         asset = %String::from_utf8_lossy(&entry.asset_id),
                         held = %held.hash.to_hex(),
@@ -1416,7 +1450,7 @@ async fn held_against(
             }
         }
     }
-    Ok(kept)
+    Ok((kept, unwalked))
 }
 
 // ─── Push ────────────────────────────────────────────────────────────
@@ -1661,6 +1695,13 @@ pub struct PushSummary {
     /// Albums whose key escrow (#741) was stored this run because the server's was missing or
     /// stale — a new album, or one rotated since. Zero on a re-run.
     pub album_keys_escrowed: usize,
+    /// Albums that opened a new epoch when the run ended, because the last one was 30 days old. The
+    /// next push escrows its keys before it sends anything sealed with them.
+    pub rotated_albums: usize,
+    /// Albums that were due for a new epoch when the run ended and stay at theirs, each with why.
+    /// The next push tries them again. None while the account has another device, since the schedule
+    /// then stands still.
+    pub waiting_rotations: Vec<RotationWait>,
     /// Whether this was a dry run (nothing left the device).
     pub dry_run: bool,
     /// One entry per asset considered, in library order.
@@ -1672,6 +1713,43 @@ impl PushSummary {
     #[must_use]
     pub fn is_no_op(&self) -> bool {
         self.uploaded_blobs == 0 && self.merged_blobs == 0
+    }
+
+    /// The albums of `workspace` the server does not hold all of after this run: an asset did not
+    /// reach custody whole, or a record of one waits to be sent.
+    fn unsettled_albums(&self, workspace: &Workspace) -> HashSet<Uuid> {
+        let assets = self.outcomes.iter().filter(|outcome| {
+            outcome.deferred > 0
+                || matches!(
+                    outcome.status,
+                    AssetPushStatus::Failed | AssetPushStatus::Delegated
+                )
+        });
+        let records = self
+            .held_records
+            .iter()
+            .chain(&self.live_records)
+            .filter(|outcome| match outcome.status {
+                TrashStatus::Applied => false,
+                TrashStatus::Failed => true,
+                // The other reason withholds the record for good.
+                TrashStatus::Held => outcome
+                    .held
+                    .as_ref()
+                    .is_none_or(|held| held.reason == HoldReason::NotIndexed),
+            });
+        assets
+            .map(|outcome| &outcome.asset_id)
+            .chain(records.map(|outcome| &outcome.asset_id))
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .filter_map(|id| {
+                let kept = || Some(workspace.purged_chain(&id)?.first()?.manifest.core.album_id);
+                workspace
+                    .asset(&id)
+                    .map(|asset| asset.album_id)
+                    .or_else(kept)
+            })
+            .collect()
     }
 
     /// The assets that did not reach verified custody.
@@ -1851,7 +1929,7 @@ async fn drain_feed(
     page_size: u32,
 ) -> Result<Vec<FeedEntry>, RemoteError> {
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
-    let mut state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+    let mut state = SyncState::new();
     let mut entries = Vec::new();
     loop {
         let page = consumer.pull_into(&mut state, page_size).await?;
@@ -1900,23 +1978,13 @@ async fn reannounce_with(
     session: Session,
     dry_run: bool,
 ) -> Result<crate::reannounce::ReannounceSummary, RemoteError> {
-    use capsule_sdk::sync::reannounce::{Listed, behind, reannounce_behind};
-    use capsule_sdk::sync::served_head;
+    use capsule_sdk::sync::reannounce::{behind, held_manifests, listed_heads, reannounce_behind};
 
-    use crate::reannounce::{ReannounceSummary, held_manifests};
+    use crate::reannounce::ReannounceSummary;
 
     let held = held_manifests(workspace)?;
-    let listed: Listed<std::hash::RandomState> =
-        drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE)
-            .await?
-            .iter()
-            .map(|entry| {
-                (
-                    String::from_utf8_lossy(&entry.asset_id).into_owned(),
-                    served_head(entry),
-                )
-            })
-            .collect();
+    let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
+    let listed = listed_heads(&consumer, DEFAULT_SYNC_PAGE_SIZE).await?;
     tracing::info!(
         held = held.len(),
         listed = listed.len(),
@@ -1926,7 +1994,6 @@ async fn reannounce_with(
     let summary = if dry_run {
         ReannounceSummary::planned(held.len(), listed.len(), &behind(&held, &listed))
     } else {
-        let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
         let answers = reannounce_behind(&consumer, &held, &listed).await?;
         ReannounceSummary::answered(held.len(), listed.len(), answers)
     };
@@ -2157,6 +2224,8 @@ pub struct PushRun<'a> {
     /// Deduplication would make sending it safe; skipping it is only the cheaper of two correct
     /// runs.
     pub delegated: BTreeSet<Uuid>,
+    /// The time the rotation schedule is judged at when the run ends; `None` is now.
+    pub rotate_at: Option<jiff::Timestamp>,
 }
 
 impl std::fmt::Debug for PushRun<'_> {
@@ -2164,6 +2233,7 @@ impl std::fmt::Debug for PushRun<'_> {
         f.debug_struct("PushRun")
             .field("assets", &self.assets)
             .field("delegated", &self.delegated)
+            .field("rotate_at", &self.rotate_at)
             .field("events", &self.events)
             .field("observed", &self.observer.is_some())
             .finish()
@@ -2193,15 +2263,23 @@ pub(crate) async fn push_with(
     options: PushOptions,
     run: PushRun<'_>,
 ) -> Result<PushSummary, RemoteError> {
-    push_in_windows(
+    // Only a run over the whole library knows what the server still lacks.
+    let whole = run.assets.is_none() && !options.dry_run;
+    let rotate_at = run.rotate_at;
+    let mut summary = push_in_windows(
         remote,
         workspace,
-        session,
+        session.clone(),
         options,
         run,
         LaneWindows::default(),
     )
-    .await
+    .await?;
+    if whole {
+        let now = rotate_at.unwrap_or_else(jiff::Timestamp::now);
+        Box::pin(summary.rotate_due_albums(remote, session, workspace, now)).await?;
+    }
+    Ok(summary)
 }
 
 /// The most assets a run holds upload bundles for at once. The run pushes its assets in
@@ -2295,7 +2373,6 @@ async fn push_in_windows(
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ))
     .with_connection_class(options.connection)
     .with_events(run.events.clone());
@@ -2399,12 +2476,14 @@ pub(crate) async fn pinned_attestation_keys(
     Ok(custody::pinned_attestation_keys(verify, &remote.sync_endpoint, workspace.root()).await?)
 }
 
-/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]).
+/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]), once
+/// `workspace` has taken from them the epochs another device opened.
 async fn escrow_album_keys(
     recovery: &RecoveryClient,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
 ) -> Result<AlbumKeyEscrows, RemoteError> {
     custody::escrow_album_keys(recovery, |held| {
+        workspace.take_newer_epochs(held)?;
         SealedEscrows::plan(workspace, held).map_err(RemoteError::from)
     })
     .await
@@ -2985,6 +3064,13 @@ pub fn custody_line(summary: &PushSummary) -> String {
             " {failed} assets' records after their create were not applied; `--json` says why."
         );
     }
+    if !summary.waiting_rotations.is_empty() {
+        let _ = write!(
+            line,
+            " {} albums are due for new keys and keep the ones they have for now; `--json` says why.",
+            summary.waiting_rotations.len()
+        );
+    }
     line
 }
 
@@ -3430,7 +3516,6 @@ async fn trash_with(
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ));
     // Which assets the server has indexed, and the head it holds for each: read once, fresh, so
     // a record goes only to a server that has the create it continues.
@@ -4094,8 +4179,10 @@ pub async fn list(
 }
 
 pub(crate) mod held;
+mod rotation;
 
 pub use held::HoldReason;
+pub use rotation::{RotationWait, RotationWaitReason};
 
 #[cfg(test)]
 pub(crate) mod tests;

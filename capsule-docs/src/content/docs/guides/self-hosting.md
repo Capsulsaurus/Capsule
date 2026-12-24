@@ -89,6 +89,8 @@ reachable only from the proxy: on loopback, a private network or a pod network. 
 proxy to:
 
 - accept request bodies of at least 16 MiB, the largest upload chunk;
+- accept a request header line of 8 KiB and 16 KiB of headers in all, because a token carries a
+  post-quantum signature of about 4.5 KB. The defaults of nginx, Caddy and Traefik allow it;
 - stream request bodies to the server rather than buffering them;
 - disable TLS early data (0-RTT), or forward it with the `Early-Data: 1` header so the server can
   refuse a write;
@@ -303,7 +305,7 @@ naming every missing variable at once, without:
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`         | PostgreSQL connection                                                                                                   |
 | `BLOB_ROOT`            | Blob directory                                                                                                          |
-| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                                                            |
+| `JWT_ED25519_DER`      | Base64 Ed25519 key. Both halves of the signatures on session tokens and to peers come from it                           |
 | `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key                                           |
 | `ACCOUNT_SECRET_KEY`   | 32 random bytes in base64, which seal second-factor secrets in the database and sign device tokens; independent of both |
 | `QUOTA_HARD_LIMIT`     | What one account may store, such as `100GiB`, or `unlimited`. Not needed when passwords are disabled                    |

@@ -1702,10 +1702,7 @@ async fn walk_every_declared_response() {
         "peer": "other.test",
         "member": FEDERATED_MEMBER,
         "scope": "read",
-        // On the fixture's own clock, which starts at the Unix epoch — a wall-clock literal
-        // would be ninety days past the permitted window and answer `400`.
-        "renewable_until": (fixture.clock.now() + jiff::SignedDuration::from_hours(24 * 7))
-            .to_string(),
+        "renewable_for": 7 * 24 * 3600,
     });
 
     // 401 and 403 are the scheme's, as everywhere.
@@ -3668,7 +3665,7 @@ async fn walk_every_declared_response() {
             .send()
             .await
             .assert_status(StatusCode::FORBIDDEN);
-        let key: [u8; 32] = home.public_key().try_into().expect("thirty-two bytes");
+        let key = home.verifying_key();
         fixture
             .peers
             .pin(&PeerId::new(HOME), key, fixture.clock.now())
@@ -6605,10 +6602,7 @@ async fn hand_offs_block(
 
     let origin = support::device();
     let courier = Uuid::from_u128(0xC0_0E1E);
-    let added = "1970-01-01T00:00:00Z".parse().expect("an instant");
-    fixture
-        .authority
-        .add_device(&support::user(), courier, added);
+    fixture.authority.add_device(&support::user(), courier);
     let id = Uuid::now_v7();
     let address = Hash32([7; 32]);
     let register = Signed::new(

@@ -116,7 +116,6 @@ public extension RejectReason {
         case .structural: "structural"
         case .ciphertextHashMismatch: "ciphertext_hash_mismatch"
         case .unknownDevice: "unknown_device"
-        case .deviceAddedAfter: "device_added_after"
         case .badTimestamp: "bad_timestamp"
         case .badDeviceSig: "bad_device_sig"
         case .wrongEpoch: "wrong_epoch"

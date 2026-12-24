@@ -21,7 +21,7 @@ use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope,
 };
 use capsule_cli::session::SessionStore;
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 use capsule_library::import::{
     CancellationToken, ImportConfig, ImportOutcome, execute, plan, scan_paths,
 };
@@ -176,7 +176,6 @@ async fn e2e_case_17_every_original_round_trips_whatever_the_codecs_support() {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let pushed = remote::push(
         &remote,

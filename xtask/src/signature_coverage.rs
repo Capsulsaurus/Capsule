@@ -8,8 +8,7 @@
 //! that production code signs is one of them: a kind nothing signs is a fault, because its row
 //! would describe a signature that does not exist.
 //!
-//! What this cannot see is an object with no kind: the Ed25519 signatures of servers, MLS and
-//! what is planned. Those rows are kept by hand, and so are the words in every row.
+//! What this cannot see is an object with no kind: MLS and what is planned. Those rows are kept by hand, and so are the words in every row.
 //!
 //! [Signature coverage]: https://docs/design/core/crypto/signature-coverage/
 
@@ -151,14 +150,25 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "MLS leaf binding",
-        kinds: &[SignedKind::LeafBinding],
+        object: "MLS leaf",
+        kinds: &[SignedKind::LeafNode],
+        cells: &[
+            "Device, beside the message that brings the leaf",
+            "The whole leaf node",
+            "Every member at the commit and every joiner at the Welcome, under a verified directory",
+            "",
+            "Built in core",
+        ],
+    },
+    Row {
+        object: "MLS KeyPackage",
+        kinds: &[SignedKind::KeyPackage],
         cells: &[
             "Device",
-            "User, device and leaf key",
-            "By the adding device only",
+            "The whole KeyPackage",
+            "The device that adds it, before it uses a key in it",
             "",
-            "Missing for others",
+            "Built in core",
         ],
     },
     Row {
@@ -336,13 +346,13 @@ const CLIENT: &[Row<5>] = &[
     },
     Row {
         object: "Admission of a late create",
-        kinds: &[],
+        kinds: &[SignedKind::LateCreateAdmission],
         cells: &[
-            "Current writer",
-            "Asset id and create hash",
-            "Current epoch's write key",
-            "",
-            "Planned [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)",
+            "Admitting device **and** current epoch's write key",
+            "Album, asset id, create hash, epoch, account and device",
+            "Both, the epoch current and the device unrevoked",
+            "Not sent",
+            "Built on clients",
         ],
     },
     Row {
@@ -415,30 +425,34 @@ const SERVER: &[Row<4>] = &[
     },
     Row {
         object: "Federation requests, hints and reports",
-        kinds: &[],
+        kinds: &[
+            SignedKind::FederationRequest,
+            SignedKind::FederationHint,
+            SignedKind::FederationReport,
+        ],
         cells: &[
-            "Operational key, Ed25519",
+            "Operational key, hybrid",
             "Context and claims",
-            "Peer server",
+            "Peer server, pinned key",
             "Built, off by default",
         ],
     },
     Row {
         object: "Federation capability",
-        kinds: &[],
+        kinds: &[SignedKind::FederationCapability],
         cells: &[
-            "Operational key, Ed25519",
-            "Claims",
-            "Server",
+            "Operational key, hybrid",
+            "Header and claims",
+            "Issuing server; the peer, pinned key",
             "Built, off by default",
         ],
     },
     Row {
-        object: "Access token",
-        kinds: &[],
+        object: "Session token",
+        kinds: &[SignedKind::SessionToken],
         cells: &[
-            "Token key, Ed25519",
-            "Claims. Its `device_id` is advisory",
+            "Operational key, hybrid",
+            "Header and claims",
             "Server",
             "Built",
         ],
@@ -536,11 +550,12 @@ fn faults(rows: &[SignedKind], signed: &BTreeSet<String>) -> Vec<String> {
     faults
 }
 
-/// The names of the kinds `source` passes to a `sign` call, or gives a statement as its `KIND`,
-/// which one generic call signs.
+/// The names of the kinds `source` passes to a `sign` or `sign_token` call, or gives a statement
+/// as its `KIND`, which one generic call signs.
 fn kinds_signed(source: &str) -> Result<Vec<String>> {
-    let call = Regex::new(r"(?:\bsign\(\s*|\bKIND: SignedKind = )(?:\w+::)*SignedKind::(\w+)")
-        .context("the pattern compiles")?;
+    let call =
+        Regex::new(r"(?:\bsign(?:_token)?\(\s*|\bKIND: SignedKind = )(?:\w+::)*SignedKind::(\w+)")
+            .context("the pattern compiles")?;
     Ok(call
         .captures_iter(source)
         .map(|found| found[1].to_string())

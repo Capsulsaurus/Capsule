@@ -52,10 +52,9 @@ impl Fixture {
         }
         .sign(&ik);
 
-        // Authority attests epoch 1 (AMK present) and epoch 2 (AMK present).
+        // The album is at epoch 1, whose AMK is present. Nothing attests `write2`.
         let authority = ReferenceAuthority::new(Uuid::from_u128(ALBUM), admin.verifying_key())
-            .with_epoch(&admin, AmkVersion(1), &write1.verifying_key(), true)
-            .with_epoch(&admin, AmkVersion(2), &write2.verifying_key(), true);
+            .with_epoch(&admin, AmkVersion(1), &write1.verifying_key(), true);
 
         Self {
             device,
@@ -83,6 +82,7 @@ impl Fixture {
             chunk_root: Hash32([0; 32]),
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
+            key_epoch: None,
             // Present exactly on the metadata-bearing actions, so `structural_ok` (checked
             // before any signature) holds for every otherwise-valid fixture.
             metadata_blob_hash: action.binds_metadata_blob().then_some(Hash32([0x4D; 32])),
@@ -128,6 +128,38 @@ fn only_accept_accepts_and_only_bound_binds() {
 fn accept_valid_create() {
     let f = Fixture::new();
     assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
+}
+
+/// The signed protocol date is judged before anything it could change the meaning of: a later one
+/// is held, however well or badly the rest of the manifest reads, and one that is no date is refused.
+#[test]
+fn a_manifest_of_a_later_protocol_date_is_held() {
+    let f = Fixture::new();
+    let manifest = |date: &str| {
+        let mut core = f.core(Action::Create, None);
+        core.protocol_version = date.into();
+        core.sign(&f.device, &f.write1).unwrap()
+    };
+    let held = VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+    assert_eq!(f.verify(&manifest("2999-01-01"), None), held);
+    let mut unverifiable = manifest("2999-01-01");
+    unverifiable.device_sig = f.valid_create().device_sig;
+    assert_eq!(f.verify(&unverifiable, None), held);
+
+    for implemented in [PROTOCOL_VERSION, "2026-01-01"] {
+        assert_eq!(
+            f.verify(&manifest(implemented), None),
+            VerifyOutcome::Accept,
+            "{implemented}"
+        );
+    }
+    for malformed in ["", "2026-5-31", "2026-13-01", "29990101", "later"] {
+        assert_eq!(
+            f.verify(&manifest(malformed), None),
+            VerifyOutcome::TerminalReject(RejectReason::Structural),
+            "{malformed:?}"
+        );
+    }
 }
 
 /// The signed schema version is part of what this build understands: a later one is held, and
@@ -198,6 +230,9 @@ impl AlbumAuthority for UntrustedAuthorityMock {
     }
     fn has_amk(&self, _: AmkVersion) -> bool {
         true
+    }
+    fn admission(&self, _: AmkVersion, _: &Uuid, _: &Hash32) -> Admission {
+        Admission::Open
     }
     fn admin_chain_verifies(&self) -> bool {
         false
@@ -287,17 +322,17 @@ fn reject_unknown_device() {
     );
 }
 
+/// The manifest's time is its signer's claim. One from before the device was enrolled is what a
+/// slow clock writes, and refusing it would stop nobody who chooses the time (#1533).
 #[test]
-fn reject_device_added_after_manifest() {
+fn a_manifest_dated_before_its_device_was_added_is_accepted() {
     let f = Fixture::new();
-    let mut core = f.core(Action::Create, None);
-    // Manifest claims a time before the device was added to the directory.
-    core.timestamp = "2026-05-29T00:00:00Z".into();
-    let m = core.sign(&f.device, &f.write1).unwrap();
-    assert_eq!(
-        f.verify(&m, None),
-        VerifyOutcome::TerminalReject(RejectReason::DeviceAddedAfter)
-    );
+    for timestamp in ["2026-05-29T00:00:00Z", "1999-01-01T00:00:00Z"] {
+        let mut core = f.core(Action::Create, None);
+        core.timestamp = timestamp.into();
+        let m = core.sign(&f.device, &f.write1).unwrap();
+        assert_eq!(f.verify(&m, None), VerifyOutcome::Accept, "{timestamp}");
+    }
 }
 
 /// Another account's directory never speaks for the manifest's author, even when it lists a
@@ -314,17 +349,7 @@ fn reject_a_directory_of_another_user() {
     );
 }
 
-/// A device added at the instant it signs is in time: the refusal is for a later one only.
-#[test]
-fn accept_a_device_added_at_the_signing_instant() {
-    let mut f = Fixture::new();
-    let mut core = f.directory.core.clone();
-    core.devices[0].added_at = "2026-05-31T12:00:00Z".into();
-    f.directory = core.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
-    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
-}
-
-/// An instant that does not parse proves no order, on either side of the comparison.
+/// The signer's time must be an instant. The directory's `added_at` is not read at all.
 #[test]
 fn reject_a_timestamp_that_does_not_parse() {
     let mut f = Fixture::new();
@@ -339,10 +364,7 @@ fn reject_a_timestamp_that_does_not_parse() {
     let mut directory = f.directory.core.clone();
     directory.devices[0].added_at = "yesterday".into();
     f.directory = directory.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
-    assert_eq!(
-        f.verify(&f.valid_create(), None),
-        VerifyOutcome::TerminalReject(RejectReason::BadTimestamp)
-    );
+    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
 #[test]
@@ -450,7 +472,7 @@ fn reject_removed_writer_wrong_epoch_key() {
 fn reject_wrong_epoch_above_ceiling() {
     let f = Fixture::new();
     let mut core = f.core(Action::Create, None);
-    core.amk_version = AmkVersion(99); // above the attested ceiling of 2
+    core.amk_version = AmkVersion(99); // above the attested ceiling of 1
     let m = core.sign(&f.device, &f.write1).unwrap();
     assert_eq!(
         f.verify(&m, None),
@@ -868,11 +890,10 @@ fn a_forged_device_sig_is_not_diagnosed_as_legacy() {
     assert_eq!(diagnose(&f, &m, Some(head)), None);
 }
 
-/// A device published after the record's timestamp cannot have written it: its
-/// signature is not diagnosed as the legacy defect, even though it verifies and every
-/// other step holds.
+/// The diagnosis compares no time either: the true signer may have entered the directory after
+/// the time the record states (#1533).
 #[test]
-fn a_signer_added_after_the_record_is_not_diagnosed() {
+fn a_signer_added_after_the_records_time_is_still_diagnosed() {
     let mut f = Fixture::new();
     // The record is stamped 2026-05-31T12:00:00Z; the second device arrives a day later.
     let second = with_second_device_added_at(&mut f, "2026-06-01T00:00:00Z");
@@ -885,7 +906,10 @@ fn a_signer_added_after_the_record_is_not_diagnosed() {
         f.verify(&m, Some(head)),
         VerifyOutcome::TerminalReject(RejectReason::BadDeviceSig)
     );
-    assert_eq!(diagnose(&f, &m, Some(head)), None);
+    assert_eq!(
+        diagnose(&f, &m, Some(head)),
+        Some(Uuid::from_u128(SECOND_DEVICE))
+    );
 }
 
 /// The diagnosis holds the true signer to every other step: a misattributed record that
@@ -929,4 +953,68 @@ fn the_diagnosis_requires_every_other_step_to_hold() {
         .unwrap();
     assert_eq!(f.verify(&fine, Some(head)), VerifyOutcome::Accept);
     assert_eq!(diagnose(&f, &fine, Some(head)), None);
+}
+
+// ── Closed epochs ───────────────────────────────────────────────────────────
+
+/// What `f`'s album says of `create` once epoch 2 is open.
+fn after_closing(
+    f: &mut Fixture,
+    admitted: &[&AssetManifest],
+    create: &AssetManifest,
+) -> VerifyOutcome {
+    let creates: Vec<_> = admitted
+        .iter()
+        .map(|m| (m.core.file_id, m.statement_hash()))
+        .collect();
+    f.authority.record_creates(creates);
+    f.authority
+        .attest_epoch(&f.admin, AmkVersion(2), &f.write2.verifying_key(), true);
+    f.verify(create, None)
+}
+
+/// A removed writer keeps the write key of its last epoch, and both signatures of what it signs
+/// with it verify for ever. Only what the epoch admitted before it closed is accepted.
+#[test]
+fn a_create_signed_after_its_epoch_closed_is_held() {
+    let mut f = Fixture::new();
+    let timely = f.valid_create();
+    let mut core = f.core(Action::Create, None);
+    core.file_id = Uuid::from_u128(0xBAD);
+    let late = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        after_closing(&mut f, &[&timely], &late),
+        VerifyOutcome::Pending(PendingReason::NotAdmitted)
+    );
+    assert_eq!(f.verify(&timely, None), VerifyOutcome::Accept);
+}
+
+/// The admitted create is the statement and not the asset id: another create of the same asset is
+/// late, and the same one signed again is not.
+#[test]
+fn an_admitted_create_cannot_be_exchanged_for_another_of_the_asset() {
+    let mut f = Fixture::new();
+    let timely = f.valid_create();
+    let mut core = f.core(Action::Create, None);
+    core.plaintext_size += 1;
+    let other = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        after_closing(&mut f, &[&timely], &other),
+        VerifyOutcome::Pending(PendingReason::NotAdmitted)
+    );
+    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
+}
+
+/// Only creates are judged by the closing: a later action hangs from a head already accepted.
+#[test]
+fn a_later_action_of_a_closed_epoch_is_judged_by_its_chain() {
+    let mut f = Fixture::new();
+    let create = f.valid_create();
+    let head = Hash32([5; 32]);
+    let update = f
+        .core(Action::MetadataUpdate, Some(head))
+        .sign(&f.device, &f.write1)
+        .unwrap();
+    after_closing(&mut f, &[&create], &create);
+    assert_eq!(f.verify(&update, Some(head)), VerifyOutcome::Accept);
 }

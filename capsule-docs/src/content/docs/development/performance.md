@@ -67,10 +67,10 @@ The early thumbnail of an import, against waiting for the asset. Ten JPEGs of 24
 interleaved, with the command line's release build on a Ryzen 9 7900X. Other builds kept the load at 26 to 28, so the
 absolute times are far above an idle machine's.
 
-| From the start of an asset           | p50       | p95       | Samples |
-| ------------------------------------ | --------- | --------- | ------- |
-| To its early thumbnail               | 1,225 ms  | 1,767 ms  | 60      |
-| To the asset sealed and written      | 24,051 ms | 33,009 ms | 60      |
+| From the start of an asset      | p50       | p95       | Samples |
+| ------------------------------- | --------- | --------- | ------- |
+| To its early thumbnail          | 1,225 ms  | 1,767 ms  | 60      |
+| To the asset sealed and written | 24,051 ms | 33,009 ms | 60      |
 
 Making it costs nothing that shows: a run took a median of 24.9 s per file with it and 24.1 s without, inside the
 spread. No other source format was measured. A 24 megapixel PNG gets no thumbnail at all

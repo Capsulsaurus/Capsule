@@ -90,10 +90,12 @@ use wasm_bindgen::prelude::*;
 mod api;
 #[cfg(feature = "decode")]
 mod frame;
+mod sync;
 
 pub use api::{CapsuleApi, protocol_version};
 #[cfg(feature = "decode")]
 pub use frame::{WasmFrame, decode_frame_wasm};
+pub use sync::{ResyncedEntry, served_head};
 
 /// Stable machine error codes returned across the JS boundary (as `Error.message`). The web
 /// viewer maps each to an i18n catalog key; they are **not** user-facing prose themselves.

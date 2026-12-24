@@ -45,6 +45,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
+use capsule_core::crypto::keys::{HybridSignature, HybridSigningKey};
+use capsule_core::crypto::signed_kind::SignedKind;
 use serde::Serialize;
 use tracing::instrument;
 
@@ -62,11 +64,17 @@ pub const REQUEST_CONTEXT: &str = "capsule-federation-request-v1";
 /// base URL has (design/federation/index.md, `path`).
 const REFRESH_PATH: &str = "/v1/federation/capabilities/refresh";
 
-/// What signs a puller's capability presentations: its operational Ed25519 key, the one the
-/// home server's operator pinned for it.
+/// What signs a puller's capability presentations: its operational key, the one the home
+/// server's operator pinned for it.
 pub trait RequestSigner: Send + Sync {
-    /// The Ed25519 signature over `message`.
-    fn sign(&self, message: &[u8]) -> [u8; 64];
+    /// Both halves over `signed`, as [`SignedKind::FederationRequest`].
+    fn sign_request(&self, signed: &[u8]) -> HybridSignature;
+}
+
+impl RequestSigner for HybridSigningKey {
+    fn sign_request(&self, signed: &[u8]) -> HybridSignature {
+        self.sign(SignedKind::FederationRequest, signed)
+    }
 }
 
 /// The map a request signature covers, encoded as canonical CBOR.
@@ -126,10 +134,10 @@ fn signature_header(
         nonce,
     };
     let bytes = capsule_core::cbor::to_canonical_vec(&claim).map_err(|error| error.to_string())?;
-    let signature = signer.sign(&bytes);
+    let signature = signer.sign_request(&bytes);
     Ok(format!(
         "t={signed_at}, n={nonce}, s={}",
-        BASE64URL.encode(signature)
+        BASE64URL.encode(signature.to_bytes())
     ))
 }
 

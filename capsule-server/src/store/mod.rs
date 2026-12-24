@@ -176,6 +176,19 @@ pub(crate) fn deadline(at: Timestamp, span: SignedDuration) -> Timestamp {
     at.checked_add(span).unwrap_or(Timestamp::MAX)
 }
 
+/// How long before `at`, in whole seconds, on this server's clock at `now`: the one form a deadline
+/// crosses the wire in (design/filesystem/operations.md, CK1). Rounded down, so a client never
+/// waits past it, and zero once it has passed.
+pub(crate) fn seconds_until(at: Timestamp, now: Timestamp) -> u64 {
+    u64::try_from(at.duration_since(now).as_secs()).unwrap_or(0)
+}
+
+/// `now` advanced by the whole seconds a client asked for: [`seconds_until`] the other way.
+pub(crate) fn seconds_from(now: Timestamp, seconds: u64) -> Timestamp {
+    let span = SignedDuration::from_secs(i64::try_from(seconds).unwrap_or(i64::MAX));
+    deadline(now, span)
+}
+
 /// The clock a store reads to decide what has expired.
 ///
 /// Injected rather than called directly so expiry is testable without sleeping: the

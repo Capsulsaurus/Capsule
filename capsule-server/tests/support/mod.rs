@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
-use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use capsule_server::App;
 use capsule_server::activity::{
     ActivityContext, ActivityEvent, ActivityKind, ActivityStore, InMemoryActivity,
@@ -52,8 +52,8 @@ use capsule_server::auth::oidc::{
 use capsule_server::auth::{
     AccountDirectory, AccountProfiles, ActivateOutcome, AuthCollaborators, AuthContext,
     Authentication, BeginOutcome, ConsumeOutcome, DirectoryError, DirectoryFuture, EnrollmentState,
-    PasswordChange, PasswordChanged, PasswordSetting, ProfileRecord, ProfileUpdate, SessionTokens,
-    TotpCodes, TotpContext, TotpEnrollment, TotpSecret, TotpStore,
+    OperationalKey, PasswordChange, PasswordChanged, PasswordSetting, ProfileRecord, ProfileUpdate,
+    SessionTokens, TotpCodes, TotpContext, TotpEnrollment, TotpSecret, TotpStore,
 };
 use capsule_server::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, InMemoryBlobStore,
@@ -131,7 +131,9 @@ use capsule_server::upload::authority::{
     AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority,
 };
 use capsule_server::upload::hand_off::{HandOffRecord, HandOffStore, InMemoryHandOffs, Registered};
-use capsule_server::upload::{ChunkPace, ChunkReadPace, UploadContext, UploadPolicy, WriteRole};
+use capsule_server::upload::{
+    ChunkPace, ChunkReadPace, DeviceInForce, UploadContext, UploadPolicy, WriteRole,
+};
 use capsule_server::verify::VerifyContext;
 use jiff::{SignedDuration, Timestamp};
 use kynos::test::{TestClient, TestRequest};
@@ -3320,8 +3322,8 @@ impl BlobStore for SwallowingBlobs {
 ///
 /// There is no adapter for [`WriteAuthority`] in `src/` — the real one is Postgres — so this is
 /// the only implementation the suite has, and it is deliberately a *directory*, not a
-/// permission bit: a test revokes a device by removing its row, exactly as the real directory
-/// would, rather than by flipping a flag the port does not have.
+/// permission bit: a test revokes a device by marking its entry, exactly as a later directory
+/// version would, and the port's own check reads it.
 #[derive(Debug, Default)]
 pub(crate) struct TestAuthority {
     /// Each album's owner and protocol pin.
@@ -3329,7 +3331,8 @@ pub(crate) struct TestAuthority {
     /// Each `(album, member)`'s role on the roster.
     shares: Mutex<BTreeMap<(String, String), MemberRole>>,
     upgrades: Mutex<BTreeMap<(String, String), Uuid>>,
-    devices: Mutex<BTreeMap<(String, Uuid), Timestamp>>,
+    /// Each listed `(user, device)` and when it was revoked.
+    devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
     unavailable: AtomicBool,
@@ -3406,10 +3409,13 @@ impl TestAuthority {
         }
     }
 
-    /// Record `device` as entering `user`'s directory at `added_at`.
-    pub(crate) fn add_device(&self, user: &UserId, device: Uuid, added_at: Timestamp) {
+    /// List `device`, unrevoked, in `user`'s directory in force.
+    ///
+    /// Its entry is dated after every manifest a case writes ([`ENTRY_ADDED_AT`]), so no case
+    /// passes because something compared the two.
+    pub(crate) fn add_device(&self, user: &UserId, device: Uuid) {
         self.devices()
-            .insert((user.as_str().to_owned(), device), added_at);
+            .insert((user.as_str().to_owned(), device), None);
     }
 
     /// Publish `key` as `device`'s signing key, for a case whose manifests a real library signs.
@@ -3431,9 +3437,64 @@ impl TestAuthority {
         self.forget_after_lookup.store(true, Ordering::SeqCst);
     }
 
-    /// Remove a device from the directory, as a revocation would.
+    /// Revoke a device, as a later directory version would: the entry stays, marked.
     pub(crate) fn revoke_device(&self, user: &UserId, device: Uuid) {
-        self.devices().remove(&(user.as_str().to_owned(), device));
+        self.devices().insert(
+            (user.as_str().to_owned(), device),
+            Some(ENTRY_REVOKED_AT.to_owned()),
+        );
+    }
+
+    /// `user`'s directory in force, or `None` when no case gave them a device.
+    fn directory(&self, user: &UserId) -> Option<capsule_core::crypto::keys::DeviceDirectory> {
+        use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
+
+        // Signed once, under a fixed identity key, over nothing: every check here reads entries,
+        // and the directory's own signature was the publish route's to verify.
+        static SIGNATURE: std::sync::OnceLock<capsule_core::crypto::keys::HybridSignature> =
+            std::sync::OnceLock::new();
+
+        let user_id = Uuid::parse_str(user.as_str()).ok()?;
+        let keys = self
+            .keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let devices: Vec<DeviceEntry> = self
+            .devices()
+            .iter()
+            .filter(|((holder, _), _)| holder == user.as_str())
+            .map(|((holder, device), revoked_at)| DeviceEntry {
+                device_id: *device,
+                dsk_public: keys
+                    .get(&(holder.clone(), *device))
+                    .cloned()
+                    .unwrap_or_else(|| published_key(*device)),
+                dek_public: None,
+                added_at: ENTRY_ADDED_AT.to_owned(),
+                revoked_at: revoked_at.clone(),
+                unknown: Default::default(),
+            })
+            .collect();
+        if devices.is_empty() {
+            return None;
+        }
+        let core = DirectoryCore {
+            user_id,
+            directory_version: 1,
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            devices,
+            unknown: Default::default(),
+        };
+        let signature = SIGNATURE.get_or_init(|| {
+            core.clone()
+                .sign(&HybridSigningKey::from_seed_bytes(&[0x1D; 32], &[0x1D; 32]))
+                .signature
+        });
+        Some(DeviceDirectory {
+            signature: signature.clone(),
+            core,
+        })
     }
 
     /// Make every subsequent lookup fail, or stop.
@@ -3449,7 +3510,7 @@ impl TestAuthority {
         self.shares.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn devices(&self) -> MutexGuard<'_, BTreeMap<(String, Uuid), Timestamp>> {
+    fn devices(&self) -> MutexGuard<'_, BTreeMap<(String, Uuid), Option<String>>> {
         self.devices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -3468,7 +3529,10 @@ impl AuthorityFacts for TestAuthority {
         if self.is_down() {
             return SwitchableIndex::refuse();
         }
-        let devices = self.devices();
+        let device = DeviceInForce::judge(
+            self.directory(&authority.uploader).as_ref(),
+            authority.device,
+        );
         let albums = self.albums();
         let shares = self.shares();
         let album = authority.album.as_str().to_owned();
@@ -3479,7 +3543,7 @@ impl AuthorityFacts for TestAuthority {
         );
         let writes = uploader == pinned.0
             || shares.get(&(album.clone(), uploader.clone())) == Some(&MemberRole::Writer);
-        write(if !devices.contains_key(&(uploader, authority.device)) {
+        write(if device.is_err() {
             Err(AuthorityFault::DeviceNotAuthorized)
         } else if albums.get(&album) != Some(&pinned) || !writes {
             Err(AuthorityFault::AlbumNotWritable)
@@ -3581,22 +3645,17 @@ impl WriteAuthority for TestAuthority {
         })
     }
 
-    fn device_added_at<'a>(
+    fn device_in_force<'a>(
         &'a self,
         user: &'a UserId,
         device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
+    ) -> AuthorityFuture<'a, Option<DeviceInForce>> {
         Box::pin(async move {
-            if self.is_down() {
-                return Err(AuthorityError::unavailable(REFUSAL));
-            }
-            let key = (user.as_str().to_owned(), device);
-            let mut devices = self.devices();
-            let added_at = devices.get(&key).copied();
+            let directory = self.device_directory(user).await?;
             if self.forget_after_lookup.swap(false, Ordering::SeqCst) {
-                devices.remove(&key);
+                self.revoke_device(user, device);
             }
-            Ok(added_at)
+            Ok(DeviceInForce::judge(directory.as_ref(), device).ok())
         })
     }
 
@@ -3605,52 +3664,31 @@ impl WriteAuthority for TestAuthority {
         user: &'a UserId,
     ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
         Box::pin(async move {
-            use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore};
-
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            let Ok(user_id) = Uuid::parse_str(user.as_str()) else {
-                return Ok(None);
-            };
-            let keys = self
-                .keys
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            let devices: Vec<DeviceEntry> = self
-                .devices()
-                .iter()
-                .filter(|((holder, _), _)| holder == user.as_str())
-                .map(|((holder, device), added_at)| DeviceEntry {
-                    device_id: *device,
-                    dsk_public: keys
-                        .get(&(holder.clone(), *device))
-                        .cloned()
-                        .unwrap_or_else(|| device_key(*device).verifying_key()),
-                    dek_public: None,
-                    added_at: added_at.to_string(),
-                    revoked_at: None,
-                    unknown: Default::default(),
-                })
-                .collect();
-            if devices.is_empty() {
-                return Ok(None);
-            }
-            // Signed under a fixed identity key: the signer check reads entries, and the
-            // directory's own signature was the publish route's to verify, not this double's.
-            Ok(Some(
-                DirectoryCore {
-                    user_id,
-                    directory_version: 1,
-                    updated_at: "2026-01-01T00:00:00Z".to_owned(),
-                    devices,
-                    unknown: Default::default(),
-                }
-                .sign(&HybridSigningKey::from_seed_bytes(&[0x1D; 32], &[0x1D; 32])),
-            ))
+            Ok(self.directory(user))
         })
     }
+}
+
+/// When every device [`TestAuthority`] lists was added: long after any manifest here says it was
+/// signed. The server compares the two nowhere, and a check that did would fail every upload.
+const ENTRY_ADDED_AT: &str = "2999-01-01T00:00:00Z";
+
+/// When a device [`TestAuthority::revoke_device`] marked was revoked: still to come, because a
+/// revoked entry is refused whatever its date says.
+const ENTRY_REVOKED_AT: &str = "2999-01-02T00:00:00Z";
+
+/// [`device_key`]'s public half, derived once per device: the authority is asked on every write.
+fn published_key(device: Uuid) -> capsule_core::crypto::keys::HybridVerifyingKey {
+    static KEYS: Mutex<BTreeMap<Uuid, capsule_core::crypto::keys::HybridVerifyingKey>> =
+        Mutex::new(BTreeMap::new());
+    KEYS.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(device)
+        .or_insert_with(|| device_key(device).verifying_key())
+        .clone()
 }
 
 /// The signing key [`TestAuthority`] publishes for `device`: derived from its id, so a case signs
@@ -3798,6 +3836,7 @@ pub(crate) fn signed_provenance_by(
         chunk_root: Hash32([0; 32]),
         key_mode,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: hash("metadata_blob_hash"),
         metadata_key_commitment: hash("metadata_blob_hash").map(|_| Hash32([0; 32])),
         created_by_user: uuid("created_by_user"),
@@ -5150,9 +5189,8 @@ impl Fixture {
         // The album the suite uploads into, pinned to the protocol version core speaks — the
         // pin the request is compared against, never the request's own value.
         authority.allow_album(&owner(), &album(), PROTOCOL_VERSION);
-        // The device the suite's manifests are written by, admitted at the clock's own zero so
-        // every manifest timestamp the suite writes is at or after it.
-        authority.add_device(&user(), device(), clock.now());
+        // The device the suite's manifests are written by.
+        authority.add_device(&user(), device());
 
         let index = Arc::new(SwitchableIndex::new(authority.clone()));
         let index_fault = Arc::new(fault::CrashBeforeCommit::new(index.clone()));
@@ -5409,7 +5447,7 @@ impl Fixture {
         accounts.insert(EMAIL, PASSWORD, &user());
         let authority = Arc::new(TestAuthority::new());
         authority.allow_album(&owner(), &album(), PROTOCOL_VERSION);
-        authority.add_device(&user(), device(), clock.now());
+        authority.add_device(&user(), device());
 
         let blobs = Arc::new(SwallowingBlobs::new());
         let index = Arc::new(SwitchableIndex::new(authority.clone()));
@@ -5719,23 +5757,16 @@ impl Fixture {
     }
 }
 
-/// A peer server's operational key pair: the signer, and the raw thirty-two public bytes an
-/// operator pins with `PeerStore::pin`.
+/// A peer server's operational key, and the public half an operator pins with `PeerStore::pin`.
 ///
 /// Generated per call rather than fixed, so a case that means "a *different* peer's key" gets
 /// one by asking again.
-pub(crate) fn peer_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-
-    let der = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-        .expect("a key generates");
-    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(der.as_ref()).expect("it parses");
-    let public = pair
-        .public_key()
-        .as_ref()
-        .try_into()
-        .expect("an Ed25519 public key is thirty-two bytes");
-    (pair, public)
+pub(crate) fn peer_keypair() -> (OperationalKey, HybridVerifyingKey) {
+    let mut seed = [0; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("a seed");
+    let key = OperationalKey::from_seed(&seed);
+    let public = key.verifying_key();
+    (key, public)
 }
 
 /// A federated moderation report body, signed by `pair` exactly as a peer signs one.
@@ -5744,7 +5775,7 @@ pub(crate) fn peer_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
 /// suite signs the same bytes the server verifies and a change to the signing contract fails as
 /// a verification failure rather than as a silently-different test.
 pub(crate) fn signed_report(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     reporting_server: &str,
     reported_user: &str,
     asset_hash: &str,
@@ -5773,11 +5804,8 @@ pub(crate) fn signed_report(
 pub(crate) const REPORTED_AT: &str = "1970-01-01T00:00:00Z";
 
 /// `claim` as the body a peer sends, signed by `pair`.
-pub(crate) fn sign_report(
-    pair: &ring::signature::Ed25519KeyPair,
-    claim: &ReportClaim,
-) -> serde_json::Value {
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
+pub(crate) fn sign_report(pair: &OperationalKey, claim: &ReportClaim) -> serde_json::Value {
+    let signature = claim.sign(pair).expect("a claim encodes").to_bytes();
     serde_json::json!({
         "reporting_server": claim.reporting_server,
         "recipient_server": claim.recipient_server,
@@ -5787,7 +5815,7 @@ pub(crate) fn sign_report(
         "album_id": claim.album_id,
         "reason": claim.reason,
         "reported_at": claim.reported_at,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature),
     })
 }
 
@@ -5796,7 +5824,7 @@ pub(crate) fn sign_report(
 /// Built through [`HintClaim::signing_bytes`](capsule_server::federation::HintClaim::signing_bytes)
 /// for the reason [`signed_report`] is built through the report's.
 pub(crate) fn signed_hint(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     home_server: &str,
     album_id: &str,
     sent_at: &str,
@@ -5815,17 +5843,17 @@ pub(crate) fn signed_hint(
 
 /// `claim` as the body a home server sends, signed by `pair`.
 pub(crate) fn sign_hint(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     claim: &capsule_server::federation::HintClaim,
 ) -> serde_json::Value {
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
+    let signature = claim.sign(pair).expect("a claim encodes").to_bytes();
     serde_json::json!({
         "home_server": claim.home_server,
         "recipient_server": claim.recipient_server,
         "nonce": claim.nonce,
         "album_id": claim.album_id,
         "sent_at": claim.sent_at,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature),
     })
 }
 
@@ -5834,16 +5862,10 @@ pub(crate) fn sign_hint(
 /// One fixed pair for every peer the suite names: what a case under test is the binding of a
 /// presentation to *a* pinned key, and a case that means "some other key" asks
 /// [`peer_keypair`] for one.
-pub(crate) fn request_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-
-    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[0x5e; 32]).expect("a seed");
-    let public = pair
-        .public_key()
-        .as_ref()
-        .try_into()
-        .expect("an Ed25519 public key is thirty-two bytes");
-    (pair, public)
+pub(crate) fn request_keypair() -> (OperationalKey, HybridVerifyingKey) {
+    let key = OperationalKey::from_seed(&[0x5e; 32]);
+    let public = key.verifying_key();
+    (key, public)
 }
 
 /// Pin [`request_keypair`] as `peer`'s operational key, as an operator would.
@@ -5900,29 +5922,20 @@ pub(crate) fn request_signature(
 
 /// As [`request_signature`], by `pair` at `at`.
 pub(crate) fn request_signature_by(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     at: jiff::Timestamp,
     method: &str,
     target: &str,
     bearer: &str,
 ) -> String {
-    use capsule_server::federation::scheme::{RequestClaim, RequestSignature};
+    use capsule_server::federation::scheme::RequestClaim;
 
     let path = target.split_once('?').map_or(target, |(path, _)| path);
     let token = bearer.strip_prefix("Bearer ").unwrap_or(bearer);
     let nonce =
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(uuid::Uuid::now_v7().as_bytes());
     let claim = RequestClaim::new(method, path, token, at.as_second(), &nonce);
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
-    RequestSignature {
-        signed_at: claim.signed_at,
-        nonce,
-        signature: signature
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 signature is sixty-four bytes"),
-    }
-    .to_header_value()
+    claim.sign(pair).expect("a claim encodes").to_header_value()
 }
 
 /// `hours` from the fixture's own clock, as an RFC 3339 instant.
@@ -6195,6 +6208,7 @@ pub(crate) fn signed_create_by(
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: Some(hash_bytes(metadata)),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: created_by,

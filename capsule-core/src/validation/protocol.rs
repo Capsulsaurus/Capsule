@@ -4,7 +4,7 @@
 //!
 //! [Threat Model — Protocol and Capability Negotiation]: https://docs/design/threat-model/validation/#protocol-and-capability-negotiation
 
-use crate::crypto::primitives::SuiteId;
+use crate::crypto::primitives::{SuiteId, is_protocol_date};
 
 /// A handshake rejection. Each maps to a fail-closed rule and an HTTP status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,23 +29,11 @@ impl HandshakeReject {
     }
 }
 
-/// True if `v` is a well-formed `YYYY-MM-DD` date (the only grammar `protocol_version`
-/// accepts). Lexicographic comparison of valid values equals chronological order.
-fn is_date(v: &str) -> bool {
-    let b = v.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..].iter().all(u8::is_ascii_digit)
-}
-
 /// Gate a request's `protocol_version` against the server-advertised `[min, max]` window.
 /// Reads succeed for any past version (callers skip this on read paths); this is the write
 /// gate.
 pub fn protocol_gate(client: &str, min: &str, max: &str) -> Result<(), HandshakeReject> {
-    if !is_date(client) {
+    if !is_protocol_date(client) {
         return Err(HandshakeReject::ProtocolMalformed);
     }
     // For YYYY-MM-DD, bytewise/lexicographic order is chronological order.

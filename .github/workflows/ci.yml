@@ -99,8 +99,9 @@ jobs:
               # physical-direction layout, and the `rust` job is the only CI route to
               # it, so a client-only change must pay the Rust gate. Same surfaces as
               # hk.pkl's `i18n-guard` glob; keep the two in step.
-              - 'capsule-web/src/routes/**/*.tsx'
-              - 'capsule-web/src/components/**/*.tsx'
+              # `architecture-check` reads every client source for a typed protocol date.
+              - 'capsule-web/src/**/*.ts'
+              - 'capsule-web/src/**/*.tsx'
               - 'capsule-swift/App/**/*.swift'
               - 'capsule-swift/Modules/**/*.swift'
               - 'capsule-android/src/**/*.kt'

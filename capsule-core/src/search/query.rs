@@ -393,7 +393,7 @@ fn ends_word(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | '"')
 }
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn report(&mut self, kind: DiagnosticKind, text: &str) {
         self.diagnostics.push(Diagnostic {
             kind,

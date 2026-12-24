@@ -32,11 +32,11 @@ mod area {
 
     use crate::domain::GeoBox;
 
-    pub fn serialize<S: Serializer>(area: &GeoBox, to: S) -> Result<S::Ok, S::Error> {
+    pub(super) fn serialize<S: Serializer>(area: &GeoBox, to: S) -> Result<S::Ok, S::Error> {
         area.edges().serialize(to)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoBox, D::Error> {
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoBox, D::Error> {
         let [south, west, north, east] = <[f64; 4]>::deserialize(from)?;
         GeoBox::new(south, west, north, east).map_err(|_| D::Error::custom("not a box on Earth"))
     }
@@ -49,11 +49,11 @@ mod disc {
 
     use crate::domain::GeoDisc;
 
-    pub fn serialize<S: Serializer>(disc: &GeoDisc, to: S) -> Result<S::Ok, S::Error> {
+    pub(super) fn serialize<S: Serializer>(disc: &GeoDisc, to: S) -> Result<S::Ok, S::Error> {
         disc.parts().serialize(to)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoDisc, D::Error> {
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<GeoDisc, D::Error> {
         let [lat, lon, metres] = <[f64; 3]>::deserialize(from)?;
         GeoDisc::new(lat, lon, metres).map_err(|_| D::Error::custom("not a disc on Earth"))
     }

@@ -11,7 +11,7 @@
 use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, HEADER_LEN};
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_e2e::push::push_asset;
-use capsule_e2e::{Device, PAGE_SIZE, PROTOCOL_VERSION, Server, entry_for};
+use capsule_e2e::{Device, PAGE_SIZE, Server, entry_for};
 use capsule_sdk::fetch::{
     BlobSource as _, HttpBlobSource, RangeOutcome, RangedFetcher, fetch_blob,
 };
@@ -29,7 +29,7 @@ async fn e2e_case_3_a_second_device_sees_the_entry_and_fetches_the_bytes() {
     let session_b = a.login_again(&server).await;
     let consumer =
         SyncConsumer::with_session(server.base_url(), session_b.clone()).expect("a consumer");
-    let mut state = SyncState::new(PROTOCOL_VERSION);
+    let mut state = SyncState::new();
     assert!(state.cursor().is_start());
     let page = consumer
         .pull_into(&mut state, PAGE_SIZE)

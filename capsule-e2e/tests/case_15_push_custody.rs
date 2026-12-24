@@ -20,7 +20,7 @@ use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig, Remo
 use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 use capsule_library::library::{
     KeyPinError, attestation_key_pins_path, load_pinned_attestation_keys, load_receipts,
     trust_attestation_key,
@@ -68,7 +68,6 @@ async fn e2e_case_15_push_verifies_custody_persists_receipts_and_carries_on_past
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
 
     let summary = remote::push(
@@ -205,7 +204,7 @@ async fn e2e_case_15_a_create_refused_for_a_stale_epoch_is_resealed_and_verified
         .expect("the stale asset bundles");
     let epoch = device
         .workspace
-        .rotate_epoch(album)
+        .rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
         .expect("the album rotates");
     assert!(epoch > refused_bundle.amk_version);
 
@@ -223,7 +222,6 @@ async fn e2e_case_15_a_create_refused_for_a_stale_epoch_is_resealed_and_verified
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
 
     let summary = remote::push(

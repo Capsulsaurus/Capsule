@@ -22,12 +22,11 @@ Adding a photo, editing its metadata, deleting it and bringing it back are all c
 
 ## Threat
 
-The server stores the data and is not trusted to decide what may change. A hostile server, a removed member, a reader, or a thief with a session token must not be able to change or destroy an asset. Four limits are real and stay:
+The server stores the data and is not trusted to decide what may change. A hostile server, a removed member, a reader, or a thief with a session token must not be able to change or destroy an asset. Three limits are real and stay:
 
 - The server holds no keys and cannot verify a manifest's signatures. It checks the caller, the claimed device and the structure. Whether a record is authentic is decided by each client in `verify_asset`.
 - The server's roster controls who may move bytes. It is not confidentiality, which comes from keys.
 - Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. Until :rule[D4] is built, a writer can shorten another member's retention.
-- The device check compares two times asserted by clients, so a backdated manifest can pass it ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 
 ## Design
 
@@ -128,11 +127,11 @@ R4. A current writer may upload and post operations, filed under the owner and b
 
 R5. Removing a writer reclaims nothing. The writer's uploads stay, billed to the writer, until the owner or a current writer deletes them ([](/design/quota/)).
 
-R6 (planned #1476). The roster mirrors MLS and has the same author. The owner's commits carry the role map in the group context, and adding or removing another user or changing a role is a commit only the owner makes ([](/design/cryptography/keys/)). A writer's commits touch only its own account's leaves, which the per-account roster does not list. Members check committers against MLS state and never against the roster.
+R6. The roster mirrors MLS and has the same author. The group context holds the role map, and adding or removing another user or changing a role is a commit only the owner makes ([](/design/cryptography/album-keys/#who-may-commit)). The group of an album holds only the device that founded it so far ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)). A writer's commits touch only its own account's leaves, which the per-account roster does not list. Members check committers against MLS state and never against the roster.
 
-R7 (planned #1359). The roster moves before the commit. An added member is listed before the welcome is sent. A removed member is omitted before the remove commit, so transport is cut no later than keys. A failed commit is retried, and until then the member is cut off holding only the keys it already had.
+R7 (planned #1787). The roster moves before the commit. An added member is listed before the welcome is sent. A removed member is omitted before the remove commit, so transport is cut no later than keys. A failed commit is retried, and until then the member is cut off holding only the keys it already had.
 
-R8 (planned #1359). The owner's devices reconcile roster and group on every sync, in both directions, so a disagreement lasts at most one sync interval of an owner device.
+R8 (planned #1787). The owner's devices reconcile roster and group on every sync, in both directions, so a disagreement lasts at most one sync interval of an owner device.
 
 :::
 
@@ -190,4 +189,4 @@ Nothing tests the planned rules.
 
 ## Gaps
 
-The planned rules above, and [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483).
+The planned rules above.

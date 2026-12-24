@@ -117,18 +117,15 @@ pub struct SecondFactorChallenge {
     /// The token to present alongside the code.
     pub mfa_token: String,
 
-    /// The **absolute** Unix-seconds instant the challenge stops being honoured.
-    ///
-    /// Absolute rather than a duration, matching `TokenResponse::expires_by`, so a client has
-    /// one convention rather than two.
-    pub expires_by: u64,
+    /// How long the challenge is honoured, in seconds from this answer.
+    pub expires_in: u64,
 }
 
 impl fmt::Debug for SecondFactorChallenge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SecondFactorChallenge")
             .field("mfa_token", &"<redacted>")
-            .field("expires_by", &self.expires_by)
+            .field("expires_in", &self.expires_in)
             .finish()
     }
 }

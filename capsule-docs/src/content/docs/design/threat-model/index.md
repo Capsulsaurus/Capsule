@@ -29,13 +29,13 @@ reviewer should start, and where a claim made anywhere else has to fit.
 
 ## Security Goals
 
-| Goal                | Statement                                                                                           | Weakest point today                                                                                                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Confidentiality     | Originals, derivatives and metadata are readable only by devices that hold the album's keys         | A browser runs code the server serves (:rule[A3]); on a device the library is plaintext by design                                                                                                                     |
-| Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)); MLS receivers do not check the hybrid leaf binding (:rule[design/threat-model/risks#R22]) |
-| History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                                                                                                                        |
-| No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))                                                                                                    |
-| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A stolen session can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444))                                                                                                                |
+| Goal                | Statement                                                                                           | Weakest point today                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Confidentiality     | Originals, derivatives and metadata are readable only by devices that hold the album's keys         | A browser runs code the server serves (:rule[A3]); on a device the library is plaintext by design                          |
+| Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)) |
+| History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                             |
+| No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))         |
+| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A stolen session can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444))                     |
 
 :::rules[The containment invariant]{complete}
 
@@ -95,7 +95,7 @@ truth notices.
 | Hostile server                    | Not from native clients; from a browser, through the code it serves                                  | No                                                                                                                                                         | Its own copy; provable from receipts ([](/design/transfer/durability/#proof-of-loss)) | Yes, and detected, except by a device on first sight | Everything it stores in the clear, and access patterns |
 | Hostile peer server               | What was shared with its members                                                                     | No                                                                                                                                                         | No                                                                                    | Its own feed, and detected                           | What the grant covers                                  |
 | Stolen session token              | Escrow blobs, to attack offline                                                                      | No manifest; within minutes of a sign-in, can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)) and enroll a second factor | Cannot sign a delete                                                                  | No                                                   | What the session reads                                 |
-| Album member, reader              | That album                                                                                           | Not as a writer; key deliveries are applied unchecked ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360))                                       | No                                                                                    | No                                                   | That album                                             |
+| Album member, reader              | That album                                                                                           | Not as a writer                                                                                                                                            | No                                                                                    | No                                                   | That album                                             |
 | Compromised enrolled device       | Everything the account can                                                                           | Yes, signed and therefore attributable                                                                                                                     | Soft deletes, and purges once retention ends                                          | Can stop reporting                                   | Everything                                             |
 | Delegation courier                | Everything: it is a device of the account                                                            | Not the origin's signed bytes                                                                                                                              | No: the origin releases only on custody it fetched itself                             | Can delay a hand-off                                 | Everything                                             |
 | Guest with an upload link         | No                                                                                                   | Only drops, into the owner's inbox                                                                                                                         | Can fill the link's caps                                                              | No                                                   | That the link is live                                  |
@@ -156,7 +156,9 @@ nonce prefix, which breaks the seal of both files (:rule[design/threat-model/ris
 
 A12. The primitives hold, and so do their implementations. Several have never been independently audited, and the
 hybrid combiners are composed in this repository ([](/design/cryptography/)). _If it fails:_ where a construction is
-hybrid, both halves must break before it does. MLS leaf signatures are classical only.
+hybrid, both halves must break before it does. A hybrid device signature covers
+every MLS leaf and KeyPackage, while MLS commits, messages and GroupInfo stay classical
+([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783)).
 
 A13. The recovery secret has at least 128 bits of entropy and only the owner has it. _If it fails:_ whoever reads the
 escrow blob opens the account, and the server always can read the blob.
@@ -246,15 +248,15 @@ L1. A bug or compromise on one side of a shell does not cross it.
 
 The shells, and no others:
 
-| Shell                 | Boundary                                                                                                                                         | Owner                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| Per-version           | Album protocol pinning isolates a buggy version from the albums of another                                                                       | [](/design/versioning/#album-protocol-version-pinning) |
-| Per-album             | MLS group, per-epoch AMK and write-tier key. Production albums are not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) | [](/design/cryptography/mls/)                          |
-| Per-event             | Each lifecycle action is its own signed, chained record                                                                                          | [](/design/cryptography/provenance/)                   |
-| Per-account           | Each account has its own master key, identity key and recovery secret                                                                            | [](/design/cryptography/keys/)                         |
-| Per-peer (federation) | Capability tokens, error budgets, new-peer quarantine                                                                                            | [](/design/federation/)                                |
-| Per-device (peering)  | Device directory enforced in the TLS handshake; identity only, since every device holds the account's keys                                       | [](/design/peering/#establishing-the-channel)          |
-| Per-link (web upload) | Link caps and inbox isolation                                                                                                                    | [](/design/web-upload/#security-contract)              |
+| Shell                 | Boundary                                                                                                                                  | Owner                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Per-version           | Album protocol pinning isolates a buggy version from the albums of another                                                                | [](/design/versioning/#album-protocol-version-pinning) |
+| Per-album             | MLS group, per-epoch AMK and write-tier key. A group has one member so far ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)) | [](/design/cryptography/mls/)                          |
+| Per-event             | Each lifecycle action is its own signed, chained record                                                                                   | [](/design/cryptography/provenance/)                   |
+| Per-account           | Each account has its own master key, identity key and recovery secret                                                                     | [](/design/cryptography/keys/)                         |
+| Per-peer (federation) | Capability tokens, error budgets, new-peer quarantine                                                                                     | [](/design/federation/)                                |
+| Per-device (peering)  | Device directory enforced in the TLS handshake; identity only, since every device holds the account's keys                                | [](/design/peering/#establishing-the-channel)          |
+| Per-link (web upload) | Link caps and inbox isolation                                                                                                             | [](/design/web-upload/#security-contract)              |
 
 ## Validation
 
@@ -263,6 +265,5 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 
 ## Gaps
 
-- MLS receivers do not verify the hybrid leaf binding: :rule[design/threat-model/risks#R22].
 - Escrow writes need a fresh sign-in and no proof from the account's keys ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 - A server clock that is ahead is not detected: :rule[design/threat-model/risks#R9].

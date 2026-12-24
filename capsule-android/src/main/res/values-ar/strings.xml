@@ -2447,8 +2447,8 @@
     </plurals>
     <plurals name="network_ask_upload_body">
         <item quantity="zero">%1$d ملف، حوالي %2$s.</item>
-        <item quantity="one">ملف واحد، حوالي %2$s.</item>
-        <item quantity="two">ملفان، حوالي %2$s.</item>
+        <item quantity="one">%1$d ملف، حوالي %2$s.</item>
+        <item quantity="two">%1$d ملف، حوالي %2$s.</item>
         <item quantity="few">%1$d ملفات، حوالي %2$s.</item>
         <item quantity="many">%1$d ملفًا، حوالي %2$s.</item>
         <item quantity="other">%1$d ملف، حوالي %2$s.</item>

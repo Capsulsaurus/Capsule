@@ -703,7 +703,9 @@ fn a_frame_keeps_the_depth_the_file_holds() {
     let frame = decode_frame(&png_bytes(&eight), "png").expect("decode");
     let spread: Vec<u16> = eight
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| [px[0], px[1], px[2]].map(|v| u16::from(v) * 257))
         .collect();
     assert_eq!(frame.rgb, spread);
@@ -720,7 +722,9 @@ fn a_raw_frame_is_a_rendering_into_srgb() {
     let narrowed: Vec<u8> = frame.rgb.iter().map(|v| (v >> 8) as u8).collect();
     let shown: Vec<u8> = image
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| [px[0], px[1], px[2]])
         .collect();
     assert_eq!(narrowed, shown);

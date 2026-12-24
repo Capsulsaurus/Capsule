@@ -54,6 +54,8 @@ R3. Stale-chain and epoch checks (invariants 17 and 18 of [](/design/threat-mode
 
 R4. The blobs of an abandoned replace are collected and their quota credited back.
 
+R5. A replace names only blobs the asset already holds, or blobs the same account finalized for that asset; the custody receipt of that finalization is the evidence. Whoever has seen a manifest knows the addresses in it, so an address proves nothing. Any other blob is refused as an absent one is (:rule[R2]), so the refusal does not say whether the store holds it.
+
 :::
 
 ### Stale-Epoch Create

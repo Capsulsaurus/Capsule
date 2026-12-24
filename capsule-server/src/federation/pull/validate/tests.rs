@@ -1096,7 +1096,13 @@ fn a_record_from_a_newer_writer_is_refused_without_blame() {
         &established(),
     );
     assert!(
-        matches!(&refused, Err(Refused::Newer { found: 2, .. })),
+        matches!(
+            &refused,
+            Err(Refused::Newer {
+                found: NewerVersion::Record(2),
+                ..
+            })
+        ),
         "{refused:?}"
     );
 }

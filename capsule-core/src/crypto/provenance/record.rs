@@ -12,11 +12,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::manifest::{ASSET_MANIFEST_SCHEMA, AssetManifest, ManifestCore, ManifestSchema};
+use super::manifest::{AssetManifest, ManifestCore, ManifestSchema};
+use super::newer::NewerVersion;
 use crate::cbor;
 use crate::crypto::encryption::Spent;
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::AmkVersion;
+use crate::crypto::primitives::ProtocolDate;
 
 /// The provenance-record version this build writes, and the newest it reads.
 pub const PROVENANCE_RECORD_VERSION: u16 = 1;
@@ -51,14 +53,8 @@ pub enum RecordDecodeError {
     /// The record, or the manifest in it, declares a version newer than this build implements. It must be stored
     /// verbatim and quarantined, never applied, modified or re-encoded (versioning invariants
     /// 3 and 5); it becomes readable once the user updates.
-    #[error("provenance version {found} is newer than this build reads ({max_known})")]
-    UnsupportedVersion {
-        /// The version it declares.
-        found: u64,
-        /// The newest version this build reads ([`PROVENANCE_RECORD_VERSION`], or
-        /// [`ASSET_MANIFEST_SCHEMA`] when the manifest is the newer part).
-        max_known: u16,
-    },
+    #[error(transparent)]
+    Newer(#[from] NewerVersion),
     /// The bytes are not a well-formed record of a version this build reads.
     #[error("malformed provenance record: {0}")]
     Malformed(String),
@@ -76,9 +72,9 @@ fn known_record_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D
     Ok(version)
 }
 
-/// The signed `version` of the manifest inside an undecoded record, if it has one.
-fn manifest_version(record: &ciborium::Value) -> Option<&str> {
-    ["manifest", "core", "version"]
+/// The text a signed `field` of the manifest inside an undecoded record holds, if it has one.
+fn manifest_text<'a>(record: &'a ciborium::Value, field: &str) -> Option<&'a str> {
+    ["manifest", "core", field]
         .into_iter()
         .try_fold(record, |value, key| {
             let map = value.as_map()?;
@@ -103,9 +99,15 @@ impl ProvenanceRecord {
     /// Decode one record, reading its leading `version`, then its manifest's, before anything
     /// else: a newer manifest may hold fields this build could only misread.
     ///
+    /// A manifest of a later protocol date whose fields this build knows does decode, because a
+    /// server stores what its operator's window admits. [`verify_asset`] holds it. One that does
+    /// not decode is named as newer rather than malformed: a closed set grows only with the date.
+    ///
+    /// [`verify_asset`]: crate::crypto::verify_asset::verify_asset
+    ///
     /// # Errors
     ///
-    /// [`RecordDecodeError::UnsupportedVersion`] for a record or manifest a newer writer produced — the
+    /// [`RecordDecodeError::Newer`] for a record or manifest a newer writer produced — the
     /// caller quarantines it — and [`RecordDecodeError::Malformed`] for anything else that does
     /// not decode, including a missing or non-integer version.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
@@ -125,25 +127,26 @@ impl ProvenanceRecord {
                 max_known = PROVENANCE_RECORD_VERSION,
                 "provenance record: version newer than this build reads"
             );
-            return Err(RecordDecodeError::UnsupportedVersion {
-                found: u64::try_from(version).unwrap_or(u64::MAX),
-                max_known: PROVENANCE_RECORD_VERSION,
-            });
+            let found = u64::try_from(version).unwrap_or(u64::MAX);
+            return Err(NewerVersion::Record(found).into());
         }
         if let Some(ManifestSchema::Newer { found }) =
-            manifest_version(&value).map(ManifestSchema::of)
+            manifest_text(&value, "version").map(ManifestSchema::of)
         {
             tracing::warn!(
                 found,
-                max_known = ASSET_MANIFEST_SCHEMA,
                 "provenance record: its manifest is newer than this build reads"
             );
-            return Err(RecordDecodeError::UnsupportedVersion {
-                found,
-                max_known: ASSET_MANIFEST_SCHEMA,
-            });
+            return Err(NewerVersion::Manifest(found).into());
         }
-        cbor::from_slice(bytes).map_err(|e| RecordDecodeError::Malformed(e.to_string()))
+        cbor::from_slice(bytes).map_err(|error| {
+            let date = manifest_text(&value, "protocol_version").map(ProtocolDate::of);
+            if let Some(ProtocolDate::Newer(found)) = date {
+                tracing::warn!(%found, %error, "provenance record: of a later protocol date, and does not decode");
+                return NewerVersion::Protocol(found).into();
+            }
+            RecordDecodeError::Malformed(error.to_string())
+        })
     }
 
     /// The content hash of this record (SHA-256 over its canonical CBOR, signatures

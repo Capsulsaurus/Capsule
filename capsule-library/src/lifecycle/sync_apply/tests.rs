@@ -282,7 +282,7 @@ fn become_second_device(ws: &mut Workspace) -> Uuid {
     });
     ws.directory = core.sign(&ws.account.user_ik);
     ws.account.device.device_id = second;
-    ws.device_signer = Box::new(dsk);
+    ws.device_signer = std::sync::Arc::new(dsk);
     second
 }
 
@@ -352,6 +352,14 @@ fn a_sidecar_not_written_with_its_record_is_quarantined() {
             .facts()
             .is_some(),
         "the control: the record's own device signed it"
+    );
+    let mut newer = signed.clone();
+    newer.sidecar_schema = SIDECAR_SCHEMA_V1 + 1;
+    newer.sign(ws.author(), ws.device_signer()).unwrap();
+    assert_eq!(
+        verdict(&newer),
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Sidecar(2))),
+        "a sidecar of a later schema is held, not called malformed"
     );
     let mut anonymous = resigned(ws.author(), ws.device_signer());
     anonymous.signed_by_device = None;
@@ -750,10 +758,7 @@ fn a_record_of_an_unknown_version_is_quarantined_not_applied() {
     };
     assert_eq!(
         ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
-        SyncApplyOutcome::Quarantined(QuarantineReason::UnsupportedRecordVersion {
-            found: 2,
-            max_known: capsule_core::crypto::provenance::PROVENANCE_RECORD_VERSION,
-        })
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Record(2)))
     );
 }
 
@@ -775,10 +780,32 @@ fn a_manifest_of_a_newer_schema_is_held_not_applied() {
     };
     assert_eq!(
         ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
-        SyncApplyOutcome::Quarantined(QuarantineReason::UnsupportedRecordVersion {
-            found: 2,
-            max_known: capsule_core::crypto::provenance::ASSET_MANIFEST_SCHEMA,
-        })
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Manifest(2)))
+    );
+}
+
+/// A manifest whose signed protocol date is past this build's is held the same way, though every
+/// field in it reads and every signature verifies.
+#[test]
+fn a_manifest_of_a_later_protocol_is_held_not_applied() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, _asset, wire) = seeded(&lib, &src);
+
+    let mut core = ProvenanceRecord::decode(&wire.manifest_cbor)
+        .unwrap()
+        .manifest
+        .core;
+    core.protocol_version = "2999-01-01".into();
+    let future = Wire {
+        manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
+        ..wire
+    };
+    assert_eq!(
+        ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Protocol(
+            jiff::civil::date(2999, 1, 1)
+        )))
     );
 }
 
@@ -935,7 +962,7 @@ pub(in crate::lifecycle) struct Pair {
     pub(in crate::lifecycle) _libs: (TempDir, TempDir),
 }
 
-fn pair() -> Pair {
+pub(in crate::lifecycle) fn pair() -> Pair {
     use capsule_core::crypto::keys::MasterKey;
 
     use crate::lifecycle::{FAST_PARAMS, SidecarEnrichment, SignedImportOptions};
@@ -1025,7 +1052,7 @@ impl Pair {
     }
 
     /// Adopt `a`'s create of the asset on `b`, from its opened original.
-    fn adopt_create(&mut self) -> Wire {
+    pub(in crate::lifecycle) fn adopt_create(&mut self) -> Wire {
         let wire = head_wire(&self.a, self.asset);
         let plaintext = self.open_on_b(&wire, None);
         let (outcome, adoption) = self

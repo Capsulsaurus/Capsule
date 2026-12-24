@@ -109,7 +109,7 @@ E3. Everything sealed under the old epoch is sealed again with fresh nonces, der
 
 E4. The new genesis keeps the file id and verifies before anything is written. The device that re-seals signs both the record and the sidecar, whichever device made the create, because a reader refuses a sidecar signed by anyone but its record's signer (:rule[design/metadata#P4]).
 
-E5 (planned #1491). A device that does not hold the newer epoch's key keeps the asset and retries when the key is delivered. Today the push fails, and the original stays local and untouched.
+E5. A push first takes the epochs another device opened from the album's escrow (:rule[design/cryptography/album-keys#R6]), so a device that was behind can re-seal in the same run. While the newer key has not come, the asset is reported as failed, its original stays local and untouched, and each later push tries it again.
 
 :::
 
@@ -180,10 +180,11 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - Recovery: `capsule-sdk/src/upload/tests.rs::every_upload_answer_waits_recovers_or_ends_the_transfer`, `capsule-sdk/src/upload/tests.rs::a_server_that_keeps_losing_ranges_exhausts_the_recovery_budget`.
 - Guards: `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
 - Re-seal: `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces`, `capsule-library/src/lifecycle/reseal/tests.rs::a_create_from_another_device_is_resealed_under_this_ones_name`, `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`.
+- A device behind on epochs: `capsule-library/src/lifecycle/newer_epochs/tests.rs::a_device_behind_takes_the_new_epoch_and_seals_its_photo_again`, and against a server `capsule-e2e/tests/case_06_backup_restore.rs`.
 - Staging: `capsule-sdk/src/staged/tests.rs::staged_plan_is_always_a_ladder_prefix`, `capsule-sdk/src/staged/tests.rs::staged_release_gate_refuses_until_t2_is_durable`.
 - Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`, `capsule-sdk/src/push/tests.rs::a_lane_whose_retries_send_nothing_is_revoked`.
 - Not tested: several lanes pushing to several real servers.
 
 ## Gaps
 
-Missing epoch key [#1491](https://github.com/Capsulsaurus/Capsule/issues/1491), scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

@@ -10,7 +10,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::{
-    MetadataBinding, RejectReason, VerifyOutcome, verify_asset, verify_metadata_binding,
+    MetadataBinding, RejectReason, VerifyOutcome, verify_metadata_binding,
 };
 use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
@@ -32,7 +32,7 @@ impl Workspace {
     /// write like `timestamp` and `client_version` — never inherited from `base`.
     ///
     /// That is not a preference, it is what
-    /// [`verify_asset`] requires: it resolves
+    /// `verify_asset` requires: it resolves
     /// `created_by_device` *inside `created_by_user`'s* published directory (step 6) and then
     /// verifies `device_sig` under **that entry's** key (step 8). A record naming a device that
     /// did not sign it fails step 8 and is unverifiable by every reader. Inheriting the pair
@@ -55,8 +55,13 @@ impl Workspace {
         retention_until: Option<String>,
         metadata_blob: Option<&[u8]>,
     ) -> Result<AssetManifest> {
+        let amk_version = AmkVersion(album.current_epoch);
+        // A replacement derives its key at its own epoch; every other action keeps the file.
+        let kept = (action != Action::Replace).then(|| base.file_key_epoch());
         let core = ManifestCore {
             action,
+            amk_version,
+            key_epoch: kept.filter(|epoch| *epoch != amk_version),
             prior_provenance_hash: prior,
             retention_until,
             metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
@@ -121,13 +126,13 @@ impl Workspace {
             .len()
             .checked_sub(2)
             .map(|i| asset.chain.records()[i].record_hash());
-        let outcome = verify_asset(
+        let outcome = self.judge_record(
+            &asset.album_id,
             head,
-            ciphertext.as_deref().unwrap_or_default(),
+            &capsule_core::crypto::hash::hash_bytes(ciphertext.as_deref().unwrap_or_default()),
             &self.directory,
-            self.authority(&asset.album_id)?,
             prior,
-        );
+        )?;
         // No STREAM ciphertext is empty, so an accept here is unreachable; refuse it anyway
         // rather than accept content that was never regenerated.
         Ok(match (ciphertext, outcome) {
@@ -193,6 +198,7 @@ impl Workspace {
         retention_until: Option<String>,
         mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
     ) -> Result<AssetState> {
+        self.ensure_editable(asset_id)?;
         let mut asset = self
             .assets
             .get(asset_id)
@@ -210,10 +216,12 @@ impl Workspace {
             .core
             .clone();
         let binds = action.binds_metadata_blob();
-        let epoch = base.amk_version.0;
-        let album_amk = {
+        // The write is authorized at the album's epoch and not at the one the original was sealed
+        // in, whose write key may be held by somebody who was removed since.
+        let (epoch, album_amk) = {
             let album = self.album(&album_id)?;
-            Amk::from_bytes(album.amks[&epoch])
+            let epoch = album.current_epoch;
+            (epoch, Amk::from_bytes(album.amks[&epoch]))
         };
         // Set by the metadata-bearing branch to the freshly derived blob key (nonce-folded),
         // for the binding self-check below.

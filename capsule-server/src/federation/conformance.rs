@@ -17,6 +17,7 @@
 //! The clock is the harness's own [`ManualClock`], because pruning is decided on the adapter's
 //! clock rather than on an argument.
 
+use capsule_core::crypto::keys::HybridVerifyingKey;
 use jiff::SignedDuration;
 
 use super::PeerId;
@@ -26,6 +27,7 @@ use super::store::{
     CapabilityFilter, CapabilityRecord, CapabilityStore, MAX_GRANT_LIFETIME, RefreshOutcome,
     RevokeOutcome,
 };
+use crate::auth::OperationalKey;
 use crate::discovery::revocation::{RevokeError, RevokedToken};
 use crate::store::memory::ManualClock;
 use crate::store::{AlbumId, Clock as _, StoreError, UserId};
@@ -473,7 +475,7 @@ pub async fn a_successor_may_not_move_the_grants_deadline(h: &dyn Harness) {
 }
 
 /// A grant whose deadline runs past the ninety-day ceiling is refused by the **store**, not only
-/// by the route that parses `renewable_until`.
+/// by the route that reads `renewable_for`.
 ///
 /// Issued here **directly through the port**, bypassing `mint_capability` entirely, because that
 /// is the whole property: the route is the only caller of [`CapabilityStore::issue`] today and
@@ -827,15 +829,20 @@ pub async fn a_revoked_or_unknown_predecessor_is_not_refreshed(h: &dyn Harness) 
 // Peers
 // ===========================================================================================
 
+/// The public operational key of a peer the suites pin, one per `seed`.
+pub(crate) fn peer_key(seed: u8) -> HybridVerifyingKey {
+    OperationalKey::from_seed(&[seed; 32]).verifying_key()
+}
+
 /// An unknown peer is `None`; a pinned one reads back with its key and is not blocked.
 pub async fn a_pinned_peer_reads_back_and_an_unknown_one_is_none(h: &dyn Harness) {
     let peer = PeerId::new("pin.peer.test");
     let now = h.clock().now();
     assert_eq!(ok(h.peers().read(&peer).await, "read a peer"), None);
-    ok(h.peers().pin(&peer, [7; 32], now).await, "pin a peer");
+    ok(h.peers().pin(&peer, peer_key(7), now).await, "pin a peer");
     let record = ok(h.peers().read(&peer).await, "read a peer").expect("pinned");
     assert_eq!(record.server_id, peer);
-    assert_eq!(record.signing_key, Some([7; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(7)));
     assert_eq!(record.first_seen_at, now);
     assert!(!record.is_blocked());
     assert_eq!(record.note, None);
@@ -843,11 +850,11 @@ pub async fn a_pinned_peer_reads_back_and_an_unknown_one_is_none(h: &dyn Harness
     // A re-pin rotates the key and keeps the first-seen instant.
     h.clock().advance(SignedDuration::from_hours(1));
     ok(
-        h.peers().pin(&peer, [8; 32], h.clock().now()).await,
+        h.peers().pin(&peer, peer_key(8), h.clock().now()).await,
         "re-pin a peer",
     );
     let record = ok(h.peers().read(&peer).await, "read a peer").expect("pinned");
-    assert_eq!(record.signing_key, Some([8; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(8)));
     assert_eq!(record.first_seen_at, now);
 }
 
@@ -893,7 +900,7 @@ pub async fn a_pin_keeps_a_block_and_an_unblock_keeps_the_key(h: &dyn Harness) {
     let now = h.clock().now();
     ok(h.peers().block(&peer, now, None).await, "block a peer");
     ok(
-        h.peers().pin(&peer, [9; 32], now).await,
+        h.peers().pin(&peer, peer_key(9), now).await,
         "pin a blocked peer",
     );
     let record = ok(h.peers().read(&peer).await, "read a peer").expect("recorded");
@@ -901,7 +908,7 @@ pub async fn a_pin_keeps_a_block_and_an_unblock_keeps_the_key(h: &dyn Harness) {
         record.is_blocked(),
         "pinning a key is not an opinion about talking to its owner"
     );
-    assert_eq!(record.signing_key, Some([9; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(9)));
 
     assert_eq!(
         ok(h.peers().unblock(&peer).await, "unblock a peer"),
@@ -909,7 +916,7 @@ pub async fn a_pin_keeps_a_block_and_an_unblock_keeps_the_key(h: &dyn Harness) {
     );
     let record = ok(h.peers().read(&peer).await, "read a peer").expect("recorded");
     assert!(!record.is_blocked());
-    assert_eq!(record.signing_key, Some([9; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(9)));
     assert_eq!(
         ok(h.peers().unblock(&peer).await, "unblock a peer again"),
         UnblockOutcome::NotBlocked

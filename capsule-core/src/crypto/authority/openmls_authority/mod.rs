@@ -15,14 +15,13 @@
 //! - in-band [`AlbumKeyDistribution`] AMK delivery and per-album [`HistoryPolicy`] history batches
 //!   ([messages]);
 //! - **minted-and-distributed write-tier keys**: the committer of every epoch-advancing commit
-//!   mints the epoch's hybrid write-tier keypair; the *public* half is attested by the commit
-//!   itself (authenticated AAD, i.e. the admin-signed chain), and the *private* half is delivered
-//!   over an MLS [`WriteTierDistribution`] application message to the epoch's
-//!   [writers](OpenMlsAuthority::writers). It is **never derivable from group secrets**, so a
-//!   member outside the distribution set can verify manifests but cannot sign them — the
-//!   keys-doc "distributed via MLS to writers only" shape (today's writer set is all members;
-//!   the filter is the documented roles seam);
-//! - the hybrid **MLS ↔ device-identity LeafNode binding** ([identity]);
+//!   mints the epoch's hybrid write-tier keypair; the *public* half is in the [album
+//!   context](context) the commit puts in place, and the *private* half is delivered over an MLS
+//!   [`WriteTierDistribution`] application message. It is **never derivable from group secrets**;
+//! - **roles**: the [album context](context) names the owner and every other account's role, and
+//!   every member judges a commit by it before merging ([accept]);
+//! - the device's **hybrid signature over every whole leaf and KeyPackage** ([identity]), verified
+//!   before a leaf enters the group;
 //! - durable group **persistence** via an [export](OpenMlsAuthority::export_state) /
 //!   [import](OpenMlsAuthority::import_state) blob over an owned, serializable storage
 //!   [provider].
@@ -44,6 +43,11 @@
 //! [MLS Resilience](https://docs/design/mls-resilience/),
 //! [Versioning — Album Upgrade Ceremony](https://docs/design/versioning/#album-upgrade-ceremony).
 
+mod accept;
+mod commit;
+mod context;
+mod delivery;
+mod history;
 mod identity;
 mod messages;
 mod provider;
@@ -51,15 +55,20 @@ mod resilience;
 mod upgrade;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use accept::{Accepted, Expected};
+use commit::CommitPlan;
+use context::{ALBUM_CONTEXT, AlbumContext};
+use history::{HistoryHeads, PastEpoch};
+use identity::LeafIdentity;
 pub use identity::MlsDeviceIdentity;
-use messages::MlsAppPayload;
+use messages::LeafSignatures;
 pub use messages::{
-    AlbumHistoryBundle, AlbumKeyDistribution, AmkHistoryEntry, HistoryPolicy, WriteTierDistribution,
+    AlbumHistoryBundle, AlbumKeyDistribution, AmkHistoryEntry, HistoryPolicy, SignedHandshake,
+    SignedKeyPackage, WriteTierDistribution,
 };
-use openmls::group::{
-    CommitMessageBundle, GroupId, MlsGroup, MlsGroupJoinConfig, StagedCommit, StagedWelcome,
-};
+use openmls::group::{GroupId, MlsGroup, MlsGroupJoinConfig, StagedWelcome};
 use openmls::prelude::{
     Capabilities, Ciphersuite, CredentialType, LeafNodeIndex, LeafNodeParameters, MlsMessageBodyIn,
     MlsMessageIn, MlsMessageOut, ProcessedMessageContent,
@@ -82,9 +91,14 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
+use super::admission::{Admission, Admissions, AdmittedCreates, EpochClosing};
 use crate::ambient::IdSource;
-use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::hash::Hash32;
+use crate::crypto::keys::{
+    AmkVersion, HybridSigningKey, HybridVerifyingKey, Signer, VerifiedDirectories,
+};
 use crate::crypto::label::Label;
+use crate::crypto::membership::MemberRole;
 
 /// The MLS ciphersuite Capsule pins every album group to: X-Wing (ML-KEM-768 + X25519) KEM,
 /// ChaCha20-Poly1305 AEAD, SHA-256, Ed25519 signatures — codepoint `0x004D`. The suite ships
@@ -97,8 +111,9 @@ pub(crate) const PINNED_CIPHERSUITE: Ciphersuite =
 pub const PINNED_CIPHERSUITE_ID: u16 = 0x004D;
 
 /// The leaf-node capabilities every Capsule key package and founding leaf advertises: exactly
-/// [`PINNED_CIPHERSUITE`] and the basic credential that carries the leaf binding, with no
-/// extension and no proposal beyond what RFC 9420 requires of everyone.
+/// [`PINNED_CIPHERSUITE`], the basic credential that names the device and the [album
+/// context](context), with no other extension and no proposal beyond what RFC 9420 requires of
+/// everyone.
 ///
 /// Set explicitly so that OpenMLS checks the leaf against this list and refuses to build one that
 /// uses anything else. Capabilities left unset are widened to whatever the leaf happens to use.
@@ -108,11 +123,16 @@ pub(crate) fn pinned_capabilities() -> Capabilities {
     Capabilities::builder()
         .ciphersuites(vec![PINNED_CIPHERSUITE])
         .credentials(vec![CredentialType::Basic])
+        .extensions(vec![ALBUM_CONTEXT])
         .build()
 }
 
 /// The AMK content-key length (32 bytes), matching [`Amk`](crate::crypto::keys::Amk).
 pub(crate) const AMK_LEN: usize = 32;
+
+/// The version of the form [`OpenMlsAuthority::export_state`] writes. OpenMLS's own storage is
+/// inside, so a release of it that stores a group differently raises this too.
+const GROUP_STATE_VERSION: u16 = 1;
 
 /// The seed length of a hybrid write-tier signing key (32-byte Ed25519 seed ‖ 32-byte ML-DSA ξ).
 /// The per-epoch write-tier keypair is **minted** by the committer (never derived from group
@@ -134,9 +154,13 @@ pub enum OpenMlsAuthorityError {
     /// The MLS group could not be created at the pinned ciphersuite.
     #[error("mls group create failed: {0}")]
     GroupCreate(String),
-    /// A self-update commit (epoch advance) failed to be produced or merged.
-    #[error("mls self-update commit failed: {0}")]
-    SelfUpdate(String),
+    /// A re-key replaces every leaf, and these devices have no fresh KeyPackage. Nothing was
+    /// committed.
+    #[error("no fresh KeyPackage for devices {0:?}")]
+    NoFreshKeyPackage(Vec<Uuid>),
+    /// This member's own commit could not be built, signed, staged or merged.
+    #[error("mls commit failed: {0}")]
+    Commit(String),
     /// The RFC 9420 exporter failed to derive the AMK for the current epoch.
     #[error("mls exporter failed: {0}")]
     Export(String),
@@ -146,12 +170,6 @@ pub enum OpenMlsAuthorityError {
     /// A KeyPackage could not be built for a joining device.
     #[error("mls key package build failed: {0}")]
     KeyPackage(String),
-    /// An `Add` proposal + commit failed.
-    #[error("mls add-member ceremony failed: {0}")]
-    AddMember(String),
-    /// A `Remove` proposal + commit failed.
-    #[error("mls remove-member ceremony failed: {0}")]
-    RemoveMember(String),
     /// Processing an incoming MLS message (commit / application) failed.
     #[error("mls process-message failed: {0}")]
     ProcessMessage(String),
@@ -162,15 +180,44 @@ pub enum OpenMlsAuthorityError {
     /// A `Welcome` could not be processed into a joined group.
     #[error("mls welcome processing failed: {0}")]
     Welcome(String),
-    /// The MLS ↔ device-identity LeafNode binding failed to build or verify.
+    /// A leaf or a KeyPackage is not vouched for by the device it names.
     #[error("mls leaf identity binding: {0}")]
     Binding(String),
+    /// A leaf names an account whose verified device directory the caller did not supply. Fetch it
+    /// and present the message again.
+    #[error("no verified device directory for account {0}")]
+    NoDirectory(Uuid),
+    /// A leaf names a device its account's directory marks revoked.
+    #[error("the directory marks device {0} revoked")]
+    RevokedDevice(Uuid),
+    /// The album context of the group, or of the epoch a commit opens, is missing or malformed.
+    #[error("mls album context: {0}")]
+    Context(String),
+    /// A member did what its role does not allow. The commit or proposal is refused.
+    #[error("not entitled: {0}")]
+    NotEntitled(String),
+    /// The commit just processed removed this device. The group is over for it.
+    #[error("this device was removed from the album")]
+    Evicted,
+    /// A key delivery came from a leaf that may not send it.
+    #[error("key delivery from the wrong sender: {0}")]
+    WrongSender(String),
+    /// Two different keys claim one epoch. What this member holds stays.
+    #[error("the keys of epoch {0} diverge from the ones this member holds or was told of")]
+    KeyDivergence(u32),
+    /// The history a joiner was handed is not the one the album commits to, or gives it more than
+    /// the album's policy does. None of it is taken.
+    #[error("album history refused: {0}")]
+    History(String),
     /// An in-band key-delivery message could not be encoded/decoded or applied.
     #[error("mls key-delivery message: {0}")]
     Message(String),
     /// Durable group-state export/import failed.
     #[error("mls persistence: {0}")]
     Persist(String),
+    /// The group state is of a format this build does not read.
+    #[error("mls group state of format version {0}, which this build does not read")]
+    StateVersion(u16),
     /// A write / ceremony was attempted on a **tombstoned** (frozen) album: the album has been
     /// upgraded and all activity has moved to the fork. Reads are unaffected — only writes refuse.
     #[error("album is tombstoned under upgrade intent {0}")]
@@ -211,74 +258,58 @@ type Result<T> = std::result::Result<T, OpenMlsAuthorityError>;
 /// The write-tier keypair is **minted by the epoch's committer** and explicitly distributed —
 /// never derived from group secrets — so what a member holds depends on what was delivered to it:
 ///
-/// - `write_tier_pub`: `Some` once attested — by the epoch's own commit (authenticated AAD), by a
-///   received [`WriteTierDistribution`], or by a join-time history entry. `None` only in the
-///   narrow window where a joiner has adopted the current epoch from its Welcome but the
-///   committer's write-tier delivery has not yet been applied.
+/// - `write_tier_pub`: attested by the album context of the epoch, or by a join-time history entry.
 /// - `write_tier_priv`: `Some` only for an epoch whose [`WriteTierDistribution`] this member
 ///   received (or that it minted itself as committer). This is the **only** way signing capability
 ///   exists — pending semantics analogous to `has_amk`: a member that has not received the
 ///   distribution has no sign-capable handle for the epoch and cannot produce a `write_sig`.
 struct EpochState {
-    write_tier_pub: Option<HybridVerifyingKey>,
-    write_tier_priv: Option<HybridSigningKey>,
-    amk: [u8; AMK_LEN],
-}
-
-/// How an epoch's write-tier key material arrives at
-/// [`OpenMlsAuthority::ingest_current_epoch`].
-enum WriteTierIngest {
-    /// This member is the committer: it minted the keypair (holds both halves).
-    Minted(HybridSigningKey),
-    /// A peer's commit attested the public half through its authenticated AAD; the private half
-    /// awaits the [`WriteTierDistribution`] delivery.
-    Attested(HybridVerifyingKey),
-    /// A joiner adopting the current epoch from a Welcome: neither half yet — both arrive with
-    /// the committer's [`WriteTierDistribution`] in the join's history messages.
-    Deferred,
-}
-
-/// The commit-AAD payload attesting the fresh epoch's write-tier **public** key. Riding the
-/// commit's authenticated data means the attestation is covered by the committer's leaf signature
-/// and validated by OpenMLS with the commit itself — the code-level form of the keys-doc's
-/// "write-tier public key learned from the admin-signed attestation chain", exactly parallel to
-/// how [`ReferenceAuthority`](super::ReferenceAuthority) epochs attest their pubkey.
-#[derive(Serialize, Deserialize)]
-struct WriteTierAttestation {
-    /// The epoch the commit advances the group to.
-    amk_version: u32,
-    /// The write-tier public key minted for that epoch.
     write_tier_pub: HybridVerifyingKey,
+    write_tier_priv: Option<HybridSigningKey>,
+    /// The content key. `None` for an earlier epoch the album's history policy withholds.
+    amk: Option<[u8; AMK_LEN]>,
+    amk_commitment: Hash32,
 }
 
-/// The authenticated-data payload every epoch-advancing commit carries. Always attests the fresh
-/// epoch's write-tier public key; on the single `AlbumTombstone` commit of an upgrade ceremony it
-/// **also** carries the [`TombstoneMark`](upgrade::TombstoneMark) so every receiving member can
-/// recompute and check the `frozen_state_hash` before adopting the freeze. Wrapping the two in one
-/// enum keeps a single commit-processing path — [`process_commit`](OpenMlsAuthority::process_commit)
-/// dispatches on the variant.
+/// How a member who did not found the album came to it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Joined {
+    /// The epoch its Welcome opened.
+    epoch: u32,
+    /// The device that signed that Welcome, which alone hands it the history.
+    invited_by: LeafIdentity,
+}
+
+/// The authenticated data of every commit: what is said of the commit and does not stay with the
+/// group, as the [album context](context) does.
 #[derive(Serialize, Deserialize)]
-enum CommitAad {
-    /// An ordinary epoch-advancing commit (add / remove / self-update / rotation / re-key).
-    WriteTier(WriteTierAttestation),
-    /// The `AlbumTombstone` commit that freezes the album for an upgrade ceremony. Still attests the
-    /// terminal epoch's write-tier (so ingestion is uniform), plus the tombstone mark.
-    Tombstone {
-        /// The terminal epoch's write-tier attestation (unused for signing — the group is frozen —
-        /// but ingested so the epoch ledger stays well-formed).
-        write_tier: WriteTierAttestation,
-        /// The freeze marker recomputed and checked by every receiving member.
-        mark: upgrade::TombstoneMark,
-    },
+#[serde(deny_unknown_fields)]
+struct CommitAad {
+    /// What the epoch this commit closes admitted.
+    closing: EpochClosing,
+    /// On the one commit that freezes an album for an upgrade: the freeze every receiving member
+    /// recomputes and checks.
+    tombstone: Option<upgrade::TombstoneMark>,
+}
+
+impl CommitAad {
+    /// Decode a commit's authenticated data, which every commit of an album carries.
+    fn parse(aad: &[u8]) -> Result<Self> {
+        crate::cbor::from_slice(aad).map_err(|e| {
+            OpenMlsAuthorityError::ProcessMessage(format!(
+                "commit carries no valid Capsule data: {e}"
+            ))
+        })
+    }
 }
 
 /// The outcome of an [`add_member`](OpenMlsAuthority::add_member) ceremony: the artifacts the
 /// caller relays over the (out-of-scope, server-side) delivery service.
 pub struct AddOutcome {
     /// The `Add` commit, for delivery to the **existing** members so they advance to the new epoch.
-    pub commit: MlsMessageOut,
+    pub commit: SignedHandshake,
     /// The `Welcome`, for delivery to the **joining** device(s).
-    pub welcome: MlsMessageOut,
+    pub welcome: SignedHandshake,
     /// In-band key-delivery application messages: the new epoch's [`AlbumKeyDistribution`] (read
     /// capability, all members), its [`WriteTierDistribution`] (write capability, the
     /// [writers](OpenMlsAuthority::writers) set), and the joiner's [`AlbumHistoryBundle`] per the
@@ -287,11 +318,35 @@ pub struct AddOutcome {
     pub key_delivery: Vec<MlsMessageOut>,
 }
 
+/// The role of every account of an album but the owner's.
+type Roles = BTreeMap<Uuid, MemberRole>;
+
+/// A change a member asks for to its own account's devices.
+#[derive(Clone, Copy, Debug)]
+pub enum OwnChange<'a> {
+    /// Add this device of the account.
+    Add(&'a SignedKeyPackage),
+    /// Remove the account's device with this id.
+    Remove(Uuid),
+    /// Give this device a fresh leaf.
+    Refresh,
+}
+
+/// The outcome of [`commit_proposals`](OpenMlsAuthority::commit_proposals).
+pub struct ProposalsOutcome {
+    /// The commit, for the members who were in the group.
+    pub commit: SignedHandshake,
+    /// The `Welcome`, when a proposal added a device.
+    pub welcome: Option<SignedHandshake>,
+    /// The fresh epoch's keys, and the history for a device that joins.
+    pub key_delivery: Vec<MlsMessageOut>,
+}
+
 /// The outcome of a [`remove_member`](OpenMlsAuthority::remove_member) ceremony.
 pub struct RemoveOutcome {
     /// The `Remove` commit, for delivery to the **remaining** members. The removed device cannot
     /// process it (it is evicted), so it never advances past its removal epoch.
-    pub commit: MlsMessageOut,
+    pub commit: SignedHandshake,
     /// The fresh (re-keyed) epoch's [`AlbumKeyDistribution`] (all remaining members) and
     /// [`WriteTierDistribution`] (the remaining [writers](OpenMlsAuthority::writers)).
     pub key_delivery: Vec<MlsMessageOut>,
@@ -332,12 +387,12 @@ impl BlockOutcome {
 pub struct OpenMlsAuthority {
     album_id: Uuid,
     /// This device's MLS participation identity: the owned provider (crypto + rand + serializable
-    /// storage), the MLS leaf signer, and the hybrid DSK that attests the leaf binding.
+    /// storage), the MLS leaf signer, and the DSK that signs its leaves.
     identity: MlsDeviceIdentity,
     /// The live MLS group. Its epoch (`u64`) maps to `amk_version = epoch + 1`.
     group: MlsGroup,
-    /// The album's fixed history policy (album metadata; never chosen per-add).
-    history_policy: HistoryPolicy,
+    /// The album context in force: owner, roles, history policy and the epoch's write key.
+    context: AlbumContext,
     /// Per-epoch write authority + AMK, keyed by `amk_version`.
     epochs: BTreeMap<u32, EpochState>,
     /// The epochs whose AMK content key is considered locally delivered. `has_amk` reads this,
@@ -346,11 +401,18 @@ pub struct OpenMlsAuthority {
     amk_held: BTreeSet<u32>,
     /// The monotonic epoch ceiling (`= max attested amk_version`).
     ceiling: u32,
-    /// The write-tier keypair minted for a [staged](Self::stage_self_update) (not-yet-merged)
-    /// self-update commit. Consumed by [`merge_pending`](Self::merge_pending) (won) or dropped by
-    /// [`discard_pending_and_process`](Self::discard_pending_and_process) (lost). Transient — not
-    /// persisted (a pending commit does not survive a restart either).
-    staged_write_tier: Option<HybridSigningKey>,
+    /// The device whose commit opened the current epoch, which alone delivers its write key.
+    opened_by: LeafIdentity,
+    /// How this member came to the album, unless it founded it.
+    joined: Option<Joined>,
+    /// What each epoch admitted.
+    pub(super) admissions: Admissions,
+    /// This member's own commit while it is staged and not yet merged.
+    staged: Option<commit::StagedEpoch>,
+    /// The device signature of every leaf in the tree, kept to hand on to whoever joins next.
+    leaf_sigs: LeafSignatures,
+    /// The signatures of the leaves that kept proposals would bring.
+    proposed_leaves: LeafSignatures,
     // ── upgrade ceremony + resilience state ────────────────────────────
     /// If this group is a **fork** produced by an upgrade ceremony, the continuity pointer back to
     /// the album it forked from (the manifest `upgraded_from` field). `None` for an original album.
@@ -379,7 +441,7 @@ impl OpenMlsAuthority {
     // ── Construction ────────────────────────────────────────────────────────
 
     /// Found a new album: create the MLS group for `album_id` with `identity` as its first
-    /// (admin) member, at the pinned X-Wing ciphersuite, and attest the genesis epoch
+    /// member and its account as the owner, at the pinned X-Wing ciphersuite, and attest the genesis epoch
     /// (`amk_version = 1`, MLS epoch 0). Mints the epoch-1 write-tier key and AMK; the AMK is held
     /// locally (the founder authored the epoch). `history_policy` is fixed for the album here.
     #[tracing::instrument(skip_all, fields(album_id = %album_id, ciphersuite = PINNED_CIPHERSUITE_ID, ?history_policy))]
@@ -390,23 +452,40 @@ impl OpenMlsAuthority {
     ) -> Result<Self> {
         identity.store_signer()?;
         let credential = identity.credential_with_key()?;
+        // The founder mints the first epoch's write-tier key, as every committer does its own.
+        let write_tier = HybridSigningKey::generate();
+        let context = AlbumContext {
+            owner: identity.user_id,
+            roles: BTreeMap::new(),
+            history_policy,
+            amk_version: 1,
+            write_tier_pub: write_tier.verifying_key(),
+            history: HistoryHeads::genesis(),
+        };
         let group = MlsGroup::builder()
             .ciphersuite(PINNED_CIPHERSUITE)
+            .with_group_context_extensions(context.to_extensions()?)
             .with_capabilities(pinned_capabilities())
             .use_ratchet_tree_extension(true)
             .with_group_id(GroupId::from_slice(album_id.as_bytes()))
             .build(&identity.provider, &identity.mls_signer, credential)
             .map_err(|e| OpenMlsAuthorityError::GroupCreate(format!("{e:?}")))?;
 
+        let opened_by = identity.leaf_identity();
         let mut authority = Self {
             album_id,
             identity,
             group,
-            history_policy,
+            context: context.clone(),
             epochs: BTreeMap::new(),
             amk_held: BTreeSet::new(),
             ceiling: 0,
-            staged_write_tier: None,
+            opened_by,
+            joined: None,
+            admissions: Admissions::default(),
+            staged: None,
+            leaf_sigs: LeafSignatures::default(),
+            proposed_leaves: LeafSignatures::default(),
             upgraded_from: None,
             tombstoned: None,
             quiescence: None,
@@ -414,9 +493,13 @@ impl OpenMlsAuthority {
             completed_intents: BTreeSet::new(),
             rekey_pending: None,
         };
-        // The founder mints the genesis epoch's write-tier keypair (committer role).
-        authority
-            .ingest_current_epoch(WriteTierIngest::Minted(HybridSigningKey::generate()), true)?;
+        let own_leaf = authority
+            .group
+            .own_leaf_node()
+            .ok_or_else(|| OpenMlsAuthorityError::GroupCreate("the group has no leaf".into()))?;
+        let signature = authority.identity.sign_leaf(own_leaf)?;
+        authority.leaf_sigs.extend([signature]);
+        authority.enter_epoch(context, opened_by, Some(write_tier), true)?;
         tracing::info!(album_id = %album_id, epoch = authority.ceiling, "OpenMLS album founded");
         Ok(authority)
     }
@@ -434,64 +517,78 @@ impl OpenMlsAuthority {
 
     // ── Ceremony 1/2: add member / add device ────────────────────────────────
 
-    /// **Add** a device (a new user's device, or an existing user's new device) to the album.
+    /// **Add** a device of an account and give the account its `role`: the act of the owner, who
+    /// invites. An account that already has a role keeps the one it has or is refused; see
+    /// [`set_role`](Self::set_role).
     ///
-    /// Verifies the KeyPackage's hybrid **LeafNode identity binding** against `joiner_directory`
-    /// first — a leaf whose Ed25519 MLS key is not covered by the device DSK's Ed25519 **and**
-    /// ML-DSA identity signature is rejected before any group mutation. Then runs the MLS `Add`
-    /// proposal + `Commit`, advancing to a fresh epoch, and prepares the in-band key delivery:
-    /// the new epoch's AMK for existing members, and the joiner's history batch per the album's
-    /// fixed [`HistoryPolicy`] (never a per-add choice — SSoT: MLS § History Delivery).
+    /// Verifies the hybrid signatures over the whole KeyPackage and its leaf against the joiner's
+    /// entry in `directories` first: a package any byte of which its device did not sign, with
+    /// Ed25519 **and** ML-DSA, is refused before any group mutation. Then runs the MLS `Add`
+    /// proposal + commit, producing the `Welcome`, and prepares the in-band key delivery.
+    ///
+    /// The commit advances the epoch, so the joiner is entitled to everything the album's
+    /// fixed [`HistoryPolicy`] grants at the new ceiling, and never to more by whoever added it.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
     pub fn add_member(
         &mut self,
-        key_package: openmls::prelude::KeyPackage,
-        joiner_directory: &DeviceDirectory,
+        key_package: &SignedKeyPackage,
+        role: MemberRole,
+        directories: &VerifiedDirectories,
     ) -> Result<AddOutcome> {
+        let add = identity::verify_key_package(key_package, &self.identity.provider, directories)?;
+        let user = add.who.user_id;
+        let mut roles = self.context.roles.clone();
+        if user == self.context.owner || *roles.entry(user).or_insert(role) != role {
+            return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                "account {user} already has another role in this album"
+            )));
+        }
+        self.add(CommitPlan {
+            adds: vec![add],
+            roles: Some(roles),
+            ..CommitPlan::default()
+        })
+    }
+
+    /// **Add** another device of an account that is already in the album. A writer does this for
+    /// its own account and the owner for any. A reader's device asks with
+    /// [`propose_own_change`](Self::propose_own_change).
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
+    pub fn add_device(
+        &mut self,
+        key_package: &SignedKeyPackage,
+        directories: &VerifiedDirectories,
+    ) -> Result<AddOutcome> {
+        let add = identity::verify_key_package(key_package, &self.identity.provider, directories)?;
+        self.add(CommitPlan {
+            adds: vec![add],
+            ..CommitPlan::default()
+        })
+    }
+
+    /// The one add ceremony: commit `plan`, merge, and prepare what the joiner needs.
+    fn add(&mut self, plan: CommitPlan) -> Result<AddOutcome> {
         self.ensure_not_tombstoned()?;
-        // Gate: the joining leaf must be identity-bound to a device in the joiner's directory.
-        let (user_id, device_id) = identity::verify_leaf_binding(
-            key_package.leaf_node().credential(),
-            key_package.leaf_node().signature_key().as_slice(),
-            joiner_directory,
-        )?;
-
         let prior_ceiling = self.ceiling;
-        // Mint the fresh epoch's write-tier keypair and attest its public half in the commit's
-        // authenticated AAD (the admin-signed chain), before building the commit.
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        let (commit, welcome, _group_info) = self
-            .group
-            .add_members(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                &[key_package],
-            )
-            .map_err(|e| OpenMlsAuthorityError::AddMember(format!("{e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::AddMember(format!("merge: {e:?}")))?;
-
-        // The add commit advanced the epoch; the committer holds the new AMK + write-tier key.
-        let new_version = self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
+        let messages = self.stage(plan)?;
+        let welcome = messages.welcome.ok_or_else(|| {
+            OpenMlsAuthorityError::Commit("an adding commit made no Welcome".into())
+        })?;
+        let new_version = self.merge_staged()?;
 
         // Key delivery for the fresh epoch: the AMK broadcast (read, all members), the write-tier
         // private half (write, the writers set — includes the joiner today), and the joiner's
         // history batch (read-only prior epochs it is entitled to).
-        let key_delivery = vec![
-            self.build_key_distribution(new_version)?,
-            self.build_write_tier_distribution(new_version)?,
-            self.build_history_bundle(new_version)?,
-        ];
+        let mut key_delivery = self.deliver_epoch(new_version)?;
+        key_delivery.push(self.build_history_bundle(new_version)?);
 
         tracing::info!(
-            album_id = %self.album_id, %user_id, %device_id,
+            album_id = %self.album_id,
             from_epoch = prior_ceiling, to_epoch = new_version.0,
             "OpenMLS member added"
         );
         Ok(AddOutcome {
-            commit,
+            commit: messages.commit,
             welcome,
             key_delivery,
         })
@@ -519,57 +616,173 @@ impl OpenMlsAuthority {
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling, leaves = leaves.len()))]
     fn remove_leaves(&mut self, leaves: &[LeafNodeIndex]) -> Result<RemoveOutcome> {
         self.ensure_not_tombstoned()?;
-        // Mint the re-keyed epoch's write-tier keypair; the removed member never receives its
-        // private half (it cannot even decrypt the distribution — it is evicted by the commit).
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        let (commit, _welcome, _group_info) = self
-            .group
-            .remove_members(&self.identity.provider, &self.identity.mls_signer, leaves)
-            .map_err(|e| OpenMlsAuthorityError::RemoveMember(format!("{e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::RemoveMember(format!("merge: {e:?}")))?;
-
-        let new_version = self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
-        let key_delivery = vec![
-            self.build_key_distribution(new_version)?,
-            self.build_write_tier_distribution(new_version)?,
-        ];
+        let messages = self.stage(CommitPlan {
+            removals: leaves.to_vec(),
+            roles: self.roles_without(leaves)?,
+            ..CommitPlan::default()
+        })?;
+        let new_version = self.merge_staged()?;
+        let key_delivery = self.deliver_epoch(new_version)?;
         tracing::info!(album_id = %self.album_id, to_epoch = new_version.0, removed = leaves.len(), "OpenMLS member removed + re-keyed");
         Ok(RemoveOutcome {
-            commit,
+            commit: messages.commit,
             key_delivery,
         })
     }
 
-    /// The leaf index of the member whose LeafNode binding names `device_id`, or `None`.
+    /// The role map once `leaves` are gone, when that changes it: the owner who removes an
+    /// account's last device takes its role too. Nobody else changes a role.
+    fn roles_without(&self, leaves: &[LeafNodeIndex]) -> Result<Option<Roles>> {
+        if self.identity.user_id != self.context.owner {
+            return Ok(None);
+        }
+        let mut roles = self.context.roles.clone();
+        for leaf in leaves {
+            let user = self.device_at(*leaf)?.user_id;
+            if self
+                .leaf_indices_of_user(user)
+                .iter()
+                .all(|l| leaves.contains(l))
+            {
+                roles.remove(&user);
+            }
+        }
+        Ok((roles != self.context.roles).then_some(roles))
+    }
+
+    /// Give an account of the album another role, which only the owner may. It opens an epoch, so
+    /// an account that stops writing never holds the next write key.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, %user_id, ?role))]
+    pub fn set_role(&mut self, user_id: Uuid, role: MemberRole) -> Result<RemoveOutcome> {
+        let mut roles = self.context.roles.clone();
+        match roles.get_mut(&user_id) {
+            Some(held) => *held = role,
+            None => {
+                return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                    "account {user_id} has no role in this album to change"
+                )));
+            }
+        }
+        self.rotate(CommitPlan {
+            roles: Some(roles),
+            ..CommitPlan::default()
+        })
+    }
+
+    // ── Proposals: a reader's change to its own devices ───────────────────────
+
+    /// Ask for a change to this account's own devices, for a member who may write to commit. The
+    /// result goes to every member ([`receive_proposal`](Self::receive_proposal)). Until the next
+    /// commit this device sends nothing else, because MLS sends no message over an open proposal.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
+    pub fn propose_own_change(
+        &mut self,
+        change: OwnChange<'_>,
+        directories: &VerifiedDirectories,
+    ) -> Result<SignedHandshake> {
+        self.ensure_not_tombstoned()?;
+        self.atomically(|group| group.try_propose(change, directories))
+    }
+
+    fn try_propose(
+        &mut self,
+        change: OwnChange<'_>,
+        directories: &VerifiedDirectories,
+    ) -> Result<SignedHandshake> {
+        let failed =
+            |e: &dyn std::fmt::Debug| OpenMlsAuthorityError::Commit(format!("propose: {e:?}"));
+        let me = self.identity.user_id;
+        let own_only = |user: Uuid| {
+            (user == me).then_some(()).ok_or_else(|| {
+                OpenMlsAuthorityError::NotEntitled(format!(
+                    "a proposal of account {me} changes the devices of account {user}"
+                ))
+            })
+        };
+        let provider = &self.identity.provider;
+        let signer = &self.identity.mls_signer;
+        let (message, leaves) = match change {
+            OwnChange::Add(key_package) => {
+                let add = identity::verify_key_package(key_package, provider, directories)?;
+                own_only(add.who.user_id)?;
+                let (message, _) = self
+                    .group
+                    .propose_add_member(provider, signer, &add.key_package)
+                    .map_err(|e| failed(&e))?;
+                (message, LeafSignatures::from([add.leaf_sig]))
+            }
+            OwnChange::Remove(device_id) => {
+                let leaf = self.leaf_index_of_device(device_id).ok_or_else(|| {
+                    OpenMlsAuthorityError::NotEntitled(format!("device {device_id} has no leaf"))
+                })?;
+                own_only(self.device_at(leaf)?.user_id)?;
+                let (message, _) = self
+                    .group
+                    .propose_remove_member(provider, signer, leaf)
+                    .map_err(|e| failed(&e))?;
+                (message, LeafSignatures::default())
+            }
+            OwnChange::Refresh => {
+                let (message, reference) = self
+                    .group
+                    .propose_self_update(provider, signer, LeafNodeParameters::default())
+                    .map_err(|e| failed(&e))?;
+                let queued = self
+                    .group
+                    .pending_proposals()
+                    .find(|queued| queued.proposal_reference_ref() == &reference)
+                    .and_then(|queued| accept::proposed_leaf(queued.proposal()))
+                    .ok_or_else(|| {
+                        OpenMlsAuthorityError::Commit("the update proposes no leaf".into())
+                    })?;
+                (message, [self.identity.sign_leaf(queued)?].into())
+            }
+        };
+        self.proposed_leaves.extend(leaves.clone().into_entries());
+        SignedHandshake::new(&message, leaves)
+    }
+
+    /// Commit the proposals this member holds. Any member who may write can, for a proposal
+    /// changes only its author's own devices and was judged when it arrived.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
+    pub fn commit_proposals(&mut self) -> Result<ProposalsOutcome> {
+        self.ensure_not_tombstoned()?;
+        let messages = self.stage(CommitPlan {
+            proposals: true,
+            ..CommitPlan::default()
+        })?;
+        let version = self.merge_staged()?;
+        let mut key_delivery = self.deliver_epoch(version)?;
+        if messages.welcome.is_some() {
+            key_delivery.push(self.build_history_bundle(version)?);
+        }
+        Ok(ProposalsOutcome {
+            commit: messages.commit,
+            welcome: messages.welcome,
+            key_delivery,
+        })
+    }
+
+    /// The leaf index of the member whose credential names `device_id`, or `None`.
     /// Convenience for driving a [`remove_member`](Self::remove_member) by device rather than by
     /// raw leaf index.
     pub fn leaf_index_of_device(&self, device_id: Uuid) -> Option<LeafNodeIndex> {
         self.group.members().find_map(|m| {
-            let binding =
-                identity::LeafBinding::from_credential_bytes(m.credential.serialized_content())
-                    .ok()?;
-            (binding.core.device_id == device_id).then_some(m.index)
+            (LeafIdentity::of(&m.credential).ok()?.device_id == device_id).then_some(m.index)
         })
     }
 
-    /// Every leaf index whose LeafNode binding names `user_id` — a user's **whole device set** in
+    /// Every leaf index whose credential names `user_id` — a user's **whole device set** in
     /// this album, which is the unit a per-user block removes. Sorted, so the removal is
     /// deterministic; empty when the user is not a member.
     ///
-    /// Reads the same hybrid identity binding [`leaf_index_of_device`](Self::leaf_index_of_device)
-    /// does, so a leaf that never passed `verify_leaf_binding` cannot smuggle in a `user_id`.
+    /// Every leaf in the tree passed `verify_leaf` on its way in, so the names are the devices'.
     pub fn leaf_indices_of_user(&self, user_id: Uuid) -> Vec<LeafNodeIndex> {
         let mut leaves: Vec<LeafNodeIndex> = self
             .group
             .members()
             .filter_map(|m| {
-                let binding =
-                    identity::LeafBinding::from_credential_bytes(m.credential.serialized_content())
-                        .ok()?;
-                (binding.core.user_id == user_id).then_some(m.index)
+                (LeafIdentity::of(&m.credential).ok()?.user_id == user_id).then_some(m.index)
             })
             .collect();
         leaves.sort_by_key(LeafNodeIndex::u32);
@@ -651,19 +864,11 @@ impl OpenMlsAuthority {
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, amk_present))]
     pub fn advance_epoch(&mut self, amk_present: bool) -> Result<AmkVersion> {
         self.ensure_not_tombstoned()?;
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        self.group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("{e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("merge: {e:?}")))?;
-        let version = self.ingest_current_epoch(WriteTierIngest::Minted(minted), amk_present)?;
+        self.stage(CommitPlan::default())?;
+        let version = self.merge_staged()?;
+        if !amk_present {
+            self.amk_held.remove(&version.0);
+        }
         tracing::info!(album_id = %self.album_id, epoch = version.0, "OpenMLS epoch advanced");
         Ok(version)
     }
@@ -672,29 +877,55 @@ impl OpenMlsAuthority {
     /// commit and the fresh epoch's [`AlbumKeyDistribution`] for the other members.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
     pub fn rotate_epoch(&mut self) -> Result<RemoveOutcome> {
+        self.rotate(CommitPlan::default())
+    }
+
+    /// Open the next epoch of a group this device is the only member of, so that nothing has to be
+    /// delivered. `user_id` is the account the device belongs to now: a library gets its account id
+    /// from the server after it founded its first album, and its leaf and the album's owner follow
+    /// here. `creates` are the ones the closed epoch admitted.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenMlsAuthorityError::NotEntitled`] when the group has another member. The epoch and the
+    /// account stay as they were on every error.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, %user_id))]
+    pub fn advance_alone(
+        &mut self,
+        user_id: Uuid,
+        creates: &AdmittedCreates,
+    ) -> Result<AmkVersion> {
         self.ensure_not_tombstoned()?;
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        // The self-update stages a pending commit; capture it for the other members before merge.
-        let commit = self
-            .group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map(CommitMessageBundle::into_commit)
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("{e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("merge: {e:?}")))?;
-        let version = self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
-        let key_delivery = vec![
-            self.build_key_distribution(version)?,
-            self.build_write_tier_distribution(version)?,
-        ];
+        if self.member_count() != 1 {
+            return Err(OpenMlsAuthorityError::NotEntitled(
+                "the group has other members, who need the commit".into(),
+            ));
+        }
+        self.admissions.record(creates.iter());
+        let from = std::mem::replace(&mut self.identity.user_id, user_id);
+        let rebind = from != user_id;
+        let plan = CommitPlan {
+            rebind,
+            fresh_signer: rebind,
+            ..CommitPlan::default()
+        };
+        if let Err(error) = self.stage(plan) {
+            self.identity.user_id = from;
+            return Err(error);
+        }
+        let version = self.merge_staged()?;
+        tracing::info!(album_id = %self.album_id, epoch = version.0, rebind, "OpenMLS epoch advanced by the only member");
+        Ok(version)
+    }
+
+    /// Commit a `plan` that adds nobody, and prepare the new epoch's keys for the members.
+    fn rotate(&mut self, plan: CommitPlan) -> Result<RemoveOutcome> {
+        self.ensure_not_tombstoned()?;
+        let messages = self.stage(plan)?;
+        let version = self.merge_staged()?;
+        let key_delivery = self.deliver_epoch(version)?;
         Ok(RemoveOutcome {
-            commit,
+            commit: messages.commit,
             key_delivery,
         })
     }
@@ -713,35 +944,16 @@ impl OpenMlsAuthority {
     /// [`discard_pending_and_process`](Self::discard_pending_and_process) (lost — the stashed
     /// keypair is dropped with the commit).
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, epoch = self.ceiling))]
-    pub fn stage_self_update(&mut self) -> Result<MlsMessageOut> {
+    pub fn stage_self_update(&mut self) -> Result<SignedHandshake> {
         self.ensure_not_tombstoned()?;
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        let commit = self
-            .group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map(CommitMessageBundle::into_commit)
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("{e:?}")))?;
-        self.staged_write_tier = Some(minted);
-        Ok(commit)
+        Ok(self.stage(CommitPlan::default())?.commit)
     }
 
     /// Merge this member's own staged pending commit — the "my commit won" path. Advances the
     /// epoch, holds the fresh AMK, and installs the write-tier keypair minted at staging.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
     pub fn merge_pending(&mut self) -> Result<AmkVersion> {
-        let minted = self
-            .staged_write_tier
-            .take()
-            .ok_or_else(|| OpenMlsAuthorityError::SelfUpdate("no staged commit to merge".into()))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::SelfUpdate(format!("merge: {e:?}")))?;
-        self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)
+        self.merge_staged()
     }
 
     /// Discard this member's own staged pending commit and process the winning peer's commit
@@ -751,111 +963,40 @@ impl OpenMlsAuthority {
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
     pub fn discard_pending_and_process(
         &mut self,
-        winning_commit: MlsMessageIn,
+        winning_commit: &SignedHandshake,
+        directories: &VerifiedDirectories,
     ) -> Result<AmkVersion> {
-        self.staged_write_tier = None;
-        self.group
-            .clear_pending_commit(<CapsuleMlsProvider as OpenMlsProvider>::storage(
-                &self.identity.provider,
-            ))
-            .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("clear pending: {e:?}")))?;
-        self.process_commit(winning_commit)
+        self.discard_staged()?;
+        self.process_commit(winning_commit, directories)
     }
 
     // ── Receive side: process a peer's commit / key delivery ─────────────────
 
     /// Process a peer's commit (add / remove / self-update) delivered over the group channel:
-    /// merge it, advancing this member's view to the new epoch. The commit's authenticated AAD
-    /// attests the fresh epoch's write-tier **public** key (installed immediately, so
-    /// `verify_asset` can check the epoch's manifests); the AMK and the write-tier **private**
-    /// half are both **pending** until their [`AlbumKeyDistribution`] / [`WriteTierDistribution`]
-    /// deliveries arrive via [`process_key_delivery`](Self::process_key_delivery). Returns the new
+    /// judge it and merge it, advancing this member's view to the new epoch. The album context it
+    /// puts in place attests the epoch's write-tier **public** key, so `verify_asset` can check
+    /// the epoch's manifests at once; the AMK and the write-tier **private** half are both
+    /// **pending** until their [`AlbumKeyDistribution`] / [`WriteTierDistribution`] deliveries
+    /// arrive via [`process_key_delivery`](Self::process_key_delivery). Returns the new
     /// `amk_version`.
     ///
-    /// A member removed by this commit is evicted: OpenMLS marks the group inactive and this
-    /// returns the merged (now-inactive) state.
+    /// Everything about the commit is judged before it is merged: what its committer
+    /// may do, the epoch it attests, and every leaf it brings, against `directories`. A refused
+    /// commit changes nothing and may be presented again.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenMlsAuthorityError::Evicted`] when the commit removed this device: it is merged, and
+    /// the group is over for it. Any other error is a refusal.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
-    pub fn process_commit(&mut self, message: MlsMessageIn) -> Result<AmkVersion> {
-        let protocol = protocol_message(message)?;
-        let processed = self
-            .group
-            .process_message(&self.identity.provider, protocol)
-            .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("{e:?}")))?;
-        // The committer's write-tier attestation rides the commit's authenticated data — covered
-        // by the committer's leaf signature, validated with the commit by OpenMLS.
-        let aad = processed.aad().to_vec();
-        match processed.into_content() {
-            ProcessedMessageContent::StagedCommitMessage(staged) => {
-                let attestation = match parse_commit_aad(&aad)? {
-                    CommitAad::WriteTier(a) => a,
-                    CommitAad::Tombstone { .. } => {
-                        return Err(OpenMlsAuthorityError::Upgrade(
-                            "AlbumTombstone commit must be processed via process_tombstone".into(),
-                        ));
-                    }
-                };
-                let staged: StagedCommit = *staged;
-                self.group
-                    .merge_staged_commit(&self.identity.provider, staged)
-                    .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("merge: {e:?}")))?;
-                // A member removed by this commit is now inactive; its exporter is unavailable.
-                if !self.group.is_active() {
-                    tracing::info!(album_id = %self.album_id, "OpenMLS: evicted by processed commit");
-                    return Err(OpenMlsAuthorityError::ProcessMessage(
-                        "evicted from group by this commit".into(),
-                    ));
-                }
-                let version = self.ingest_current_epoch(
-                    WriteTierIngest::Attested(attestation.write_tier_pub),
-                    false,
-                )?;
-                if attestation.amk_version != version.0 {
-                    return Err(OpenMlsAuthorityError::ProcessMessage(format!(
-                        "commit attests write-tier for epoch {}, but advances the group to {}",
-                        attestation.amk_version, version.0
-                    )));
-                }
-                tracing::debug!(album_id = %self.album_id, epoch = version.0, "OpenMLS peer commit merged (AMK + write-tier private pending)");
-                Ok(version)
-            }
-            other => Err(OpenMlsAuthorityError::UnexpectedMessage(format!(
-                "expected a commit, got {}",
-                describe_content(&other)
-            ))),
-        }
-    }
-
-    /// Apply an in-band key-delivery application message — an [`AlbumKeyDistribution`] (a single
-    /// epoch's AMK, flipping it from pending to present), a [`WriteTierDistribution`] (the epoch's
-    /// write-tier private half, granting signing capability), or an [`AlbumHistoryBundle`] (a
-    /// joiner's prior-epoch batch). This is the vehicle that closes the pending windows.
-    #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
-    pub fn process_key_delivery(&mut self, message: MlsMessageIn) -> Result<()> {
-        let protocol = protocol_message(message)?;
-        let processed = self
-            .group
-            .process_message(&self.identity.provider, protocol)
-            .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("{e:?}")))?;
-        match processed.into_content() {
-            ProcessedMessageContent::ApplicationMessage(app) => {
-                match MlsAppPayload::from_bytes(&app.into_bytes())? {
-                    MlsAppPayload::KeyDistribution(kd) => self.apply_key_distribution(&kd),
-                    MlsAppPayload::WriteTier(wt) => self.apply_write_tier_distribution(&wt),
-                    MlsAppPayload::History(bundle) => {
-                        for entry in &bundle.entries {
-                            self.apply_history_entry(entry);
-                        }
-                        Ok(())
-                    }
-                    MlsAppPayload::Upgrade(_) => Err(OpenMlsAuthorityError::Upgrade(
-                        "upgrade intent must be processed via receive_upgrade_intent".into(),
-                    )),
-                }
-            }
-            other => Err(OpenMlsAuthorityError::UnexpectedMessage(format!(
-                "expected an application message, got {}",
-                describe_content(&other)
-            ))),
+    pub fn process_commit(
+        &mut self,
+        handshake: &SignedHandshake,
+        directories: &VerifiedDirectories,
+    ) -> Result<AmkVersion> {
+        match self.accept_commit(handshake, directories, Expected::Ordinary)? {
+            Accepted::Epoch(version, _) => Ok(version),
+            Accepted::Evicted => Err(OpenMlsAuthorityError::Evicted),
         }
     }
 
@@ -864,21 +1005,24 @@ impl OpenMlsAuthority {
     /// Join an album as a new member by processing a `Welcome`. Adopts the group, learns the
     /// album's **current epoch as its monotonic ceiling from the commit chain** (never the
     /// server), derives + holds the current epoch's AMK, then applies the committer's
-    /// `history_messages` (the [`AlbumHistoryBundle`] and current-epoch [`AlbumKeyDistribution`])
-    /// to populate the prior epochs its [`HistoryPolicy`] entitles it to.
+    /// `history_messages` (the [`AlbumHistoryBundle`] and the current epoch's keys) to populate the
+    /// prior epochs its [`HistoryPolicy`] entitles it to.
     ///
-    /// `history_policy` is the album's fixed policy, communicated to the joiner with the invite;
-    /// binding it into the group's context extension so it is cryptographically album-fixed (not
-    /// merely conveyed) is a follow-up (see module docs).
+    /// Every leaf in the group, the joiner's own included, is verified against `directories` before
+    /// the group is adopted, and one that fails refuses the Welcome.
+    ///
+    /// The owner, the roles, the history policy and the epoch's write-tier public key all come
+    /// from the album context the group agrees on, and nothing of the sort from the invite. The
+    /// member who signed the Welcome must be one who may commit.
     #[tracing::instrument(skip_all, fields(ciphersuite = PINNED_CIPHERSUITE_ID))]
     pub fn join_via_welcome(
         identity: MlsDeviceIdentity,
-        welcome_message: MlsMessageIn,
+        welcome: &SignedHandshake,
         history_messages: Vec<MlsMessageIn>,
-        history_policy: HistoryPolicy,
+        directories: &VerifiedDirectories,
     ) -> Result<Self> {
         // `into_welcome` is `test-utils`-gated upstream; `extract` (the public body accessor) is not.
-        let MlsMessageBodyIn::Welcome(welcome) = welcome_message.extract() else {
+        let MlsMessageBodyIn::Welcome(message) = welcome.message()?.extract() else {
             return Err(OpenMlsAuthorityError::Welcome(
                 "message is not a Welcome".into(),
             ));
@@ -887,22 +1031,38 @@ impl OpenMlsAuthority {
             .use_ratchet_tree_extension(true)
             .build();
         let staged =
-            StagedWelcome::new_from_welcome(&identity.provider, &join_config, welcome, None)
+            StagedWelcome::new_from_welcome(&identity.provider, &join_config, message, None)
                 .map_err(|e| OpenMlsAuthorityError::Welcome(format!("{e:?}")))?;
+        let inviter = staged.welcome_sender_index();
         let group = staged
             .into_group(&identity.provider)
             .map_err(|e| OpenMlsAuthorityError::Welcome(format!("into_group: {e:?}")))?;
 
         let album_id = uuid_from_group_id(group.group_id())?;
+        for (index, leaf) in group.treesync().full_leaves() {
+            identity::verify_leaf(leaf, &welcome.leaves, directories).inspect_err(|error| {
+                tracing::warn!(%album_id, leaf = index.u32(), %error, "welcome refused: a member's leaf does not verify");
+            })?;
+        }
+        let context = AlbumContext::of(group.extensions())?;
+        let opened_by = group
+            .member(inviter)
+            .ok_or_else(|| OpenMlsAuthorityError::Welcome("its signer has no leaf".into()))
+            .and_then(LeafIdentity::of)?;
         let mut authority = Self {
             album_id,
             identity,
             group,
-            history_policy,
+            context: context.clone(),
             epochs: BTreeMap::new(),
             amk_held: BTreeSet::new(),
             ceiling: 0,
-            staged_write_tier: None,
+            opened_by,
+            joined: None,
+            admissions: Admissions::default(),
+            staged: None,
+            leaf_sigs: LeafSignatures::default(),
+            proposed_leaves: LeafSignatures::default(),
             upgraded_from: None,
             tombstoned: None,
             quiescence: None,
@@ -910,17 +1070,100 @@ impl OpenMlsAuthority {
             completed_intents: BTreeSet::new(),
             rekey_pending: None,
         };
-        // The joiner is a full member at the current epoch: derive + hold its AMK. This also sets
-        // the monotonic ceiling from the (chain-attested) group epoch. The epoch's write-tier key
-        // material is deferred — both halves arrive with the committer's `WriteTierDistribution`
-        // in `history_messages` (a joiner has no signing capability until it does).
-        let current = authority.ingest_current_epoch(WriteTierIngest::Deferred, true)?;
+        authority.judge_welcome()?;
+        authority.keep_leaf_signatures(welcome.leaves.clone())?;
+        // The joiner is a full member at the current epoch: derive + hold its AMK, and take the
+        // ceiling from the group. It cannot sign until the epoch's `WriteTierDistribution` arrives.
+        let current = authority.enter_epoch(context, opened_by, None, true)?;
+        authority.joined = Some(Joined {
+            epoch: current.0,
+            invited_by: opened_by,
+        });
         tracing::info!(album_id = %album_id, epoch = current.0, "OpenMLS joined via Welcome");
 
         for message in history_messages {
             authority.process_key_delivery(message)?;
         }
         Ok(authority)
+    }
+
+    /// Judge the group a Welcome puts this device in: the inviter may commit, every leaf belongs
+    /// to an account with a role, and the context is of the group's own epoch.
+    fn judge_welcome(&self) -> Result<()> {
+        let inviter = self.opened_by;
+        if !self.context.can_write(inviter.user_id) {
+            return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                "account {} may not write, so it may not invite",
+                inviter.user_id
+            )));
+        }
+        for member in self.group.members() {
+            let user = LeafIdentity::of(&member.credential)?.user_id;
+            if !self.context.is_member(user) {
+                return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                    "account {user} has a leaf and no role"
+                )));
+            }
+        }
+        if self.context.amk_version != self.current_version()? {
+            return Err(OpenMlsAuthorityError::Context(
+                "the album context is of another epoch than the group".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Come back into an album whose re-key replaced this device's leaf: join by the Welcome as a
+    /// new member, and carry over what this device held as the old one. That is every AMK, whatever
+    /// the album's history policy gives a newcomer, the creates of the epochs it saw closed, and
+    /// the writes it had queued. `identity` is the one whose KeyPackage the re-key used.
+    ///
+    /// # Errors
+    ///
+    /// As [`join_via_welcome`](Self::join_via_welcome), and
+    /// [`OpenMlsAuthorityError::KeyDivergence`] when the album's history is not the one this
+    /// device was in. `self` is left as it was.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
+    pub fn rejoin_via_welcome(
+        &self,
+        identity: MlsDeviceIdentity,
+        welcome: &SignedHandshake,
+        history_messages: Vec<MlsMessageIn>,
+        directories: &VerifiedDirectories,
+    ) -> Result<Self> {
+        let mut joined = Self::join_via_welcome(identity, welcome, history_messages, directories)?;
+        if joined.album_id != self.album_id {
+            return Err(OpenMlsAuthorityError::Welcome(format!(
+                "it is of album {}",
+                joined.album_id
+            )));
+        }
+        for (version, held) in &self.epochs {
+            // The history came with the Welcome and is what the group commits to.
+            let state = joined
+                .epochs
+                .get_mut(version)
+                .filter(|state| {
+                    state.write_tier_pub == held.write_tier_pub
+                        && state.amk_commitment == held.amk_commitment
+                })
+                .ok_or(OpenMlsAuthorityError::KeyDivergence(*version))?;
+            state.amk = state.amk.or(held.amk);
+            if self.amk_held.contains(version) {
+                joined.amk_held.insert(*version);
+            }
+            if let Some(creates) = self.admissions.creates_of(*version) {
+                joined.admissions.learn(*version, creates.clone());
+            }
+        }
+        joined
+            .admissions
+            .learn(self.ceiling, self.admissions.open().clone());
+        joined.upgraded_from.clone_from(&self.upgraded_from);
+        joined.pending_writes.clone_from(&self.pending_writes);
+        joined.completed_intents.clone_from(&self.completed_intents);
+        tracing::info!(album_id = %joined.album_id, epoch = joined.ceiling, "OpenMLS rejoined after a re-key");
+        Ok(joined)
     }
 
     // ── Write-path guard ─────────────────────────────────────────────────────
@@ -937,72 +1180,71 @@ impl OpenMlsAuthority {
 
     // ── Epoch ingestion + derivation ─────────────────────────────────────────
 
-    /// Record the group's *current* epoch as `amk_version = mls_epoch + 1`: export its AMK from
-    /// the live MLS epoch secrets, install its write-tier key material per how it arrived
-    /// ([`WriteTierIngest`]), and raise the ceiling. `amk_present` marks whether this member holds
-    /// the AMK content key locally (the pending window seam).
-    fn ingest_current_epoch(
+    /// The `amk_version` of the group's current epoch: the MLS epoch plus one.
+    fn current_version(&self) -> Result<u32> {
+        self.group
+            .epoch()
+            .as_u64()
+            .checked_add(1)
+            .and_then(|version| u32::try_from(version).ok())
+            .ok_or_else(|| {
+                OpenMlsAuthorityError::Export("mls epoch overflows u32 amk_version".into())
+            })
+    }
+
+    /// The `amk_version` the next commit opens.
+    fn next_version(&self) -> Result<u32> {
+        self.current_version()?.checked_add(1).ok_or_else(|| {
+            OpenMlsAuthorityError::Export("mls epoch overflows u32 amk_version".into())
+        })
+    }
+
+    /// Record the group's *current* epoch: export its AMK from the live MLS epoch secrets, take
+    /// its public write key from `context` and the private one when this member `minted` it, and
+    /// raise the ceiling. `opened_by` made the commit. `amk_present` marks whether the AMK
+    /// content key is held locally (the pending window seam). The proposals of the epoch before are gone with it.
+    fn enter_epoch(
         &mut self,
-        write_tier: WriteTierIngest,
+        context: AlbumContext,
+        opened_by: LeafIdentity,
+        minted: Option<HybridSigningKey>,
         amk_present: bool,
     ) -> Result<AmkVersion> {
-        let version = u32::try_from(self.group.epoch().as_u64() + 1).map_err(|_| {
-            OpenMlsAuthorityError::Export("mls epoch overflows u32 amk_version".into())
-        })?;
-        let (write_tier_pub, write_tier_priv) = match write_tier {
-            WriteTierIngest::Minted(key) => (Some(key.verifying_key()), Some(key)),
-            WriteTierIngest::Attested(pub_key) => (Some(pub_key), None),
-            WriteTierIngest::Deferred => (None, None),
-        };
+        let version = self.current_version()?;
         let amk = self.export_current_amk()?;
         self.epochs.insert(
             version,
             EpochState {
-                write_tier_pub,
-                write_tier_priv,
-                amk,
+                write_tier_pub: context.write_tier_pub.clone(),
+                write_tier_priv: minted,
+                amk: Some(amk),
+                amk_commitment: history::amk_commitment(self.album_id, version, &amk),
             },
         );
         if amk_present {
             self.amk_held.insert(version);
         }
         self.ceiling = self.ceiling.max(version);
+        self.context = context;
+        self.opened_by = opened_by;
+        self.proposed_leaves = LeafSignatures::default();
         Ok(AmkVersion(version))
     }
 
-    /// Set the pending commit's authenticated AAD to the [`WriteTierAttestation`] for the epoch
-    /// the commit will advance the group to (`current mls_epoch + 2` in `amk_version` terms:
-    /// current version is `epoch + 1`, the commit bumps it by one). Must be called immediately
-    /// before the commit-building operation — OpenMLS consumes and resets the AAD per operation.
-    fn set_write_tier_aad(&mut self, minted: &HybridSigningKey) -> Result<()> {
-        self.set_commit_aad(&CommitAad::WriteTier(
-            self.next_write_tier_attestation(minted)?,
-        ))
-    }
-
-    /// The [`WriteTierAttestation`] for the epoch the next commit will advance the group to
-    /// (`current mls_epoch + 2` in `amk_version` terms).
-    fn next_write_tier_attestation(
-        &self,
-        minted: &HybridSigningKey,
-    ) -> Result<WriteTierAttestation> {
-        let next_version = u32::try_from(self.group.epoch().as_u64() + 2).map_err(|_| {
-            OpenMlsAuthorityError::Export("mls epoch overflows u32 amk_version".into())
+    /// The commitment to the album's past once the current epoch is closed too, with `closing`.
+    fn history_after(&self, closing: EpochClosing) -> Result<HistoryHeads> {
+        let current = self.epochs.get(&self.ceiling).ok_or_else(|| {
+            OpenMlsAuthorityError::Context(format!("no state for epoch {}", self.ceiling))
         })?;
-        Ok(WriteTierAttestation {
-            amk_version: next_version,
-            write_tier_pub: minted.verifying_key(),
-        })
-    }
-
-    /// Encode a [`CommitAad`] into the group's pending-commit authenticated data. Must be called
-    /// immediately before the commit-building operation — OpenMLS consumes and resets the AAD per
-    /// operation.
-    fn set_commit_aad(&mut self, aad: &CommitAad) -> Result<()> {
-        let bytes = crate::cbor::to_canonical_vec(aad)
-            .map_err(|e| OpenMlsAuthorityError::Message(format!("commit aad encode: {e}")))?;
-        self.group.set_aad(bytes);
-        Ok(())
+        Ok(self.context.history.extended(
+            self.album_id,
+            &PastEpoch {
+                version: self.ceiling,
+                write_tier_pub: &current.write_tier_pub,
+                amk_commitment: current.amk_commitment,
+                closing,
+            },
+        ))
     }
 
     /// Export the AMK content key for the group's **current** epoch from the RFC 9420 exporter.
@@ -1024,164 +1266,6 @@ impl OpenMlsAuthority {
             .map_err(|_| OpenMlsAuthorityError::AmkLength(bytes.len()))
     }
 
-    // ── Key-delivery construction + application ──────────────────────────────
-
-    /// Build the steady-state [`AlbumKeyDistribution`] application message for `version`.
-    fn build_key_distribution(&mut self, version: AmkVersion) -> Result<MlsMessageOut> {
-        let amk = self
-            .epochs
-            .get(&version.0)
-            .ok_or_else(|| {
-                OpenMlsAuthorityError::Message(format!("no AMK for epoch {}", version.0))
-            })?
-            .amk;
-        let payload = MlsAppPayload::KeyDistribution(AlbumKeyDistribution {
-            amk_version: version.0,
-            amk_bytes: amk,
-        });
-        self.create_app_message(&payload)
-    }
-
-    /// Build the [`WriteTierDistribution`] application message delivering `version`'s write-tier
-    /// **private** half to the epoch's writers — the only vehicle by which signing capability
-    /// exists (SSoT: [Album Keys — AMKs], "distributed via MLS to writers only").
-    ///
-    /// **Writer-set seam:** the recipient set is [`writers()`](Self::writers). Today that is every
-    /// member, so the delivery is a single group-encrypted application message; when the roles
-    /// model lands, a proper subset forces per-writer delivery (e.g. HPKE to each writer's leaf
-    /// encryption key) instead of the group channel — the seam is this method's send-path, not the
-    /// message shape.
-    ///
-    /// [Album Keys — AMKs]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
-    fn build_write_tier_distribution(&mut self, version: AmkVersion) -> Result<MlsMessageOut> {
-        let seed = self
-            .epochs
-            .get(&version.0)
-            .and_then(|e| e.write_tier_priv.as_ref())
-            .ok_or_else(|| {
-                OpenMlsAuthorityError::Message(format!(
-                    "no write-tier private key held for epoch {}",
-                    version.0
-                ))
-            })?
-            .to_seed_bytes();
-        debug_assert_eq!(
-            self.writers().len(),
-            self.member_count(),
-            "roles model not in core yet: the writer set must be all members, so the group \
-             channel is a faithful delivery of the writers-only message"
-        );
-        let payload = MlsAppPayload::WriteTier(WriteTierDistribution {
-            amk_version: version.0,
-            write_tier_seed: seed.to_vec(),
-        });
-        self.create_app_message(&payload)
-    }
-
-    /// Build the joiner's [`AlbumHistoryBundle`]: the prior epochs (strictly below `current`) the
-    /// album's [`HistoryPolicy`] entitles a joiner to, each with its AMK and write-tier public key
-    /// (read-only — prior epochs never carry the private half; nobody signs new writes under an
-    /// old epoch).
-    fn build_history_bundle(&mut self, current: AmkVersion) -> Result<MlsMessageOut> {
-        let range = self.history_policy.entitled_range(current.0);
-        let entries = range
-            .filter(|v| *v < current.0)
-            .filter_map(|v| {
-                self.epochs.get(&v).and_then(|e| {
-                    e.write_tier_pub.as_ref().map(|pub_key| AmkHistoryEntry {
-                        amk_version: v,
-                        amk_bytes: e.amk,
-                        write_tier_pub: pub_key.clone(),
-                    })
-                })
-            })
-            .collect();
-        let payload = MlsAppPayload::History(AlbumHistoryBundle { entries });
-        self.create_app_message(&payload)
-    }
-
-    fn create_app_message(&mut self, payload: &MlsAppPayload) -> Result<MlsMessageOut> {
-        let bytes = payload.to_bytes()?;
-        self.group
-            .create_message(&self.identity.provider, &self.identity.mls_signer, &bytes)
-            .map_err(|e| OpenMlsAuthorityError::Message(format!("create app message: {e:?}")))
-    }
-
-    /// Apply a received [`AlbumKeyDistribution`]: mark the epoch's AMK present. The epoch must
-    /// already be attested (its commit processed) — the pending window always closes *after* the
-    /// commit that opened it — and the delivered bytes must match what this member derived, or the
-    /// delivery is a forgery/inconsistency and is rejected.
-    fn apply_key_distribution(&mut self, kd: &AlbumKeyDistribution) -> Result<()> {
-        match self.epochs.get(&kd.amk_version) {
-            Some(state) => {
-                if state.amk != kd.amk_bytes {
-                    return Err(OpenMlsAuthorityError::Message(format!(
-                        "delivered AMK for epoch {} disagrees with derived AMK",
-                        kd.amk_version
-                    )));
-                }
-                self.amk_held.insert(kd.amk_version);
-                Ok(())
-            }
-            None => Err(OpenMlsAuthorityError::Message(format!(
-                "AMK delivery for unattested epoch {} (commit not yet processed)",
-                kd.amk_version
-            ))),
-        }
-    }
-
-    /// Apply a received [`WriteTierDistribution`]: install the epoch's write-tier private half,
-    /// granting signing capability. The epoch must already be attested (its commit processed), and
-    /// when the commit's AAD attested a public key, the delivered private half must derive exactly
-    /// that key — a mismatch is a forgery/inconsistency and is rejected.
-    fn apply_write_tier_distribution(&mut self, wt: &WriteTierDistribution) -> Result<()> {
-        let key = HybridSigningKey::from_seed64(&*wt.seed64()?);
-        match self.epochs.get_mut(&wt.amk_version) {
-            Some(state) => {
-                let derived_pub = key.verifying_key();
-                if let Some(attested) = &state.write_tier_pub {
-                    if *attested != derived_pub {
-                        return Err(OpenMlsAuthorityError::Message(format!(
-                            "write-tier delivery for epoch {} disagrees with the chain-attested \
-                             public key",
-                            wt.amk_version
-                        )));
-                    }
-                } else {
-                    // Joiner path: the Welcome carried no attestation; adopt the delivered key's
-                    // public half (same committer trust as the AMK history batch).
-                    state.write_tier_pub = Some(derived_pub);
-                }
-                state.write_tier_priv = Some(key);
-                Ok(())
-            }
-            None => Err(OpenMlsAuthorityError::Message(format!(
-                "write-tier delivery for unattested epoch {} (commit not yet processed)",
-                wt.amk_version
-            ))),
-        }
-    }
-
-    /// Apply a received history entry: install a prior epoch's read-only state (AMK + write-tier
-    /// public key), marking it present. Skips epochs the member already holds derived (idempotent)
-    /// and any entry at/above the current ceiling (history is strictly prior).
-    fn apply_history_entry(&mut self, entry: &AmkHistoryEntry) {
-        if entry.amk_version >= self.ceiling || self.epochs.contains_key(&entry.amk_version) {
-            // Current-or-future epoch (derived by the joiner) or already known — nothing to add.
-            self.amk_held.insert(entry.amk_version);
-            return;
-        }
-        self.epochs.insert(
-            entry.amk_version,
-            EpochState {
-                write_tier_pub: Some(entry.write_tier_pub.clone()),
-                write_tier_priv: None,
-                amk: entry.amk_bytes,
-            },
-        );
-        self.amk_held.insert(entry.amk_version);
-    }
-
     // ── Accessors ────────────────────────────────────────────────────────────
 
     /// This device's MLS participation identity.
@@ -1191,7 +1275,18 @@ impl OpenMlsAuthority {
 
     /// The album's fixed history policy.
     pub fn history_policy(&self) -> HistoryPolicy {
-        self.history_policy
+        self.context.history_policy
+    }
+
+    /// The account that owns the album.
+    pub fn owner(&self) -> Uuid {
+        self.context.owner
+    }
+
+    /// What `user_id` may do here, or `None` for the owner, who may do everything, and for an
+    /// account that is not in the album.
+    pub fn role_of(&self, user_id: Uuid) -> Option<MemberRole> {
+        self.context.roles.get(&user_id).copied()
     }
 
     /// The number of members currently in the group.
@@ -1199,21 +1294,20 @@ impl OpenMlsAuthority {
         self.group.members().count()
     }
 
-    /// The epoch's **writer set** — the recipients of a [`WriteTierDistribution`].
-    ///
-    /// **Roles seam:** core has no roles model yet, so every member is a writer and this returns
-    /// all leaves — which is what makes the group-encrypted application channel a faithful
-    /// "writers-only" delivery today. When the roles model lands, this filter narrows to the
-    /// role-holding leaves and `build_write_tier_distribution`'s
-    /// send-path switches to per-writer delivery (the group channel is readable by every member,
-    /// so a proper subset cannot ride it).
+    /// The epoch's **writer set**: the leaves of the owner and of every account that may write.
     pub fn writers(&self) -> Vec<LeafNodeIndex> {
-        self.group.members().map(|m| m.index).collect()
+        self.group
+            .members()
+            .filter(|m| {
+                LeafIdentity::of(&m.credential).is_ok_and(|who| self.context.can_write(who.user_id))
+            })
+            .map(|m| m.index)
+            .collect()
     }
 
-    /// The cached AMK content key for `epoch`, or `None` if this member holds no state for it.
+    /// The cached AMK content key for `epoch`, or `None` if this member does not hold it.
     pub fn amk(&self, epoch: AmkVersion) -> Option<[u8; AMK_LEN]> {
-        self.epochs.get(&epoch.0).map(|e| e.amk)
+        self.epochs.get(&epoch.0).and_then(|e| e.amk)
     }
 
     /// Mark an epoch's AMK content key as locally delivered — mirrors
@@ -1262,7 +1356,8 @@ impl OpenMlsAuthority {
 
     /// Export the full durable group state to a self-contained byte blob: the OpenMLS storage
     /// keyspace (ratchet tree, epoch secrets, queued proposals, the leaf signer, key-package
-    /// bundles) plus Capsule's epoch ledger and this device's identity. Round-trips through
+    /// bundles) plus Capsule's epoch ledger and which device this is. The device's own key is not in
+    /// it: it belongs to the keystore or to a hardware element. Round-trips through
     /// [`import_state`](Self::import_state). *Where* the blob is stored (a `library.sqlite` row, a
     /// file) is the caller's lifecycle concern.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, epoch = self.ceiling))]
@@ -1278,15 +1373,15 @@ impl OpenMlsAuthority {
                     .map(|k| serde_bytes::ByteBuf::from(k.to_seed_bytes().to_vec())),
                 write_tier_pub: state.write_tier_pub.clone(),
                 amk: state.amk,
+                amk_commitment: state.amk_commitment,
                 held: self.amk_held.contains(version),
             })
             .collect();
         let persisted = PersistedState {
+            version: GROUP_STATE_VERSION,
             album_id: self.album_id,
-            history_policy: self.history_policy,
             user_id: self.identity.user_id,
             device_id: self.identity.device_id,
-            dsk_seed64: serde_bytes::ByteBuf::from(self.identity.dsk.to_seed_bytes().to_vec()),
             // Only the *public* MLS signer key is persisted here; the keypair itself lives in the
             // OpenMLS storage blob (it was `store`d on create/join), so it round-trips there and is
             // read back with `SignatureKeyPair::read` on import (the `private()` accessor is
@@ -1295,9 +1390,14 @@ impl OpenMlsAuthority {
                 self.identity.mls_signer.public().to_vec(),
             ),
             group_id: serde_bytes::ByteBuf::from(self.group.group_id().to_vec()),
+            leaf_sigs: self.leaf_sigs.clone(),
+            proposed_leaves: self.proposed_leaves.clone(),
             storage_blob: serde_bytes::ByteBuf::from(self.identity.provider.export_bytes()?),
             epochs,
             ceiling: self.ceiling,
+            opened_by: self.opened_by,
+            joined: self.joined,
+            admissions: self.admissions.clone(),
             upgraded_from: self.upgraded_from.clone(),
             tombstoned: self.tombstoned,
             quiescence: self.quiescence.clone(),
@@ -1313,11 +1413,18 @@ impl OpenMlsAuthority {
             .map_err(|e| OpenMlsAuthorityError::Persist(format!("encode: {e}")))
     }
 
-    /// Reconstruct an authority from an [`export_state`](Self::export_state) blob.
+    /// Reconstruct an authority from an [`export_state`](Self::export_state) blob, for the device
+    /// whose key `dsk` is.
     #[tracing::instrument(skip_all)]
-    pub fn import_state(bytes: &[u8]) -> Result<Self> {
-        let persisted: PersistedState = crate::cbor::from_slice(bytes)
-            .map_err(|e| OpenMlsAuthorityError::Persist(format!("decode: {e}")))?;
+    pub fn import_state(bytes: &[u8], dsk: Arc<dyn Signer>) -> Result<Self> {
+        let decode =
+            |e: crate::cbor::CanonicalError| OpenMlsAuthorityError::Persist(format!("decode: {e}"));
+        // Read on its own: another version's fields need not be this one's.
+        let StateVersion { version } = crate::cbor::from_slice(bytes).map_err(decode)?;
+        if version != GROUP_STATE_VERSION {
+            return Err(OpenMlsAuthorityError::StateVersion(version));
+        }
+        let persisted: PersistedState = crate::cbor::from_slice(bytes).map_err(decode)?;
 
         let provider = CapsuleMlsProvider::import_bytes(&persisted.storage_blob)?;
         // Recover the MLS leaf signer from the storage keyspace by its public key.
@@ -1330,7 +1437,7 @@ impl OpenMlsAuthority {
         let identity = MlsDeviceIdentity {
             user_id: persisted.user_id,
             device_id: persisted.device_id,
-            dsk: HybridSigningKey::from_seed64(&*seed64(&persisted.dsk_seed64)?),
+            dsk,
             mls_signer,
             provider,
         };
@@ -1340,6 +1447,8 @@ impl OpenMlsAuthority {
         )
         .map_err(|e| OpenMlsAuthorityError::Persist(format!("group load: {e:?}")))?
         .ok_or_else(|| OpenMlsAuthorityError::Persist("group not found in storage".into()))?;
+
+        let context = AlbumContext::of(group.extensions())?;
 
         let mut epochs = BTreeMap::new();
         let mut amk_held = BTreeSet::new();
@@ -1359,6 +1468,7 @@ impl OpenMlsAuthority {
                     write_tier_pub: pe.write_tier_pub,
                     write_tier_priv,
                     amk: pe.amk,
+                    amk_commitment: pe.amk_commitment,
                 },
             );
         }
@@ -1366,13 +1476,16 @@ impl OpenMlsAuthority {
             album_id: persisted.album_id,
             identity,
             group,
-            history_policy: persisted.history_policy,
+            context,
             epochs,
             amk_held,
             ceiling: persisted.ceiling,
-            // A pending (staged, unmerged) commit does not survive a restart; neither does the
-            // write-tier keypair minted for it.
-            staged_write_tier: None,
+            opened_by: persisted.opened_by,
+            joined: persisted.joined,
+            admissions: persisted.admissions,
+            staged: None,
+            leaf_sigs: persisted.leaf_sigs,
+            proposed_leaves: persisted.proposed_leaves,
             upgraded_from: persisted.upgraded_from,
             tombstoned: persisted.tombstoned,
             quiescence: persisted.quiescence,
@@ -1400,24 +1513,35 @@ fn seed64(bytes: &[u8]) -> Result<Zeroizing<[u8; WRITE_TIER_SEED_LEN]>> {
 struct PersistedEpoch {
     version: u32,
     write_tier_priv_seed64: Option<serde_bytes::ByteBuf>,
-    write_tier_pub: Option<HybridVerifyingKey>,
-    amk: [u8; AMK_LEN],
+    write_tier_pub: HybridVerifyingKey,
+    amk: Option<[u8; AMK_LEN]>,
+    amk_commitment: Hash32,
     held: bool,
+}
+
+/// The one field every version of a [`PersistedState`] has.
+#[derive(Deserialize)]
+struct StateVersion {
+    version: u16,
 }
 
 /// The durable state blob for an [`OpenMlsAuthority`].
 #[derive(Serialize, Deserialize)]
 struct PersistedState {
+    version: u16,
     album_id: Uuid,
-    history_policy: HistoryPolicy,
     user_id: Uuid,
     device_id: Uuid,
-    dsk_seed64: serde_bytes::ByteBuf,
     mls_signer_public: serde_bytes::ByteBuf,
     group_id: serde_bytes::ByteBuf,
+    leaf_sigs: LeafSignatures,
+    proposed_leaves: LeafSignatures,
     storage_blob: serde_bytes::ByteBuf,
     epochs: Vec<PersistedEpoch>,
     ceiling: u32,
+    opened_by: LeafIdentity,
+    joined: Option<Joined>,
+    admissions: Admissions,
     // ── Upgrade ceremony state ───────────────────────────────────────────────
     upgraded_from: Option<UpgradeLineage>,
     tombstoned: Option<Uuid>,
@@ -1458,16 +1582,6 @@ fn protocol_message(message: MlsMessageIn) -> Result<openmls::prelude::ProtocolM
     })
 }
 
-/// Decode a commit's authenticated data into the [`CommitAad`] the committer attached, or a typed
-/// error if the commit carries no valid Capsule attestation (never expected on a well-formed chain).
-fn parse_commit_aad(aad: &[u8]) -> Result<CommitAad> {
-    crate::cbor::from_slice(aad).map_err(|e| {
-        OpenMlsAuthorityError::ProcessMessage(format!(
-            "commit carries no valid Capsule attestation: {e}"
-        ))
-    })
-}
-
 impl AlbumAuthority for OpenMlsAuthority {
     fn album_id(&self) -> Uuid {
         self.album_id
@@ -1478,11 +1592,12 @@ impl AlbumAuthority for OpenMlsAuthority {
     }
 
     fn write_tier_pubkey(&self, epoch: AmkVersion) -> Option<HybridVerifyingKey> {
-        // `None` both for an unattested epoch and for the narrow joiner window where the current
-        // epoch's write-tier delivery has not yet been applied (no attested key to verify against).
-        self.epochs
-            .get(&epoch.0)
-            .and_then(|e| e.write_tier_pub.clone())
+        self.epochs.get(&epoch.0).map(|e| e.write_tier_pub.clone())
+    }
+
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+        self.admissions
+            .judge(self.ceiling, epoch.0, asset_id, create_hash)
     }
 
     fn has_amk(&self, epoch: AmkVersion) -> bool {

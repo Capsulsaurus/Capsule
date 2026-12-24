@@ -8,7 +8,7 @@
 //! - **A batch** ([`Admission::admit`]) before its first request. Asking happens here only, once
 //!   for the whole batch, so the question can name a count and a size. The [`Permit`] it returns
 //!   covers the batch's requests on the path generation it was given for.
-//! - **Each request**, by [`Gate`], the outermost layer of the generated client's transport. A
+//! - **Each request**, by `Gate`, the outermost layer of the generated client's transport. A
 //!   request whose class needs a permit it does not have never leaves the device. A bulk request
 //!   in flight is dropped when the path stops allowing it.
 //!
@@ -302,6 +302,10 @@ const INTERACTIVE: &[ops::Operation] = &[
     ops::ABORT_ALBUM_UPGRADE,
     ops::PUBLISH_ALBUM_ROSTER,
     ops::CANCEL_UPLOAD,
+    ops::REGISTER_HAND_OFF,
+    ops::START_HAND_OFF,
+    ops::WITHDRAW_HAND_OFF,
+    ops::READ_HAND_OFF,
     ops::REVOKE_SHARE,
     ops::LIST_UPLOAD_LINKS,
     ops::PROVISION_LINK,

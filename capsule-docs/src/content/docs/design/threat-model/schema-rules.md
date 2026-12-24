@@ -75,9 +75,8 @@ The value sets live with their owners: actions in [](/design/authorization/#the-
 
 :::rules[Timestamps]{complete}
 
-T1 (planned #1533, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by its writer and kept for audit only. It
-authorizes nothing and orders nothing. Today the server and the client both compare one with a device's enrolment time,
-and registers order by one.
+T1. A `timestamp` or `ts` field is RFC 3339, asserted by its writer and kept for audit only. It authorizes nothing and
+orders nothing.
 
 T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs (:rule[design/authorization#D2]).
 
@@ -162,5 +161,4 @@ Replicating an album across servers is left to a later protocol.
 
 ## Gaps
 
-- Enrolment time compared with a self-asserted time
-  ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
+None known.

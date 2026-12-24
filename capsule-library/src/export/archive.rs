@@ -36,7 +36,7 @@ pub(super) struct Digesting<W> {
 }
 
 impl<W: Write> Digesting<W> {
-    pub fn new(inner: W) -> Self {
+    pub(super) fn new(inner: W) -> Self {
         Self {
             inner,
             digest: Sha256::new(),
@@ -45,7 +45,7 @@ impl<W: Write> Digesting<W> {
     }
 
     /// The writer, its length and its SHA-256.
-    pub fn finish(self) -> (W, u64, [u8; 32]) {
+    pub(super) fn finish(self) -> (W, u64, [u8; 32]) {
         (self.inner, self.length, self.digest.finalize().into())
     }
 }
@@ -71,21 +71,21 @@ pub(super) enum Archive<W: Write> {
 }
 
 impl<W: Write> Archive<W> {
-    pub fn zip(to: W) -> Self {
+    pub(super) fn zip(to: W) -> Self {
         Self::Zip(Box::new(ZipWriter::new_stream(to)))
     }
 
-    pub fn tar(to: W) -> Self {
+    pub(super) fn tar(to: W) -> Self {
         Self::Tar(to)
     }
 
-    pub fn tgz(to: W) -> Self {
+    pub(super) fn tgz(to: W) -> Self {
         // Media does not shrink, so no time is spent on trying.
         Self::Tgz(Box::new(GzEncoder::new(to, Compression::fast())))
     }
 
     /// Add one regular file, whose bytes `from` gives.
-    pub fn append(&mut self, meta: Meta<'_>, from: &mut dyn Read) -> io::Result<()> {
+    pub(super) fn append(&mut self, meta: Meta<'_>, from: &mut dyn Read) -> io::Result<()> {
         match self {
             Self::Zip(zip) => append_zip(zip, meta, from),
             Self::Tar(to) => append_tar(to, meta, from),
@@ -94,7 +94,7 @@ impl<W: Write> Archive<W> {
     }
 
     /// Write what ends the archive and give the writer back.
-    pub fn finish(self) -> io::Result<W> {
+    pub(super) fn finish(self) -> io::Result<W> {
         /// Two empty blocks end a tar archive.
         const END: [u8; 1024] = [0; 1024];
         match self {

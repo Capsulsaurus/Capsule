@@ -734,6 +734,7 @@ dependencies = [
  "libc",
  "mdns-sd",
  "nanoid",
+ "proptest",
  "ptpip-rs",
  "ratatui",
  "ratatui-image",

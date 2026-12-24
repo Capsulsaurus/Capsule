@@ -647,6 +647,7 @@ fn export_inner(
     for a in &input.assets {
         let head = a.head()?;
         needed.insert((a.album_id, head.core.amk_version.0));
+        needed.insert((a.album_id, head.core.file_key_epoch().0));
     }
     for doc in &input.docs {
         needed.insert((doc.album_id, doc.amk_version));
@@ -1369,11 +1370,12 @@ impl<S: Read + Seek> BackupArtifact<S> {
         }
         let amk = self
             .ledger
-            .get(&(head.album_id, head.amk_version.0))
+            .get(&(head.album_id, head.file_key_epoch().0))
             .ok_or_else(|| {
                 BackupError::AmkIncomplete(format!(
                     "album {} epoch {}",
-                    head.album_id, head.amk_version.0
+                    head.album_id,
+                    head.file_key_epoch().0
                 ))
             })?;
         // Honour the head's `key_mode`: an adopted drop carries its key wrapped, not derived.

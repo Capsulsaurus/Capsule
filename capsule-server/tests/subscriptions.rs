@@ -37,10 +37,13 @@ fn home(fixture: &Fixture, origin: &str) -> CapabilityCodec {
 
 /// Pin `codec`'s key as its server's, as an operator's `capsule-server peer pin` does.
 async fn pin(fixture: &Fixture, codec: &CapabilityCodec) {
-    let key: [u8; 32] = codec.public_key().try_into().expect("thirty-two bytes");
     fixture
         .peers
-        .pin(&PeerId::new(codec.server_id()), key, fixture.now())
+        .pin(
+            &PeerId::new(codec.server_id()),
+            codec.verifying_key(),
+            fixture.now(),
+        )
         .await
         .expect("the operator pins");
 }
@@ -243,7 +246,7 @@ async fn a_capability_this_server_cannot_present_is_refused_and_records_nothing(
         (HOME, "not-a-jwt".to_owned()),
         ("https://home.peer.test/", token.clone()),
         (SERVER_ORIGIN, token.clone()),
-        (HOME, "a".repeat(4097)),
+        (HOME, "a".repeat(8 * 1024 + 1)),
         (HOME, String::new()),
     ] {
         let response = subscribe(&fixture, &bearer, issuer, &token).await;

@@ -414,7 +414,7 @@ async fn a_restore_after_the_retention_window_is_refused() {
     )
     .await;
     assert_eq!(problem["code"], "error.upload.retention_elapsed");
-    assert_eq!(problem["retention_until"], floor.to_string());
+    assert_eq!(problem["retention_elapsed_for"], 3600);
 
     assert_eq!(
         feed(&fixture, &bearer).await,
@@ -690,9 +690,7 @@ async fn with_bob(role: Option<capsule_server::membership::MemberRole>) -> (Fixt
     let fixture = Fixture::working();
     publish(&fixture).await;
     let bob = capsule_server::store::UserId::new(BOB);
-    fixture
-        .authority
-        .add_device(&bob, bobs_device(), fixture.clock.now());
+    fixture.authority.add_device(&bob, bobs_device());
     if let Some(role) = role {
         fixture.authority.share(&album(), &bob, role);
     }

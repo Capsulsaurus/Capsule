@@ -361,7 +361,7 @@ fn the_timeline_listing_follows_the_timeline() {
     fx.ws.tag_add(&fx.ids[2], "beach").expect("label");
 
     let catalogue = collect(&fx.ws);
-    let Listing::Timeline { assets } = listing(&catalogue, ListView::Timeline) else {
+    let Listing::Timeline { assets, .. } = listing(&catalogue, ListView::Timeline) else {
         panic!("a timeline listing");
     };
     let ids: Vec<Uuid> = assets.iter().map(|a| a.asset_id).collect();
@@ -464,6 +464,49 @@ fn an_unreadable_label_record_lists_its_reason() {
     assert_eq!(json["stacks"][0]["labels_error"], "torn");
 }
 
+/// What a newer version wrote is listed with the notice, whether this one reads it or not, and an
+/// edit of either is refused behind the same words.
+#[test]
+fn an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited() {
+    let mut fx = Fixture::with_assets(2);
+    let unreadable = Uuid::from_u128(9);
+    fx.ws.hold_newer([fx.ids[0], unreadable]);
+
+    let timeline = listing(&collect(&fx.ws), ListView::Timeline);
+    let Listing::Timeline {
+        assets,
+        newer_version,
+    } = &timeline
+    else {
+        panic!("a timeline listing");
+    };
+    let flagged = |id: Uuid| {
+        assets
+            .iter()
+            .find(|a| a.asset_id == id)
+            .unwrap()
+            .newer_version
+    };
+    assert_eq!((flagged(fx.ids[0]), flagged(fx.ids[1])), (true, false));
+    assert_eq!(newer_version, &[unreadable]);
+    assert_eq!(render_listing(&timeline).matches(MADE_BY_NEWER).count(), 2);
+
+    let refused = |fx: &mut Fixture, id: Uuid| {
+        let error = crate::show::resolve(&fx.ws, &id.to_string())
+            .map_err(crate::edit::EditError::from)
+            .and_then(|asset_id| {
+                let edit = crate::edit::Edit::ClearLocation { asset_id };
+                crate::edit::apply(&mut fx.ws, &edit)
+            })
+            .expect_err("refused");
+        crate::edit::describe_error(&error)
+    };
+    for id in [fx.ids[0], unreadable] {
+        let message = refused(&mut fx, id);
+        assert!(message.contains(MADE_BY_NEWER), "{message}");
+    }
+}
+
 #[test]
 fn the_text_listing_prints_one_line_per_entry() {
     let stack = Uuid::from_u128(8);
@@ -477,7 +520,9 @@ fn the_text_listing_prints_one_line_per_entry() {
             ext: "jpg".to_owned(),
             labels: vec!["a".to_owned(), "b".to_owned()],
             stack: None,
+            newer_version: false,
         }],
+        newer_version: Vec::new(),
     };
     assert_eq!(
         render_listing(&timeline),
@@ -513,7 +558,10 @@ fn the_text_listing_prints_one_line_per_entry() {
     );
     for (empty, line) in [
         (
-            Listing::Timeline { assets: Vec::new() },
+            Listing::Timeline {
+                assets: Vec::new(),
+                newer_version: Vec::new(),
+            },
             "The timeline is empty.\n",
         ),
         (Listing::Albums { albums: Vec::new() }, "No albums.\n"),

@@ -145,6 +145,9 @@ insta = { workspace = true }
 # step's rendering is pinned by its SHA-256, as `capsule-library`'s catalog migrator does. The
 # workspace pin, already in the graph through capsule-core.
 sha2 = { workspace = true }
+# `src/syncstore/tests/model.rs` walks the states of a held feed entry in any order of events. The
+# workspace pin, already in the graph through capsule-core.
+proptest = { workspace = true }
 # `tests/escrow_publishes_directory.rs` drives `register`, `login`, `library init`, `auth escrow`,
 # `import` and `push` as spawned binaries against a server: `capsule-e2e`'s `Server` boots the
 # composition root `serve --memory` runs on an ephemeral port, in-process. Its own

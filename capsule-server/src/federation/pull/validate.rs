@@ -50,7 +50,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{
-    Action, AssetManifest, DerivativeManifest, ManifestCore, ProvenanceRecord,
+    Action, AssetManifest, DerivativeManifest, ManifestCore, NewerVersion, ProvenanceRecord,
 };
 use capsule_core::validation::{
     amk_version_monotonic, check_suite, hash_length_ok, metadata_blob_hash_matches, protocol_gate,
@@ -188,14 +188,12 @@ pub enum Refused {
     ///
     /// Nothing of the page is written and the peer is not charged for it; the pull backs off
     /// until this server is upgraded (versioning invariants 3 and 5: refuse, never rewrite).
-    #[error(
-        "asset {asset_id} carries a provenance record of version {found}, newer than this build reads"
-    )]
+    #[error("asset {asset_id} carries provenance a newer client wrote: {found}")]
     Newer {
         /// The asset.
         asset_id: String,
-        /// The version it declares.
-        found: u64,
+        /// The part that is newer, and its version.
+        found: NewerVersion,
     },
 }
 
@@ -589,7 +587,7 @@ fn metadata_bound(
 fn screen_manifest(bytes: &[u8], asset_id: &str) -> Result<AssetManifest, Refused> {
     let manifest = match manifest::parse_valid(bytes) {
         Ok(manifest) => manifest,
-        Err(ManifestFault::NewerVersion { found }) => {
+        Err(ManifestFault::NewerVersion(found)) => {
             return Err(Refused::Newer {
                 asset_id: asset_id.to_owned(),
                 found,

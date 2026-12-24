@@ -14,8 +14,9 @@
 mod support;
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use capsule_server::activity::ActivityStore as _;
+use capsule_server::auth::OperationalKey;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::counter::{CounterKey, CounterStore as _, budgets};
 use capsule_server::federation::scheme::REQUEST_FRESHNESS;
@@ -898,19 +899,14 @@ fn resign_with_nonce(
     bearer: &str,
     nonce: &str,
 ) -> String {
-    use capsule_server::federation::scheme::{RequestClaim, RequestSignature};
+    use capsule_server::federation::scheme::RequestClaim;
 
     let token = bearer.strip_prefix("Bearer ").unwrap_or(bearer);
     let claim = RequestClaim::new(method, path, token, fixture.clock.now().as_second(), nonce);
-    let signature = support::request_keypair()
-        .0
-        .sign(&claim.signing_bytes().expect("a claim encodes"));
-    RequestSignature {
-        signed_at: claim.signed_at,
-        nonce: nonce.to_owned(),
-        signature: signature.as_ref().try_into().expect("64 bytes"),
-    }
-    .to_header_value()
+    claim
+        .sign(&support::request_keypair().0)
+        .expect("a claim encodes")
+        .to_header_value()
 }
 
 #[tokio::test]
@@ -1566,13 +1562,13 @@ fn mint_body(scope: &str) -> Value {
     serde_json::json!({ "peer": PEER, "member": BOB, "scope": scope })
 }
 
-/// The same, renewable until `hours` from the fixture's now.
-fn renewable_body(fixture: &Fixture, scope: &str, hours: i64) -> Value {
+/// The same, renewable for `hours`.
+fn renewable_body(scope: &str, hours: u64) -> Value {
     serde_json::json!({
         "peer": PEER,
         "member": BOB,
         "scope": scope,
-        "renewable_until": crate::support::deadline(fixture, hours).to_string(),
+        "renewable_for": hours * 3600,
     })
 }
 
@@ -1827,14 +1823,14 @@ async fn a_refresh_issues_a_successor_cuts_the_predecessor_and_replays_to_the_sa
     let minted: Value = mint(
         &fixture,
         &bearer,
-        renewable_body(&fixture, "read-derivative-only", 24 * 7),
+        renewable_body("read-derivative-only", 24 * 7),
     )
     .await
     .assert_status(StatusCode::CREATED)
     .json();
     assert_eq!(minted["renewable"], true);
-    assert_ne!(minted["not_after"], minted["expires_at"]);
-    let not_after = minted["not_after"].as_str().expect("a deadline").to_owned();
+    assert_eq!(minted["grant_expires_in"], 7 * 24 * 3600);
+    assert_ne!(minted["grant_expires_in"], minted["expires_in"]);
     let old_jti = minted["jti"].as_str().expect("a jti").to_owned();
     let old = format!("Bearer {}", minted["token"].as_str().expect("a token"));
 
@@ -1850,7 +1846,7 @@ async fn a_refresh_issues_a_successor_cuts_the_predecessor_and_replays_to_the_sa
         .json();
     assert_eq!(first["replayed"], false);
     assert_eq!(
-        first["not_after"], not_after,
+        first["grant_expires_in"], minted["grant_expires_in"],
         "a refresh carries the grant's deadline unchanged"
     );
     let successor = format!("Bearer {}", first["token"].as_str().expect("a token"));
@@ -2025,7 +2021,7 @@ async fn a_deployment_that_does_not_federate_answers_404_before_any_work() {
 // ===========================================================================================
 
 /// Pin `key` as `PEER`'s operational key, as an operator does.
-async fn pin(fixture: &Fixture, key: [u8; 32]) {
+async fn pin(fixture: &Fixture, key: HybridVerifyingKey) {
     fixture
         .peers
         .pin(&PeerId::new(PEER), key, fixture.clock.now())
@@ -2054,7 +2050,7 @@ fn reported() -> String {
 }
 
 /// A report from `PEER` about the seeded account's copy of `hash`, signed by `pair`.
-fn report(pair: &ring::signature::Ed25519KeyPair, hash: &str, reason: Option<&str>) -> Value {
+fn report(pair: &OperationalKey, hash: &str, reason: Option<&str>) -> Value {
     support::signed_report(
         pair,
         PEER,
@@ -2141,7 +2137,7 @@ async fn a_filed_reports_signature_re_verifies_against_the_row_that_was_stored()
     // the exact signed bytes are kept beside it. This case is the round trip an operator does.
     let (fixture, _) = shared().await;
     let (signer, public) = support::peer_keypair();
-    pin(&fixture, public).await;
+    pin(&fixture, public.clone()).await;
     let hash = support::checksum(b"the reported bytes");
 
     // Sent the way a real peer might: a trailing dot and mixed case on the origin, and padding
@@ -2412,7 +2408,7 @@ async fn a_grant_the_owner_did_not_make_renewable_cannot_be_refreshed_at_all() {
     .json();
     assert_eq!(minted["renewable"], false);
     assert_eq!(
-        minted["not_after"], minted["expires_at"],
+        minted["grant_expires_in"], minted["expires_in"],
         "a grant nobody made renewable dies with its first token"
     );
     let capability = format!("Bearer {}", minted["token"].as_str().expect("a token"));
@@ -2432,15 +2428,11 @@ async fn a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_ove
         .assert_status(StatusCode::OK);
 
     // Renewable for ten hours; the default token life is six.
-    let minted: Value = mint(&fixture, &bearer, renewable_body(&fixture, "read", 10))
+    let minted: Value = mint(&fixture, &bearer, renewable_body("read", 10))
         .await
         .assert_status(StatusCode::CREATED)
         .json();
-    let deadline: Timestamp = minted["not_after"]
-        .as_str()
-        .expect("a deadline")
-        .parse()
-        .expect("an instant");
+    assert_eq!(minted["grant_expires_in"], 10 * 3600);
     let mut capability = format!("Bearer {}", minted["token"].as_str().expect("a token"));
 
     // Five hours in, the grant has five left and the default token life is six: the successor
@@ -2450,18 +2442,15 @@ async fn a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_ove
         .await
         .assert_status(StatusCode::OK)
         .json();
-    let expires: Timestamp = renewed["expires_at"]
-        .as_str()
-        .expect("an expiry")
-        .parse()
-        .expect("an instant");
     assert_eq!(
-        expires, deadline,
+        renewed["expires_in"],
+        5 * 3600,
         "the last token of a grant is minted for exactly what is left"
     );
     assert_eq!(
-        renewed["not_after"], minted["not_after"],
-        "and the deadline itself never moves"
+        renewed["grant_expires_in"],
+        5 * 3600,
+        "and the grant's own end never moves"
     );
     capability = format!("Bearer {}", renewed["token"].as_str().expect("a token"));
 
@@ -2487,19 +2476,16 @@ async fn a_mint_refuses_a_deadline_that_is_past_or_absurd() {
         .await
         .assert_status(StatusCode::OK);
 
-    for (name, until) in [
-        ("in the past", support::deadline(&fixture, -1).to_string()),
-        (
-            "a century out",
-            support::deadline(&fixture, 24 * 365 * 100).to_string(),
-        ),
-        ("not a date", "next tuesday".to_owned()),
+    for (name, seconds) in [
+        ("no lifetime", 0),
+        ("a century", 24 * 365 * 100 * 3600),
+        ("past what a clock holds", u64::MAX),
     ] {
         let refused = mint(
             &fixture,
             &bearer,
             serde_json::json!({
-                "peer": PEER, "member": BOB, "scope": "read", "renewable_until": until,
+                "peer": PEER, "member": BOB, "scope": "read", "renewable_for": seconds,
             }),
         )
         .await;
@@ -2522,7 +2508,7 @@ async fn a_refresh_stops_once_the_member_leaves_the_roster() {
     publish_roster(&fixture, &bearer, &dsk, 1, &[(BOB, MemberRole::Reader)])
         .await
         .assert_status(StatusCode::OK);
-    let minted: Value = mint(&fixture, &bearer, renewable_body(&fixture, "read", 24 * 7))
+    let minted: Value = mint(&fixture, &bearer, renewable_body("read", 24 * 7))
         .await
         .assert_status(StatusCode::CREATED)
         .json();
@@ -2560,7 +2546,7 @@ async fn every_report_field_is_bounded_before_any_store_is_touched() {
         ("signature", "signature"),
     ] {
         let mut body = report(&signer, &hash, Some("csam"));
-        body[mutate] = Value::from("x".repeat(4096));
+        body[mutate] = Value::from("x".repeat(8192));
         let refused = file(&fixture, body).await;
         refused.assert_status(StatusCode::BAD_REQUEST);
         let refused: Value = refused.json();
@@ -3030,52 +3016,32 @@ async fn a_full_report_nonce_partition_is_a_429_never_a_500_or_a_replay() {
 }
 
 #[tokio::test]
-async fn a_deadline_at_exactly_the_lifetime_ceiling_is_a_400_never_a_500() {
-    // #529. The route measured the ninety days from the request's instant and the store from the
-    // token's `issued_at`, which the codec floors to a whole second — so on a clock with a
-    // sub-second tail a deadline at exactly the ceiling passed the route and was a store `500`.
+async fn a_grant_of_exactly_the_lifetime_ceiling_is_minted_and_a_longer_one_is_a_400() {
+    // #529. The store measures the ninety days from the token's `issued_at`, which the codec floors
+    // to a whole second. On a clock with a sub-second tail the route must measure from there too,
+    // or a grant of exactly the ceiling is a store failure.
     let dsk = support::identity_key();
     let (fixture, bearer) = anchored(&dsk).await;
     publish_roster(&fixture, &bearer, &dsk, 1, &[(BOB, MemberRole::Reader)])
         .await
         .assert_status(StatusCode::OK);
     fixture.clock.advance(SignedDuration::from_millis(500));
-    let ceiling = fixture.clock.now() + capsule_server::federation::MAX_GRANT_LIFETIME;
-
-    let refused = mint(
-        &fixture,
-        &bearer,
+    let ceiling = capsule_server::federation::MAX_GRANT_LIFETIME
+        .as_secs()
+        .unsigned_abs();
+    let body = |seconds: u64| {
         serde_json::json!({
-            "peer": PEER, "member": BOB, "scope": "read", "renewable_until": ceiling.to_string(),
-        }),
-    )
-    .await;
+            "peer": PEER, "member": BOB, "scope": "read", "renewable_for": seconds,
+        })
+    };
+
+    mint(&fixture, &bearer, body(ceiling))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let refused = mint(&fixture, &bearer, body(ceiling + 1)).await;
     refused.assert_status(StatusCode::BAD_REQUEST);
     let refused: Value = refused.json();
     assert_eq!(refused["code"], "error.federation.capability_malformed");
-
-    // A deadline at the ceiling measured from the whole second the grant is issued at is fine.
-    let issued = fixture
-        .clock
-        .now()
-        .round(jiff::Unit::Second)
-        .expect("rounds");
-    let issued = if issued > fixture.clock.now() {
-        issued - SignedDuration::from_secs(1)
-    } else {
-        issued
-    };
-    let at_ceiling = issued + capsule_server::federation::MAX_GRANT_LIFETIME;
-    mint(
-        &fixture,
-        &bearer,
-        serde_json::json!({
-            "peer": PEER, "member": BOB, "scope": "read",
-            "renewable_until": at_ceiling.to_string(),
-        }),
-    )
-    .await
-    .assert_status(StatusCode::CREATED);
 }
 
 #[tokio::test]

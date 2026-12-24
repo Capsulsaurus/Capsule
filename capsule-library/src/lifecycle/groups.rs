@@ -10,7 +10,7 @@ use capsule_core::federation::{
 use capsule_core::sidecar::Merged;
 use uuid::Uuid;
 
-use super::{LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339};
+use super::{FeedCreates, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339};
 
 impl Workspace {
     // ── Aggregated federated albums ──────────────────────────────────────
@@ -176,12 +176,23 @@ impl Workspace {
     /// photos too — the honest limitation being that this only stops others from seeing *your*
     /// photos, never removes anyone else's constituent (a true group kick is the v2 problem).
     /// Returns whether an assertion was present to remove.
-    #[tracing::instrument(skip(self), fields(album_id = %album_id, unshare))]
-    pub fn leave_album_group(&mut self, album_id: Uuid, unshare: bool) -> Result<bool> {
-        let removed = self.group_assertions.remove(&album_id).is_some();
-        if unshare {
-            self.rotate_epoch(album_id)?;
+    ///
+    /// To `unshare`, hand over what the account's feed holds. A rotation that is refused leaves the
+    /// assertion in place.
+    ///
+    /// # Errors
+    ///
+    /// As [`rotate_epoch`](Self::rotate_epoch).
+    #[tracing::instrument(skip(self, unshare), fields(album_id = %album_id, unshare = unshare.is_some()))]
+    pub fn leave_album_group(
+        &mut self,
+        album_id: Uuid,
+        unshare: Option<&FeedCreates>,
+    ) -> Result<bool> {
+        if let Some(feed) = unshare {
+            self.rotate_epoch(album_id, feed)?;
         }
+        let removed = self.group_assertions.remove(&album_id).is_some();
         tracing::info!(removed, "album-group: left");
         Ok(removed)
     }

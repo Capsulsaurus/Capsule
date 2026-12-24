@@ -181,7 +181,8 @@ impl Workspace {
             .collect();
         let accepted = self
             .verify(&asset_id)
-            .is_ok_and(|outcome| outcome == VerifyOutcome::Accept);
+            .is_ok_and(|outcome| outcome == VerifyOutcome::Accept)
+            && self.create_is_admitted(asset);
         let decision = ReleaseGate::new(verifier).may_release(asset_id, &hashes, accepted);
         if decision.is_release() {
             self.remove_superseded(&asset_id)?;
@@ -203,4 +204,4 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

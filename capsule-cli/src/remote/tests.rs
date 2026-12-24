@@ -79,10 +79,6 @@ fn endpoint_defaults_target_a_single_origin() {
     assert_eq!(cfg.auth_endpoint, "http://127.0.0.1:3000/v1/auth");
     assert_eq!(cfg.sync_endpoint, "http://127.0.0.1:3000");
     assert_eq!(cfg.upload_endpoint, "http://127.0.0.1:3000/v1/upload");
-    assert_eq!(
-        cfg.protocol_version,
-        capsule_core::crypto::primitives::PROTOCOL_VERSION
-    );
 }
 
 /// One protocol version per binary (system invariant 8, issue #674): the CLI speaks
@@ -90,21 +86,16 @@ fn endpoint_defaults_target_a_single_origin() {
 /// environment cannot move it.
 #[test]
 fn the_protocol_version_is_the_build_s_and_not_configurable() {
-    let cfg = with_clean_env(|| {
+    let handshake = with_clean_env(|| {
         unsafe { std::env::set_var("CAPSULE_PROTOCOL", "2026-12-31") };
-        RemoteConfig::from_env()
+        capsule_sdk::net::protocol_headers()
     });
-    assert_eq!(
-        cfg.protocol_version,
-        capsule_core::crypto::primitives::PROTOCOL_VERSION
-    );
-    let handshake = capsule_sdk::net::protocol_headers();
     assert_eq!(
         handshake
             .get(capsule_sdk::net::negotiation::PROTOCOL_HEADER)
             .and_then(|value| value.to_str().ok()),
-        Some(cfg.protocol_version.as_str()),
-        "the upload pin and the transport's default header are one value"
+        Some(capsule_core::crypto::primitives::PROTOCOL_VERSION),
+        "nothing but the core's constant decides the date a request carries"
     );
 }
 
@@ -1365,7 +1356,8 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     }
     let assets = ws.asset_ids();
     if run.rotate {
-        ws.rotate_epoch(album).unwrap();
+        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
+            .unwrap();
     }
 
     let mock = LaneMock {
@@ -1390,6 +1382,188 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     .await
     .expect("the run reaches its assets");
     (summary, assets, mock, scratch)
+}
+
+/// Rotate what is due of `ws` an interval from now, after a run that left `summary`.
+async fn rotate_after(summary: &mut PushSummary, ws: &mut Workspace, at: &(RemoteConfig, Session)) {
+    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
+    let (remote, session) = at;
+    summary
+        .rotate_due_albums(remote, session.clone(), ws, due)
+        .await
+        .expect("the keystore is written");
+}
+
+/// The album is due to rotate when the run ends. It rotates if the server has all of it, and not
+/// while an asset or a record of it is still to be sent.
+#[tokio::test]
+async fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    // The feed lists what the library holds itself, so nothing of it has to be verified.
+    let at = feed_of(vec![listed(&ws, &asset, 0)]).await;
+    let sent = AssetPushOutcome::new(asset, AssetPushStatus::Verified);
+    let mut deferred = sent.clone();
+    deferred.deferred = 1;
+    let failed = AssetPushOutcome::new(asset, AssetPushStatus::Failed);
+    for left in [deferred, failed] {
+        let mut summary = PushSummary {
+            outcomes: vec![left],
+            ..Default::default()
+        };
+        rotate_after(&mut summary, &mut ws, &at).await;
+        assert_eq!(summary.rotated_albums, 0);
+    }
+    let failure = TrashFailure {
+        kind: "unavailable",
+        code: None,
+        message: String::new(),
+        permanent: false,
+        retention_until: None,
+    };
+    let mut summary = PushSummary {
+        outcomes: vec![sent],
+        live_records: vec![failed_trash(asset, failure)],
+        ..Default::default()
+    };
+    rotate_after(&mut summary, &mut ws, &at).await;
+    assert_eq!(summary.rotated_albums, 0);
+    summary.live_records.clear();
+    rotate_after(&mut summary, &mut ws, &at).await;
+    assert_eq!(summary.rotated_albums, 1);
+    assert!(summary.waiting_rotations.is_empty());
+}
+
+/// D1 of #1532's review: an epoch closes only over a feed that was read to its head and holds
+/// nothing that may still verify. Here the feed fails, then a photo whose create cannot be read
+/// arrives while the first page is judged. Once the server purged that photo the album rotates.
+#[tokio::test]
+async fn an_album_waits_until_the_whole_feed_is_settled() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let album = ws.default_album_id().to_string();
+    let elsewhere = Scratch::new();
+    let (mut theirs, foreign) = trash_library(&elsewhere);
+    theirs.set_caption(&foreign, "edited").expect("edited");
+    // An edited head, whose create the server does not serve.
+    let mut unread = listed(&theirs, &foreign, 1);
+    unread["album_id"] = album.clone().into();
+    let mut purged = unread.clone();
+    purged["change"] = "deleted".into();
+    purged["purged"] = true.into();
+    purged["manifest_cbor"] = "".into();
+    purged["sync_seq"] = 3.into();
+    let first = listed(&ws, &asset, 0);
+
+    let failing = remote_at(
+        &serve_mock(|line| {
+            let status = if line.starts_with("GET /v1/sync") {
+                400
+            } else {
+                404
+            };
+            (status, "application/json", "{}".to_owned())
+        })
+        .await,
+    );
+    // Each later page is there only once the one before was taken.
+    let paged = async |pages: Vec<serde_json::Value>| {
+        remote_at(
+            &serve_mock(move |line| {
+                if !line.starts_with("GET /v1/sync") {
+                    return (404, "application/json", "{}".to_owned());
+                }
+                let at = (0..pages.len())
+                    .rev()
+                    .find(|at| line.contains(&format!("cursor=page-{at}")))
+                    .map_or(0, |at| at + 1);
+                let page = serde_json::json!({
+                    "entries": pages.get(at).into_iter().collect::<Vec<_>>(),
+                    "next_cursor": format!("page-{at}"),
+                    "has_more": false,
+                });
+                (200, "application/json", page.to_string())
+            })
+            .await,
+        )
+    };
+    let unsettled = paged(vec![first.clone(), unread.clone()]).await;
+    let settled = paged(vec![first, unread, purged]).await;
+
+    for (at, reason) in [
+        (&failing, RotationWaitReason::FeedUnread),
+        (&unsettled, RotationWaitReason::CreatesUnsettled),
+    ] {
+        let mut summary = PushSummary::default();
+        rotate_after(&mut summary, &mut ws, at).await;
+        assert_eq!(summary.rotated_albums, 0);
+        let [wait] = &summary.waiting_rotations[..] else {
+            panic!("{summary:#?}");
+        };
+        assert_eq!((&wait.album_id, wait.reason), (&album, reason), "{wait:?}");
+        assert!(custody_line(&summary).contains("1 albums are due for new keys"));
+    }
+    let mut summary = PushSummary::default();
+    rotate_after(&mut summary, &mut ws, &settled).await;
+    assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
+}
+
+/// The file called `name` somewhere below `dir`.
+fn file_below(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .find_map(|entry| match entry.path() {
+            path if path.is_dir() => file_below(&path, name),
+            path => (entry.file_name() == name).then_some(path),
+        })
+}
+
+/// D11: a photo the library cannot read, and whose album it cannot read either, keeps every album
+/// waiting until the feed gives its create or its purge, though the photo lies in an album that is
+/// not due.
+#[tokio::test]
+async fn an_unreadable_photo_of_an_unknown_album_is_settled_by_the_feed() {
+    for purged in [false, true] {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let trip = ws.create_album("Trip").expect("an album");
+        let photo = ws.import_bytes(trip, "one.jpg", b"one").expect("imported");
+        let other = ws.import_bytes(trip, "two.jpg", b"two").expect("imported");
+        let first = listed(&ws, &asset, 0);
+        let mut entry = listed(&ws, &photo, 0);
+        entry["sync_seq"] = 2.into();
+        if purged {
+            entry["change"] = "deleted".into();
+            entry["purged"] = true.into();
+            entry["manifest_cbor"] = "".into();
+        }
+        drop(ws);
+        let lib = scratch.0.join("library");
+        let chain = file_below(&lib, &format!("{}.provenance.cbor", photo.simple()));
+        // Records of a schema that says nothing this build reads.
+        std::fs::write(chain.expect("its chain"), b"\x81\xa1\x67version\x18\x63").expect("writes");
+        let params = capsule_core::crypto::primitives::Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut ws = Workspace::open(&lib, b"passphrase", params).expect("reopens");
+        assert!(ws.is_unread(&photo));
+
+        // Trip has a photo still to be sent, so only the default album is due.
+        let mut summary = PushSummary {
+            outcomes: vec![AssetPushOutcome::new(other, AssetPushStatus::Failed)],
+            ..Default::default()
+        };
+        let silent = feed_of(vec![first.clone()]).await;
+        rotate_after(&mut summary, &mut ws, &silent).await;
+        assert_eq!(summary.rotated_albums, 0, "{summary:#?}");
+        assert_eq!(summary.waiting_rotations.len(), 1);
+        let settled = feed_of(vec![first, entry]).await;
+        rotate_after(&mut summary, &mut ws, &settled).await;
+        assert_eq!(summary.rotated_albums, 1, "purged {purged}: {summary:#?}");
+    }
 }
 
 /// **A refused create is re-sealed and sent through the lane once more.** With a newer epoch to
@@ -1662,7 +1836,6 @@ pub(crate) fn remote_at(origin: &str) -> (RemoteConfig, Session) {
         sync_endpoint: origin.to_owned(),
         upload_endpoint: format!("{origin}/v1/upload"),
         albums_endpoint: format!("{origin}/v1/albums"),
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     };
     let session = AuthClient::new(&remote.auth_endpoint)
         .expect("a base url")
@@ -3210,7 +3383,7 @@ fn server_info_record(password_disabled: Option<bool>) -> String {
         "auth": auth,
         "protocol_version": { "min": "2025-01-01", "max": "2026-01-01" },
         "signing_key": "AAAA",
-        "signing_algorithm": "Ed25519",
+        "signing_algorithm": "hybrid-ed25519-mldsa65",
         "deprecations": [],
     })
     .to_string()
@@ -3376,7 +3549,7 @@ async fn a_resync_does_not_take_back_a_held_delete() {
     assert!(!syncstore::is_resyncing(&db).await.expect("reads"));
 
     // What the library holds is what the server is owed, the delete included.
-    let held = crate::reannounce::held_manifests(&ws).expect("reads");
+    let held = capsule_sdk::sync::reannounce::held_manifests(&ws).expect("reads");
     let create = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
     let listed = std::collections::HashMap::from([(asset.to_string(), Some(create))]);
     assert_eq!(
@@ -3484,6 +3657,345 @@ async fn a_sync_lists_only_what_verifies() {
     assert_eq!(not_listed(&db).await, expected);
 }
 
+/// `entry` with its record's signed protocol date moved past this build's, and the record's bytes.
+fn from_a_later_protocol(mut entry: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
+    use base64::Engine as _;
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let served = entry["manifest_cbor"].as_str().expect("base64");
+    let mut record = capsule_core::crypto::provenance::ProvenanceRecord::decode(
+        &base64.decode(served).expect("decodes"),
+    )
+    .expect("a record");
+    record.manifest.core.protocol_version = "2999-01-01".to_owned();
+    let bytes = capsule_core::cbor::to_canonical_vec(&record).expect("encodes");
+    entry["manifest_cbor"] = base64.encode(&bytes).into();
+    (entry, bytes)
+}
+
+/// A record of a later protocol holds its own asset and nothing else of the page: it is kept as it
+/// was served, what was verified before it stands, and it is judged again after an update.
+#[tokio::test]
+async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies() {
+    use crate::syncverify::{Hold, HoldState};
+
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    let other = ws
+        .import_bytes(ws.default_album_id(), "second.jpg", b"another photo")
+        .expect("imported");
+    ws.soft_delete(&asset, 30).expect("deleted");
+
+    let mut edit = listed(&ws, &asset, 1);
+    edit["change"] = "deleted".into();
+    let (later, bytes) = from_a_later_protocol(edit);
+    let mut sound = listed(&ws, &other, 0);
+    sound["sync_seq"] = 3.into();
+    // The feed's own date is unsigned and decides nothing.
+    sound["protocol_version"] = "2999-01-01".into();
+    let (remote, session) = feed_of(vec![later, sound]).await;
+
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    assert_eq!(summary.applied, 1, "{summary:?}");
+    assert_eq!(
+        not_listed(&db).await,
+        [(
+            asset.to_string(),
+            HoldState::Pending,
+            Hold::NEWER.to_owned()
+        )]
+    );
+    let rows = syncstore::list_assets(&db, true).await.expect("rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| !row.tombstoned), "{rows:?}");
+    let kept: Vec<u8> = db
+        .call(|conn| conn.query_row("SELECT record FROM synced_held", [], |row| row.get(0)))
+        .await
+        .expect("held");
+    assert_eq!(kept, bytes, "kept byte for byte");
+
+    // It is listed with the notice, whether or not a version of it verified before.
+    let unverified = syncstore::unverified(&db).await.expect("held");
+    let line_of = |lines: Vec<String>, id: Uuid| {
+        let named = |line: &String| line.contains(&id.to_string());
+        lines.into_iter().find(named).expect("listed")
+    };
+    for rows in [&rows[..], &[]] {
+        let line = line_of(crate::listed_lines(rows, &unverified), asset);
+        assert!(line.ends_with("newer-version"), "{line}");
+    }
+    assert!(line_of(crate::listed_lines(&rows, &unverified), other).ends_with("active"));
+    let advice = syncstore::unverified_advice(&unverified).join("\n");
+    assert!(advice.contains(crate::show::MADE_BY_NEWER), "{advice}");
+    assert!(!advice.contains("did not verify"), "{advice}");
+
+    // The library beside it still has the state before it, and refuses to edit that.
+    let newer = syncstore::newer_held(&scratch.0.join("sync.sqlite"));
+    assert_eq!(newer, [asset]);
+    ws.hold_newer(newer);
+    assert!(matches!(
+        ws.tag_add(&asset, "lost"),
+        Err(capsule_library::lifecycle::LifecycleError::NewerVersion(id)) if id == asset
+    ));
+    assert_eq!(
+        syncstore::newer_held(&scratch.0.join("none.sqlite")),
+        [] as [Uuid; 0]
+    );
+}
+
+/// The record of `entry`, under a manifest schema this build does not know: it does not decode.
+fn from_a_newer_schema(mut entry: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
+    use base64::Engine as _;
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let mut bytes = base64
+        .decode(entry["manifest_cbor"].as_str().expect("base64"))
+        .expect("decodes");
+    // The record's own version is a small integer; its manifest's, under the same key, is text.
+    let key = b"\x67version";
+    let at = (0..bytes.len() - key.len())
+        .find(|at| bytes[*at..].starts_with(key) && bytes[at + key.len()] < 0x18)
+        .expect("the record names its version");
+    bytes[at + key.len()] = 0x17;
+    entry["manifest_cbor"] = base64.encode(&bytes).into();
+    (entry, bytes)
+}
+
+/// What is held from a newer version, whether or not its record decodes, outlasts a resync: when
+/// the feed serves it again, when a rebuilt server goes back to the record before it, and with no
+/// library open. The edits of the asset stay refused.
+#[tokio::test]
+async fn a_resync_keeps_what_is_held_from_a_newer_version() {
+    type Rewrite = fn(serde_json::Value) -> (serde_json::Value, Vec<u8>);
+    let newer: [Rewrite; 2] = [from_a_later_protocol, from_a_newer_schema];
+    for write in newer {
+        for (served_again, with_library) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let case = format!("again: {served_again}, library: {with_library}");
+            let scratch = Scratch::new();
+            let (mut ws, asset) = trash_library(&scratch);
+            let path = scratch.0.join("sync.sqlite");
+            let db = crate::db::test_support::open(&path).await;
+            land_head(&db, &ws, &asset).await;
+            let before = listed(&ws, &asset, 0);
+            ws.tag_add(&asset, "coast").expect("tagged");
+            // Two edits on, so nothing says that the served record follows the one verified here.
+            ws.tag_add(&asset, "harbour").expect("tagged");
+            let (later, bytes) = write(listed(&ws, &asset, 2));
+            let (remote, session) = feed_of(vec![later.clone()]).await;
+            sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+                .await
+                .expect("the sync");
+            assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+            syncstore::begin_resync(&db, 1).await.expect("begins");
+            let served = vec![if served_again { later } else { before }];
+            let rebuilt = move |line: &str| {
+                let Some((status, kind, body)) = feed_answer(line, &served) else {
+                    return (404, "application/json", "{}".to_owned());
+                };
+                let mut page: serde_json::Value = serde_json::from_str(&body).expect("a page");
+                page["sync_epoch"] = 1.into();
+                (status, kind, page.to_string())
+            };
+            let (remote, session) = remote_at(&serve_mock(rebuilt).await);
+            let library = with_library.then_some(&ws);
+            sync_with(&remote, &db, session, library, 10, false, true)
+                .await
+                .expect("the resync");
+
+            assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+            let kept: Vec<u8> = db
+                .call(|conn| {
+                    let newer = "SELECT record FROM synced_held WHERE newer = 1";
+                    conn.query_row(newer, [], |row| row.get(0))
+                })
+                .await
+                .expect("held");
+            assert_eq!(kept, bytes, "{case}: kept byte for byte");
+            let rows = syncstore::list_assets(&db, true).await.expect("rows");
+            assert_eq!(rows.len(), 1, "{case}: what verified stands");
+        }
+    }
+}
+
+/// A feed in sync epoch `epoch` serving `entries` on its first page, and no earlier record.
+async fn feed_in_epoch(epoch: u64, entries: Vec<serde_json::Value>) -> (RemoteConfig, Session) {
+    remote_at(
+        &serve_mock(move |line| {
+            let Some((status, kind, body)) = feed_answer(line, &entries) else {
+                return (404, "application/json", "{}".to_owned());
+            };
+            let mut page: serde_json::Value = serde_json::from_str(&body).expect("a page");
+            page["sync_epoch"] = epoch.into();
+            (status, kind, page.to_string())
+        })
+        .await,
+    )
+}
+
+/// `entry` at position `seq` of the feed.
+fn at_seq(mut entry: serde_json::Value, seq: u64) -> serde_json::Value {
+    entry["sync_seq"] = seq.into();
+    entry
+}
+
+/// The hash of the head verified for `asset`.
+async fn verified_head(
+    db: &crate::db::LocalDb,
+    asset: &Uuid,
+) -> Option<capsule_core::crypto::hash::Hash32> {
+    let heads = syncstore::verified_heads(db).await.expect("reads");
+    heads
+        .get(asset.to_string().as_bytes())
+        .map(|head| head.record)
+}
+
+/// D8: an entry served while a newer version's is held, and no library is open to judge it, is
+/// judged by the next sync that has one. The newer version's stays held beside it.
+#[tokio::test]
+async fn an_entry_served_beside_a_newer_versions_is_judged_later() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let path = scratch.0.join("sync.sqlite");
+    let db = crate::db::test_support::open(&path).await;
+    land_head(&db, &ws, &asset).await;
+    ws.tag_add(&asset, "coast").expect("tagged");
+    ws.tag_add(&asset, "harbour").expect("tagged");
+    let (later, _) = from_a_later_protocol(listed(&ws, &asset, 2));
+    let sync_with_library = async |feed: Vec<serde_json::Value>, library, epoch| {
+        let (remote, session) = feed_in_epoch(epoch, feed).await;
+        sync_with(&remote, &db, session, library, 10, false, true)
+            .await
+            .expect("the sync")
+    };
+    sync_with_library(vec![at_seq(later, 5)], Some(&ws), 0).await;
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+
+    syncstore::begin_resync(&db, 1).await.expect("begins");
+    sync_with_library(vec![at_seq(listed(&ws, &asset, 1), 2)], None, 1).await;
+    sync_with_library(Vec::new(), Some(&ws), 1).await;
+
+    let edited = ws.asset(&asset).expect("held").chain.records()[1].record_hash();
+    assert_eq!(verified_head(&db, &asset).await, Some(edited));
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+}
+
+/// Mark what is held as a newer version's, as it stands after an update that can read it.
+async fn after_an_update(db: &crate::db::LocalDb) {
+    db.call(|conn| conn.execute("UPDATE synced_held SET newer = 1", []))
+        .await
+        .expect("writes");
+}
+
+/// D9: once this build reads what a newer version made, a later entry that verifies lets it go if
+/// the server cannot show what it follows, and does not if it follows that entry. One this build
+/// cannot read stays whatever verifies.
+#[tokio::test]
+async fn a_newer_versions_entry_gives_way_only_where_it_is_read_and_unproven() {
+    // The record held, whether it is read, and the record that is the head in the end.
+    let cases = [
+        ("its history is lost", 3, true, 1, false),
+        ("it follows the later entry", 2, true, 2, false),
+        ("it is not read", 3, false, 1, true),
+    ];
+    for (case, at, read, expected, stays) in cases {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let path = scratch.0.join("sync.sqlite");
+        let db = crate::db::test_support::open(&path).await;
+        land_head(&db, &ws, &asset).await;
+        for tag in ["one", "two", "three"] {
+            ws.tag_add(&asset, tag).expect("tagged");
+        }
+        let mut newer = listed(&ws, &asset, at);
+        if !read {
+            newer = from_a_later_protocol(newer).0;
+        }
+        let sync_once = async |entry| {
+            let (remote, session) = feed_of(vec![entry]).await;
+            sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+                .await
+                .expect("the sync")
+        };
+        sync_once(at_seq(newer, 5)).await;
+        after_an_update(&db).await;
+        assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+        // The verified head served again is no later entry.
+        sync_once(at_seq(listed(&ws, &asset, 0), 6)).await;
+        assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+        sync_once(at_seq(listed(&ws, &asset, 1), 7)).await;
+        let records = ws.asset(&asset).expect("held").chain.records();
+        let head = verified_head(&db, &asset).await;
+        assert_eq!(head, Some(records[expected].record_hash()), "{case}");
+        assert_eq!(!syncstore::newer_held(&path).is_empty(), stays, "{case}");
+    }
+}
+
+/// D10: an asset that waits for its album's key says so after an update, and its wait begins. It
+/// stays closed to edits.
+#[tokio::test]
+async fn an_updated_client_says_what_a_newer_versions_entry_waits_for() {
+    let (theirs, mine) = (Scratch::new(), Scratch::new());
+    let (other_ws, asset) = trash_library(&theirs);
+    let (ws, _) = trash_library(&mine);
+    let path = mine.0.join("sync.sqlite");
+    let db = crate::db::test_support::open(&path).await;
+    let (remote, session) = feed_of(vec![listed(&other_ws, &asset, 0)]).await;
+    sync_with(&remote, &db, session, None, 10, false, true)
+        .await
+        .expect("the sync");
+    after_an_update(&db).await;
+
+    let (remote, session) = feed_of(Vec::new()).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    let [held] = &summary.unverified[..] else {
+        panic!("{summary:?}");
+    };
+    assert_eq!(held.reason, "unknown_album");
+    assert!(held.newer_version && held.waiting_since.is_some());
+    assert_eq!(syncstore::newer_held(&path), [asset]);
+    let advice = syncstore::unverified_advice(&summary.unverified).join("\n");
+    assert!(!advice.contains("Update Capsule"), "{advice}");
+}
+
+/// A resynced entry whose chain the server cannot serve is reported and replaces nothing, and it is
+/// judged again: here it proves to follow what is held once the entry between them came.
+#[tokio::test]
+async fn a_resynced_entry_with_no_history_is_judged_again() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    ws.tag_add(&asset, "one").expect("tagged");
+    ws.tag_add(&asset, "two").expect("tagged");
+    let head = async |at: usize| {
+        let records = ws.asset(&asset).expect("held").chain.records();
+        assert_eq!(
+            verified_head(&db, &asset).await,
+            Some(records[at].record_hash())
+        );
+    };
+    syncstore::begin_resync(&db, 1).await.expect("begins");
+    for (at, seq, expected) in [(2, 1, 0), (1, 2, 2)] {
+        let entry = at_seq(listed(&ws, &asset, at), seq);
+        let (remote, session) = feed_in_epoch(1, vec![entry]).await;
+        let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+            .await
+            .expect("the sync");
+        assert_eq!(summary.held.len(), usize::from(at == 2), "{summary:?}");
+        assert_eq!(summary.unverified.len(), usize::from(at == 2));
+        head(expected).await;
+    }
+}
+
 /// An asset listed as verified stays as it was when a later entry for it does not verify, and the
 /// entry that does verify takes the place of the one held.
 #[tokio::test]
@@ -3549,9 +4061,7 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
             "library_not_open".to_owned()
         )]
     );
-    let state = syncstore::load_sync_state(&db, &remote.protocol_version)
-        .await
-        .expect("the state");
+    let state = syncstore::load_sync_state(&db).await.expect("the state");
     let album = ws.default_album_id().to_string().into_bytes();
     assert_eq!(state.high_water(&album), Some(1));
 
@@ -3564,6 +4074,83 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
         syncstore::list_assets(&db, true).await.expect("rows").len(),
         1
     );
+}
+
+/// #1586: an asset of an album whose key is not here waits, and the wait is counted from the first
+/// sync that found it, through one that had no library to judge it with. After a week it is
+/// reported, with what brings the key.
+#[tokio::test]
+async fn an_asset_whose_key_does_not_come_is_reported_after_a_week() {
+    let (theirs, mine) = (Scratch::new(), Scratch::new());
+    let (other_ws, asset) = trash_library(&theirs);
+    let (ws, _) = trash_library(&mine);
+    let db = crate::db::test_support::open(&mine.0.join("sync.sqlite")).await;
+    let sync_once = async |library: Option<&Workspace>, seq: u64| {
+        let mut entry = listed(&other_ws, &asset, 0);
+        entry["sync_seq"] = seq.into();
+        let (remote, session) = feed_of(vec![entry]).await;
+        sync_with(&remote, &db, session, library, 10, false, true)
+            .await
+            .expect("the sync")
+    };
+    let first = sync_once(Some(&ws), 1).await;
+    let since = first.unverified[0].waiting_since.clone();
+    assert_eq!(first.unverified[0].reason, "unknown_album");
+    assert!(since.is_some() && !first.unverified[0].overdue);
+
+    let unjudged = sync_once(None, 2).await;
+    assert_eq!(unjudged.unverified[0].reason, "library_not_open");
+    assert_eq!(unjudged.unverified[0].waiting_since, since);
+
+    let began: jiff::Timestamp = since.unwrap().parse().unwrap();
+    let limit = began + syncstore::KEY_WAIT_LIMIT;
+    for (at, overdue) in [
+        (limit - jiff::SignedDuration::from_secs(1), false),
+        (limit, true),
+    ] {
+        let held = syncstore::unverified_at(&db, at).await.expect("reads");
+        assert_eq!(held[0].overdue, overdue);
+        let advice = syncstore::overdue_advice(&held);
+        assert_eq!(
+            advice.is_some_and(|line| line.contains("capsule push")),
+            overdue
+        );
+    }
+}
+
+/// D3 of #1532's review: once the key is there and something else is missing, no key is waited for,
+/// and a later wait for one starts anew.
+#[tokio::test]
+async fn a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason() {
+    let scratch = Scratch::new();
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    let page: SyncPage = {
+        let (ws, asset) = trash_library(&scratch);
+        let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+        let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session).unwrap();
+        let mut state = SyncState::restore(SyncCursor::start(), Vec::new());
+        consumer.pull_into(&mut state, 10).await.unwrap()
+    };
+    let hold_as = async |reason: &'static str| {
+        let hold = crate::syncverify::Hold {
+            state: crate::syncverify::HoldState::Pending,
+            reason,
+            detail: String::new(),
+        };
+        let held = HashMap::from([(page.entries[0].asset_id.clone(), hold)]);
+        syncstore::persist_page(&db, &page, &HashSet::new(), &held)
+            .await
+            .expect("kept");
+        let kept = syncstore::unverified(&db).await.expect("reads");
+        assert_eq!(kept[0].reason, reason);
+        kept[0].waiting_since.is_some()
+    };
+    for judged in ["not_admitted", "newer_manifest_version", "server_behind"] {
+        assert!(hold_as("awaiting_keys").await);
+        assert!(hold_as("history_unavailable").await);
+        assert!(!hold_as(judged).await, "{judged}");
+        assert!(!hold_as("history_unavailable").await);
+    }
 }
 
 /// An asset an older build listed, which the server serves from before the head this device took:
@@ -3579,6 +4166,7 @@ async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
     db.call(|conn| {
         conn.execute_batch(
             "UPDATE synced_assets SET verified = 0, sync_seq = 0; \
+             UPDATE sync_marks SET sync_seq = 0; \
              UPDATE sync_cursor SET cursor = x'', resyncing = 1;",
         )
     })

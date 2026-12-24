@@ -46,7 +46,7 @@ fn digest(through: i64, keys: &[u8]) -> [u8; 32] {
 
 impl NameMap {
     /// The map at `path`; an empty one when there is none, or when it is damaged.
-    pub fn read(path: &Path) -> Self {
+    pub(super) fn read(path: &Path) -> Self {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
@@ -77,7 +77,7 @@ impl NameMap {
     }
 
     /// A map of `keys`, which are sorted and distinct, written to `path`.
-    pub fn write(path: &Path, keys: &[String], through: i64) -> io::Result<Self> {
+    pub(super) fn write(path: &Path, keys: &[String], through: i64) -> io::Result<Self> {
         let keys = Set::from_iter(keys).map_err(io::Error::other)?;
         let body = keys.as_fst().as_bytes();
         let directory = path.parent().unwrap_or(Path::new("."));
@@ -99,7 +99,7 @@ impl NameMap {
     /// Up to [`KEPT`] keys that `text`, already folded, is a prefix of within its budget of
     /// edits, with their distance, and whether every key was considered. `newer` are the keys
     /// added since the map was built. `alive` says whether a key still counts.
-    pub fn nearest(
+    pub(super) fn nearest(
         &self,
         text: &str,
         newer: &[String],

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use capsule_core::crypto::keys::HybridVerifyingKey;
 use jiff::Timestamp;
 
 use super::PeerId;
@@ -322,7 +323,7 @@ impl PeerStore for InMemoryPeers {
     fn pin<'a>(
         &'a self,
         peer: &'a PeerId,
-        signing_key: [u8; 32],
+        signing_key: HybridVerifyingKey,
         at: Timestamp,
     ) -> StoreFuture<'a, ()> {
         Box::pin(async move {

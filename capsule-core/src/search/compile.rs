@@ -42,7 +42,7 @@ pub struct Resolution {
     pub places: Vec<GpsTerm>,
 }
 
-/// The names one device holds. Every lookup compares after [`fold`](super::fold).
+/// The names one device holds. Every lookup compares after [`fold`](super::fold()).
 pub trait Names {
     /// What `text` is part of.
     fn word(&self, text: &str) -> Resolution;

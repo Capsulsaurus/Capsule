@@ -83,6 +83,7 @@ fn every_label_matches_the_independent_vectors() {
         Label::ServerTotpSeal,
         Label::ServerAddressHash,
         Label::ServerDeviceToken,
+        Label::ServerOperationalMlDsa,
         // In an HMAC's message, with a vector of its own in `drop-proof.json`.
         Label::DropPassphraseProof,
         // Associated data, combiners, exporters and tagged hashes.
@@ -94,6 +95,11 @@ fn every_label_matches_the_independent_vectors() {
         Label::PeeringBinding,
         Label::PeeringArtifact,
         Label::MlsAmk,
+        Label::MlsWriteTier,
+        Label::EpochCreates,
+        Label::ClosingHistory,
+        Label::KeyHistory,
+        Label::AmkCommitment,
         Label::SafetyCode,
         Label::KeyCommitment,
         Label::PeerAdvert,
