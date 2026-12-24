@@ -1194,6 +1194,17 @@ export class WasmSealedDrop {
 }
 
 /**
+ * Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
+ * the core's one projection: the same sections and rows, in the same order, as every other
+ * client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
+ * `place`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+ *
+ * Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
+ * for a sidecar of a newer schema.
+ */
+export function assetInfo(sidecar_cbor: Uint8Array | number[], facts_json: string): string;
+
+/**
  * Render a sidecar `lqip` record to a paintable placeholder, band-limited to the box being
  * painted.
  *
