@@ -1,21 +1,26 @@
 use std::path::PathBuf;
-use std::time::SystemTime;
 
+use capsule_library::lifecycle::Workspace;
 use colored::*;
 use eyre::{Result, eyre};
 use humansize::{BINARY, format_size};
 use jiff::Timestamp;
 
+use crate::alerts::AlertReport;
+use crate::db::LocalDb;
 use crate::remote::RemoteConfig;
 use crate::session::SessionStore;
 use crate::utils::directories::{get_cache_dir, get_config_dir, get_data_dir};
 use crate::utils::files::get_available_space;
 
+/// What `capsule status` prints, and its `--json` document.
+#[derive(Debug, serde::Serialize)]
 pub(crate) struct StatusInfo {
-    pub auth_status: AuthStatus,
-    pub local_env_status: LocalEnvStatus,
-    pub server_status: ServerStatus,
-    pub sync_status: SyncStatus,
+    pub auth: AuthStatus,
+    pub local: LocalEnvStatus,
+    pub server: ServerStatus,
+    pub sync: SyncStatus,
+    pub alerts: AlertReport,
 }
 
 /// The local session's state: what `capsule auth status` prints, and its `--json` document.
@@ -31,6 +36,7 @@ pub(crate) struct AuthStatus {
     pub token_expires_at: Option<Timestamp>,
 }
 
+#[derive(Debug, serde::Serialize)]
 pub(crate) struct LocalEnvStatus {
     /// Configuration directory (holds the persisted session)
     pub config_dir: Option<PathBuf>,
@@ -42,56 +48,53 @@ pub(crate) struct LocalEnvStatus {
     pub cache_dir: Option<PathBuf>,
 }
 
+#[derive(Debug, serde::Serialize)]
 pub(crate) struct ServerStatus {
     pub api_endpoint: String,
-    pub connection_status: ConnectionStatus,
+    pub connection: ConnectionStatus,
     pub api_version: Option<String>,
-    pub response_time: Option<u64>,
-    pub server_health: Option<String>,
+    pub response_ms: Option<u64>,
+    /// Why it is not connected.
+    pub error: Option<String>,
 }
 
+#[derive(Debug, serde::Serialize)]
 pub(crate) struct SyncStatus {
-    /// Last sync time based on local system time
-    pub last_sync: Option<SystemTime>,
-    /// Number of files pending upload
-    pub pending_uploads: u32,
-    /// Number of files pending download
-    pub pending_downloads: u32,
-    /// Number of sync conflicts
-    pub sync_conflicts: u32,
-    /// Number of local files
-    pub local_file_count: u32,
-    /// Number of remote files
-    pub remote_file_count: Option<u32>,
+    /// How many verified assets the local store holds, deleted ones included.
+    pub local_assets: u32,
+    /// When a sync last ran to its end.
+    pub last_completed: Option<Timestamp>,
 }
 
-#[allow(dead_code)]
-pub(crate) struct ConfigStatus {
-    pub cli_version: String,
-    pub config_valid: bool,
-    pub config_errors: Vec<String>,
-    pub env_vars_status: Vec<(String, bool)>,
-}
-
-#[derive(Debug)]
-#[allow(dead_code)]
+/// Whether the server answered.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ConnectionStatus {
     Connected,
+    /// No answer in time.
     Disconnected,
-    Unknown, // TODO: Is this needed?
-    Error(String),
+    /// An answer, or a failure to ask, that is no health check's.
+    Error,
 }
 
 impl StatusInfo {
-    pub(crate) async fn collect() -> Result<Self> {
+    pub(crate) async fn collect(library: Option<&Workspace>) -> Result<Self> {
         let remote = RemoteConfig::from_env();
         let store = crate::session_store()?;
+        let db = crate::db::init_sqlite()
+            .await
+            .map_err(|e| eyre!("Failed to open the local sync store: {e}"))?;
+        let server = ServerStatus::check(&remote).await?;
+        let answers = matches!(server.connection, ConnectionStatus::Connected);
+        let now = Timestamp::now();
+        let alerts = AlertReport::collect(&db, library, &remote, &store, answers, now).await;
 
         Ok(StatusInfo {
-            auth_status: AuthStatus::check(&store)?,
-            local_env_status: LocalEnvStatus::check().await?,
-            server_status: ServerStatus::check(&remote).await?,
-            sync_status: SyncStatus::check().await?,
+            auth: AuthStatus::check(&store)?,
+            local: LocalEnvStatus::check().await?,
+            server,
+            sync: SyncStatus::check(&db).await?,
+            alerts,
         })
     }
 
@@ -99,16 +102,19 @@ impl StatusInfo {
         println!("{}", "=== Capsule CLI Status ===".bright_blue().bold());
         println!();
 
-        self.auth_status.display();
+        self.auth.display();
         println!();
 
-        self.local_env_status.display();
+        self.local.display();
         println!();
 
-        self.server_status.display();
+        self.server.display();
         println!();
 
-        self.sync_status.display();
+        self.sync.display();
+        println!();
+
+        self.alerts.display();
     }
 }
 
@@ -252,10 +258,10 @@ impl ServerStatus {
             Err(error) => {
                 return Ok(ServerStatus {
                     api_endpoint,
-                    connection_status: ConnectionStatus::Error(error),
+                    connection: ConnectionStatus::Error,
                     api_version: None,
-                    response_time: None,
-                    server_health: None,
+                    response_ms: None,
+                    error: Some(error),
                 });
             }
         };
@@ -267,24 +273,24 @@ impl ServerStatus {
         Ok(match probe {
             Ok(Ok(response)) => ServerStatus {
                 api_endpoint,
-                connection_status: ConnectionStatus::Connected,
+                connection: ConnectionStatus::Connected,
                 api_version: Some(response.into_inner().version),
-                response_time: Some(elapsed),
-                server_health: None,
+                response_ms: Some(elapsed),
+                error: None,
             },
             Ok(Err(error)) => ServerStatus {
                 api_endpoint,
-                connection_status: ConnectionStatus::Error(error.to_string()),
+                connection: ConnectionStatus::Error,
                 api_version: None,
-                response_time: Some(elapsed),
-                server_health: None,
+                response_ms: Some(elapsed),
+                error: Some(error.to_string()),
             },
             Err(_timed_out) => ServerStatus {
                 api_endpoint,
-                connection_status: ConnectionStatus::Disconnected,
+                connection: ConnectionStatus::Disconnected,
                 api_version: None,
-                response_time: None,
-                server_health: Some(format!(
+                response_ms: None,
+                error: Some(format!(
                     "no response within {}s",
                     SERVER_PROBE_TIMEOUT.as_secs()
                 )),
@@ -301,23 +307,14 @@ impl ServerStatus {
             self.api_endpoint.cyan()
         );
 
-        match &self.connection_status {
-            ConnectionStatus::Connected => {
-                println!("  {} {}", "Connection:".dimmed(), "Connected".green());
-            }
-            ConnectionStatus::Disconnected => {
-                println!("  {} {}", "Connection:".dimmed(), "Disconnected".red());
-            }
-            ConnectionStatus::Unknown => {
-                println!("  {} {}", "Connection:".dimmed(), "Unknown".yellow());
-            }
-            ConnectionStatus::Error(err) => {
-                println!(
-                    "  {} {}",
-                    "Connection:".dimmed(),
-                    format!("Error: {err}").red()
-                );
-            }
+        let connection = match self.connection {
+            ConnectionStatus::Connected => "Connected".green(),
+            ConnectionStatus::Disconnected => "Disconnected".red(),
+            ConnectionStatus::Error => "Error".red(),
+        };
+        println!("  {} {connection}", "Connection:".dimmed());
+        if let Some(error) = &self.error {
+            println!("  {} {}", "Reason:".dimmed(), error.red());
         }
 
         if let Some(version) = &self.api_version {
@@ -326,101 +323,39 @@ impl ServerStatus {
             println!("  {} {}", "API Version:".dimmed(), "Unknown".dimmed());
         }
 
-        if let Some(time) = self.response_time {
+        if let Some(time) = self.response_ms {
             println!(
                 "  {} {}ms",
                 "Response Time:".dimmed(),
                 time.to_string().cyan()
             );
         }
-
-        if let Some(health) = &self.server_health {
-            println!("  {} {}", "Server Health:".dimmed(), health.dimmed());
-        }
     }
 }
 
 impl SyncStatus {
     /// Report what the local sync store actually holds.
-    ///
-    /// This previously returned all zeros with a "backend not implemented" comment, so a
-    /// user who had just synced hundreds of assets saw a report claiming nothing existed.
-    /// The store is the sync feed's local projection, so the counts come from it directly.
-    ///
-    /// Upload/download/conflict counts stay at zero and are honest about it: the CLI has no
-    /// upload path yet, and the sync feed is apply-only with no conflict
-    /// surface, so there is nothing to count rather than something we decline to count.
-    pub(crate) async fn check() -> Result<Self> {
-        let db = crate::db::init_sqlite()
-            .await
-            .map_err(|e| eyre!("Failed to open the local sync store: {e}"))?;
-
+    pub(crate) async fn check(db: &LocalDb) -> Result<Self> {
         // Tombstones included: a synced-then-deleted asset is still something the store
         // knows about, and hiding it would understate what a re-sync would reconcile.
-        let rows = crate::remote::list(&db, true).await?;
-        let local_file_count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-
+        let rows = crate::remote::list(db, true).await?;
         Ok(SyncStatus {
-            // The store records a feed cursor, not a wall-clock sync time; reporting a
-            // fabricated timestamp is what this function used to do.
-            last_sync: None,
-            pending_uploads: 0,
-            pending_downloads: 0,
-            sync_conflicts: 0,
-            local_file_count,
-            remote_file_count: None,
+            local_assets: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            last_completed: crate::syncstore::last_completed_sync(db).await?,
         })
     }
 
     pub(crate) fn display(&self) {
         println!("{}", "Sync Status:".bright_yellow().bold());
-
-        if let Some(last_sync) = self.last_sync {
-            println!(
-                "  {} {}",
-                "Last Sync:".dimmed(),
-                format!("{last_sync:?}").cyan()
-            );
-        } else {
-            println!("  {} {}", "Last Sync:".dimmed(), "Never".dimmed());
-        }
-
-        println!(
-            "  {} {}",
-            "Pending Uploads:".dimmed(),
-            self.pending_uploads.to_string().cyan()
-        );
-        println!(
-            "  {} {}",
-            "Pending Downloads:".dimmed(),
-            self.pending_downloads.to_string().cyan()
-        );
-
-        if self.sync_conflicts > 0 {
-            println!(
-                "  {} {}",
-                "Sync Conflicts:".dimmed(),
-                self.sync_conflicts.to_string().red()
-            );
-        } else {
-            println!("  {} {}", "Sync Conflicts:".dimmed(), "None".green());
-        }
-
         println!(
             "  {} {}",
             "Local Files:".dimmed(),
-            self.local_file_count.to_string().cyan()
+            self.local_assets.to_string().cyan()
         );
-
-        if let Some(remote_count) = self.remote_file_count {
-            println!(
-                "  {} {}",
-                "Remote Files:".dimmed(),
-                remote_count.to_string().cyan()
-            );
-        } else {
-            println!("  {} {}", "Remote Files:".dimmed(), "Unknown".dimmed());
-        }
+        let last = self
+            .last_completed
+            .map_or_else(|| "never".to_owned(), |at| at.to_string());
+        println!("  {} {}", "Last Sync:".dimmed(), last.cyan());
     }
 }
 

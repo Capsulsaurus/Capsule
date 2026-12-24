@@ -193,7 +193,7 @@ pub async fn fetch_originals<B: BlobSource + Sync>(
     Ok(wanted.iter().map(|id| (*id, place(id))).collect())
 }
 
-fn describe(damage: Damage) -> &'static str {
+pub(crate) fn describe(damage: Damage) -> &'static str {
     match damage {
         Damage::OriginalWithoutRecord => "an original with no record",
         Damage::SidecarUnreadable => "the sidecar cannot be read",

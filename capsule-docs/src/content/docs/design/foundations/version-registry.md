@@ -1,7 +1,6 @@
 ---
 title: Version Registry
 description: Every version scheme in the repository, where its value is declared, its bump rule and what a reader does with a newer one
-maturity: tentative
 audit: none
 governs:
   - xtask/src/version_registry.rs
@@ -16,6 +15,7 @@ governs:
   - capsule-sdk/src/peering/channel.rs
   - capsule-library/src/db/schema.rs
   - capsule-cli/src/db/migrate.rs
+  - capsule-cli/src/output.rs
   - capsule-core/src/crypto/authority/openmls_authority/mod.rs
   - capsule-core/src/crypto/keys/albumstore.rs
   - capsule-core/src/crypto/keys/sealed_secret.rs
@@ -159,22 +159,23 @@ today: each refuses a blob of another kind.
 
 <!-- table:tooling:start -->
 
-| Scheme                  | Declared as                                                                                       | Bump rule                                | Class |
-| ----------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----- |
-| Workspace               | `Cargo.toml`                                                                                      | Semver at release                        | —     |
-| Web and docs packages   | their `package.json`                                                                              | With the workspace                       | —     |
-| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json` | Rename or removal in the document format | G     |
-| CLI `--json`            | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))                        | Undefined                                | —     |
-| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`      | Reader would misread                     | G     |
-| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                  | None stated                              | —     |
-| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`       | Reader would misread                     | G     |
-| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                      | Reader would misread                     | G     |
-| Model version           | the ML registry, per task                                                                         | New weights or pipeline                  | F     |
-| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                            | Record format change                     | R     |
-| Derivative generator    | planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362))                            | Output change                            | F     |
-| Android `versionCode`   | `gradle.properties`                                                                               | Every upload, strictly up                | —     |
-| Apple build number      | `capsule-swift/Project.swift`                                                                     | Every upload, strictly up                | —     |
-| Docs versions           | `capsule-docs/public/versions.json`                                                               | One per minor release                    | F     |
+| Scheme                  | Declared as                                                                                       | Bump rule                                          | Class |
+| ----------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----- |
+| Workspace               | `Cargo.toml`                                                                                      | Semver at release                                  | —     |
+| Web and docs packages   | their `package.json`                                                                              | With the workspace                                 | —     |
+| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json` | Rename or removal in the document format           | G     |
+| CLI `--json`            | :source[SCHEMA]{file="capsule-cli/src/output.rs"} (CLI), one number for every command             | A member removed, renamed or given another meaning | —     |
+| Server doctor `--json`  | :source[SCHEMA]{file="capsule-server/src/cli/doctor.rs"} (server doctor)                          | A member removed, renamed or given another meaning | —     |
+| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`      | Reader would misread                               | G     |
+| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                  | None stated                                        | —     |
+| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`       | Reader would misread                               | G     |
+| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                      | Reader would misread                               | G     |
+| Model version           | the ML registry, per task                                                                         | New weights or pipeline                            | F     |
+| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                            | Record format change                               | R     |
+| Derivative generator    | planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362))                            | Output change                                      | F     |
+| Android `versionCode`   | `gradle.properties`                                                                               | Every upload, strictly up                          | —     |
+| Apple build number      | `capsule-swift/Project.swift`                                                                     | Every upload, strictly up                          | —     |
+| Docs versions           | `capsule-docs/public/versions.json`                                                               | One per minor release                              | F     |
 
 <!-- table:tooling:end -->
 
@@ -204,7 +205,7 @@ the map's shape changes. Catalog, CLI database and migrations stand alone.
 
 ## Rules
 
-:::rules[Versions]{open="rows for the schemes under Gaps"}
+:::rules[Versions]{complete}
 
 V1. The OpenAPI document's `info.version` is the protocol date, since the document is the contract.
 
@@ -272,5 +273,5 @@ No test covers the refusal of another library layout or the library config.
 
 ## Gaps
 
+- Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), :rule[V2]).
 - Store build numbers wait for a workflow that uploads to a store ([#1816](https://github.com/Capsulsaurus/Capsule/issues/1816), :rule[V3]).
-- `--json` output is unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).

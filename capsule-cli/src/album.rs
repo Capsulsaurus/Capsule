@@ -4,11 +4,13 @@ use capsule_library::lifecycle::{AddedEntry, LifecycleError, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumError, AlbumTransport};
 use capsule_sdk::auth::Session;
 use colored::*;
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::cli::{AlbumArgs, AlbumCommands};
+use crate::failure::{Failure, failed};
+use crate::output::{self, Done, finish, print_json};
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
 use crate::{describe_remote_error, open_workspace, session_store};
@@ -55,6 +57,18 @@ pub struct Report {
     pub failed: usize,
     /// Every photo, in the order it was named.
     pub assets: Vec<Placed>,
+}
+
+impl output::Report for Report {
+    fn shortfall(&self) -> Option<Failure> {
+        (self.failed > 0).then(|| {
+            Failure::partial(format!(
+                "{} of {} photos are not in the album",
+                self.failed,
+                self.assets.len()
+            ))
+        })
+    }
 }
 
 /// Put each of `assets` in `album`. One that cannot be does not stop the others.
@@ -131,30 +145,30 @@ pub(crate) async fn run(command: AlbumCommands) -> Result<()> {
             };
             let name = ws.album_name(&album).unwrap_or_default();
             if args.json {
-                print_json(&serde_json::json!({
+                print_json(&Done(serde_json::json!({
                     "album_id": album,
                     "name": name,
                     "keep_deleted_days": ws.album_retention_secs(&album) / 86_400,
-                }))
+                })))
             } else {
-                println!("Created {name} ({album}).");
+                println!("{}", format!("Album '{name}' created: {album}").green());
                 Ok(())
             }
         }
         AlbumCommands::Add { album, asset, args } => {
             let mut ws = open(&args)?;
-            finish(&add(&mut ws, album, &asset), args.json)
+            finish(args.json, &add(&mut ws, album, &asset), show)
         }
         AlbumCommands::Move { album, asset, args } => {
             let mut ws = open(&args)?;
-            finish(&relocate(&mut ws, album, &asset), args.json)
+            finish(args.json, &relocate(&mut ws, album, &asset), show)
         }
         AlbumCommands::Default { set, args } => {
             let ws = open(&args)?;
             if let Some(album) = set {
                 choose_default(&RemoteConfig::from_env(), &session_store()?, &ws, album)
                     .await
-                    .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+                    .map_err(|error| failed(&error, describe_remote_error(&error)))?;
             }
             show_default(&ws, args.json)
         }
@@ -166,11 +180,11 @@ fn show_default(ws: &Workspace, json: bool) -> Result<()> {
     let album = chosen.unwrap_or_else(|| ws.default_album_id());
     let name = ws.album_name(&album);
     if json {
-        return print_json(&serde_json::json!({
+        return print_json(&Done(serde_json::json!({
             "album_id": album,
             "name": name,
             "chosen": chosen.is_some(),
-        }));
+        })));
     }
     println!("New photos go to {} ({album}).", name.unwrap_or("album"));
     Ok(())
@@ -235,36 +249,19 @@ pub(crate) fn open(args: &AlbumArgs) -> Result<Workspace> {
     open_workspace(&args.library, args.passphrase_stdin)
 }
 
-pub(crate) fn print_json(document: &impl Serialize) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(document)?);
-    Ok(())
-}
-
-/// Print `report`, and fail when a photo was left out.
-fn finish(report: &Report, json: bool) -> Result<()> {
-    if json {
-        print_json(report)?;
-    } else {
-        for placed in &report.assets {
-            let asset = placed.asset_id;
-            match &placed.outcome {
-                Outcome::Added { entry } => println!("{asset}: added as {entry}"),
-                Outcome::AlreadyThere { entry } => println!("{asset}: already there as {entry}"),
-                Outcome::Failed { reason, .. } => {
-                    eprintln!("{}", format!("{asset}: {reason}").red());
-                }
+/// Print `report` for a person.
+fn show(report: &Report) {
+    for placed in &report.assets {
+        let asset = placed.asset_id;
+        match &placed.outcome {
+            Outcome::Added { entry } => println!("{asset}: added as {entry}"),
+            Outcome::AlreadyThere { entry } => println!("{asset}: already there as {entry}"),
+            Outcome::Failed { reason, .. } => {
+                eprintln!("{}", format!("{asset}: {reason}").red());
             }
         }
-        if report.failed < report.assets.len() {
-            println!("Run `capsule push` to send the change to the server.");
-        }
     }
-    if report.failed > 0 {
-        return Err(eyre!(
-            "{} of {} photos are not in the album",
-            report.failed,
-            report.assets.len()
-        ));
+    if report.failed < report.assets.len() {
+        println!("Run `capsule push` to send the change to the server.");
     }
-    Ok(())
 }

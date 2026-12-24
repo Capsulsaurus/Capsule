@@ -246,6 +246,13 @@
             },
             {
               "kind": "func",
+              "name": "diagnosticsSnapshot",
+              "signature": "func diagnosticsSnapshot() -> FfiDiagnosticsSnapshot",
+              "doc": "What this session is doing now, for the app's developer page: the path and what admission\nholds on it, each server's window, and the tallies of the transfers. Reads memory only and\nsends nothing. Call it while the page is open.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "escrowGet",
               "signature": "func escrowGet(apiBaseUrl: String) async throws -> Data",
               "doc": "Fetch this account's escrow blob (`GET /v1/auth/escrow`) as opaque canonical CBOR — the\nbytes [`FfiWorkspace::verify_escrow_blob`](FfiWorkspace::verify_escrow_blob) checks and\na recovery flow unwraps.\n\nNo escrow enrolled yet is [`FfiError::Escrow`] carrying `error.escrow.not_stored` — the\ncode that separates \"set up a recovery key\" from \"we could not read the one you have\".\nA refused credential is [`FfiError::Auth`].",
@@ -1256,6 +1263,57 @@
               "name": "semver",
               "signature": "public var semver: String",
               "doc": "The app's own semantic version, e.g. `1.4.2`.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiDiagnosticsRow",
+          "signature": "public struct FfiDiagnosticsRow: Equatable, Hashable",
+          "doc": "One line of the developer page. English on every platform: the page is for a developer.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "section",
+              "signature": "public var section: String",
+              "doc": "The group it stands under. Rows of one section follow each other.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "name",
+              "signature": "public var name: String",
+              "doc": "What is measured.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "value",
+              "signature": "public var value: String",
+              "doc": "The value, with its unit.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiDiagnosticsSnapshot",
+          "signature": "public struct FfiDiagnosticsSnapshot: Equatable, Hashable",
+          "doc": "What a session is doing now, from\n[`FfiSession::diagnostics_snapshot`](crate::ffi::FfiSession::diagnostics_snapshot).",
+          "members": [
+            {
+              "kind": "field",
+              "name": "rows",
+              "signature": "public var rows: [FfiDiagnosticsRow]",
+              "doc": "The lines, in order.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "text",
+              "signature": "public var text: String",
+              "doc": "The same as plain text, for the share sheet when the user asks for it. It names the\nservers this session talks to, and no asset.",
               "members": []
             }
           ]
@@ -5279,6 +5337,13 @@
             },
             {
               "kind": "fun",
+              "name": "diagnosticsSnapshot",
+              "signature": "fun diagnosticsSnapshot(): FfiDiagnosticsSnapshot",
+              "doc": "What this session is doing now, for the app's developer page: the path and what admission\nholds on it, each server's window, and the tallies of the transfers. Reads memory only and\nsends nothing. Call it while the page is open.",
+              "members": []
+            },
+            {
+              "kind": "fun",
               "name": "escrowGet",
               "signature": "suspend fun escrowGet(apiBaseUrl: kotlin.String): kotlin.ByteArray",
               "doc": "Fetch this account's escrow blob (`GET /v1/auth/escrow`) as opaque canonical CBOR — the\nbytes [`FfiWorkspace::verify_escrow_blob`](FfiWorkspace::verify_escrow_blob) checks and\na recovery flow unwraps.\n\nNo escrow enrolled yet is [`FfiError::Escrow`] carrying `error.escrow.not_stored` — the\ncode that separates \"set up a recovery key\" from \"we could not read the one you have\".\nA refused credential is [`FfiError::Auth`].",
@@ -6289,6 +6354,57 @@
               "name": "semver",
               "signature": "var semver: kotlin.String",
               "doc": "The app's own semantic version, e.g. `1.4.2`.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiDiagnosticsRow",
+          "signature": "data class FfiDiagnosticsRow",
+          "doc": "One line of the developer page. English on every platform: the page is for a developer.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "section",
+              "signature": "var section: kotlin.String",
+              "doc": "The group it stands under. Rows of one section follow each other.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "name",
+              "signature": "var name: kotlin.String",
+              "doc": "What is measured.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "value",
+              "signature": "var value: kotlin.String",
+              "doc": "The value, with its unit.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiDiagnosticsSnapshot",
+          "signature": "data class FfiDiagnosticsSnapshot",
+          "doc": "What a session is doing now, from\n[`FfiSession::diagnostics_snapshot`](crate::ffi::FfiSession::diagnostics_snapshot).",
+          "members": [
+            {
+              "kind": "field",
+              "name": "rows",
+              "signature": "var rows: List<FfiDiagnosticsRow>",
+              "doc": "The lines, in order.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "text",
+              "signature": "var text: kotlin.String",
+              "doc": "The same as plain text, for the share sheet when the user asks for it. It names the\nservers this session talks to, and no asset.",
               "members": []
             }
           ]

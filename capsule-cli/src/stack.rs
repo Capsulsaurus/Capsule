@@ -1,12 +1,14 @@
 //! `capsule stack`: hiding, trashing and restoring photos with everything stacked with them.
 
 use capsule_library::lifecycle::{BulkVerb, LifecycleError};
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::album::{open, print_json};
+use crate::album::open;
 use crate::cli::{StackArgs, StackCommands};
+use crate::failure::usage;
+use crate::output::{Done, print_json};
 
 /// One photo that changed, or would.
 #[derive(Debug, Serialize)]
@@ -39,11 +41,11 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
         ws.apply_bulk(&asset, verb, confirm_many)
     }
     .map_err(|error| match error {
-        LifecycleError::BulkOverCap { changes, cap } => eyre!(
+        LifecycleError::BulkOverCap { changes, cap } => usage(format!(
             "{changes} photos would change, more than {cap}. Look at them with --dry-run, then \
              pass --confirm-many"
-        ),
-        error => eyre!("{error}"),
+        )),
+        error => error.into(),
     })?;
     if args.json {
         let assets: Vec<Change> = changes
@@ -54,7 +56,9 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
                 named: change.named,
             })
             .collect();
-        return print_json(&serde_json::json!({ "applied": !dry_run, "assets": assets }));
+        return print_json(&Done(
+            serde_json::json!({ "applied": !dry_run, "assets": assets }),
+        ));
     }
     for change in &changes {
         println!("{}", change.asset_id);

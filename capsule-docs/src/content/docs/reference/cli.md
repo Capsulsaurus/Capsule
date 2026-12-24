@@ -44,8 +44,68 @@ A command that unseals a library asks for its passphrase, or reads it as one lin
 `--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. `capsule library info` and
 `capsule library rebuild` read nothing sealed and need none.
 
-Three things cannot run unattended today: `capsule auth escrow` and `capsule reset`, which ask at the terminal, and a
-sign-in that needs an authenticator code. Not every command has `--json`.
+## In a script
+
+Every command runs without a terminal. A secret comes from stdin, one line for each `--…-stdin` flag in
+the order the command's help gives. A command that asks before it goes on takes `--yes`, and without it
+or a terminal it stops before it changes anything.
+
+Every command has `--json`. It then prints one JSON object on stdout; progress goes to stderr. A command
+that talks with its caller (`capsule device add` and `join`, `capsule auth escrow`,
+`capsule auth two-factor enable`) prints one object per line instead, each named by its `event`, and reads
+the answer from stdin.
+
+Each object has a `schema` number, 1 today, the same for every command. A new member does not change it, so
+ignore members you do not know. Removing one, renaming one or changing what one means raises it.
+
+A failure prints its sentence on stderr. With `--json` the last line of stderr is an object instead, and
+a command that did part of its work has printed its document before:
+
+```json
+{
+    "error": {
+        "code": null,
+        "exit_status": 5,
+        "kind": "not_authenticated",
+        "message": "Not authenticated. Run 'capsule auth login' first."
+    },
+    "schema": 1
+}
+```
+
+`code` is the server's stable code when it gave one. `kind` and the exit status say what to do next. The
+list is closed for this `schema`:
+
+| Exit status | `kind`              | Meaning                                                                        |
+| ----------- | ------------------- | ------------------------------------------------------------------------------ |
+| 1           | `failed`            | A failure with no class of its own                                             |
+| 1           | `findings`          | A check found something to act on                                              |
+| 2           | `usage`             | The command was given wrongly, and nothing was done                            |
+| 3           | `unchecked`         | Nothing was found, but a check could not run                                   |
+| 4           | `refused`           | The server answered and refused                                                |
+| 5           | `not_authenticated` | There is no session, or it has ended                                           |
+| 6           | `integrity`         | Bytes, a signature or a history did not verify                                 |
+| 7           | `unreachable`       | The server was not reached or could not answer; try again later                |
+| 8           | `partial`           | The command ran to its end and part of it failed; the document names the parts |
+| 9           | `attention`         | The command did its work, and something needs your attention                   |
+
+A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
+an original that could not be read, an upload the server refused. What a command leaves alone on
+purpose, such as a duplicate, is in its document and is no failure. An export that a second Ctrl-C cuts
+off before it can stop is also `partial`, without its document; its message names the command that goes
+on with it.
+
+`capsule status --library PATH` is the command to run from a timer. It exits 9 when changes have waited
+two weeks for a sync, a check of the recovery secret is due, storage fills up, something is in
+quarantine, or a guest's file waits. Under `alerts.unchecked` it names what it could not check, for
+example because no library was named, no `capsule sync` has ended on this device yet, or the server did
+not answer.
+
+`capsule doctor --library PATH` goes further: it looks for damage and for what a sync left unsettled,
+and names the command that resolves each finding. It exits 1 on a finding, and 3 when nothing was
+found but a check could not run or its `--budget` was spent.
+
+`capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`
 

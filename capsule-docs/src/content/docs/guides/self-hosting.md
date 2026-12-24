@@ -477,6 +477,12 @@ default to a dry run:
   the last one stopped and reads up to `--budget` bytes, or more when it would otherwise not read
   every blob within 30 days. A blob that is damaged or missing is recorded as lost, its bytes are
   set aside, and a device that still holds the photo uploads it again at its next `capsule push`.
+- `capsule-server doctor --json`: says what is wrong, who has to act and what to run, and changes
+  nothing. Run it every hour and alert on any exit status but 0. It exits 1 on a finding, 2 when the
+  configuration is refused, and 3 when nothing was found but a check could not run or was cut short.
+  It also reports a job above that has stopped running. On a new server, and after an upgrade from a
+  version that did not record its jobs, it reports each job until that job has succeeded once. Give it the `ATTESTATION_KEY_SEED` that `gc` needs, or it reports every
+  signed ledger as one it cannot verify.
 - `capsule-server quarantine`: lists what was set aside, how long ago, and whether an asset still
   needs it. `--apply` deletes what it lists, and `--older-than-days` narrows both. `gc --apply`
   deletes the damaged copy of a photo by itself 30 days after a device uploaded it again.

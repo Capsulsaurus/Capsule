@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"reset\", \"--all\", \"--json\"])"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"There is no terminal to ask at. Give --yes to delete without asking."},"schema":1}

@@ -2,10 +2,9 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch,\n&[\"auth\", \"login\", \"--email\", \"me@example.test\", \"--password-stdin\",\n\"--json\"])"
 ---
-status: 1
+status: 7
 --- stdout ---
 
 --- stderr ---
 Logging in to Capsule…
-Error: 
-   0: Login failed: could not reach login: transport failed: transport error: error sending request for url (http://127.0.0.1:9/v1/auth/login): client error (Connect): tcp connect error: Connection refused (os error 111)
+{"error":{"code":null,"exit_status":7,"kind":"unreachable","message":"Login failed: could not reach login: transport failed: transport error: error sending request for url (http://127.0.0.1:9/v1/auth/login): client error (Connect): tcp connect error: Connection refused (os error 111)"},"schema":1}

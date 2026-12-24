@@ -23,6 +23,7 @@
 //! stdout parseable, which is the failure mode being avoided here.
 
 mod account;
+mod doctor;
 mod moderation;
 mod probe;
 mod stop;
@@ -48,6 +49,7 @@ use crate::federation::{
 };
 use crate::gc::quarantine::PruneReport;
 use crate::gc::{AcceptedBreak, CollectionReport, Mode, PurgeReport};
+use crate::jobs::Job;
 use crate::ledger::ChainFault;
 use crate::ledger::rebuild::RebuildReport;
 use crate::ledger::rebuild::sizes::{Resized, SizeRepairReport, ZeroSized};
@@ -209,6 +211,30 @@ pub enum Command {
         older_than_days: u32,
 
         /// Which stores to read, and where the blobs are.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
+    /// Say what is wrong with this server, who has to act on it and what to run. Changes nothing.
+    ///
+    /// Checks the database, the clock, the free space, the index against the store, the owner
+    /// ledgers and the age of the scheduled jobs. Exits 0 when nothing needs anybody, 1 on a
+    /// finding, 2 when the configuration is refused, and 3 when nothing was found but a check could
+    /// not run or was cut short.
+    Doctor {
+        /// Also re-hash blobs, from the first one until the budget is spent.
+        #[arg(long)]
+        deep: bool,
+
+        /// The most bytes `--deep` reads. A store larger than it is reported as cut short.
+        #[arg(long, value_name = "BYTES", requires = "deep")]
+        budget: Option<u64>,
+
+        /// Print one JSON document on stdout.
+        #[arg(long)]
+        json: bool,
+
+        /// Where state lives.
         #[command(flatten)]
         backend: BackendArgs,
     },
@@ -522,6 +548,7 @@ impl Command {
             | Self::Purge { .. }
             | Self::Quarantine { .. }
             | Self::Scrub { .. }
+            | Self::Doctor { .. }
             | Self::Rebuild { .. }
             | Self::RepairSizes { .. }
             | Self::Quota { .. }
@@ -557,6 +584,7 @@ impl Command {
             Self::Purge { backend, .. }
             | Self::Quarantine { backend, .. }
             | Self::Scrub { backend, .. }
+            | Self::Doctor { backend, .. }
             | Self::Rebuild { backend, .. }
             | Self::RepairSizes { backend, .. } => {
                 overrides.blob_root.clone_from(&backend.blob_root);
@@ -635,6 +663,9 @@ pub async fn run() -> Result<ExitCode> {
             };
             scrub(&config, depth).await
         }
+        Command::Doctor {
+            deep, budget, json, ..
+        } => doctor::run(&config, deep, budget, json).await,
         Command::Rebuild {
             apply,
             accept_rewrites,
@@ -1001,10 +1032,13 @@ fn mode(apply: bool) -> Mode {
 /// Exits [`EXIT_FINDINGS`] when an owner ledger that does not verify withheld the collection.
 async fn collect(config: &Config, mode: Mode, accepted: Vec<AcceptedBreak>) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    let collection = maintenance.collection.accepting(accepted);
+    let collection = maintenance.collection.clone().accepting(accepted);
     let report = crate::gc::collect(&collection, mode)
         .await
         .map_err(|error| eyre!("the collection pass could not finish: {error}"))?;
+    if mode == Mode::Apply && report.withheld.is_empty() {
+        succeeded(&maintenance, Job::Collection).await;
+    }
     print!("{}", render_collection(&report, mode));
     Ok(if report.withheld.is_empty() {
         ExitCode::SUCCESS
@@ -1024,6 +1058,9 @@ async fn purge(config: &Config, mode: Mode, limit: usize) -> Result<ExitCode> {
     let report = crate::gc::purge_expired(&maintenance.collection, mode, limit)
         .await
         .map_err(|error| eyre!("the retention purge could not finish: {error}"))?;
+    if mode == Mode::Apply && report.unrecorded.is_empty() {
+        succeeded(&maintenance, Job::Purge).await;
+    }
     print!("{}", render_purge(&report, mode));
     if report.unrecorded.is_empty() {
         Ok(ExitCode::SUCCESS)
@@ -1054,12 +1091,26 @@ async fn scrub(config: &Config, depth: Depth) -> Result<ExitCode> {
     let report = crate::scrub::scrub(&maintenance.scrub, depth)
         .await
         .map_err(|error| eyre!("the integrity scrub could not finish: {error}"))?;
+    // It ran, whatever it found: `doctor` reports the findings themselves.
+    succeeded(&maintenance, Job::Scrub).await;
     print!("{}", render_scrub(&report));
     Ok(if report.is_clean() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(EXIT_FINDINGS)
     })
+}
+
+/// Put on record that `job` succeeded now, for `doctor` to judge its age. The job did its work
+/// whether or not that is recorded, so a failure is logged.
+async fn succeeded(maintenance: &Maintenance, job: Job) {
+    if let Err(error) = maintenance
+        .jobs
+        .succeeded(job, jiff::Timestamp::now())
+        .await
+    {
+        tracing::error!(%error, job = job.as_str(), "the job's success was not recorded");
+    }
 }
 
 /// Rebuild the asset index from the owner ledgers and the blobs (#697).

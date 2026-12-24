@@ -118,6 +118,7 @@ pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
+pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
     BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
@@ -137,7 +138,7 @@ pub use self::sync_apply::{
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{
     DerivativeBlob, OPAQUE_CONTENT_TYPE, OriginalChanged, OriginalCiphertext, UploadBundle,
-    WIRE_ORIGINAL_CONTENT_TYPES, wire_content_type,
+    WIRE_ORIGINAL_CONTENT_TYPES, guess_content_type, wire_content_type,
 };
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
@@ -200,6 +201,12 @@ pub enum LifecycleError {
     /// An export needs every original, and these are not on this device. Nothing was written.
     #[error("nothing was exported: {} original(s) are not on this device: {}", .0.len(), id_list(.0))]
     OriginalsNotHere(Vec<Uuid>),
+    /// The secret does not open this account's recovery backup. Nothing was written.
+    #[error("that recovery secret does not open this account's recovery backup")]
+    WrongRecoverySecret,
+    /// This device keeps no copy of the account's recovery backup to prove a secret against.
+    #[error("this device holds no recovery backup to check the secret against")]
+    NoRecoveryCopy,
     /// A place could not be named.
     #[error(transparent)]
     Place(crate::places::PlaceError),
@@ -358,6 +365,9 @@ pub enum LifecycleError {
     /// A caption is longer than a sidecar stores. Nothing is appended.
     #[error("the caption is {0} bytes; the limit is {max}", max = MAX_CAPTION_BYTES)]
     CaptionTooLong(usize),
+    /// A rating is above the star scale. Nothing is appended.
+    #[error("a rating of {0} stars is above {MAX_RATING}")]
+    InvalidRating(u8),
     /// A region shape broke the normalized-coordinate contract.
     #[error(transparent)]
     InvalidRegion(#[from] RegionError),

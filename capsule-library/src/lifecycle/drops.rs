@@ -34,7 +34,7 @@ use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
-use super::derivatives::{PreparedStill, StillSource, decode_still};
+use super::derivatives::{DecodedStill, PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -167,6 +167,35 @@ impl Workspace {
             },
         );
         Ok(())
+    }
+
+    /// The name a guest gave the file `descriptor` names, sealed to the Drop Key of `link`, or
+    /// `None` when they gave none. It is untrusted text. An error says the drop does not open, so
+    /// it cannot be adopted.
+    ///
+    /// # Errors
+    ///
+    /// [`DropError::NotFound`] for a link this session does not know
+    /// ([`restore_upload_link`](Self::restore_upload_link)), and [`DropError::Crypto`] when the
+    /// drop's key does not open.
+    pub fn drop_filename(
+        &self,
+        link: UploadLinkId,
+        descriptor: &DropDescriptor,
+    ) -> std::result::Result<Option<String>, DropError> {
+        let key = self.drop_keypair(&link)?;
+        Ok(open_drop_key(&key, link, descriptor)?.filename)
+    }
+
+    /// The asset this library made of the drop whose sealed bytes hash to `ciphertext`, if it
+    /// adopted it. An adoption the server never confirmed is repeated with this asset and not made
+    /// again: every sealing has a hash of its own, so nothing but that drop has this one.
+    pub fn adopted_asset(&self, ciphertext: &Hash32) -> Option<Uuid> {
+        self.assets.iter().find_map(|(id, asset)| {
+            let create = &asset.chain.records().first()?.manifest.core;
+            (create.key_mode == KeyMode::Wrapped && create.ciphertext_hash == *ciphertext)
+                .then_some(*id)
+        })
     }
 
     /// The optional Argon2id write-abuse verifier of an issued link — the record the serve
@@ -502,16 +531,20 @@ impl capsule_core::drop::DropAdopter for Workspace {
         // path and no EXIF yet, so the source is labelled by drop id for logs and carries an
         // empty extract (dimensions then come from decoded pixels or not at all).
         let source_label = std::path::PathBuf::from(format!("drop:{}", drop.0));
-        let decoded = decode_still(
-            &StillSource {
-                plaintext: &still,
-                size: canonical.plaintext_size,
-                ext: &ext,
-                src: &source_label,
-                exif: &ExifExtract::default(),
-            },
-            file_id,
-        );
+        let source = StillSource {
+            plaintext: &still,
+            size: canonical.plaintext_size,
+            ext: &ext,
+            src: &source_label,
+            exif: &ExifExtract::default(),
+        };
+        let decoded = match StillFormat::detect(&still, &ext) {
+            // A guest chose these bytes, so no decoder outside this program reads them.
+            Some(format) if format.needs_platform_decoder() => {
+                DecodedStill::left_undecoded(&source, format)
+            }
+            _ => decode_still(&source, file_id),
+        };
         let PreparedStill {
             format,
             dimensions,
@@ -541,8 +574,8 @@ impl capsule_core::drop::DropAdopter for Workspace {
             "adoption: still pipeline ran over the drop's plaintext"
         );
 
-        // Author + sign the sidecar. `created_by`/author is the adopter — the guest is never
-        // a signer; its origin is an unverified, self-asserted descriptive note.
+        // Author + sign the sidecar. `created_by`/author is the adopter: the guest is never a
+        // signer.
         let mut sidecar = SidecarV1 {
             sidecar_schema: SIDECAR_SCHEMA_V1,
             crypto_suite_id: CRYPTO_SUITE_ID,

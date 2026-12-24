@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::blob::{InMemoryBlobStore, QuarantineReason};
 use crate::index::memory::InMemoryAssetIndex;
-use crate::index::{AssetIndex as _, BlobRecord, PendingAsset};
+use crate::index::{BlobRecord, PendingAsset};
 use crate::share::InMemoryShares;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
 use crate::store::{AlbumId, OwnerId, SystemClock, UploadId};
@@ -529,6 +529,38 @@ async fn a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back() {
     let report = scrub(&h.context, Depth::Structural).await.expect("a pass");
     assert!(report.is_clean(), "{report:?}");
     assert_eq!(report.quarantine.blobs, 1, "the bad copy is still held");
+}
+
+#[tokio::test]
+async fn a_read_only_pass_finds_the_same_and_writes_nothing() {
+    let h = Harness::new();
+    for name in ["rotten", "gone"] {
+        h.publish(name).await;
+        let address = h.store(format!("{name}-original").as_bytes()).await;
+        h.record(&asset_id(name), BlobRole::Original, &address)
+            .await;
+    }
+    let rotten = h.store(b"rotten-original").await;
+    h.blobs.put(&rotten, b"rot").await.expect("damage");
+    let gone = h.store(b"gone-original").await;
+    h.blobs.remove(&gone).await.expect("remove");
+
+    let context = h.context.clone().read_only();
+    for _ in 0..2 {
+        let report = scrub(&context, deep()).await.expect("a pass");
+        assert_eq!(report.count("byte_mismatch"), 1, "{report:?}");
+        assert_eq!(report.count("dangling_reference"), 1, "{report:?}");
+        assert!(!report.budget_exhausted);
+    }
+    assert!(h.blobs.stat(&rotten).await.expect("stat").is_some());
+    assert_eq!(h.index.losses().await.expect("read"), Vec::new());
+    assert_eq!(h.positions.read().await.expect("read"), None);
+
+    let cut = scrub(&context, Depth::Deep { budget: 1 })
+        .await
+        .expect("a pass");
+    assert!(cut.budget_exhausted);
+    assert_eq!(cut.bytes_hashed, 0, "a budget is never exceeded");
 }
 
 #[tokio::test]

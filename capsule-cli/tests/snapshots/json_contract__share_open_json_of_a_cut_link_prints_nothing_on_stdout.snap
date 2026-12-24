@@ -2,9 +2,8 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch, &[\"share\", \"open\", url, \"--out\", path(&out), \"--json\"])"
 ---
-status: 1
+status: 2
 --- stdout ---
 
 --- stderr ---
-Error: 
-   0: Share link not opened: That is not a complete share link. Copy the whole URL, everything after its # included, and quote it. A link made by an older Capsule no longer opens: ask for a new one.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"Share link not opened: That is not a complete share link. Copy the whole URL, everything after its # included, and quote it. A link made by an older Capsule no longer opens: ask for a new one."},"schema":1}

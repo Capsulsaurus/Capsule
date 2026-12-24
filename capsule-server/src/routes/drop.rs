@@ -28,6 +28,8 @@
 //! | chunk `204` | staged, with the authoritative offset and `X-Capsule-Upload-Status`. The completing chunk is answered `waiting_for_processing` as soon as its deposit is started, never once the deposit ends (#1040) |
 //! | status `200` | the session's state, its offset and declared size, and for `failed_processing` the deposit's `error.*` code: the one place a guest learns whether a detached deposit filed or refused the drop |
 //! | links `200` | the owner's own links, each with its sealed Drop Key, whatever their state |
+//! | content `200`/`206`/`304`/`416` | a pending drop's ciphertext, ranged, for its owner to review |
+//! | content `404` | the row is not in the caller's inbox: unknown, adopted, discarded or another account's |
 //! | adopt `200` | the asset exists and the inbox row is gone |
 //! | status `503 error.drop.unavailable` | a store could not answer the probe; the guest polls again |
 //! | create/chunk/status `404` | **one answer** for a malformed id, an unknown link, an expired one, a revoked one, a spent single-use one, and an unknown session — the guest path carries no credential |
@@ -52,7 +54,10 @@ use capsule_core::crypto::keys::MAX_SEALED_SECRET_LEN;
 use capsule_core::crypto::primitives::SuiteId;
 use capsule_core::drop::{DROP_KEM_CT_LEN, PROOF_NONCE_LEN, PassphraseProof, UploadLinkId};
 use capsule_i18n::error_codes;
+use kynos::http::etag::ETag;
+use kynos::http::media::OctetStream;
 use kynos::prelude::*;
+use kynos::response::range::served::{Conditions, Delivery, Served};
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
@@ -70,6 +75,7 @@ use crate::drop::{
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::problem::{RetryAfterHeader, UNAVAILABLE_RETRY};
 use crate::routes::upload::STORAGE_FULL_RETRY;
+use crate::serve::BlobSource;
 use crate::store::{BlobRole, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId};
 use crate::upload::body::ChunkBody;
 use crate::upload::chunk::{self, parse_checksum, parse_offset};
@@ -717,6 +723,41 @@ pub enum InboxReadRejection {
         #[problem(headers)]
         retry: RetryAfterHeader,
     },
+}
+
+/// Why a drop's bytes were not served.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum DropContentRejection {
+    /// No such drop in the caller's inbox: one answer for unknown, adopted, discarded and
+    /// somebody else's.
+    #[error("no such drop")]
+    #[problem(status = 404, title = "Not found")]
+    NotFound {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// A store could not answer.
+    #[error("the drop could not be served")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
+}
+
+impl DropContentRejection {
+    fn unavailable() -> Self {
+        Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
+            code: error_codes::DROP_UNAVAILABLE.into(),
+        }
+    }
 }
 
 /// Why a discard failed.
@@ -2186,6 +2227,46 @@ pub async fn list_inbox(
     Ok(Json(InboxResponse {
         drops: entries.into_iter().map(describe).collect(),
     }))
+}
+
+/// Fetch a pending drop's ciphertext, ranged, to review it.
+///
+/// `GET /v1/blob/{hash}` answers `404` for these bytes: a drop is no asset, and nothing in the
+/// library's index names it. This serves them to the account whose inbox holds the drop and to
+/// nobody else.
+#[kynos::get("/v1/drops/{drop_id}/content", operation_id = "get_drop_content", tag = DropsTag)]
+pub async fn get_drop_content(
+    Auth(credential): Auth<AccessToken>,
+    Inject(drops): Inject<DropContext>,
+    Path(path): Path<DropPath>,
+    conditions: Conditions,
+) -> Result<Delivery<OctetStream>, DropContentRejection> {
+    let owner = UserId::new(credential.user.as_str());
+    let entries = drops.drops().inbox(&owner).await.map_err(|error| {
+        tracing::error!(%error, %owner, "the drop store could not read an inbox");
+        DropContentRejection::unavailable()
+    })?;
+    let entry = entries
+        .into_iter()
+        .find(|entry| entry.drop_id == path.drop_id)
+        .ok_or_else(|| {
+            tracing::debug!(%owner, "a drop asked for is not in the caller's inbox");
+            DropContentRejection::NotFound {
+                code: error_codes::DROP_NOT_FOUND.into(),
+            }
+        })?;
+    let etag = ETag::strong(entry.address.as_str());
+    let source = BlobSource::new(drops.upload().blob_handle(), entry.address, entry.size);
+    tracing::debug!(%owner, drop_id = %entry.drop_id, size = entry.size, "serving a pending drop");
+    Served::<_, OctetStream>::new(source)
+        .etag(etag)
+        .cache_control("private, no-store")
+        .deliver(&conditions)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %owner, "a pending drop's bytes could not be read");
+            DropContentRejection::unavailable()
+        })
 }
 
 /// Discard a pending drop.

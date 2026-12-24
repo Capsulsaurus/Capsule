@@ -1,12 +1,13 @@
 //! `capsule duplicates`: finding copies of one file in a library, and keeping one.
 
 use capsule_library::lifecycle::PhotoEntry;
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::album::{open, print_json};
+use crate::album::open;
 use crate::cli::DuplicatesCommands;
+use crate::output::{Done, print_json, print_json_list};
 
 /// One copy, and where it is.
 #[derive(Debug, Serialize)]
@@ -47,7 +48,7 @@ pub(crate) fn run(command: DuplicatesCommands) -> Result<()> {
                         copies: group.entries.iter().map(Copy::from).collect(),
                     })
                     .collect();
-                return print_json(&serde_json::json!({ "photos": photos }));
+                return print_json_list("photos", &photos);
             }
             if groups.is_empty() {
                 println!("Every photo is stored once.");
@@ -68,15 +69,13 @@ pub(crate) fn run(command: DuplicatesCommands) -> Result<()> {
             args,
         } => {
             let mut ws = open(&args)?;
-            let done = ws
-                .merge_duplicates(&keep, &remove, retain_days)
-                .map_err(|error| eyre!("{error}"))?;
+            let done = ws.merge_duplicates(&keep, &remove, retain_days)?;
             if args.json {
-                return print_json(&serde_json::json!({
+                return print_json(&Done(serde_json::json!({
                     "kept": keep,
                     "added": done.added.iter().map(Copy::from).collect::<Vec<_>>(),
                     "removed": done.removed,
-                }));
+                })));
             }
             println!(
                 "Kept {keep} and put {} other copies in the trash.",

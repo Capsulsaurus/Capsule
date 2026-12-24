@@ -6,9 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: the following required arguments were not provided:
-  --issuer <HOST>
-
-Usage: capsule federation subscribe --issuer <HOST> --json
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: the following required arguments were not provided:\n  --issuer <HOST>\n\nUsage: capsule federation subscribe --issuer <HOST> --json\n\nFor more information, try '--help'."},"schema":1}

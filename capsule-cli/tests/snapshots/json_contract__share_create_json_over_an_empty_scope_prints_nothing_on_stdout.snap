@@ -7,5 +7,4 @@ status: 1
 
 --- stderr ---
 Issuing a share link on http://127.0.0.1:9…
-Error: 
-   0: Share link not issued: This library does not hold that album or asset, or the asset is in trash.
+{"error":{"code":null,"exit_status":1,"kind":"failed","message":"Share link not issued: This library does not hold that album or asset, or the asset is in trash."},"schema":1}

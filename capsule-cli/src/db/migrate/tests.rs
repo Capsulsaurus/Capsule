@@ -14,7 +14,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "57c48ee34e6023aca54a0550f97e39ad789ff7cebfae02e2eef7c67b08ea6bcf",
     "ca7d549aa6770971ea8e2dc8cc84f1d4cdd9d85c6154e5e2afb61804f1d5d049",
     "654ddc54c5e30c5d574f35518de795884f0574870e3d840e2cc1e310dfbd6b39",
-    "fd9ff9d5a40748b9ccfd21c83595af609bf29b4d29a0cf10df4b7e25e411c229",
+    "c6952ee7231c6d354532d8561fce145eac32221cf7d7dbfdaf444117fbd456aa",
+    "3d49fcc62cc42e52818d6f575066449c27a10b69e637efad5922442b02c159a6",
 ];
 
 fn render(step: &Step) -> String {
@@ -94,6 +95,7 @@ fn indexes(conn: &Connection) -> Vec<String> {
 const CURRENT_TABLES: &[&str] = &[
     "peering_floor",
     "peering_tombstones",
+    "sync_completed",
     "sync_cursor",
     "sync_marks",
     "synced_assets",

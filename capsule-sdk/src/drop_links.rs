@@ -27,7 +27,7 @@ use crate::client::{
 use crate::deadline::{seconds_until, shown_after};
 use crate::rest;
 
-/// Why an upload-link operation did not complete.
+/// Why an upload-link operation, or one on the drops that came through a link, did not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum DropLinkError {
     /// The configured API root is not a URL operation paths can hang off.
@@ -42,7 +42,7 @@ pub enum DropLinkError {
     #[error("the link's expiry cannot be read: {0}")]
     BadExpiry(String),
     /// The server refused the request, or answered a status this client does not model.
-    #[error("the upload link request was refused ({status}): {detail}")]
+    #[error("the upload request was refused ({status}): {detail}")]
     Refused {
         /// The HTTP status.
         status: u16,
@@ -52,7 +52,7 @@ pub enum DropLinkError {
         detail: String,
     },
     /// The session could not produce a credential, so nothing was sent.
-    #[error("the upload link request was not authorized")]
+    #[error("the upload request was not authorized")]
     Unauthorized,
     /// The server will not take this client's writes (issue #674).
     #[error(transparent)]
@@ -61,8 +61,11 @@ pub enum DropLinkError {
     #[error("the server's answer is not an upload link's record: {0}")]
     BadAnswer(&'static str),
     /// The request did not complete.
-    #[error("the upload link request did not complete: {0}")]
+    #[error("the upload request did not complete: {0}")]
     Transport(String),
+    /// A waiting drop's bytes could not be fetched, or are not the ones it names.
+    #[error("the drop could not be fetched: {0}")]
+    Content(crate::fetch::FetchError),
 }
 
 impl DropLinkError {
@@ -77,6 +80,7 @@ impl DropLinkError {
             | Self::Unauthorized
             | Self::BadAnswer(_)
             | Self::Transport(_) => None,
+            Self::Content(error) => error.error_code(),
         }
     }
 }
@@ -231,13 +235,9 @@ impl DropLinkClient {
     ///
     /// [`DropLinkError::InvalidBaseUrl`] when `api_base_url` does not parse.
     pub fn new(session: Session, api_base_url: &str) -> Result<Self, DropLinkError> {
-        let client =
-            AuthenticatedClient::new(api_base_url, session).map_err(|error| match error {
-                ClientError::InvalidBaseUrl { url, reason } => {
-                    DropLinkError::InvalidBaseUrl { url, reason }
-                }
-            })?;
-        Ok(Self { client })
+        Ok(Self {
+            client: api_client(session, api_base_url)?,
+        })
     }
 
     /// Provision `link`, so guests can deposit through its URL.
@@ -314,9 +314,21 @@ impl DropLinkClient {
     }
 }
 
+/// The generated client for the drop operations.
+pub(crate) fn api_client(
+    session: Session,
+    api_base_url: &str,
+) -> Result<AuthenticatedClient, DropLinkError> {
+    AuthenticatedClient::new(api_base_url, session).map_err(|error| match error {
+        ClientError::InvalidBaseUrl { url, reason } => {
+            DropLinkError::InvalidBaseUrl { url, reason }
+        }
+    })
+}
+
 /// Map a generated-client failure: a declared refusal through the problem `declared` takes out of
 /// it, everything else to a wire class.
-fn refusal<E>(
+pub(crate) fn refusal<E>(
     error: rest::Error<E>,
     declared: fn(E) -> Box<rest::types::CodedProblem>,
 ) -> DropLinkError
@@ -324,14 +336,14 @@ where
     E: std::error::Error + 'static,
 {
     if let Some(refusal) = crate::client::upgrade_required_of(&error) {
-        tracing::warn!("upload link request refused: {refusal}");
+        tracing::warn!("drop request refused: {refusal}");
         return DropLinkError::UpgradeRequired(Box::new(refusal));
     }
     match error {
         rest::Error::Api(response) => {
             let status = response.status().as_u16();
             let problem = declared(response.into_inner());
-            tracing::warn!(status, code = %problem.code, "upload link request refused");
+            tracing::warn!(status, code = %problem.code, "drop request refused");
             DropLinkError::Refused {
                 status,
                 code: Some(problem.code),

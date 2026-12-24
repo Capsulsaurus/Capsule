@@ -1,0 +1,13 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"library\", \"init\", at, \"--name\", \"Contract\", \"--json\"],)"
+---
+status: 0
+--- stdout ---
+{
+  "name": "Contract",
+  "path": "[SCRATCH]/library",
+  "schema": 1
+}
+--- stderr ---
+Creating library 'Contract' at [SCRATCH]/library...

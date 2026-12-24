@@ -52,7 +52,11 @@ fn a_rotten_original_is_quarantined_and_put_back() {
     let rotten = b"\xFF\xD8\xFF the 0riginal";
     fs::write(&path, rotten).unwrap();
     assert_eq!(damage(&ws.check(false)), vec![]);
+    let cut = ws.check_within(Some(1));
+    assert!(cut.cut_short, "one byte is not enough to say it is sound");
+    assert_eq!((damage(&cut), cut.originals_hashed), (vec![], 0));
     let report = ws.check(true);
+    assert!(!report.cut_short);
     assert_eq!(damage(&report), vec![(id, Damage::OriginalCorrupt)]);
     assert!(!report.findings[0].server_copy, "no receipt: the only copy");
 

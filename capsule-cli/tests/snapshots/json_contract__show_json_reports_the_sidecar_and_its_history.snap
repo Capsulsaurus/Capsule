@@ -90,6 +90,7 @@ status: 0
   "original_here": true,
   "place": null,
   "rating": null,
+  "schema": 1,
   "stack": null,
   "tags_ai": [],
   "tags_user": [

@@ -5,6 +5,8 @@ audit: none
 governs:
   - capsule-core/src/notify
   - capsule-sdk/src/ffi/notify.rs
+  - capsule-cli/src/alerts.rs
+  - capsule-cli/src/alerts
   - capsule-android/src/main/kotlin/com/justin13888/capsule/alerts
   - capsule-swift/Modules/CapsuleAlerts
 ---
@@ -35,7 +37,7 @@ This is all of v1.
 
 A1. No alert text ever originates from a server. Clients render copy from their own catalogs, by class, under `notification.*` ([](/design/i18n/)). Parameters are plain values interpolated into it, never text.
 
-A2. Classes and triggers are one decision function in Rust that every platform calls. The CLI does not call it yet (:rule[A7]). The class set is closed, and an unknown name is an error.
+A2. Classes and triggers are one decision function in Rust that every platform calls. The class set is closed, and an unknown name is an error.
 
 A3 (planned #1295). `album_activity` reports comments and reactions, with their `count` and `kind`, only after the device has synced them ([](/design/cryptography/mls/#comments-and-reactions)). No server composes or relays one.
 
@@ -45,7 +47,9 @@ A5 (planned #1621). `drop_sensitive` reports the number of flagged drops not yet
 
 A6. No alert blocks any flow. Disabling a class, or denying permission, degrades it to its in-app badge and changes no behaviour it reports on, with no retry and no nag.
 
-A7 (planned #1724). The CLI reports through exit codes and stderr, and desktop apps alert while they run.
+A7. The CLI alerts when it is asked: `capsule status` prints a sentence for each alert, names its class with `--json`, and exits 9 when there is one. It names each class it could not judge, so silence is never taken for "nothing is wrong".
+
+A8 (planned #913). Desktop apps alert while they run.
 
 :::
 
@@ -120,6 +124,7 @@ Server-composed or rich notifications, email and presence are ruled out, not def
 - Triggers: `capsule-core/src/notify/evaluate/tests.rs::sync_stale_fires_at_two_weeks_and_not_before`, `capsule-core/src/notify/evaluate/tests.rs::pre_arm_deadlines_arms_each_class_independently`, `capsule-core/src/notify/class/tests.rs::no_alert_blocks_a_critical_flow`.
 - Timers on Android: `AlertCoordinatorTest.kt::neverTwoLiveAlarmsPerClassAcrossAMonth`, `AlertCoordinatorTest.kt::theSnoozeIsBoundedThenABadge`, `AlertCoordinatorTest.kt::aRefusalDegradesToBadgesWithoutRetry`. The Apple suite in `AlertCoordinatorTests.swift` asserts the same properties.
 - The FFI: `capsule-sdk/src/ffi/notify/tests.rs::the_rewrap_escalation_crosses_the_boundary`.
+- The CLI: `capsule-cli/tests/with_server/alerts.rs::status_raises_each_condition_and_exits_nine` raises every class through the real binary.
 - Not tested: an alarm firing with the app terminated, its tap, and its survival of a reboot. They are run by hand on a device and have not been.
 
 ## Gaps

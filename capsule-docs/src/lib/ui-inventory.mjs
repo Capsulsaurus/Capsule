@@ -3308,7 +3308,7 @@ export const UI_ELEMENTS = [
         name: 'Developer live metrics',
         kind: 'page',
         area: 'settings',
-        backedBy: 'planned',
+        backedBy: 'capsule-sdk::diagnostics',
         purpose: 'Show the snapshot and share a local text report',
         platforms: {
             cli: 'full',

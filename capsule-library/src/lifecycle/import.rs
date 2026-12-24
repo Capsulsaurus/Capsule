@@ -372,7 +372,7 @@ fn folded_gps(embedded: Option<Gps>, folded: Option<&Gps>) -> Option<Gps> {
 /// media type comes from [`StillFormat::mime`](capsule_core::media::StillFormat::mime) and a `.jpg`
 /// that is really a HEIC is typed `image/heic`. What is left for this table is the non-still
 /// suffixes — video above all, which has no detection path.
-fn content_type_for(ext: &str) -> String {
+pub(super) fn content_type_for(ext: &str) -> String {
     match ext {
         "mp4" | "m4v" => "video/mp4",
         "mov" | "qt" => "video/quicktime",

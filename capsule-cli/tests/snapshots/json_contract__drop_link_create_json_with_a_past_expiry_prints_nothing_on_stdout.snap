@@ -2,10 +2,9 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch,\n&[\"drop\", \"link\", \"create\", \"--library\", path(&scratch.library()),\n\"--expires-at\", \"2020-01-01T00:00:00Z\", \"--passphrase-stdin\", \"--json\",],)"
 ---
-status: 1
+status: 2
 --- stdout ---
 
 --- stderr ---
 Issuing an upload link on http://127.0.0.1:9…
-Error: 
-   0: Upload link not issued: --expires-at 2020-01-01T00:00:00Z is not in the future, so the link would never open.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"Upload link not issued: --expires-at 2020-01-01T00:00:00Z is not in the future, so the link would never open."},"schema":1}

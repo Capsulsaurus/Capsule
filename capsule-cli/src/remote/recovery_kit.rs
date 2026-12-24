@@ -12,6 +12,7 @@ use capsule_core::backup::kit::{KitAlbum, KitContents, RecoveryKit};
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::notify::RecoveryFacts;
 use capsule_library::lifecycle::{LifecycleError, SeenEscrow, Workspace};
 use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::recovery::{
@@ -168,6 +169,15 @@ fn scheduled(
         checks.cadence.rearm(now, RearmTrigger::SecretRotated);
     }
     Ok(checks)
+}
+
+/// The schedule of the checks as an alert is decided from it. `None` when no sync has seen a
+/// recovery backup of this account.
+pub(crate) fn facts(
+    library: &Workspace,
+    now: Timestamp,
+) -> Result<Option<RecoveryFacts>, RemoteError> {
+    Ok(load(library)?.map(|checks| checks.cadence.notify_facts(now)))
 }
 
 fn report(checks: &Checks, copy: Option<&RecoveryKit>, now: Timestamp) -> CheckReport {
@@ -389,6 +399,40 @@ pub async fn check(
     } else {
         Err(RemoteError::WrongRecoverySecret)
     }
+}
+
+/// The recovery secret `typed` stands for, proven to be the one in force, and whether the server
+/// was asked which one that is.
+///
+/// A server that is gone or does not answer is when a backup matters most, so then the copy this
+/// library keeps decides.
+///
+/// # Errors
+///
+/// [`RemoteError::NoRecoveryCopy`] and [`RemoteError::WrongRecoverySecret`].
+#[instrument(skip_all)]
+pub async fn secret_in_force(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    library: &mut Workspace,
+    typed: &str,
+) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), RemoteError> {
+    let asked = match super::auth_recovery(remote, store, Some(library)).await {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the server was not asked for the recovery backup in force");
+            false
+        }
+    };
+    for candidate in recovery_secret_candidates(typed) {
+        let candidate = zeroize::Zeroizing::new(candidate);
+        match library.check_recovery_secret(&candidate)? {
+            None => return Err(RemoteError::NoRecoveryCopy),
+            Some(VerifyOutcome::Verified) => return Ok((candidate, asked)),
+            Some(VerifyOutcome::NotVerified | VerifyOutcome::CostRefused) => {}
+        }
+    }
+    Err(RemoteError::WrongRecoverySecret)
 }
 
 fn opens(library: &Workspace, typed: &str) -> Result<Option<bool>, RemoteError> {

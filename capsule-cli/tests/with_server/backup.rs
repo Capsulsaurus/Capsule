@@ -1,0 +1,141 @@
+//! `capsule backup`: a library is written to a file, checked, and restored on a new machine, each
+//! by the real binary and without a terminal.
+
+use capsule_e2e::fixtures::synthetic_jpeg;
+
+use super::*;
+
+const CHECKED: [&str; 8] = [
+    "path",
+    "committed",
+    "assets",
+    "added",
+    "held",
+    "differing",
+    "refused",
+    "revoked_exporter",
+];
+
+/// Only the recovery secret in force writes a backup, a missing original is named and stops it, and
+/// the file restores the library on a machine that has nothing but the account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_is_written_checked_and_restored() {
+    let server = Box::pin(Server::boot()).await;
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let owner = Box::pin(Device::register_at(
+        server.base_url(),
+        "json-backup",
+        SHIPPED_KDF,
+    ))
+    .await;
+    let machine = Machine::new(&scratch, "home", &server);
+    let new = Machine::new(&scratch, "new", &server);
+    machine.sign_in(&owner.email).await;
+    new.sign_in(&owner.email).await;
+    let Device {
+        workspace, root, ..
+    } = owner;
+    drop(workspace);
+
+    off_the_runtime(move || {
+        let root = root.path();
+        let photo = scratch.path().join("beach.jpg");
+        std::fs::write(&photo, synthetic_jpeg()).expect("a photo");
+        let out = machine.run(&with_library(&["import", text(&photo)], root), PASS);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let folder = scratch.path().join("backups");
+        std::fs::create_dir(&folder).expect("a folder");
+        let file = folder.join("backup.tar");
+        let command = |action: &'static str, root| {
+            with_library(
+                &["backup", action, text(&file), "--recovery-secret-stdin"],
+                root,
+            )
+        };
+        let export = command("export", root);
+        machine.refuses(&export, &format!("{PASS}a\n"), "recovery is not set up");
+        let secret = set_up_recovery(&machine, root);
+        let typed = format!("{PASS}{secret}\n");
+        machine.refuses(
+            &export,
+            &format!("{PASS}hunter2\n"),
+            "not the recovery secret in force",
+        );
+        let left = || std::fs::read_dir(&folder).expect("the folder").count();
+        assert_eq!(left(), 0, "a refused export wrote something");
+
+        let fields = ["path", "bytes", "assets", "checked_with_server"];
+        let exported = machine.document(&export, &typed, &fields);
+        assert_eq!(exported["assets"], 1, "{exported}");
+        assert_eq!(exported["checked_with_server"], true, "{exported}");
+        assert_eq!(left(), 1, "a temporary file stayed");
+
+        let verified = machine.document(&command("verify", root), &typed, &CHECKED);
+        assert_eq!(
+            (&verified["assets"], &verified["held"]),
+            (&1.into(), &1.into())
+        );
+        let out = machine.run(&command("verify", root), &format!("{PASS}hunter2\n"));
+        assert_eq!(out.status.code(), Some(6));
+
+        let library = scratch.path().join("recovered");
+        let recover = [
+            "auth",
+            "recover",
+            "--library",
+            text(&library),
+            "--recovery-secret-stdin",
+            "--passphrase-stdin",
+            "--json",
+        ];
+        let out = new.run(&recover, &format!("{secret}\n{PASS}"));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let restore = command("restore", &library);
+        for _ in 0..2 {
+            let planned = new.document(&restore, &typed, &CHECKED);
+            assert_eq!(planned["committed"], false, "{planned}");
+            assert_eq!(planned["added"], 1, "a dry run restored something");
+        }
+        let commit = [&restore[..], &["--commit"]].concat();
+        let restored = new.document(&commit, &typed, &CHECKED);
+        assert_eq!(restored["added"], 1, "{restored}");
+        assert_eq!(new.document(&commit, &typed, &CHECKED)["held"], 1);
+
+        // A file that lost a byte is refused, whatever it holds.
+        let whole = std::fs::read(&file).expect("the backup");
+        let mut damaged = whole.clone();
+        let middle = damaged.len() / 2;
+        damaged[middle] ^= 1;
+        std::fs::write(&file, &damaged).expect("damage it");
+        let out = machine.run(&command("verify", root), &typed);
+        assert_eq!(
+            out.status.code(),
+            Some(6),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::write(&file, &whole).expect("mend it");
+
+        // An export that cannot hold every photo names them and leaves the last backup alone.
+        let original =
+            capsule_library::lifecycle::Workspace::open(root, PASS.trim().as_bytes(), SHIPPED_KDF)
+                .map(|ws| {
+                    let id = ws.asset_ids()[0];
+                    (id, ws.original_path(&id).expect("its original"))
+                })
+                .expect("the library opens");
+        std::fs::remove_file(&original.1).expect("the original goes");
+        machine.refuses(&export, &typed, &original.0.to_string());
+        assert_eq!(std::fs::read(&file).expect("the backup"), whole);
+    })
+    .await;
+}

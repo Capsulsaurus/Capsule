@@ -99,7 +99,8 @@ the import, which is why the verification below is not optional.
   example) is not imported.
 - **A sidecar can fail to pair or parse.** The report names each one, as a metadata sidecar with
   no file to pair or as unreadable (`--json` calls them `sidecar_without_pair` and `failed`). The
-  photo still imports, but without that JSON's caption, favorite or fallback time and location.
+  photo still imports, but without that JSON's caption, favorite or fallback time and location. A run
+  with a file it could not read imports the rest and exits 8.
   Pairing looks only in the photo's own folder of the export, and tries the exact name, then the
   JSON's recorded title, then a shared name prefix of at least 16 characters that the title agrees
   with, so a renamed file or a shorter truncated name can leave its sidecar unpaired.

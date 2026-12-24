@@ -142,7 +142,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 
 ## Client (Local Only)
 
-Read through the diagnostics snapshot and `--json`. Never scraped or uploaded. Labels may name formats and classes, never an asset.
+Read through the diagnostics snapshot ([](/design/clients/#developer-live-metrics)) and `capsule diagnostics --json`. Never scraped or uploaded. The snapshot has the retries and the integrity rejections today; the rest is not measured yet ([#1833](https://github.com/Capsulsaurus/Capsule/issues/1833)). Labels may name formats and classes, never an asset.
 
 | Name                                     | Type | Unit  | Labels             | Target                                                                  |
 | ---------------------------------------- | ---- | ----- | ------------------ | ----------------------------------------------------------------------- |

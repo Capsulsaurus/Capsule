@@ -11,12 +11,14 @@ use capsule_library::lifecycle::Workspace;
 use capsule_sdk::moderation::{Blocked, ModerationClient, ModerationError, ServedRecord};
 use capsule_sdk::push::custody::server_origin;
 use colored::*;
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::album::{open, print_json};
+use crate::album::open;
 use crate::cli::ModerationCommands;
+use crate::failure::{Failure, Kind, failed};
+use crate::output::{self, Done, complete, finish, print_json, print_json_list};
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
 use crate::verify::{VerifyOptions, VerifySummary};
@@ -79,6 +81,23 @@ pub struct Report {
     pub fault: Option<String>,
     /// What the server does that no entry explains.
     pub unexplained: Vec<Unexplained>,
+}
+
+impl output::Report for Report {
+    fn shortfall(&self) -> Option<Failure> {
+        let kind = if self.fault.is_some() {
+            Kind::Integrity
+        } else if self.unexplained.is_empty() {
+            return None;
+        } else {
+            Kind::Findings
+        };
+        Some(Failure::new(
+            kind,
+            "The server's record does not account for everything. Ask its operator, and keep this \
+             library: it holds the entries they signed.",
+        ))
+    }
 }
 
 /// Read the account's record, check it, and keep what is new. With `photos`, also ask whether the
@@ -171,6 +190,8 @@ pub struct Block {
     pub since: String,
 }
 
+complete!(Block);
+
 impl From<Blocked> for Block {
     fn from(Blocked { user_id, since }: Blocked) -> Self {
         Self { user_id, since }
@@ -247,24 +268,13 @@ pub(crate) async fn run(command: ModerationCommands) -> Result<()> {
                 !no_photos,
             )
             .await
-            .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
-            if args.json {
-                print_json(&report)?;
-            } else {
-                show(&report);
-            }
-            if report.fault.is_some() || !report.unexplained.is_empty() {
-                return Err(eyre!(
-                    "The server's record does not account for everything. Ask its operator, and \
-                     keep this library: it holds the entries they signed."
-                ));
-            }
-            Ok(())
+            .map_err(|error| failed(&error, describe_remote_error(&error)))?;
+            finish(args.json, &report, show)
         }
         ModerationCommands::Block { args } => {
             let block = block(&RemoteConfig::from_env(), &session_store()?, args.user_id)
                 .await
-                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+                .map_err(|error| failed(&error, describe_remote_error(&error)))?;
             if args.json {
                 return print_json(&block);
             }
@@ -274,9 +284,9 @@ pub(crate) async fn run(command: ModerationCommands) -> Result<()> {
         ModerationCommands::Unblock { args } => {
             unblock(&RemoteConfig::from_env(), &session_store()?, args.user_id)
                 .await
-                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+                .map_err(|error| failed(&error, describe_remote_error(&error)))?;
             if args.json {
-                return print_json(&serde_json::json!({ "unblocked": args.user_id }));
+                return print_json(&Done(serde_json::json!({ "unblocked": args.user_id })));
             }
             println!("Unblocked {}.", args.user_id);
             Ok(())
@@ -284,9 +294,9 @@ pub(crate) async fn run(command: ModerationCommands) -> Result<()> {
         ModerationCommands::Blocks { json } => {
             let blocks = blocks(&RemoteConfig::from_env(), &session_store()?)
                 .await
-                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+                .map_err(|error| failed(&error, describe_remote_error(&error)))?;
             if json {
-                return print_json(&serde_json::json!({ "blocks": blocks }));
+                return print_json_list("blocks", &blocks);
             }
             if blocks.is_empty() {
                 println!("You block nobody.");

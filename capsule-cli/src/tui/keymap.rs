@@ -90,6 +90,15 @@ pub const BINDINGS: &[Binding] = &[
         in_footer: true,
     },
     Binding {
+        code: KeyCode::F(12),
+        modifiers: KeyModifiers::NONE,
+        scope: Scope::Global,
+        label: "F12",
+        description: "Show what the client is doing",
+        action: Action::Open(Screen::Diagnostics),
+        in_footer: false,
+    },
+    Binding {
         code: KeyCode::Char('r'),
         modifiers: KeyModifiers::NONE,
         scope: Scope::On(Screen::Home),

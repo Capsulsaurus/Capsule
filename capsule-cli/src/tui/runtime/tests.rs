@@ -174,3 +174,40 @@ async fn an_effect_outcome_is_applied_and_drawn_between_inputs() {
     let frame = frame_text(terminal.backend().buffer());
     assert!(frame.contains("Not signed in."), "{frame}");
 }
+
+/// Ports that count how often the developer page was read.
+#[derive(Default)]
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl Ports for Counting {
+    async fn session_summary(&self) -> Result<SessionSummary, String> {
+        Ok(SessionSummary::SignedOut)
+    }
+
+    async fn diagnostics(
+        &self,
+    ) -> Result<Box<capsule_sdk::diagnostics::DiagnosticsSnapshot>, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Err("counted".to_owned())
+    }
+}
+
+/// The developer page is read when it opens and once a second after, and not at all while it is
+/// closed.
+#[tokio::test(start_paused = true)]
+async fn the_developer_page_reads_only_while_it_is_open() {
+    for (key, reads) in [(KeyCode::Char('?'), 0), (KeyCode::F(12), 6)] {
+        let mut terminal = terminal();
+        let open = Ok(Event::Key(KeyEvent::new(key, KeyModifiers::NONE)));
+        let events = Box::pin(stream::iter([open]).chain(stream::once(async {
+            tokio::time::sleep(Duration::from_millis(5_500)).await;
+            press('q')
+        })));
+        let ports = Arc::new(Counting::default());
+        event_loop(&mut terminal, events, Arc::clone(&ports))
+            .await
+            .expect("loop");
+        let counted = ports.0.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(counted, reads, "{key:?}");
+    }
+}

@@ -11,9 +11,9 @@
 //!
 //! # Contract
 //!
-//! - **Zero cost when nobody listens.** A client built without a handle, or one whose handle has
-//!   no live subscriber, never constructs an event: [`TransferEvents::emit`] takes a closure and
-//!   calls it only when a receiver exists. The disabled path is one branch.
+//! - **Zero cost without a handle.** A client built without one never constructs an event:
+//!   [`TransferEvents::emit`] takes a closure, and the disabled path is one branch. A handle
+//!   counts every event, for [`crate::diagnostics`], and sends it only to who listens.
 //! - **A transfer never waits on its observer.** The channel is a bounded
 //!   [`tokio::sync::broadcast`]: a subscriber that falls more than `capacity` events behind
 //!   reads [`RecvError::Lagged`](tokio::sync::broadcast::error::RecvError::Lagged) with the count
@@ -30,10 +30,13 @@
 //! Events describe the transfer, never its contents: offsets, sizes, content addresses and
 //! session ids, no plaintext and no key material.
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+
+use crate::diagnostics::TransferTally;
 
 /// The capacity [`TransferEvents::default_channel`] uses: room for a few seconds of chunk
 /// traffic on a fast link before a stalled subscriber starts lagging.
@@ -237,18 +240,25 @@ pub enum TransferEvent {
 /// The handle a transfer publishes its [`TransferEvent`]s through.
 ///
 /// [`TransferEvents::disabled`] (the [`Default`]) publishes nothing and costs one branch per
-/// step. [`TransferEvents::channel`] publishes to every [`subscribe`](Self::subscribe)r. Cloning
-/// the handle shares the channel, so one handle can be attached to several clients.
+/// step. [`TransferEvents::channel`] publishes to every [`subscribe`](Self::subscribe)r and counts
+/// each event into its [`tally`](Self::tally), subscribed to or not. Cloning the handle shares
+/// both, so one handle can be attached to several clients.
 #[derive(Debug, Clone, Default)]
 pub struct TransferEvents {
-    sender: Option<broadcast::Sender<TransferEvent>>,
+    channel: Option<Channel>,
+}
+
+#[derive(Debug, Clone)]
+struct Channel {
+    sender: broadcast::Sender<TransferEvent>,
+    tally: Arc<Mutex<TransferTally>>,
 }
 
 impl TransferEvents {
     /// A handle that publishes nothing.
     #[must_use]
     pub fn disabled() -> Self {
-        Self { sender: None }
+        Self { channel: None }
     }
 
     /// A handle over a fresh channel that holds up to `capacity` events per subscriber before a
@@ -257,7 +267,10 @@ impl TransferEvents {
     pub fn channel(capacity: usize) -> Self {
         let (sender, _) = broadcast::channel(capacity.max(1));
         Self {
-            sender: Some(sender),
+            channel: Some(Channel {
+                sender,
+                tally: Arc::default(),
+            }),
         }
     }
 
@@ -270,30 +283,41 @@ impl TransferEvents {
     /// A receiver of every event published from now on, or `None` on a disabled handle.
     #[must_use]
     pub fn subscribe(&self) -> Option<broadcast::Receiver<TransferEvent>> {
-        self.sender.as_ref().map(broadcast::Sender::subscribe)
+        self.channel
+            .as_ref()
+            .map(|channel| channel.sender.subscribe())
     }
 
     /// Whether an event published now would reach anyone.
     #[must_use]
     pub fn is_observed(&self) -> bool {
-        self.sender
+        self.channel
             .as_ref()
-            .is_some_and(|sender| sender.receiver_count() > 0)
+            .is_some_and(|channel| channel.sender.receiver_count() > 0)
     }
 
-    /// Publish the event `build` makes, calling it only when someone is subscribed.
+    /// What every event published so far came to; nothing on a disabled handle.
+    #[must_use]
+    pub fn tally(&self) -> TransferTally {
+        self.channel
+            .as_ref()
+            .map_or_default(|channel| *channel.tally.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Count and publish the event `build` makes. A disabled handle never calls it.
     pub fn emit(&self, build: impl FnOnce() -> TransferEvent) {
-        let Some(sender) = &self.sender else {
+        let Some(channel) = &self.channel else {
             return;
         };
-        if sender.receiver_count() == 0 {
-            return;
-        }
         let event = build();
         tracing::trace!(?event, "transfer event");
-        // A send fails only when every receiver dropped between the count and the send: there
-        // is nobody left to tell, which is the case the count already skips.
-        let _ = sender.send(event);
+        channel
+            .tally
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(&event);
+        // A send fails only when nobody is subscribed, so there is nobody to tell.
+        let _ = channel.sender.send(event);
     }
 }
 

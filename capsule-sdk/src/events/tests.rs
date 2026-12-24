@@ -43,17 +43,21 @@ fn a_disabled_handle_never_builds_an_event() {
     TransferEvents::default().emit(|| panic!("the default handle is disabled"));
 }
 
+/// The developer page counts what moved whether or not a progress screen was open.
 #[test]
-fn a_channel_nobody_subscribed_to_never_builds_an_event() {
+fn a_channel_nobody_subscribed_to_still_counts() {
     let events = TransferEvents::channel(8);
-    events.emit(|| panic!("no subscriber, so the event must not be built"));
+    events.emit(|| sample(0));
     assert!(!events.is_observed());
+    assert_eq!(events.tally().bytes_received, 1);
 
-    // Once the last subscriber leaves, emitting is free again.
     let subscriber = events.subscribe().unwrap();
     assert!(events.is_observed());
+    events.clone().emit(|| sample(1));
     drop(subscriber);
-    events.emit(|| panic!("the subscriber left, so the event must not be built"));
+    events.emit(|| sample(2));
+    assert_eq!(events.tally().bytes_received, 3, "a clone shares the tally");
+    assert_eq!(TransferEvents::disabled().tally(), TransferTally::default());
 }
 
 #[test]

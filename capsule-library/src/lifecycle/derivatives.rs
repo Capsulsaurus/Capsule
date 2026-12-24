@@ -91,7 +91,7 @@ pub(super) struct PreparedStill {
 impl PreparedStill {
     /// The outcome for bytes that yielded no pixels: EXIF dimensions only, no LQIP, no
     /// derivatives, and `status` carrying which of the reasons it was.
-    fn undecoded(
+    pub(super) fn undecoded(
         format: Option<StillFormat>,
         exif_dimensions: Option<Dimensions>,
         status: DerivativeStatus,
@@ -116,6 +116,18 @@ pub(super) struct DecodedStill {
     exif_dimensions: Option<Dimensions>,
     /// The frame, or the reason the asset gets no derivatives.
     pub(super) decoded: std::result::Result<DecodedImage, DerivativeStatus>,
+}
+
+impl DecodedStill {
+    /// `source` in a `format` that is not to be decoded here. The asset gets no derivatives.
+    pub(super) fn left_undecoded(source: &StillSource<'_>, format: StillFormat) -> Self {
+        Self {
+            src: source.src.to_path_buf(),
+            sniffed: Some(format),
+            exif_dimensions: None,
+            decoded: Err(DerivativeStatus::DeferredNoCodec),
+        }
+    }
 }
 
 /// Decode `source` once, behind the pixel budget and the panic boundary. Never fails: bytes that

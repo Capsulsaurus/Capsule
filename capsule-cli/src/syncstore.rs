@@ -171,6 +171,35 @@ pub async fn finish_resync(db: &LocalDb) -> Result<(), SyncStoreError> {
     Ok(())
 }
 
+/// Record that a sync read the feed to its end at `at`.
+pub async fn record_completed_sync(db: &LocalDb, at: Timestamp) -> Result<(), SyncStoreError> {
+    db.call(move |conn| {
+        conn.execute(
+            "INSERT INTO sync_completed (id, at) VALUES (?1, ?2) \
+             ON CONFLICT (id) DO UPDATE SET at = excluded.at",
+            rusqlite::params![CURSOR_ROW_ID, at.as_second()],
+        )
+    })
+    .await?;
+    Ok(())
+}
+
+/// When a sync last read the feed to its end. `None` when none has since this device began to
+/// remember it.
+pub async fn last_completed_sync(db: &LocalDb) -> Result<Option<Timestamp>, SyncStoreError> {
+    let at: Option<i64> = db
+        .call(|conn| {
+            conn.query_row(
+                "SELECT at FROM sync_completed WHERE id = ?1",
+                [CURSOR_ROW_ID],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .await?;
+    Ok(at.and_then(|at| Timestamp::from_second(at).ok()))
+}
+
 /// The head held for every asset that has one, by the feed's own id bytes.
 pub async fn held_heads(db: &LocalDb) -> Result<HashMap<Vec<u8>, HeldHead>, SyncStoreError> {
     let rows = db

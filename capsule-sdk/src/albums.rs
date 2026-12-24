@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::client::wire::{Caller, Failed};
 
-mod op_wire;
+pub(crate) mod op_wire;
 
 pub use op_wire::{
     HeldDelivery, HoldReason, chain_after, op_envelope, plan_delivery, stretch_after,

@@ -369,7 +369,12 @@ const BACKUP: &[ops::Operation] = &[
 ];
 
 /// Operations that bring blob bytes: what the user is looking at raises its own.
-const PREFETCH: &[ops::Operation] = &[ops::GET_BLOB, ops::GET_BLOB_CHUNK_HASHES, ops::SHARE_BLOB];
+const PREFETCH: &[ops::Operation] = &[
+    ops::GET_BLOB,
+    ops::GET_BLOB_CHUNK_HASHES,
+    ops::SHARE_BLOB,
+    ops::GET_DROP_CONTENT,
+];
 
 /// The class of `operation` when its caller names none: the most restrictive it serves.
 fn default_class(operation: &ops::Operation) -> Option<RequestClass> {

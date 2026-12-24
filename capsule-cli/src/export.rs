@@ -18,6 +18,7 @@ use capsule_sdk::sync::FeedEntry;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::failure::Failure;
 use crate::human_bytes;
 use crate::restore::{self, RestoreOptions};
 
@@ -94,7 +95,7 @@ pub struct DryRun<'a> {
     files: usize,
     bytes: u64,
     parts: Vec<PlannedPart<'a>>,
-    refused: &'a [Refusal],
+    pub(crate) refused: &'a [Refusal],
     warnings: &'a [String],
 }
 
@@ -291,6 +292,17 @@ pub fn render(report: &ExportReport) -> String {
     out
 }
 
+/// What a run did, and the library it was of, which the way to go on names.
+#[derive(Debug, Serialize)]
+pub struct Ran<'a> {
+    /// The report, which is the document.
+    #[serde(flatten)]
+    pub report: &'a ExportReport,
+    /// The library's root.
+    #[serde(skip)]
+    pub library: &'a Path,
+}
+
 /// Why a run that ended is not a success, if it is not.
 #[must_use]
 pub fn failed_run_reason(report: &ExportReport, library: &Path) -> Option<String> {
@@ -302,6 +314,34 @@ pub fn failed_run_reason(report: &ExportReport, library: &Path) -> Option<String
     }
     let missing = report.refused.len() + report.failed.len();
     (missing > 0).then(|| format!("{missing} photos are not in it"))
+}
+
+/// Return at the second interrupt `next` hears. The first sets `stop`, which ends the run where it
+/// can go on.
+pub(crate) async fn interrupted_twice<F, Fut>(stop: &std::sync::atomic::AtomicBool, mut next: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::io::Result<()>>,
+{
+    loop {
+        if let Err(error) = next().await {
+            // Nothing can be heard any more, so nothing asks for a stop either.
+            tracing::warn!(%error, "export: Ctrl-C cannot be heard");
+            return std::future::pending().await;
+        }
+        if stop.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+    }
+}
+
+/// How a run ends that a second Ctrl-C cut off before it could stop by itself: as one that was
+/// stopped, without its report.
+pub(crate) fn cut_off(job: &Uuid, library: &Path) -> Failure {
+    Failure::partial(format!(
+        "Export: it was cut off; {}",
+        resume_hint(job, library)
+    ))
 }
 
 /// How to go on with a job.

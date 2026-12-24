@@ -560,6 +560,57 @@ pub async fn auth_reauth(
     Ok(proved?)
 }
 
+/// Begin turning on a second factor (`capsule auth two-factor enable`): the address an authenticator
+/// app takes. Never log it.
+///
+/// # Errors
+///
+/// As [`auth_reauth`].
+#[instrument(skip_all)]
+pub async fn two_factor_begin(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+) -> Result<SecretString, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let begun = session.begin_second_factor().await;
+    checkpoint(store, &session).await;
+    Ok(begun?)
+}
+
+/// Finish what [`two_factor_begin`] began, with a code from the app.
+///
+/// # Errors
+///
+/// As [`auth_reauth`].
+#[instrument(skip_all)]
+pub async fn two_factor_confirm(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    code: &str,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let confirmed = session.confirm_second_factor(code).await;
+    checkpoint(store, &session).await;
+    Ok(confirmed?)
+}
+
+/// Turn the second factor off (`capsule auth two-factor disable`), with a code from the app.
+///
+/// # Errors
+///
+/// As [`auth_reauth`].
+#[instrument(skip_all)]
+pub async fn two_factor_disable(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    code: &str,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let disabled = session.disable_second_factor(code).await;
+    checkpoint(store, &session).await;
+    Ok(disabled?)
+}
+
 /// One event of the signed-in account's activity log, as `capsule auth activity` prints it.
 ///
 /// The server's own fields, unchanged: the kind is its stable token (`sign_in.password`,
@@ -1751,6 +1802,9 @@ pub async fn sync(
     checkpoint(store, &session).await;
     if let (Some(library), Some(directory)) = (library, replaced) {
         library.use_account_directory(directory)?;
+    }
+    if outcome.is_ok() && !dry_run {
+        syncstore::record_completed_sync(db, jiff::Timestamp::now()).await?;
     }
     outcome.map(|summary| SyncSummary {
         recovery: backup,
