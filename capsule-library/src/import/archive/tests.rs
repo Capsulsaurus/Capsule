@@ -1,0 +1,178 @@
+use std::io::Write;
+
+use proptest::prelude::*;
+use tempfile::TempDir;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use super::*;
+
+fn options(method: CompressionMethod) -> SimpleFileOptions {
+    SimpleFileOptions::default().compression_method(method)
+}
+
+fn archive(dir: &TempDir, entries: &[(&str, &[u8], CompressionMethod)]) -> PathBuf {
+    let path = dir.path().join("takeout-001.zip");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    for (name, bytes, method) in entries {
+        zip.start_file(*name, options(*method)).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    SourceFile::open(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[test]
+fn stored_and_deflated_entries_read_like_files() {
+    let tmp = TempDir::new().unwrap();
+    let long = b"abc".repeat(50_000);
+    let zip = archive(
+        &tmp,
+        &[
+            ("Takeout/a.jpg", &long, CompressionMethod::Deflated),
+            ("Takeout/b.mp4", &long, CompressionMethod::Stored),
+            ("Takeout/empty.bin", b"", CompressionMethod::Stored),
+        ],
+    );
+    let listed = list(&zip).unwrap();
+    assert_eq!(
+        listed,
+        ["a.jpg", "b.mp4", "empty.bin"].map(|n| zip.join("Takeout").join(n))
+    );
+    assert_eq!(read(&listed[0]).unwrap(), long);
+    assert_eq!(read(&listed[1]).unwrap(), long);
+    assert_eq!(read(&listed[2]).unwrap(), b"");
+    assert_eq!(SourceStat::of(&listed[0]).unwrap().len, long.len() as u64);
+    assert_eq!(archive_of(&listed[0]), Some(zip.as_path()));
+    assert_eq!(archive_of(&zip), None);
+    assert_eq!(
+        read(&zip.join("Takeout/absent.jpg")).unwrap_err().kind(),
+        std::fs::metadata(zip.join("Takeout/absent.jpg"))
+            .unwrap_err()
+            .kind()
+    );
+}
+
+#[test]
+fn names_never_leave_the_archive_and_never_merge() {
+    let tmp = TempDir::new().unwrap();
+    let zip = archive(
+        &tmp,
+        &[
+            ("../../etc/passwd", b"1", CompressionMethod::Stored),
+            ("/abs/c:\\x.jpg", b"2", CompressionMethod::Stored),
+            ("a//b.jpg", b"3", CompressionMethod::Stored),
+            ("a/./b.jpg", b"4", CompressionMethod::Stored),
+        ],
+    );
+    let listed = list(&zip).unwrap();
+    assert_eq!(
+        listed,
+        ["__/__/etc/passwd", "a/b (2).jpg", "a/b.jpg", "abs/c__x.jpg"].map(|n| zip.join(n))
+    );
+    assert_eq!(read(&listed[1]).unwrap(), b"4");
+}
+
+#[test]
+fn an_entry_that_is_not_what_it_declares_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let zip = archive(
+        &tmp,
+        &[("photo.jpg", b"the photo's bytes", CompressionMethod::Stored)],
+    );
+    let clean = std::fs::read(&zip).unwrap();
+    let at = |needle: &[u8]| {
+        clean
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap()
+    };
+    let central = at(b"PK\x01\x02");
+
+    let damage = |offset: usize, value: u8| {
+        let mut bytes = clean.clone();
+        bytes[offset] = value;
+        std::fs::write(&zip, bytes).unwrap();
+        forget();
+        read(&zip.join("photo.jpg")).unwrap_err().to_string()
+    };
+    assert!(damage(at(b"the photo"), b'X').contains("checksum"));
+    // The declared plain size, one byte short and one byte long.
+    assert!(damage(central + 24, 16).contains("longer"));
+    assert!(damage(central + 24, 18).contains("shorter"));
+    // Encrypted, and an unknown method.
+    assert!(damage(central + 8, 1).contains("encrypts"));
+    assert!(damage(central + 10, 99).contains("cannot be read"));
+}
+
+#[test]
+fn a_changed_archive_is_read_again() {
+    let tmp = TempDir::new().unwrap();
+    archive(&tmp, &[("a.jpg", b"one", CompressionMethod::Stored)]);
+    let zip = tmp.path().join("takeout-001.zip");
+    assert_eq!(read(&zip.join("a.jpg")).unwrap(), b"one");
+    archive(&tmp, &[("a.jpg", b"longer", CompressionMethod::Stored)]);
+    assert_eq!(read(&zip.join("a.jpg")).unwrap(), b"longer");
+}
+
+#[test]
+fn a_file_that_is_no_archive_is_an_error() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("cut-short.zip");
+    std::fs::write(&path, b"PK\x03\x04 and nothing else").unwrap();
+    assert!(list(&path).is_err());
+}
+
+proptest! {
+    /// Any order of seeks and reads gives the bytes a plain file would.
+    #[test]
+    fn seeking_matches_a_plain_file(
+        bytes in proptest::collection::vec(any::<u8>(), 1..20_000),
+        steps in proptest::collection::vec((0u64..25_000, 1usize..9_000), 1..6),
+        deflated in any::<bool>(),
+    ) {
+        let tmp = TempDir::new().unwrap();
+        let method = if deflated { CompressionMethod::Deflated } else { CompressionMethod::Stored };
+        let zip = archive(&tmp, &[("x", &bytes, method)]);
+        let mut entry = SourceFile::open(&zip.join("x")).unwrap();
+        let mut plain = io::Cursor::new(&bytes);
+        for (at, len) in steps {
+            entry.seek(SeekFrom::Start(at)).unwrap();
+            plain.seek(SeekFrom::Start(at)).unwrap();
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            Read::by_ref(&mut entry).take(len as u64).read_to_end(&mut a).unwrap();
+            Read::by_ref(&mut plain).take(len as u64).read_to_end(&mut b).unwrap();
+            prop_assert_eq!(a, b);
+        }
+    }
+
+    /// Arbitrary bytes never panic the reader.
+    #[test]
+    fn arbitrary_bytes_never_panic(
+        junk in proptest::collection::vec(any::<u8>(), 0..400),
+        flips in proptest::collection::vec((any::<proptest::sample::Index>(), any::<u8>()), 0..6),
+    ) {
+        let tmp = TempDir::new().unwrap();
+        let path = archive(&tmp, &[("Takeout/a.jpg", &junk, CompressionMethod::Deflated)]);
+        let mut bytes = std::fs::read(&path).unwrap();
+        for (at, value) in flips {
+            let at = at.index(bytes.len());
+            bytes[at] = value;
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        forget();
+        if let Ok(files) = list(&path) {
+            for file in files {
+                let _ = read(&file);
+            }
+        }
+        std::fs::write(&path, &junk).unwrap();
+        let _ = list(&path);
+    }
+}

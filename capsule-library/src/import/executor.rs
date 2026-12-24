@@ -203,6 +203,7 @@ pub(crate) fn execute_batched(
         }
     }
 
+    crate::import::archive::forget();
     on_event(ImportProgressEvent::ImportCompleted {
         summary: ImportExecutionSummary {
             outcomes: summary.outcomes.clone(),

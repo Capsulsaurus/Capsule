@@ -1,7 +1,7 @@
 //! Google Takeout source adapter.
 //!
-//! Walks a Google Photos [Takeout] export — one directory tree, or the several extracted parts of
-//! a split archive — pairs each media file with its JSON sidecar (photo-taken time, GPS,
+//! Walks a Google Photos [Takeout] export — its ZIP parts as they were downloaded, read in place
+//! ([`archive`]), or the directory trees they were extracted to — pairs each media file with its JSON sidecar (photo-taken time, GPS,
 //! description, favorites) and its album folder, and folds the out-of-band exporter metadata into
 //! [`ExtractedMetadata`] under the [precedence rule](super): embedded EXIF wins over the exporter's
 //! records, **except** for album membership, favorites, and user-typed descriptions, which the
@@ -39,12 +39,14 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
+use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
+use crate::import::archive::{self, SourceStat};
 use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
 use crate::import::scanner::is_os_folder_metadata;
+use crate::lifecycle::scan_exif;
 
 /// Minimum shared-prefix length before the truncation fallback will pair a media file with a
 /// truncated JSON sidecar — long enough that unrelated files in the same folder never collide.
@@ -331,6 +333,21 @@ fn is_takeout_artefact(name_lower: &str) -> bool {
     TAKEOUT_ARTEFACTS.contains(&name_lower)
 }
 
+/// The largest JSON file of an export that is read. A real one is a few kilobytes.
+const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
+
+fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+}
+
+fn list_archive(path: &Path) -> Result<Vec<PathBuf>, AdapterError> {
+    archive::list(path).map_err(|e| AdapterError::Archive {
+        archive: path.display().to_string(),
+        reason: e.to_string(),
+    })
+}
+
 fn file_name_lower(path: &Path) -> String {
     path.file_name()
         .map_or_default(|n| n.to_string_lossy().to_lowercase())
@@ -378,6 +395,9 @@ impl ExportWalk {
     /// Operating-system folder metadata ([`is_os_folder_metadata`]) is left out before either
     /// channel, as the plain scanner does. Every file left out is logged.
     fn absorb_root(&mut self, root: &Path) -> Result<(), AdapterError> {
+        if root.is_file() {
+            return self.absorb_named_file(root);
+        }
         for entry in WalkDir::new(root) {
             let entry = entry.map_err(|e| AdapterError::Io {
                 root: root.display().to_string(),
@@ -387,55 +407,106 @@ impl ExportWalk {
                 continue;
             }
             let path = entry.into_path();
-            if is_os_folder_metadata(&path) {
-                tracing::debug!(
-                    path = %path.display(),
-                    reason = "os_folder_metadata",
-                    "takeout import: left out OS folder metadata that is not an original"
-                );
+            if is_zip(&path) && self.absorb_found_archive(&path)? {
                 continue;
             }
-            let name = file_name_lower(&path);
-            let ext = path
-                .extension()
-                .map_or_default(|e| e.to_string_lossy().to_lowercase());
-
-            if name == "metadata.json" {
-                self.absorb_album_manifest(&path);
-                continue;
-            }
-            if ext == "json" {
-                if is_takeout_non_sidecar(&name) {
-                    tracing::debug!(
-                        path = %path.display(),
-                        reason = "takeout_non_sidecar",
-                        "takeout import: left out a Takeout JSON file that describes no media file"
-                    );
-                    continue;
-                }
-                self.absorb_sidecar(path, &name);
-                continue;
-            }
-            if is_takeout_artefact(&name) {
-                tracing::debug!(
-                    path = %path.display(),
-                    reason = "takeout_artefact",
-                    "takeout import: left out a Takeout artefact that is not an original"
-                );
-                continue;
-            }
-            tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
-            let key = media_key_from_name(&name);
-            let parent = path.parent().map_or_default(Path::to_path_buf);
-            self.media.push(MediaFile {
-                path,
-                parent,
-                file_name: name,
-                ext,
-                key,
-            });
+            self.absorb_file(path);
         }
         Ok(())
+    }
+
+    /// A root that is one file. An archive is a part of the export; a `.tgz` is refused rather
+    /// than imported as one opaque original, which is what the user would find much later.
+    fn absorb_named_file(&mut self, path: &Path) -> Result<(), AdapterError> {
+        let name = file_name_lower(path);
+        if name.ends_with(".tgz") || name.ends_with(".tar.gz") {
+            return Err(AdapterError::Archive {
+                archive: path.display().to_string(),
+                reason: "it is a .tgz. Request the export as .zip, or extract it first".to_owned(),
+            });
+        }
+        if is_zip(path) {
+            for file in list_archive(path)? {
+                self.absorb_file(file);
+            }
+        } else {
+            self.absorb_file(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// Absorb a `.zip` found while walking a directory, and say whether it was a part of the
+    /// export. A part holds everything under one `Takeout` folder. Any other archive is a file
+    /// the user kept, and is imported as one.
+    fn absorb_found_archive(&mut self, path: &Path) -> Result<bool, AdapterError> {
+        let files = match list_archive(path) {
+            Ok(files) => files,
+            // A part cut short in the download must not pass for a file the user kept.
+            Err(error) if file_name_lower(path).starts_with("takeout-") => return Err(error),
+            Err(_) => return Ok(false),
+        };
+        let is_part = !files.is_empty()
+            && files.iter().all(|file| {
+                file.strip_prefix(path)
+                    .is_ok_and(|name| name.starts_with("Takeout"))
+            });
+        if is_part {
+            for file in files {
+                self.absorb_file(file);
+            }
+        }
+        Ok(is_part)
+    }
+
+    /// Sort one file of the export into the media or the metadata channel, or leave it out.
+    fn absorb_file(&mut self, path: PathBuf) {
+        if is_os_folder_metadata(&path) {
+            tracing::debug!(
+                path = %path.display(),
+                reason = "os_folder_metadata",
+                "takeout import: left out OS folder metadata that is not an original"
+            );
+            return;
+        }
+        let name = file_name_lower(&path);
+        let ext = path
+            .extension()
+            .map_or_default(|e| e.to_string_lossy().to_lowercase());
+
+        if name == "metadata.json" {
+            self.absorb_album_manifest(&path);
+            return;
+        }
+        if ext == "json" {
+            if is_takeout_non_sidecar(&name) {
+                tracing::debug!(
+                    path = %path.display(),
+                    reason = "takeout_non_sidecar",
+                    "takeout import: left out a Takeout JSON file that describes no media file"
+                );
+                return;
+            }
+            self.absorb_sidecar(path, &name);
+            return;
+        }
+        if is_takeout_artefact(&name) {
+            tracing::debug!(
+                path = %path.display(),
+                reason = "takeout_artefact",
+                "takeout import: left out a Takeout artefact that is not an original"
+            );
+            return;
+        }
+        tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
+        let key = media_key_from_name(&name);
+        let parent = path.parent().map_or_default(Path::to_path_buf);
+        self.media.push(MediaFile {
+            path,
+            parent,
+            file_name: name,
+            ext,
+            key,
+        });
     }
 
     fn absorb_album_manifest(&mut self, path: &Path) {
@@ -446,7 +517,7 @@ impl ExportWalk {
         if folder.starts_with("photos from ") {
             return;
         }
-        let title = std::fs::read(path)
+        let title = archive::read_bounded(path, MAX_JSON_BYTES)
             .ok()
             .and_then(|b| serde_json::from_slice::<AlbumMetadata>(&b).ok())
             .and_then(|m| m.title)
@@ -469,7 +540,7 @@ impl ExportWalk {
         // A malformed sidecar degrades to an empty record rather than aborting the import. It
         // still takes part in pairing, so the file it names never borrows another file's record,
         // and it is reported.
-        let (sidecar, unreadable) = match std::fs::read(&path)
+        let (sidecar, unreadable) = match archive::read_bounded(&path, MAX_JSON_BYTES)
             .map_err(|e| e.to_string())
             .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).map_err(|e| e.to_string()))
         {
@@ -623,7 +694,8 @@ impl ExportWalk {
     fn entry_for(&self, pi: usize, extras: &[usize], paired: &[Option<usize>]) -> SourceEntry {
         let primary = &self.media[pi];
         let sidecar = paired[pi].map(|si| &self.sidecars[si].sidecar);
-        let exif = extract_exif(&primary.path).unwrap_or_default();
+        let exif =
+            SourceStat::of(&primary.path).map_or_default(|stat| scan_exif(&primary.path, stat.len));
         let albums: Vec<String> = parent_dir_name_lower(&primary.path)
             .and_then(|folder| self.album_titles.get(&folder).cloned())
             .into_iter()

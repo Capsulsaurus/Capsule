@@ -64,6 +64,15 @@ pub enum AdapterError {
         /// The underlying error text.
         reason: String,
     },
+    /// An archive of the export could not be read. The export is refused whole, because a
+    /// missing part takes the metadata of files in the others with it.
+    #[error("{archive} cannot be read as a ZIP archive: {reason}")]
+    Archive {
+        /// The archive.
+        archive: String,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 /// Which side a folded field was ultimately taken from, per the precedence rule.

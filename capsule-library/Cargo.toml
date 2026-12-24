@@ -60,6 +60,14 @@ tracing = { workspace = true }
 zeroize = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7", "serde"] }
 walkdir = "2"
+# Google Takeout archives read in place (`import::archive`), and the writer of the export's ZIP
+# files (ADR-0052). Its reader parses the central directory and nothing else: entry bytes are
+# inflated by `flate2` in this crate, against the declared size and CRC. `extract`, where every
+# one of its advisories sits, is never called. Defaults off: they bring C codecs, AES and `time`.
+# Refused: `rc-zip`, which needs `chrono`, and `async_zip` (0.0.x, one maintainer).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+# Raw deflate for those entries, on its default pure-Rust backend. Already in the lock file.
+flate2 = "1.1.10"
 
 # ── TPM (optional; `tpm` feature) — desktop reference HardwareSigner ─────────
 # RustCrypto-adjacent bindings to the TPM 2.0 Enhanced System API (links system `libtss2`).

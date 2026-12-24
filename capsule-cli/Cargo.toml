@@ -121,6 +121,9 @@ zeroize = { workspace = true }
 mdns-sd = { version = "0.21.7", default-features = false }
 
 [dev-dependencies]
+# `tests/takeout_import.rs` packs its synthesized export into the ZIP parts Google sends. Already in
+# the graph through capsule-library; see its pin for why.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 # `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
 # shipping build refuses one, and a dev-dependency keeps the feature out of it.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }

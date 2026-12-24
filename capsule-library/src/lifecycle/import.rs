@@ -42,6 +42,7 @@ use super::{
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
+use crate::import::archive::SourceFile;
 use crate::library::{
     ReleaseDecision, RetainReason, StorageVerifier, release_blobs, release_move_source,
 };
@@ -200,7 +201,7 @@ pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
 /// they hold. So the scan is bounded by the file's size, the same bound the decoder is held to,
 /// and every container is treated alike. Nothing real is lost: no camera still is that large, and
 /// the reader parses no video container, which is what files that large are.
-fn scan_exif(src: &Path, size: u64) -> ExifExtract {
+pub(crate) fn scan_exif(src: &Path, size: u64) -> ExifExtract {
     if size > MAX_HELD_STILL_BYTES {
         tracing::debug!(
             path = %src.display(),
@@ -214,7 +215,7 @@ fn scan_exif(src: &Path, size: u64) -> ExifExtract {
 }
 
 /// Read the first [`SNIFF_LEN`] bytes of `file` (fewer for a shorter file) and rewind it.
-pub(super) fn read_head(file: &mut fs::File) -> io::Result<Vec<u8>> {
+pub(super) fn read_head<R: Read + Seek>(file: &mut R) -> io::Result<Vec<u8>> {
     let mut head = Vec::with_capacity(SNIFF_LEN as usize);
     Read::by_ref(file).take(SNIFF_LEN).read_to_end(&mut head)?;
     file.seek(SeekFrom::Start(0))?;
@@ -957,8 +958,8 @@ impl Workspace {
         // that same buffer, so the pixels and the signed hash come from the same bytes. Whether
         // a file is such a still is settled from its head alone, exactly as the decoder's own
         // gate settles it.
-        let mut source = fs::File::open(src).map_err(read_err)?;
-        let size = source.metadata().map_err(read_err)?.len();
+        let mut source = SourceFile::open(src).map_err(read_err)?;
+        let size = source.len().map_err(read_err)?;
         let head = read_head(&mut source).map_err(read_err)?;
         let decodable = StillFormat::detect(&head, &ext).is_some_and(StillFormat::is_decodable);
         let held = if decodable && size <= MAX_HELD_STILL_BYTES {

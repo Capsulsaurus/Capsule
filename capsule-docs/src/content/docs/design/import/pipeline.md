@@ -132,7 +132,7 @@ A1. Embedded EXIF wins over the exporter's metadata, except for what the exporte
 
 A2. The capture time written is the file's own EXIF time, with an offset or without (:rule[design/metadata#A8]), else the adapter's folded value, else the import clock. An exporter's instant never fills in the offset a camera left out: it is a different claim about the photo, and an exporter that read the same clock as UTC would confirm its own mistake.
 
-A3 (planned #1449). A Takeout archive is read in place. Today it must be extracted first.
+A3. A Takeout ZIP is read in place, as :rule[design/export#D1] requires, whether a run names the parts or the folder that holds them. Parts and extracted folders give the same plan. A part that cannot be read stops the run before it plans anything, because the parts share metadata. `--move` is refused, because one file cannot be deleted out of an archive.
 
 :::
 
@@ -152,9 +152,9 @@ O2. Recently modified files start first, then those in shallower directories, th
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-e2e/tests/case_19_streaming_import.rs::e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none`.
 - Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.
-- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
+- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_from_its_zip_parts_without_extraction`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
 - Not tested: a full disk during execution, and a streaming import the server refuses for quota.
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).

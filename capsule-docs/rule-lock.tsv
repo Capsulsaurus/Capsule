@@ -716,7 +716,7 @@ design/device-enrollment	U4	bad20e103a27b4c4
 design/export	A1	8807a3dba08a91fc
 design/export	A2	77ec7efca1bbec32
 design/export	A3	94957eda197b261a
-design/export	D1	11d908362afe24a5
+design/export	D1	617c80c968e3ae3e
 design/export	L1	f1557ccfde721362
 design/export	L2	78787bc60f98559b
 design/export	L3	b2e79a29c8cd1e98
@@ -1051,7 +1051,7 @@ design/import/camera-import	P4	54ddb5f3b0f78517
 design/import/camera-import	P5	150cdaa4027719bb
 design/import/pipeline	A1	6d1d8430f093d781
 design/import/pipeline	A2	287a22d0b62068a3
-design/import/pipeline	A3	ba82af4bcc76ed40
+design/import/pipeline	A3	efffcef062a856fa
 design/import/pipeline	E1	e38bf3bcbd098d7b
 design/import/pipeline	E2	0a98905b3b33770c
 design/import/pipeline	E3	7bb840005acbbe27

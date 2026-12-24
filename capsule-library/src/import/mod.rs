@@ -2,6 +2,7 @@
 //! (staged or streaming). The pure half — grouping, scope, default-album resolution and the
 //! upload policy — is `capsule_core::import`, re-exported here so callers name one path.
 
+pub(crate) mod archive;
 pub(crate) mod camera;
 pub(crate) mod enrichment;
 pub(crate) mod executor;
@@ -25,7 +26,9 @@ pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
-pub use planner::{HeldMember, ImportActionPlan, ImportConfig, ImportDecision, PlanCounts, plan};
+pub use planner::{
+    HeldMember, ImportActionPlan, ImportConfig, ImportDecision, MoveFromArchive, PlanCounts, plan,
+};
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
 pub use scanner::scan as scan_paths;
 pub use streaming::{

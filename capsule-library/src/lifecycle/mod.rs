@@ -91,6 +91,7 @@ pub use self::enrollment::{
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
 };
 pub use self::import::ReadBackSource;
+pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;

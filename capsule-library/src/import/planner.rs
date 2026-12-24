@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
+use capsule_core::crypto::hash::hash_reader;
 use capsule_core::domain::ImportMode;
 use capsule_core::import::default_album::{
     DefaultAlbumContext, ResolvedAlbum, resolve_default_album,
@@ -9,10 +10,21 @@ use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use capsule_core::import::upload::{
     StagedStreamingConflict, UploadPolicy, ensure_streaming_compatible,
 };
+use thiserror::Error;
 
 use crate::db::DatabaseDriver;
+use crate::import::archive::{SourceFile, SourceStat, archive_of};
 use crate::import::progress::ImportOutcome;
 use crate::library::{LibraryError, available_bytes};
+
+/// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
+/// and one file cannot be deleted out of an archive, nor the archive for the sake of one file.
+#[derive(Debug, Error)]
+#[error(
+    "a file inside {} cannot be moved, only copied; run the import without --move and delete the \
+     archive yourself once it is verified", .0.display()
+)]
+pub struct MoveFromArchive(pub PathBuf);
 
 /// Configuration for an import run.
 #[derive(Debug, Clone)]
@@ -241,12 +253,23 @@ impl ImportActionPlan {
 /// Phase 2 — decide what to do with each candidate from the scan.
 ///
 /// The candidates run in the order [`import_priority`] gives, whatever order the scan listed them
-/// in. SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
+/// in. A Move of anything inside an archive is refused whole ([`MoveFromArchive`]).
+/// SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
     config: &ImportConfig,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
+    if config.import_mode == ImportMode::Move
+        && let Some(archive) = scan
+            .candidates
+            .iter()
+            .flat_map(|c| &c.source_paths)
+            .find_map(|p| archive_of(p))
+    {
+        return Err(Box::new(MoveFromArchive(archive.to_path_buf())));
+    }
+
     // Resolve the destination album before hashing anything, so a surprising destination is
     // explainable from the plan alone. An unbound context is not an error here: the executor
     // binds the library's derived de facto album and runs the same resolution.
@@ -291,11 +314,11 @@ fn import_priority(
     candidate: &ImportCandidate,
 ) -> (Reverse<Option<std::time::SystemTime>>, usize, u64, PathBuf) {
     let primary = candidate.primary_path();
-    let metadata = std::fs::metadata(primary).ok();
+    let stat = SourceStat::of(primary).ok();
     (
-        Reverse(metadata.as_ref().and_then(|m| m.modified().ok())),
+        Reverse(stat.and_then(|s| s.modified)),
         primary.components().count(),
-        metadata.map_or(u64::MAX, |m| m.len()),
+        stat.map_or(u64::MAX, |s| s.len),
         primary.clone(),
     )
 }
@@ -309,7 +332,7 @@ pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision
         .source_paths
         .iter()
         .filter(|p| !decision.holds(p))
-        .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+        .map(|p| SourceStat::of(p).map_or(0, |s| s.len))
         .sum()
 }
 
@@ -369,7 +392,7 @@ fn decide(
 }
 
 fn hash_file(path: &Path) -> Result<String, std::io::Error> {
-    Ok(crate::utils::hash_file(path)?.to_hex())
+    Ok(hash_reader(SourceFile::open(path)?)?.to_hex())
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

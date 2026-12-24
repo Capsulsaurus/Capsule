@@ -23,7 +23,8 @@ pub(crate) enum CullFlagArg {
 /// flag before the adapter exists would be a promise the CLI cannot keep.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImportProviderArg {
-    /// A Google Photos export produced by Google Takeout, extracted to disk.
+    /// A Google Photos export produced by Google Takeout: its .zip parts as downloaded, or
+    /// the folders they were extracted to.
     Takeout,
 }
 
@@ -47,9 +48,9 @@ pub(crate) enum Commands {
     },
     /// Import files into a local Capsule library
     Import {
-        /// Source file or directory to import. Repeatable: a split Takeout export extracted
-        /// into several folders is imported by naming every part in one run, so a media file
-        /// and a sidecar that landed in different parts are still paired.
+        /// Source file or directory to import. Repeatable: a split Takeout export is imported by
+        /// naming every part, or the folder that holds them, in one run, so a media file and a
+        /// sidecar that landed in different parts are still paired.
         #[arg(required = true, value_name = "PATH", num_args = 1..)]
         paths: Vec<PathBuf>,
         /// Read the source as an export from this service instead of as a plain directory

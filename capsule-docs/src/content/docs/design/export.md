@@ -6,10 +6,11 @@ audit:
   date: 2026-12-23
   digest: sha256:c24381e8ea406a9fdea57d15ba838f3edaf5a4efb01da2014bace1af7c20e6cf
   basis: sha256:d5695e1691911bb5087ff186b84f02816620d8526182be116495da17c6ccfef2
-governs: none # nothing is built; the code will be in capsule-library, beside restore
+governs:
+  - capsule-library/src/import/archive.rs
 ---
 
-**Nothing on this page is built** ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)). Today `capsule restore` writes decrypted originals, named by asset id, into a directory, and the only archive is the backup artifact. A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Re-importing one makes new assets.
+**Of this page only [](#reading-archives) is built** ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)). Today `capsule restore` writes decrypted originals, named by asset id, into a directory, and the only archive is the backup artifact. A user who cannot leave with their photos in ordinary files does not own them, so export is the user's own plaintext, written where they choose, in formats any tool reads. It is not a backup: it carries no keys, provenance or signatures, and Capsule does not restore from it ([](/design/backup-recovery/#backup-artifact)). Re-importing one makes new assets.
 
 ## Threat
 
@@ -132,7 +133,7 @@ S3. JSON is `{name}.{ext}.json`, a documented `capsule-export-sidecar/v1` object
 
 ## Archive Format
 
-Archives are written with `zip` and read with `rc-zip` (:adr[0018]).
+Archives are written with `zip`, and its directory parser reads them (:adr[0052]).
 
 :::rules[Archives]{complete planned="#1382"}
 
@@ -204,16 +205,18 @@ L4. The exit status is non-zero when anything was refused or failed. A resumed j
 
 ## Reading Archives
 
-:::rules[Hostile archives]{complete planned="#1449"}
+:::rules[Hostile archives]{complete}
 
-D1. A reader treats every archive as hostile: names follow :rule[N4] and are never used as paths, declared sizes are checked against what is read, and entries are streamed and never extracted to disk by the archive library. The Takeout importer reads parts in place this way.
+D1. A reader treats every archive as hostile. Names are cleaned, are only compared and shown, and never reach the file system. An entry must inflate to exactly the size and checksum the directory declares. Entries are streamed and never extracted to disk by the archive library. An encrypted entry, a link and an unknown compression method are reported, and an archive that names two entries alike is refused. The Takeout importer reads parts in place this way.
 
 :::
 
 ## Validation
 
-Nothing is tested. The tests to write: names and parts from a plan; each preset reaching exactly its rows; a wrong digest never finished; `sha256sum -c`; ZIP64 archives read back through `rc-zip`, fuzzed, and opened by Info-ZIP, 7-Zip, bsdtar, Python, Java, Windows Explorer and macOS Archive Utility; a kill at every stage resuming to identical bytes; more bytes and more entries than memory or one part holds; and snapshots of every report.
+- Reading: `capsule-library/src/import/archive/tests.rs::an_entry_that_is_not_what_it_declares_is_refused`, `capsule-library/src/import/archive/tests.rs::names_never_leave_the_archive_and_never_merge`, `capsule-library/src/import/archive/tests.rs::arbitrary_bytes_never_panic`.
+
+The export itself is not tested. The tests to write: names and parts from a plan; each preset reaching exactly its rows; a wrong digest never finished; `sha256sum -c`; ZIP64 archives read back through the reader, fuzzed, and opened by Info-ZIP, 7-Zip, bsdtar, Python, Java, Windows Explorer and macOS Archive Utility; a kill at every stage resuming to identical bytes; more bytes and more entries than memory or one part holds; and snapshots of every report.
 
 ## Gaps
 
-Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), archives read in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).
+Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).

@@ -20,27 +20,24 @@ Treat this as copy-and-verify:
 - **Run both for a while** before relying on Capsule alone.
 - **Back up the Capsule library** itself.
 
-You need free disk for roughly twice the export size (extracted archive plus library) and the
-`capsule` CLI.
+You need free disk for the archives plus a library of roughly the same size, and the `capsule`
+CLI. The archives are read as they are; you do not extract them.
 
 ## Step 1: Request your export from Google Takeout
 
 1. Open [Google Takeout](https://takeout.google.com/), choose **Deselect all**, then select
    **Google Photos** only.
-2. Choose `.zip` and a per-file size. Large libraries are split into **multiple parts**.
+2. Choose `.zip`, not `.tgz`, and a per-file size. Large libraries are split into **multiple parts**.
 3. Click **Create export** and wait for the emails (hours to days).
 
-## Step 2: Download and extract every part
+## Step 2: Download every part
 
-Download and extract **every** part; a media file and its JSON sidecar can land in different
-parts.
+Download **every** part into one folder of its own; a media file and its JSON sidecar can land in
+different parts. A part that was cut short stops the import before it starts, so download that one
+again.
 
-```sh
-mkdir takeout-extracted
-unzip 'takeout-*.zip' -d takeout-extracted
-```
-
-Do not rename or reorganize anything: the importer relies on Google's layout.
+If you have already extracted the parts, name the extracted folders in step 3 instead. Do not
+rename or reorganize anything in them: the importer relies on Google's layout.
 
 ## Step 3: Import your originals into a Capsule library
 
@@ -50,14 +47,14 @@ cannot be tied to a server account afterwards, so you would have to import every
 :::
 
 ```sh
-capsule import ./takeout-extracted --provider takeout --library ~/capsule-library
+capsule import ./takeout-parts --provider takeout --library ~/capsule-library
 ```
 
-If the parts are in separate folders, name **all of them in one command** so sidecars pair with
+If the parts are in separate places, name **all of them in one command** so sidecars pair with
 their media:
 
 ```sh
-capsule import ./part-001 ./part-002 ./part-003 --provider takeout --library ~/capsule-library
+capsule import ./takeout-001.zip ./takeout-002.zip ./takeout-003.zip --provider takeout --library ~/capsule-library
 ```
 
 You are prompted for the library passphrase (a new path is initialized with it). The command
@@ -66,7 +63,8 @@ hash.
 
 - Without `--provider takeout`, the Takeout JSON is ignored: originals import, but albums,
   favorites, captions and JSON-only times and locations do not.
-- Do not use `--move` for a migration; copying keeps your fallback intact.
+- `--move` is refused for an archive, because a file cannot be deleted out of one. Do not use it on
+  extracted folders either; copying keeps your fallback intact.
 - Re-running is **idempotent**: existing assets are skipped by content hash. Re-run to resume an
   interrupted import.
 
@@ -120,10 +118,11 @@ the import, which is why the verification below is not optional.
 Google's item count, expecting fewer assets in Capsule because edited copies are stacked.
 
 **Spot hashes.** Capsule imports bytes unchanged, so a source file's SHA-256 is the asset's hash.
-Hash a sample of originals from the archive and keep the list:
+Extract one part into an empty folder, hash a sample of its originals and keep the list:
 
 ```sh
-find takeout-extracted -type f \( -iname '*.jpg' -o -iname '*.heic' \) -print0 \
+unzip -q takeout-parts/takeout-001.zip -d sample
+find sample -type f \( -iname '*.jpg' -o -iname '*.heic' \) -print0 \
   | head -z -n 20 | xargs -0 shasum -a 256
 ```
 
