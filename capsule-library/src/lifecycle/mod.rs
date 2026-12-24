@@ -427,7 +427,7 @@ pub struct AssetState {
     /// from the plaintext sidecar (unlike the asset ciphertext, which is re-derived from the
     /// recorded `nonce_prefix`), so the bytes are retained to keep the content address stable
     /// across export. Re-sealed on every
-    /// metadata-bearing write ([`Action::binds_metadata_blob`]); untouched by `delete` /
+    /// metadata-bearing write ([`Action::binds_metadata_blob`](capsule_core::crypto::provenance::Action::binds_metadata_blob)); untouched by `delete` /
     /// `trash-restore`, which mint no new blob.
     ///
     /// [`seal_metadata_blob`]: capsule_core::crypto::encryption::seal_metadata_blob
