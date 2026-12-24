@@ -471,10 +471,6 @@ where
             source: path.clone(),
         });
         imported_members.push((imported.asset_id.to_string(), *role));
-        // Listed before anything can stop the run, so the next one releases what this one keeps.
-        workspace
-            .list_streamed(&imported.asset_id)
-            .map_err(|e| StreamingError::Import(e.to_string()))?;
 
         // 2. Upload the bundle. A halt pauses the window: the imported bytes stay local and no
         //    further source files are admitted.

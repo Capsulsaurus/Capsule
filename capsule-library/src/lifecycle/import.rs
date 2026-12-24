@@ -942,7 +942,17 @@ impl Workspace {
         src: &Path,
         opts: &SignedImportOptions,
     ) -> Result<SignedImport> {
-        let asset_id = Uuid::now_v7();
+        self.import_asset_as(Uuid::now_v7(), album_id, src, opts)
+    }
+
+    /// The same under an id that was minted already, and that nothing has.
+    fn import_asset_as(
+        &mut self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        src: &Path,
+        opts: &SignedImportOptions,
+    ) -> Result<SignedImport> {
         self.stage(asset_id, ImportStage::Queued);
         let committed = self.commit_signed_create(&CreateRequest {
             asset_id,
@@ -1475,7 +1485,11 @@ impl Workspace {
             stack,
             enrichment,
         };
-        let asset_id = self.import_asset_with(album_id, src, &opts)?.asset_id;
+        // Listed before the import commits: a process killed right after that has listed what the
+        // next run is to release. An entry whose import never commits leaves the list then.
+        let asset_id = Uuid::now_v7();
+        self.list_streamed(&asset_id)?;
+        self.import_asset_as(asset_id, album_id, src, &opts)?;
         Ok(StreamedImport {
             asset_id,
             move_source: move_source.then(|| src.to_path_buf()),

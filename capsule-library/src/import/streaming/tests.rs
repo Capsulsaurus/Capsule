@@ -182,6 +182,25 @@ fn what_a_run_kept_is_released_by_the_next_and_nothing_else_is() {
     assert!(ws.has_original(&ordinary));
 }
 
+/// A process killed right after an import committed has listed it already, and one killed before
+/// leaves an entry that names nothing and goes.
+#[test]
+fn an_original_is_listed_before_its_import_commits() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 1);
+    let mut ws = signed_workspace(lib.path());
+    let album = ws.default_album_id();
+    let gone = src.path().join("gone.jpg");
+    let mut import = |path: &Path| ws.import_asset_streaming(album, path, false, None, None);
+    assert!(import(&gone).is_err());
+    let imported = import(&sources[0]).unwrap();
+    let list = crate::library::paths::streaming_dir(lib.path());
+    assert_eq!(fs::read_dir(&list).unwrap().count(), 2);
+    assert_eq!(ws.unreleased_streamed().unwrap(), [imported.asset_id]);
+    assert_eq!(fs::read_dir(&list).unwrap().count(), 1);
+}
+
 /// Streaming release gating (smoke): a `durable` verdict + verified receipt releases each
 /// local original (its owned-original row dropped, its file deleted) while the asset row
 /// survives; a non-`durable` verdict leaves every local copy in place.

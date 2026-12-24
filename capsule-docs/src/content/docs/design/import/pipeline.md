@@ -115,7 +115,7 @@ T4. Streaming and a staged upload policy exclude each other, since staging defer
 
 T5. A client offers streaming when the plan recommends it, and the user starts it. It never starts by itself: it is a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)), and it needs the server before it admits the first file. What an earlier run imported and could not upload goes up first.
 
-T6. An original the window could not release is listed on the device, and the next run puts it to the gate before its first file. An original imported any other way is never listed, so streaming never releases it.
+T6. An original the window could not release is listed on the device, and the next run puts it to the gate before its first file. It is listed before its import commits, so a run that is killed has listed it too. An original imported any other way is never listed, so streaming never releases it.
 
 :::
 
