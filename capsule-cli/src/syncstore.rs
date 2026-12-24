@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
-use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_library::lifecycle::VerifiedHead;
 use capsule_sdk::sync::{
@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::db::{DbError, LocalDb};
 use crate::peering_state::{feed_asset_uuid, record_purged};
-use crate::syncverify::{Claim, Hold, HoldState};
+use crate::syncverify::{Claim, Hold, HoldState, newer_version};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;
@@ -326,6 +326,11 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 /// position. Every other entry that serves a record becomes the asset's head, verified. A purge
 /// serves none: it tombstones the asset and leaves whether it was verified as it was.
 ///
+/// What is held from a newer version of Capsule is let go only by the server's purge, or by an
+/// entry that is its record, follows it, or comes from a newer version too. Any other may be what
+/// a rebuilt server went back to, and this build cannot say: it lands as above beside what is held,
+/// which a later version judges.
+///
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
 #[instrument(level = "debug", skip_all, fields(entries = page.entries.len()), err)]
@@ -351,6 +356,21 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
             verified: !is_bare_purge(entry),
         })
         .collect();
+    // The records each entry is known to stand at or past: its own and the one that names. `None`
+    // is the server's purge, which stands past any.
+    let supersedes: HashMap<String, Option<[Option<Hash32>; 2]>> = page
+        .entries
+        .iter()
+        .map(|entry| {
+            let records = (!is_bare_purge(entry)).then(|| {
+                let prior = ProvenanceRecord::decode(&entry.manifest_cbor)
+                    .ok()
+                    .and_then(|record| record.prior_provenance_hash);
+                [Some(hash_bytes(&entry.manifest_cbor)), prior]
+            });
+            (encode_id(&entry.asset_id), records)
+        })
+        .collect();
     let cursor = page.next_cursor.as_bytes().to_vec();
     let epoch = page.sync_epoch as i64;
     let kept: HashSet<String> = kept.iter().map(|asset| encode_id(asset)).collect();
@@ -374,13 +394,47 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
                 "UPDATE synced_assets SET album_id = ?2, sync_seq = ?3 WHERE asset_id = ?1",
             )?;
             let mut release = txn.prepare("DELETE FROM synced_held WHERE asset_id = ?1")?;
+            let mut stay = txn.prepare(
+                "UPDATE synced_held SET album_id = ?2, sync_seq = ?3 WHERE asset_id = ?1",
+            )?;
             for row in &rows {
+                let newer = newer_record_held(&txn, &row.asset_id)?;
                 if let Some((entry, hold)) = held.get(&row.asset_id) {
-                    entry.hold(&txn, &row.asset_id, hold)?;
+                    match newer.filter(|_| hold.reason != Hold::NEWER) {
+                        None => entry.hold(&txn, &row.asset_id, hold)?,
+                        // The app was updated and reads the one held, but could not judge this one:
+                        // an edit would still fork the asset.
+                        Some(record)
+                            if hold.state == HoldState::Pending
+                                && newer_version(&record).is_none() =>
+                        {
+                            entry.hold(&txn, &row.asset_id, &hold.still_newer())?;
+                        }
+                        Some(_) => {
+                            stay.execute(rusqlite::params![
+                                row.asset_id,
+                                row.album_id,
+                                row.sync_seq
+                            ])?;
+                        }
+                    }
                     continue;
                 }
-                // What was held for it is older than this entry.
-                release.execute([&row.asset_id])?;
+                let stays = newer.is_some_and(|record| {
+                    kept.contains(&row.asset_id)
+                        || !supersedes[&row.asset_id]
+                            .is_none_or(|records| records.contains(&Some(hash_bytes(&record))))
+                });
+                if stays {
+                    tracing::info!(
+                        asset = %row.asset_id,
+                        "sync: what a newer version wrote stays held; this entry does not follow it"
+                    );
+                    stay.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
+                } else {
+                    // What was held for it is older than this entry.
+                    release.execute([&row.asset_id])?;
+                }
                 if kept.contains(&row.asset_id) {
                     keep.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
                     continue;
@@ -400,8 +454,9 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
 }
 
 /// Record as purged every asset in trash whose retention deadline has passed at `at`, and return
-/// how many there are. Only a delete that verified counts, or a purge the server states. The server refuses a `trash-restore` at or after the deadline, by its own
-/// clock, and a purge ends the asset, so once the deadline has passed nothing brings the asset
+/// how many there are. Only a delete that verified counts, or a purge the server states. A delete
+/// with a record from a newer version of Capsule held beside it does not: that record may be the
+/// restore. The server refuses a `trash-restore` at or after the deadline, by its own clock, and a purge ends the asset, so once the deadline has passed nothing brings the asset
 /// back and no peer may ([`record_purged`]). An asset whose id is not a UUID is skipped: no peer
 /// can name it. A swept row's deadline is cleared once its tombstone is written, so each purge is
 /// recorded once; recording an asset again would keep its first record anyway, so the sweep is
@@ -424,10 +479,14 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
             let mut stmt = conn.prepare(
                 "SELECT asset_id FROM synced_assets \
                  WHERE tombstoned = 1 AND retention_until <= ?1 \
-                 AND (verified = 1 OR retention_until = ?2)",
+                 AND (retention_until = ?2 OR (verified = 1 AND asset_id NOT IN \
+                 (SELECT asset_id FROM synced_held WHERE reason = ?3)))",
             )?;
-            stmt.query_map([judged_at, PURGED_DEADLINE], |row| row.get(0))?
-                .collect::<Result<Vec<_>, _>>()
+            stmt.query_map(
+                rusqlite::params![judged_at, PURGED_DEADLINE, Hold::NEWER],
+                |row| row.get(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()
         })
         .await?;
     let mut elapsed: Vec<Uuid> = Vec::with_capacity(rows.len());
@@ -451,8 +510,9 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
             conn.execute(
                 "UPDATE synced_assets SET retention_until = NULL \
                  WHERE tombstoned = 1 AND retention_until <= ?1 \
-                 AND (verified = 1 OR retention_until = ?2)",
-                [judged_at, PURGED_DEADLINE],
+                 AND (retention_until = ?2 OR (verified = 1 AND asset_id NOT IN \
+                 (SELECT asset_id FROM synced_held WHERE reason = ?3)))",
+                rusqlite::params![judged_at, PURGED_DEADLINE, Hold::NEWER],
             )
         })
         .await?;
@@ -463,6 +523,16 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
         "sync: elapsed retention windows are recorded as purges"
     );
     Ok(elapsed.len())
+}
+
+/// The record held for the asset stored as `asset_id`, when a newer version of Capsule wrote it.
+fn newer_record_held(
+    conn: &rusqlite::Connection,
+    asset_id: &str,
+) -> rusqlite::Result<Option<Vec<u8>>> {
+    conn.prepare_cached("SELECT record FROM synced_held WHERE asset_id = ?1 AND reason = ?2")?
+        .query_row([asset_id, Hold::NEWER], |row| row.get(0))
+        .optional()
 }
 
 /// What the record `cbor` binds of a wrapped file key, as stored beside the head it is.
@@ -672,11 +742,7 @@ impl HeldRow {
             original_held: self.original_held,
             tombstoned: self.claim.deleted,
             retention_until: retention.stored(),
-            head: Some(
-                capsule_core::crypto::hash::hash_bytes(&self.claim.record)
-                    .as_bytes()
-                    .to_vec(),
-            ),
+            head: Some(hash_bytes(&self.claim.record).as_bytes().to_vec()),
             wrapped_key: wrapped_key_of(&self.claim.record),
             verified: true,
         }
@@ -929,7 +995,13 @@ pub(crate) async fn record_verdict(
                 txn.execute("DELETE FROM synced_held WHERE asset_id = ?1", [&entry.id])?;
                 entry.held.verified(&entry.id).upsert(&txn)?;
             }
-            Err(hold) => entry.held.hold(&txn, &entry.id, &hold)?,
+            Err(hold) => {
+                // Not judged after all: what is known of it is still that a newer version made it.
+                let newer = hold.state == HoldState::Pending
+                    && newer_record_held(&txn, &entry.id)?.is_some();
+                let hold = if newer { hold.still_newer() } else { hold };
+                entry.held.hold(&txn, &entry.id, &hold)?;
+            }
         }
         txn.commit()
     })

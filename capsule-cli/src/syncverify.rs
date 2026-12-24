@@ -12,6 +12,7 @@
 //! updated.
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
+use capsule_core::crypto::primitives::ProtocolDate;
 use capsule_core::crypto::provenance::{Action, NewerVersion, ProvenanceRecord, RecordDecodeError};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
@@ -91,6 +92,13 @@ impl Hold {
         Self::pending(Self::NEWER, newer.to_string())
     }
 
+    /// This hold, of an entry that could not be judged and takes the place of one a newer version
+    /// made. The asset stays closed to edits until one of them verifies.
+    #[must_use]
+    pub(crate) fn still_newer(&self) -> Self {
+        Self::pending(Self::NEWER, self.detail.clone())
+    }
+
     /// The reason of an entry a newer version of Capsule made.
     pub(crate) const NEWER: &'static str = "newer_version";
 
@@ -147,9 +155,23 @@ impl Claim {
     }
 }
 
+/// What of `record`, a record as it was served, a newer version of Capsule wrote: its schema, or the
+/// protocol it is signed under. `None` for one this build reads, or that is damaged.
+pub(crate) fn newer_version(record: &[u8]) -> Option<NewerVersion> {
+    match ProvenanceRecord::decode(record) {
+        Err(RecordDecodeError::Newer(newer)) => Some(newer),
+        Err(RecordDecodeError::Malformed(_)) => None,
+        Ok(record) => match ProtocolDate::of(&record.manifest.core.protocol_version) {
+            ProtocolDate::Newer(date) => Some(NewerVersion::Protocol(date)),
+            ProtocolDate::Implemented | ProtocolDate::Malformed => None,
+        },
+    }
+}
+
 /// Judges claims against one library, fetching the earlier records of a chain from the server.
 pub(crate) struct Judge<'a> {
-    /// `None` when no library is open, and everything is then held.
+    /// `None` when no library is open, and everything is then held. That a newer version wrote an
+    /// entry is seen all the same.
     pub(crate) library: Option<&'a Workspace>,
     /// Where earlier records are.
     pub(crate) chains: &'a HttpBlobSource,
@@ -169,7 +191,11 @@ impl Judge<'_> {
         claim: &Claim,
         verified: Option<VerifiedHead>,
     ) -> Result<(), Hold> {
-        let library = self.library.ok_or_else(Hold::no_library)?;
+        let Some(library) = self.library else {
+            return Err(
+                newer_version(&claim.record).map_or_else(Hold::no_library, Hold::newer_version)
+            );
+        };
         if claim.record.is_empty() {
             return Err(Hold::pending(
                 "no_record",
@@ -193,6 +219,10 @@ impl Judge<'_> {
                 "wrong_change",
                 "the feed and the signed record disagree on whether the asset is deleted",
             ));
+        }
+        // Before its chain is fetched: a server that cannot serve that leaves it a newer version's.
+        if let Some(newer) = newer_version(&claim.record) {
+            return Err(Hold::newer_version(newer));
         }
         let head = verified.map(|verified| verified.record);
         if head == Some(hash_bytes(&claim.record)) {

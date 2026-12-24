@@ -56,7 +56,7 @@ use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
 use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified};
-use crate::syncverify::{Claim, Judge};
+use crate::syncverify::{Claim, Judge, newer_version};
 use crate::verify::{self, VerifyOptions, VerifySummary};
 
 /// The default sync page size (matches the server's `DEFAULT_PAGE_SIZE`).
@@ -1380,6 +1380,9 @@ async fn judge_page(
 /// An entry that is the held head is applied, which changes nothing but its position and whether
 /// its original is held. One whose record names the held head applies. Any other is applied only
 /// once its chain, walked back through the server's own records, is found to hold the held head.
+///
+/// One a newer version of Capsule wrote is not among them: this build cannot say what it descends
+/// from. It is judged like any other, which holds it, and what was verified stands beside it.
 async fn held_against(
     db: &LocalDb,
     chains: &HttpBlobSource,
@@ -1389,6 +1392,9 @@ async fn held_against(
     let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
     let mut kept = HashSet::new();
     for entry in &page.entries {
+        if newer_version(&entry.manifest_cbor).is_some() {
+            continue;
+        }
         let held = heads.get(&entry.asset_id);
         match (continuity(held, entry), held) {
             (Continuity::New | Continuity::Same | Continuity::Extends, _) | (_, None) => {}

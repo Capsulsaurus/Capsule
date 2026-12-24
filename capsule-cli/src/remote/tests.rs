@@ -3563,6 +3563,79 @@ async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies()
     );
 }
 
+/// The record of `entry`, under a manifest schema this build does not know: it does not decode.
+fn from_a_newer_schema(mut entry: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
+    use base64::Engine as _;
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let mut bytes = base64
+        .decode(entry["manifest_cbor"].as_str().expect("base64"))
+        .expect("decodes");
+    // The record's own version is a small integer; its manifest's, under the same key, is text.
+    let key = b"\x67version";
+    let at = (0..bytes.len() - key.len())
+        .find(|at| bytes[*at..].starts_with(key) && bytes[at + key.len()] < 0x18)
+        .expect("the record names its version");
+    bytes[at + key.len()] = 0x17;
+    entry["manifest_cbor"] = base64.encode(&bytes).into();
+    (entry, bytes)
+}
+
+/// What is held from a newer version, whether or not its record decodes, outlasts a resync: when
+/// the feed serves it again, when a rebuilt server goes back to the record before it, and with no
+/// library open. The edits of the asset stay refused.
+#[tokio::test]
+async fn a_resync_keeps_what_is_held_from_a_newer_version() {
+    let newer: [fn(serde_json::Value) -> (serde_json::Value, Vec<u8>); 2] =
+        [from_a_later_protocol, from_a_newer_schema];
+    for write in newer {
+        for (served_again, with_library) in
+            [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let case = format!("again: {served_again}, library: {with_library}");
+            let scratch = Scratch::new();
+            let (mut ws, asset) = trash_library(&scratch);
+            let path = scratch.0.join("sync.sqlite");
+            let db = crate::db::test_support::open(&path).await;
+            land_head(&db, &ws, &asset).await;
+            let before = listed(&ws, &asset, 0);
+            ws.tag_add(&asset, "coast").expect("tagged");
+            // Two edits on, so nothing says that the served record follows the one verified here.
+            ws.tag_add(&asset, "harbour").expect("tagged");
+            let (later, bytes) = write(listed(&ws, &asset, 2));
+            let (remote, session) = feed_of(vec![later.clone()]).await;
+            sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+                .await
+                .expect("the sync");
+            assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+
+            syncstore::begin_resync(&db, 1).await.expect("begins");
+            let served = vec![if served_again { later } else { before }];
+            let rebuilt = move |line: &str| {
+                let Some((status, kind, body)) = feed_answer(line, &served) else {
+                    return (404, "application/json", "{}".to_owned());
+                };
+                let mut page: serde_json::Value = serde_json::from_str(&body).expect("a page");
+                page["sync_epoch"] = 1.into();
+                (status, kind, page.to_string())
+            };
+            let (remote, session) = remote_at(&serve_mock(rebuilt).await);
+            let library = with_library.then_some(&ws);
+            sync_with(&remote, &db, session, library, 10, false, true)
+                .await
+                .expect("the resync");
+
+            assert_eq!(syncstore::newer_held(&path), [asset], "{case}");
+            let kept: Vec<u8> = db
+                .call(|conn| conn.query_row("SELECT record FROM synced_held", [], |row| row.get(0)))
+                .await
+                .expect("held");
+            assert_eq!(kept, bytes, "{case}: kept byte for byte");
+            let rows = syncstore::list_assets(&db, true).await.expect("rows");
+            assert_eq!(rows.len(), 1, "{case}: what verified stands");
+        }
+    }
+}
+
 /// An asset listed as verified stays as it was when a later entry for it does not verify, and the
 /// entry that does verify takes the place of the one held.
 #[tokio::test]

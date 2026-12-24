@@ -834,6 +834,164 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The store holds `asset` from a newer version, over `verified`, an entry it had applied.
+async fn hold_newer(db: &LocalDb, verified: FeedEntry, newer: FeedEntry) {
+    let hold = Hold::no_library().still_newer();
+    let held = HashMap::from([(newer.asset_id.clone(), hold)]);
+    for (entry, held) in [(verified, HashMap::new()), (newer, held)] {
+        persist_page(db, &page(vec![entry], 0x41), &HashSet::new(), &held)
+            .await
+            .unwrap();
+    }
+}
+
+/// What a newer version made is let go by an entry that follows it and by the server's purge, and
+/// by nothing else. One that could not be judged takes its place only where this build reads it,
+/// and the asset stays closed to edits.
+#[tokio::test]
+async fn what_a_newer_version_made_is_let_go_only_by_what_follows_it() {
+    let asset = Uuid::from_u128(0x55);
+    let id = asset.as_bytes().to_vec();
+    let with = |seq, manifest_cbor: Vec<u8>| FeedEntry {
+        manifest_cbor,
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    let prior_of = |prior: &[u8]| {
+        let mut core = core(asset, Action::MetadataUpdate, None);
+        core.prior_provenance_hash = Some(hash_bytes(prior));
+        capsule_core::cbor::to_canonical_vec(&signed(core)).unwrap()
+    };
+    let first = record(asset, Action::MetadataUpdate, None);
+    let mut later = core(asset, Action::MetadataUpdate, None);
+    later.protocol_version = "2999-01-01".into();
+    let unread = capsule_core::cbor::to_canonical_vec(&signed(later)).unwrap();
+    let read = prior_of(&first);
+    let refused = Hold {
+        state: HoldState::Quarantined,
+        reason: "wrong_change",
+        detail: String::new(),
+    };
+
+    let purge = FeedEntry {
+        purged: true,
+        ..delete(asset, 3, Vec::new(), "2026-02-02T00:00:00Z")
+    };
+    let other = with(3, prior_of(b"another"));
+    let none = Hold::no_library;
+    // What is held, the entry after it, its verdict, and the record then held.
+    let cases = [
+        (
+            "applied, unrelated",
+            &unread,
+            other.clone(),
+            None,
+            Some(&unread),
+        ),
+        (
+            "applied, following",
+            &unread,
+            with(3, prior_of(&unread)),
+            None,
+            None,
+        ),
+        ("purged", &unread, purge, None, None),
+        (
+            "unjudged",
+            &unread,
+            other.clone(),
+            Some(none()),
+            Some(&unread),
+        ),
+        (
+            "unjudged, read",
+            &read,
+            other.clone(),
+            Some(none()),
+            Some(&other.manifest_cbor),
+        ),
+        ("refused", &read, other.clone(), Some(refused), Some(&read)),
+    ];
+    for (case, held, next, verdict, expected) in cases {
+        let (db, path) = temp_db().await;
+        hold_newer(&db, with(1, first.clone()), with(2, held.clone())).await;
+        let verdicts: HashMap<_, _> = verdict.map(|hold| (id.clone(), hold)).into_iter().collect();
+        persist_page(&db, &page(vec![next], 0x42), &HashSet::new(), &verdicts)
+            .await
+            .unwrap();
+        let now: Option<Vec<u8>> = db
+            .call(|conn| {
+                conn.query_row("SELECT record FROM synced_held", [], |row| row.get(0))
+                    .optional()
+            })
+            .await
+            .unwrap();
+        assert_eq!(now.as_ref(), expected, "{case}");
+        let held = unverified(&db).await.unwrap();
+        assert!(held.iter().all(Unverified::is_newer_version), "{case}");
+        let state = load_sync_state(&db).await.unwrap();
+        assert_eq!(state.high_water(b"album"), Some(3), "{case}");
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A verdict that only says the entry could not be judged leaves it a newer version's.
+#[tokio::test]
+async fn an_entry_that_could_not_be_judged_stays_a_newer_versions() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x56);
+    let made = |seq| FeedEntry {
+        manifest_cbor: record(asset, Action::MetadataUpdate, None),
+        ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+    };
+    hold_newer(&db, made(1), made(2)).await;
+    let held = unjudged(&db).await.unwrap().remove(0);
+    record_verdict(&db, held, Err(Hold::no_library()))
+        .await
+        .unwrap();
+    assert!(unverified(&db).await.unwrap()[0].is_newer_version());
+
+    let held = unjudged(&db).await.unwrap().remove(0);
+    record_verdict(&db, held, Ok(())).await.unwrap();
+    assert!(unverified(&db).await.unwrap().is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+/// The window of a verified delete has closed, and a newer version's record is held beside it: it
+/// may be the restore, so no purge is recorded, until the server states one.
+#[tokio::test]
+async fn an_elapsed_window_is_no_purge_while_a_newer_record_is_held() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x57);
+    let until = Some("2026-03-01T00:00:00Z");
+    let deletion = delete(
+        asset,
+        1,
+        record(asset, Action::Delete, until),
+        "2026-02-01T00:00:00Z",
+    );
+    let newer = entry(b"album", asset.as_bytes(), 2, ChangeKind::Updated);
+    hold_newer(&db, deletion, newer).await;
+    let at = ts("2026-04-01T00:00:00Z");
+    assert_eq!(record_elapsed_purges(&db, at).await.unwrap(), 0);
+    assert!(load_tombstones(&db).await.unwrap().is_empty());
+    assert!(retention_stored(&synced_rows(&db).await, asset).is_some());
+
+    let purge = FeedEntry {
+        purged: true,
+        ..delete(asset, 3, Vec::new(), "2026-04-01T00:00:00Z")
+    };
+    persist_page(
+        &db,
+        &page(vec![purge], 0x43),
+        &HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record_elapsed_purges(&db, at).await.unwrap(), 1);
+    let _ = std::fs::remove_file(path);
+}
+
 /// A verified head is remembered with the wrapped key it binds, so that the record after it can be
 /// held to M6. A replace that leaves the wrapped key leaves its binding too.
 #[tokio::test]

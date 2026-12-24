@@ -4047,7 +4047,6 @@ async fn peer_pull(
     }
 }
 
-/// `capsule list`: query the sync-fed local store and render it.
 /// The line for each synced asset: those verified, and those a newer version wrote, which are held
 /// and listed all the same.
 fn listed_lines(
@@ -4086,6 +4085,7 @@ fn listed_lines(
     lines
 }
 
+/// `capsule list`: query the sync-fed local store and render it.
 async fn list(include_deleted: bool) -> Result<()> {
     let db = db::init_sqlite()
         .await
