@@ -488,6 +488,7 @@ fn asset_with_every_stripped_field(ws: &mut Workspace) -> (Uuid, Uuid) {
         Some(capsule_core::sidecar::CameraId {
             model: "Example X100".into(),
             serial: SERIAL.into(),
+            unknown: Default::default(),
         });
     (album_id, asset_id)
 }
@@ -552,7 +553,13 @@ fn a_published_link_carries_no_stripped_field_and_leaves_the_library_sidecar_int
     let location = seen
         .effective_gps()
         .expect("the location is rounded, not removed");
-    assert_eq!((location.lat, location.lon), (48.86, 2.29));
+    let kept = library.effective_gps().unwrap();
+    assert_ne!((location.lat, location.lon), (kept.lat, kept.lon));
+    assert_eq!(
+        (location.lat, location.lon),
+        (48.860_110_616_484_555, 2.296_488_750_026_385_5),
+        "the centre of its cell on the export grid"
+    );
     assert_eq!(
         seen.caption.current.as_ref().map(|c| c.value.as_str()),
         Some("at the tower"),

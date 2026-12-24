@@ -11,23 +11,26 @@
 //!   OR-set keeps only its live elements, so no tombstone carries a device id either.
 //! - **Session id**: `session_id` becomes the nil UUID.
 //! - **Edit history**: the `superseded` log of every last-writer-wins register (prior
-//!   captions, ratings, capture times, cull and hidden flags, stack memberships, locations and
+//!   captions, capture times, cull and hidden flags, stack memberships, locations and
 //!   region versions) is emptied; only each register's current value leaves. A caption the
 //!   user rewrote to remove a name must not reach the recipient in its old form.
 //! - **GPS**: the as-imported `gps` and every value in the user's `gps_user` register,
-//!   superseded ones included when the history is kept, is rounded to 2 decimal places (≈1 km),
+//!   superseded ones included when the history is kept, is snapped to a 1,000 m grid,
 //!   and `gps_capture` (altitude, accuracy, GPS time, direction) is removed whole.
+//! - **Original file name**: `original_filename` is removed.
 //! - **Personal contact tags and image regions**: a face is matched to a person only as a
 //!   labelled region, so `regions` is removed whole, and that one strip covers both rows.
 //!
 //! Each row is kept only when the user opts in for that one export through [`ExportPrivacy`],
-//! never through a sticky setting. Keys this reader does not know (`unknown`) are always
+//! never through a sticky setting. Keys this reader does not know, at every depth, are always
 //! dropped: a field a newer schema added may itself be a boundary-crossing field, and a copy
 //! that cannot tell must not carry it.
 //!
 //! Stripping produces a copy; the library's own sidecar is untouched.
 //!
 //! [Metadata — Privacy on Export]: https://docs/design/metadata/#privacy-on-export
+
+mod grid;
 
 use uuid::Uuid;
 
@@ -40,13 +43,15 @@ use crate::metadata::crdt::{AddId, Lww, OrSet};
 pub struct ExportPrivacy {
     /// Keep image regions and their labels, the personal contact tags among them.
     pub retain_regions: bool,
-    /// Keep GPS coordinates at full precision instead of rounding them to 2 decimal places, and
+    /// Keep GPS coordinates at full precision instead of snapping them to a 1,000 m grid, and
     /// keep the fix's capture metadata (`gps_capture`).
     pub retain_full_gps: bool,
     /// Keep the camera serial number.
     pub retain_camera_serial: bool,
     /// Keep the importing device id and the device of every register stamp and OR-set add.
     pub retain_device_ids: bool,
+    /// Keep the name the original had when it entered the library.
+    pub retain_original_filename: bool,
     /// Keep the import session id.
     pub retain_session_id: bool,
     /// Keep the superseded log of every last-writer-wins register: the values an edit
@@ -61,24 +66,16 @@ impl ExportPrivacy {
         retain_regions: true,
         retain_full_gps: true,
         retain_camera_serial: true,
+        retain_original_filename: true,
         retain_device_ids: true,
         retain_session_id: true,
         retain_superseded: true,
     };
 }
 
-/// Decimal places an exported coordinate keeps by default (≈1 km).
-const EXPORT_GPS_DECIMALS: i32 = 2;
-
-/// Round one coordinate to [`EXPORT_GPS_DECIMALS`] places.
-fn round_coordinate(value: f64) -> f64 {
-    let scale = 10f64.powi(EXPORT_GPS_DECIMALS);
-    (value * scale).round() / scale
-}
-
-/// Round `gps` in place; `true` when either coordinate changed.
-fn round_fix(gps: &mut Gps) -> bool {
-    let (lat, lon) = (round_coordinate(gps.lat), round_coordinate(gps.lon));
+/// Snap `gps` to the grid in place; `true` when either coordinate changed.
+fn snap_fix(gps: &mut Gps) -> bool {
+    let (lat, lon) = grid::snap(gps.lat, gps.lon);
     let changed = lat.to_bits() != gps.lat.to_bits() || lon.to_bits() != gps.lon.to_bits();
     gps.lat = lat;
     gps.lon = lon;
@@ -132,7 +129,10 @@ fn clear_history<T: Clone + PartialEq>(register: &mut Lww<T>) -> usize {
 fn clear_every_history(out: &mut SidecarV1) -> usize {
     let mut removed = clear_history(&mut out.capture_timestamp_user);
     removed += clear_history(&mut out.caption);
-    removed += clear_history(&mut out.rating);
+    if let Some(write) = out.rating.current.as_mut().filter(|write| write.depth > 1) {
+        write.depth = 1;
+        removed += 1;
+    }
     removed += clear_history(&mut out.stack_membership);
     removed += clear_history(&mut out.cull);
     removed += clear_history(&mut out.hidden);
@@ -151,7 +151,10 @@ fn strip_device_ids(out: &mut SidecarV1) -> bool {
     changed |= out.signed_by_device.take().is_some();
     changed |= anonymize_register(&mut out.capture_timestamp_user);
     changed |= anonymize_register(&mut out.caption);
-    changed |= anonymize_register(&mut out.rating);
+    if let Some(write) = out.rating.current.as_mut().filter(|w| !w.by.is_nil()) {
+        write.by = Uuid::nil();
+        changed = true;
+    }
     changed |= anonymize_register(&mut out.stack_membership);
     changed |= anonymize_register(&mut out.cull);
     changed |= anonymize_register(&mut out.hidden);
@@ -168,8 +171,8 @@ fn strip_device_ids(out: &mut SidecarV1) -> bool {
     changed
 }
 
-/// Round every coordinate `out` carries; the number of fixes that changed.
-fn round_every_fix(out: &mut SidecarV1) -> usize {
+/// Snap every coordinate `out` carries; the number of fixes that changed.
+fn snap_every_fix(out: &mut SidecarV1) -> usize {
     let user = out
         .gps_user
         .current
@@ -178,7 +181,7 @@ fn round_every_fix(out: &mut SidecarV1) -> usize {
     out.gps
         .iter_mut()
         .chain(user.filter_map(|stamped| stamped.value.as_mut()))
-        .map(round_fix)
+        .map(snap_fix)
         .filter(|changed| *changed)
         .count()
 }
@@ -194,12 +197,9 @@ fn round_every_fix(out: &mut SidecarV1) -> usize {
 pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> SidecarV1 {
     let mut out = sidecar.clone();
     let mut stripped = false;
-    if !out.unknown.is_empty() {
-        tracing::debug!(
-            keys = out.unknown.len(),
-            "export: unknown sidecar keys dropped"
-        );
-        out.unknown.clear();
+    let keys = out.forget_unknown();
+    if keys > 0 {
+        tracing::debug!(keys, "export: unknown sidecar keys dropped");
         stripped = true;
     }
     if !privacy.retain_regions && !out.regions.is_empty() {
@@ -218,13 +218,13 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
         }
     }
     if !privacy.retain_full_gps {
-        let rounded = round_every_fix(&mut out);
-        if rounded > 0 {
-            tracing::debug!(rounded, "export: GPS coordinates rounded");
+        let snapped = snap_every_fix(&mut out);
+        if snapped > 0 {
+            tracing::debug!(snapped, "export: GPS coordinates snapped to the grid");
             stripped = true;
         }
         // Altitude, accuracy, GPS time and direction locate the capture more precisely than
-        // the rounded fix does, so they leave only with full GPS.
+        // the snapped fix does, so they leave only with full GPS.
         if out.gps_capture.take().is_some() {
             tracing::debug!("export: GPS capture metadata stripped");
             stripped = true;
@@ -236,6 +236,10 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
     {
         tracing::debug!("export: camera serial stripped");
         camera.serial.clear();
+        stripped = true;
+    }
+    if !privacy.retain_original_filename && out.original_filename.take().is_some() {
+        tracing::debug!("export: original file name stripped");
         stripped = true;
     }
     if !privacy.retain_device_ids && strip_device_ids(&mut out) {

@@ -52,6 +52,7 @@ fn stack(workspace: &FfiWorkspace, assets: &[String]) -> String {
                         StackRole::Member
                     },
                     member_index: Some(i as u32),
+                    unknown: Default::default(),
                 };
                 ws.set_stack_membership(&Uuid::parse_str(asset).unwrap(), Some(membership))?;
             }
@@ -222,6 +223,7 @@ fn only_the_primary_member_is_the_cover() {
         stack_type: StackType::Burst,
         role,
         member_index,
+        unknown: Default::default(),
     };
     let primary = FfiStackMember::new("a".into(), &membership(StackRole::Primary, Some(2)));
     assert!(primary.is_cover);

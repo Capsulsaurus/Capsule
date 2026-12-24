@@ -412,7 +412,7 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
     let altitude = sidecar
         .gps_capture
         .as_ref()
-        .and_then(|capture| capture.alt)
+        .and_then(|capture| capture.alt.clone())
         .expect("the EXIF altitude");
     assert_eq!(altitude.m, 35.25);
     assert_eq!(

@@ -14,31 +14,39 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype};
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
-use crate::cbor;
+use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
 use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
+use crate::crypto::provenance::ManifestCore;
 use crate::crypto::signed_kind::SignedKind;
-use crate::domain::{GpsDatum, StackType};
-use crate::metadata::crdt::{Lww, OrSet};
+use crate::domain::{CaptureTime, GpsDatum, StackType};
+use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
 
 /// The current sidecar schema version.
 pub const SIDECAR_SCHEMA_V1: u16 = 1;
 
 /// Pixel dimensions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dimensions {
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Dimensions { required width, required height, });
+
 /// Low-quality image placeholder, computed from the image.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Lqip {
     /// Chromahash bytes.
@@ -49,17 +57,29 @@ pub struct Lqip {
     pub format_version: u16,
     /// Dominant color (RGB).
     pub dominant_color: [u8; 3],
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Lqip { bytes chromahash, required format_version, required dominant_color, });
+
 /// The camera body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CameraId {
     /// Camera model.
     pub model: String,
     /// Per-device serial number, empty when the original records none.
     pub serial: String,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(CameraId { required model, required serial, });
 
 /// The source of a GPS fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +100,7 @@ pub enum GpsSource {
 /// SSoT: [Metadata — Geolocation].
 ///
 /// [Metadata — Geolocation]: https://docs/design/metadata/#geolocation
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gps {
     /// Latitude, in `datum`.
@@ -96,12 +116,18 @@ pub struct Gps {
     /// with no `datum` key decodes back to `Wgs84`. Additive optional key within sidecar
     /// schema v1 — no `sidecar_schema` bump. `datum` travels with `lat`/`lon` in one
     /// atomic `gps` write, so no CRDT merge rule changes.
-    #[serde(default, skip_serializing_if = "GpsDatum::is_wgs84")]
+    #[serde(skip_serializing_if = "GpsDatum::is_wgs84")]
     pub datum: GpsDatum,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Gps { required lat, required lon, required source, default datum, });
+
 /// An AI-suggested tag (kept in a structurally separate OR-set from user tags).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiTag {
     /// The tag text.
@@ -110,7 +136,13 @@ pub struct AiTag {
     pub model_id: String,
     /// The model version.
     pub model_version: String,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(AiTag { required tag, required model_id, required model_version, });
 
 /// Role of an asset within a stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +158,7 @@ pub enum StackRole {
 }
 
 /// Stack grouping for this asset. Metadata only; it never touches asset bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StackMembership {
     /// The stack id.
@@ -138,7 +170,13 @@ pub struct StackMembership {
     pub role: StackRole,
     /// Ordering within the stack (burst sequence, chapter index).
     pub member_index: Option<u32>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(StackMembership { required stack_id, required stack_type, required role, optional member_index, });
 
 /// Trinary culling flag ([Culling](/design/organization/#culling)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +191,8 @@ pub enum CullFlag {
     /// Marked for rejection (filtered out, candidate for batch delete).
     Reject,
 }
+
+closed_value!(CullFlag, GpsDatum, GpsSource, StackRole, StackType);
 
 /// Declares the sidecar's keys once: the struct, its encoder, its decoder and, under `schema`,
 /// the description the docs are generated from all expand from the same rows, so a key cannot
@@ -203,6 +243,12 @@ macro_rules! sidecar_fields {
                     m.push((Value::Text("signature".to_string()), to_value(sig)));
                 }
                 m
+            }
+
+            /// Drop every key this build does not know, at every depth, and count them.
+            pub(super) fn forget_unknown(&mut self) -> usize {
+                let known = 0 $($( + OpenValue::forget_unknown(&mut self.$name) )+)+;
+                known + std::mem::take(&mut self.unknown).len()
             }
 
             /// Build a sidecar from its schema version and text-keyed entries. Whatever no row
@@ -268,15 +314,19 @@ sidecar_fields! {
         required uuid: Uuid as "UUIDv7",
         /// Canonical plaintext digest; algorithm and length are fixed by `crypto_suite_id`.
         required hash: Hash32,
-        /// Capture time **as imported** (A1). A user's correction never overwrites it.
+        /// Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A
+        /// user's correction never overwrites it.
         ///
-        /// RFC3339 capture time **as imported**: what the original's own metadata (or the
+        /// A [`CaptureTime`] **as imported**: what the original's own metadata (or the
         /// exporter's record it was folded with) said when the asset entered the library. A
         /// user's correction never overwrites it; it lands in
         /// [`capture_timestamp_user`](Self::capture_timestamp_user), and
         /// [`effective_capture_timestamp`](Self::effective_capture_timestamp) is the instant the
         /// asset is dated by.
         required capture_timestamp: String as "RFC3339",
+        /// How the as-imported capture time got its offset (A9). Absent when the time is not the
+        /// original's own.
+        optional capture_tz: Option<CaptureTz>,
         /// The user's capture-time correction (A2). Absent until first written.
         ///
         /// The user's capture-time correction: an LWW register over an RFC3339 instant, written by
@@ -288,6 +338,11 @@ sidecar_fields! {
         required import_timestamp: String as "RFC3339",
         /// Canonical media type, from a closed set (E1, E2).
         required content_type: String,
+        /// The kind of capture, as imported (E3). Absent for an ordinary capture.
+        optional media_subtype: Option<MediaSubtype>,
+        /// The name the original had when it entered the library (N1–N5). Absent when unknown.
+        /// Stripped on export.
+        optional original_filename: Option<String>,
         /// Pixel dimensions. Absent when unknown.
         optional dimensions: Option<Dimensions>,
     }
@@ -303,8 +358,8 @@ sidecar_fields! {
         /// Caption, at most 4096 bytes. Displaced values stay in the register's `superseded` log
         /// (L6).
         required caption: Lww<String>,
-        /// Rating.
-        required rating: Lww<u8>,
+        /// Rating. Keeps no displaced values.
+        required rating: LwwLatest<u8>,
     }
     group "Organization" {
         /// Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first
@@ -341,6 +396,8 @@ sidecar_fields! {
     group "Identifiers" {
         /// Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.
         optional camera_id: Option<CameraId>,
+        /// The lens and the exposure, as imported (K1–K6). Absent when the original records none.
+        optional capture_settings: Option<CaptureSettings>,
         /// Importing device. Nil on export.
         required device_id: Uuid as "UUIDv4",
         /// Authenticated import session. Nil on export.
@@ -427,7 +484,12 @@ fn take_required<T: for<'de> Deserialize<'de>>(
 }
 
 impl SidecarV1 {
-    /// The capture instant the asset is dated by: the user's correction when one was ever
+    /// The capture time the asset is dated by, `None` when its text is none.
+    pub fn effective_capture_time(&self) -> Option<CaptureTime> {
+        self.effective_capture_timestamp().parse().ok()
+    }
+
+    /// The capture time the asset is dated by, as written: the user's correction when one was ever
     /// written, else the as-imported [`capture_timestamp`](Self::capture_timestamp).
     pub fn effective_capture_timestamp(&self) -> &str {
         self.capture_timestamp_user
@@ -501,6 +563,14 @@ impl SidecarV1 {
         )
     }
 
+    /// Whether the write that made this sidecar is the one `manifest` records: both name the same
+    /// prior record, or neither names one (P2). A sidecar that names another is an older or a
+    /// newer version of the metadata than the one `manifest` seals.
+    #[must_use]
+    pub fn is_sealed_by(&self, manifest: &ManifestCore) -> bool {
+        self.provenance_chain_hash == manifest.prior_provenance_hash
+    }
+
     /// The highest `add_id.counter` `device` has written into any `AddId`-bearing OR-set of this
     /// sidecar — user tags, AI tags, and every region's labels, live or deleted — or `None` if it
     /// wrote none. The floor a restarting device reseeds its counter from.
@@ -526,8 +596,7 @@ impl SidecarV1 {
     ///
     /// [Schema Versioning Rules]: https://docs/design/metadata/#schema-versioning-rules
     pub fn from_canonical_slice(bytes: &[u8], max_known: u16) -> Result<Self, String> {
-        let value: Value =
-            ciborium::de::from_reader(bytes).map_err(|e| format!("cbor decode: {e}"))?;
+        let value = cbor::read_value(bytes).map_err(|e| format!("cbor decode: {e}"))?;
         let Value::Map(entries) = value else {
             return Err("sidecar must be a CBOR map".into());
         };

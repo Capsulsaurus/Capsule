@@ -84,6 +84,11 @@ fn a_record_is_classified_alike_and_a_window_is_never_the_authors_fault() {
         refused(&KEY, b"garbage", AddressCheck::NotChecked),
         Some(Unreadable::Corrupt)
     );
+    let over = vec![0; crate::crypto::encryption::MAX_BLOB_LEN + 1];
+    assert_eq!(
+        refused(&KEY, &over, AddressCheck::Matches),
+        Some(Unreadable::BadStructure)
+    );
     assert_eq!(
         Unreadable::of_blob(&CryptoError::NonceReuse, AddressCheck::Matches),
         None

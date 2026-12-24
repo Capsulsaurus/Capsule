@@ -1441,3 +1441,24 @@ fn an_original_that_does_not_open_is_one_assets_failure() {
     }
     assert_eq!(plaintext_of(&mut art, &Uuid::from_u128(3)), b"sound");
 }
+
+/// A sealed payload that is held whole is refused by the size its entry has, before it is read.
+#[test]
+fn an_entry_over_the_whole_payload_bound_is_refused_by_its_size() {
+    use crate::crypto::encryption::MAX_BLOB_LEN;
+
+    let mut tar = tar::Builder::new(Vec::new());
+    for (path, len) in [("meta/at", MAX_BLOB_LEN), ("meta/over", MAX_BLOB_LEN + 1)] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(len as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, path, std::io::repeat(0).take(len as u64))
+            .unwrap();
+    }
+    let entries = Entries::index(std::io::Cursor::new(tar.into_inner().unwrap())).unwrap();
+    entries.hold_whole("meta/at").unwrap();
+    assert!(matches!(
+        entries.hold_whole("meta/over"),
+        Err(BackupError::Corrupt(_))
+    ));
+}

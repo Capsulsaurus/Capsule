@@ -40791,7 +40791,8 @@
         "properties": {
           "email": {
             "type": "string",
-            "description": "The address the account is identified by."
+            "maxLength": 254,
+            "description": "The address the account is identified by. An address is at most 254 characters (RFC 5321)."
           },
           "password": {
             "type": "string",
@@ -40907,6 +40908,7 @@
             "description": "The `device_token` an earlier sign-in to this address returned, if the client kept one.\n\nIt opens nothing. It exempts this device from the wait other people's failures at the\naddress have earned. One that does not verify is ignored, not refused."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "email",
@@ -41609,6 +41611,7 @@
             "description": "Every content address the client would be trusting the server with. The verdict is a\nconjunction over exactly these, so a client asks about what it is about to delete."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "asset_id",
@@ -41637,6 +41640,7 @@
             "description": "Ask for the **signed** verdict, bound to this nonce: 32 bytes the client drew fresh for\nthis request, as 64 lowercase hex characters.\n\nWhen present the response carries `attestation`, the same verdicts signed under the\nserver attestation key with this nonce inside the signature, so the client can keep the\nanswer as evidence and a replayed answer to an earlier request is refused.\n\n**Rate-limited per account from the same budget as `deep`.** Unlike `deep`, a throttled\nsigned request is refused whole with `429`: a client that asked for evidence and silently\ngot an unsigned answer would hold nothing it could later show anyone."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "assets"
@@ -41747,6 +41751,7 @@
             "description": "Each asset's chain-head provenance record, base64 of the exact bytes the client holds:\nthe same bytes the feed's `manifest_cbor` carries and an upload's `provenance` blob is."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "manifests"
@@ -41879,6 +41884,7 @@
               "string",
               "null"
             ],
+            "maxLength": 256,
             "description": "An Argon2id **verifier**, 32 bytes as base64, when the link is passphrase-gated.\n\nA verifier and never a passphrase: this is an abuse gate the server checks, which is why\nit is stored here at all — unlike a share link's passphrase, which protects decryption\nand which the server never sees in any form. The salt and the cost it was derived with\nare the link fragment's, for the guest; the server needs neither."
           },
           "sealed_drop_key": {
@@ -42375,6 +42381,7 @@
             "description": "The absolute deadline the whole grant dies at, RFC 3339 — and the only thing that makes\nit **renewable**.\n\nAbsent, the default, is a grant that cannot be refreshed at all: it lives exactly\n`ttl_seconds` and then the owner mints again if they still mean to share. Present, it\nmust be in the future and at most ninety days out."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "peer",
@@ -42521,6 +42528,7 @@
             "description": "The peer's hybrid signature over the canonical CBOR of the fields above, base64."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "reporting_server",
@@ -42579,6 +42587,7 @@
             "description": "The peer's hybrid signature over the canonical CBOR of the fields above and the\n`context` `capsule-federation-hint-v1`, base64."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "home_server",
@@ -42614,6 +42623,7 @@
             "description": "The capability, exactly as the invite carried it."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "issuer",
@@ -43982,6 +43992,7 @@
             "description": "The refresh token issued by a previous login or refresh."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "refresh_token"
@@ -44018,6 +44029,7 @@
         "properties": {
           "content_type": {
             "type": "string",
+            "maxLength": 255,
             "description": "The declared content type, from the link's pinned protocol enum (invariant 27)."
           },
           "size": {
@@ -44049,6 +44061,7 @@
           },
           "kem_ct": {
             "type": "string",
+            "maxLength": 8192,
             "description": "The file's key and its name, encapsulated to the link's Drop Key, base64. Length fixed by\nthe suite (invariant 30), whatever the name."
           },
           "passphrase_proof": {

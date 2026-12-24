@@ -20,6 +20,11 @@ use crate::crypto::{CryptoError, rng};
 /// Length of the per-blob AES-256-GCM nonce (fresh CSPRNG draw per seal).
 pub const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
+/// The most a payload that is sealed and opened whole may hold, sealed: 16 MiB. A sidecar or a
+/// document is a few KiB. A payload that needs more uses STREAM.
+pub const MAX_BLOB_LEN: usize = 16 * 1024 * 1024;
+/// The most plaintext such a payload may hold.
+pub const MAX_BLOB_PLAINTEXT_LEN: usize = MAX_BLOB_LEN - MIN_BLOB_LEN;
 /// Minimum valid blob length: header + empty ciphertext + tag.
 pub const MIN_BLOB_LEN: usize = HEADER_LEN + TAG_LEN;
 
@@ -39,13 +44,15 @@ pub fn seal_blob(
 
 /// [`seal_blob`] with an explicit `nonce`, so a metadata-blob writer can fold that same
 /// nonce into the derived key's salt before sealing (the salt depends on the nonce). The blob is
-/// opened again before it is returned; one that does not open is [`CryptoError::SealedBad`].
+/// opened again before it is returned; one that does not open is [`CryptoError::SealedBad`]. A
+/// `plaintext` over [`MAX_BLOB_PLAINTEXT_LEN`] is [`CryptoError::TooLarge`].
 pub(super) fn seal_blob_with_nonce(
     content_key: &[u8; 32],
     key_epoch: u32,
     nonce: [u8; NONCE_LEN],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
+    check_plaintext_len(plaintext)?;
     let header = BlobHeader::new(BlobKind::SingleShot, content_key, key_epoch, nonce);
     let cipher = header
         .cipher(content_key)
@@ -59,6 +66,19 @@ pub(super) fn seal_blob_with_nonce(
         return Err(CryptoError::SealedBad);
     }
     Ok(out)
+}
+
+/// Refuse a `plaintext` whose sealed form no reader would open.
+pub fn check_plaintext_len(plaintext: &[u8]) -> Result<(), CryptoError> {
+    check_len(plaintext.len(), MAX_BLOB_PLAINTEXT_LEN)
+}
+
+/// [`CryptoError::TooLarge`] when `len` is over `limit`.
+fn check_len(len: usize, limit: usize) -> Result<(), CryptoError> {
+    if len > limit {
+        return Err(CryptoError::TooLarge { len, limit });
+    }
+    Ok(())
 }
 
 /// The 12-byte nonce a single-shot blob carries in its header, needed to re-derive its key before
@@ -75,12 +95,14 @@ pub fn blob_commitment(wire: &[u8]) -> Option<Hash32> {
 }
 
 /// Open a single-shot blob under `content_key`. The header and the commitment are checked first,
-/// so a blob sealed under another key is never decrypted.
+/// so a blob sealed under another key is never decrypted. One over [`MAX_BLOB_LEN`] is refused
+/// before its plaintext is allocated.
 ///
 /// # Errors
 ///
-/// [`CryptoError::Header`] when the header refuses it, [`CryptoError::Auth`] when the tag does.
+/// [`CryptoError::TooLarge`] when it is over the bound, [`CryptoError::Header`] when the header refuses it, [`CryptoError::Auth`] when the tag does.
 pub fn open_blob(content_key: &[u8; 32], wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    check_len(wire.len(), MAX_BLOB_LEN)?;
     let header = BlobHeader::parse(wire)?;
     if header.kind != BlobKind::SingleShot {
         return Err(HeaderError::Disagrees("kind").into());

@@ -351,7 +351,7 @@ fn ffi_manifest_envelope_carries_the_derivative_pair_both_ways() {
 /// A sidecar with an as-imported capture time and, when `corrected` is given, a user correction
 /// in `capture_timestamp_user`.
 fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::SidecarV1 {
-    use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
+    use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
     use capsule_core::sidecar::{Regions, SIDECAR_SCHEMA_V1, SidecarV1};
 
     let mut capture_timestamp_user = Lww::new();
@@ -375,12 +375,16 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        capture_tz: None,
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: uuid::Uuid::from_u128(0xD1),
         session_id: uuid::Uuid::from_u128(0x5E),
         gps: None,
@@ -2104,6 +2108,29 @@ fn ffi_a_tampered_ciphertext_file_quarantines_and_places_nothing() {
         vec!["existing.jpg".to_string()],
         "no staging file is left behind"
     );
+}
+
+/// An open that ends before the workspace even looks at the original leaves no staging file.
+#[test]
+fn ffi_an_open_that_cannot_lock_the_workspace_leaves_no_staging_file() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let blobs = tempfile::TempDir::new().unwrap();
+    let out = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace.create_album("Trip".into()).unwrap();
+    let synced = synced_original(&workspace, &album, original_plaintext(1024), blobs.path());
+    std::thread::scope(|scope| {
+        let poisoned = scope.spawn(|| workspace.with::<()>(|_| panic!("poisons the lock")));
+        assert!(poisoned.join().is_err());
+    });
+
+    let opened = workspace.open_synced_original(
+        synced.head,
+        path_string(&synced.ciphertext_path),
+        path_string(&out.path().join("photo.jpg")),
+    );
+    assert!(matches!(opened, Err(FfiError::Workspace { .. })));
+    assert_eq!(dir_names(out.path()), Vec::<String>::new());
 }
 
 /// The verbs refuse what they cannot act on as typed errors: a missing ciphertext file, a

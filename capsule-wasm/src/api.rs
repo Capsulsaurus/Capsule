@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::{Bytes, BytesMut};
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
+use capsule_core::sharing::MAX_SHARE_RECORD_LEN;
 use http_body_util::{BodyExt as _, Limited};
 use secrecy::SecretString;
 use serde::Serialize;
@@ -292,6 +293,24 @@ impl CapsuleApi {
         Sent: Future<Output = Result<rest::ResponseValue<T>, rest::Error<E>>>,
     {
         to_js(&self.call(MAX_ANSWER_BYTES, send).await?.into_inner())
+    }
+
+    /// One blob a share link serves, of at most `limit` bytes.
+    async fn sealed_blob(
+        &self,
+        limit: usize,
+        opaque_id: String,
+        hash: String,
+    ) -> Result<Vec<u8>, JsValue> {
+        let answer = self
+            .call(limit, async |client: rest::Client| {
+                client.share_blob(opaque_id, hash, None).await
+            })
+            .await?;
+        Ok(match answer.into_inner() {
+            rest::ShareBlobResponse::Status200(bytes)
+            | rest::ShareBlobResponse::Status206(bytes) => bytes.to_vec(),
+        })
     }
 
     async fn done<E, Sent>(&self, send: impl FnOnce(rest::Client) -> Sent) -> Result<(), JsValue>
@@ -579,15 +598,15 @@ impl CapsuleApi {
     /// `GET /s/{opaque_id}/blob/{hash}`: one covered blob, whole and still sealed.
     #[wasm_bindgen(js_name = shareBlob)]
     pub async fn share_blob(&self, opaque_id: String, hash: String) -> Result<Vec<u8>, JsValue> {
-        let answer = self
-            .call(MAX_BLOB_BYTES, async |client: rest::Client| {
-                client.share_blob(opaque_id, hash, None).await
-            })
-            .await?;
-        Ok(match answer.into_inner() {
-            rest::ShareBlobResponse::Status200(bytes)
-            | rest::ShareBlobResponse::Status206(bytes) => bytes.to_vec(),
-        })
+        self.sealed_blob(MAX_BLOB_BYTES, opaque_id, hash).await
+    }
+
+    /// `GET /s/{opaque_id}/blob/{hash}` for the link's own sealed record, which is held whole and
+    /// so is read no further than its bound.
+    #[wasm_bindgen(js_name = shareRecord)]
+    pub async fn share_record(&self, opaque_id: String, hash: String) -> Result<Vec<u8>, JsValue> {
+        self.sealed_blob(MAX_SHARE_RECORD_LEN, opaque_id, hash)
+            .await
     }
 
     /// `POST /d/{opaque_id}`: open a drop's upload.

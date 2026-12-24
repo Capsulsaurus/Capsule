@@ -96,16 +96,4 @@ public struct Gps: Sendable, Equatable, Hashable {
         self.source = source
         self.datum = datum
     }
-
-    /// The export-safe rounding: 2 decimal places, roughly 1 km
-    /// (*Metadata — Privacy on Export*). Applied whenever the asset crosses a
-    /// trust boundary and the user has not opted into full precision.
-    public var roundedForExport: Gps {
-        Gps(
-            latitude: (latitude * 100).rounded() / 100,
-            longitude: (longitude * 100).rounded() / 100,
-            source: source,
-            datum: datum
-        )
-    }
 }

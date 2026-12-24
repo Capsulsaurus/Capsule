@@ -6,7 +6,7 @@ use super::*;
 use crate::crypto::hash::Hash32;
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::StackType;
-use crate::metadata::crdt::{AddId, Lww, Stamp};
+use crate::metadata::crdt::{AddId, Lww, LwwLatest, Stamp};
 use crate::sidecar::region::{Region, RegionShape, Regions, write_region};
 use crate::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, StackMembership, StackRole};
 
@@ -29,6 +29,7 @@ pub(super) fn sidecar() -> SidecarV1 {
         uuid: Uuid::from_u128(0x7777),
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/jpeg".into(),
@@ -37,12 +38,15 @@ pub(super) fn sidecar() -> SidecarV1 {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: DEV,
         session_id: Uuid::from_u128(0x5E),
         gps: None,
@@ -63,6 +67,7 @@ fn join_stack(s: &mut SidecarV1, stack_id: Uuid) {
             stack_type: StackType::Burst,
             role: StackRole::Member,
             member_index: None,
+            unknown: Default::default(),
         }),
         Stamp::new(1, TS, DEV),
     );
@@ -208,6 +213,7 @@ fn ai_tags_never_match_a_user_label_term() {
             tag: "Paris".into(),
             model_id: "m".into(),
             model_version: "1".into(),
+            unknown: Default::default(),
         },
         add(2),
     );

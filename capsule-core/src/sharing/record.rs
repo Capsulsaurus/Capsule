@@ -13,12 +13,12 @@ use uuid::Uuid;
 
 use super::{
     LINK_SECRET_LEN, LinkFragment, LinkKeys, OPAQUE_ID_LEN, ScopeKind, ScopeMaterial, SharingError,
-    WrappedScope, open_scope,
+    WrappedScope, check_record_len, open_scope,
 };
 use crate::cbor;
 use crate::crypto::encryption::{
-    AddressCheck, NO_EPOCH, NONCE_PREFIX_LEN, StreamDecryptor, StreamError, StreamId, Unreadable,
-    open_blob, seal_blob,
+    AddressCheck, MIN_BLOB_LEN, NO_EPOCH, NONCE_PREFIX_LEN, StreamDecryptor, StreamError, StreamId,
+    Unreadable, open_blob, seal_blob,
 };
 use crate::crypto::hash::{Hash32, hash_bytes};
 use crate::crypto::kdf;
@@ -193,7 +193,9 @@ fn metadata_key(link_secret: &[u8; LINK_SECRET_LEN], opaque_id: &[u8; OPAQUE_ID_
 ///
 /// # Errors
 ///
-/// [`SharingError::Crypto`] when a record cannot be serialized.
+/// [`SharingError::TooLarge`] when the record, or the scope a passphrase wraps, is over
+/// [`MAX_SHARE_RECORD_LEN`](super::MAX_SHARE_RECORD_LEN), and [`SharingError::Crypto`] when a
+/// record cannot be serialized.
 pub fn publish_share(
     wrapped: &WrappedScope,
     keys: &LinkKeys,
@@ -206,6 +208,7 @@ pub fn publish_share(
         WrappedScope::Passphrase { .. } => {
             let bytes = cbor::to_canonical_vec(wrapped)
                 .map_err(|_| SharingError::Crypto("wrapped scope serialization failed"))?;
+            check_record_len(bytes.len())?;
             (ScopeSource::Served(hash_bytes(&bytes)), Some(bytes))
         }
     };
@@ -256,6 +259,7 @@ fn seal_record(
     };
     let plaintext = cbor::to_canonical_vec(&signed)
         .map_err(|_| SharingError::Crypto("share metadata serialization failed"))?;
+    check_record_len(plaintext.len() + MIN_BLOB_LEN)?;
     seal_blob(&metadata_key(&keys.secret, opaque_id), NO_EPOCH, &plaintext)
         .map_err(|_| SharingError::Crypto("the sealed share metadata does not open"))
 }
@@ -277,13 +281,16 @@ impl ShareReader {
     ///
     /// [`SharingError::Crypto`] when the blob does not open under this URL (a wrong fragment, a
     /// wrong opaque id, or a tampered blob, which are indistinguishable),
-    /// [`SharingError::NotAuthentic`] when another key signed it or none did, and
+    /// [`SharingError::NotAuthentic`] when another key signed it or none did,
+    /// [`SharingError::TooLarge`] when it is over
+    /// [`MAX_SHARE_RECORD_LEN`](super::MAX_SHARE_RECORD_LEN), and
     /// [`SharingError::Malformed`] when it is not a record this reader understands.
     pub fn open(
         blob: &[u8],
         opaque_id: [u8; OPAQUE_ID_LEN],
         fragment: LinkFragment,
     ) -> Result<Self, SharingError> {
+        check_record_len(blob.len())?;
         let plaintext = open_blob(&metadata_key(&fragment.secret, &opaque_id), blob)
             .map_err(|_| SharingError::Crypto("share metadata decapsulation failed"))?;
         let signed: SignedRecord = cbor::from_slice(&plaintext)

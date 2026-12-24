@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::blob::{NONCE_LEN, blob_nonce, open_blob, seal_blob_with_nonce};
+use super::blob::{NONCE_LEN, blob_nonce, check_plaintext_len, open_blob, seal_blob_with_nonce};
 use super::header::{BlobHeader, BlobKind};
 use super::stream::{AssetEncryption, NONCE_PREFIX_LEN, StreamError, StreamId, seal_stream};
 use crate::crypto::hash::Hash32;
@@ -188,13 +188,15 @@ pub fn encrypt_asset_rekey_stream<R: Read, W: Write>(
 
 /// Seal `plaintext` (a canonical CBOR sidecar) into the metadata blob of `blob_id` under `amk`,
 /// which is of `spent`'s epoch. Returns the wire bytes and the blob key, and records the sealing in
-/// `spent`.
+/// `spent`. A plaintext over the bound a reader opens is [`CryptoError::TooLarge`], and spends
+/// nothing.
 pub fn seal_metadata_blob(
     amk: &Amk,
     blob_id: &Uuid,
     plaintext: &[u8],
     spent: &mut Spent,
 ) -> Result<(Vec<u8>, [u8; 32]), CryptoError> {
+    check_plaintext_len(plaintext)?;
     let epoch = spent.epoch;
     let random = rng::random_array::<NONCE_LEN>;
     let (key, nonce) = spent.draw(MAX_METADATA_SEALS, random, |nonce| {
@@ -207,6 +209,10 @@ pub fn seal_metadata_blob(
 
 /// Seal a signed document's `plaintext` under `amk`, in the metadata-blob wire format with a
 /// fresh nonce, keyed by its `kind` and id.
+///
+/// # Errors
+///
+/// [`CryptoError::TooLarge`] for a plaintext over the bound a reader opens.
 pub fn seal_document(
     amk: &Amk,
     epoch: AmkVersion,
@@ -223,9 +229,9 @@ pub fn seal_document(
 ///
 /// # Errors
 ///
-/// [`CryptoError::Malformed`] when `wire` is no single-shot blob, [`CryptoError::Header`] when it
-/// was sealed under another key, as another kind or for another id, and [`CryptoError::Auth`] when
-/// it was altered.
+/// [`CryptoError::Malformed`] when `wire` is no single-shot blob, [`CryptoError::TooLarge`] when it
+/// is over the bound, [`CryptoError::Header`] when it was sealed under another key, as another kind
+/// or for another id, and [`CryptoError::Auth`] when it was altered.
 pub fn open_document(
     amk: &Amk,
     kind: DocKind,

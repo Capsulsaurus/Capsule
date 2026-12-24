@@ -55,11 +55,11 @@ export const SECTIONS = [
     {
         title: 'CRDT Types',
         intro: 'The shape of each merged value on the wire, over its value type `T`. How each merges is [](/design/metadata/#collaborative-metadata).',
-        types: ['Lww', 'Stamped', 'OrSet', 'AddId', 'AiTag'],
+        types: ['Lww', 'LwwLatest', 'Stamped', 'OrSet', 'AddId', 'AiTag'],
     },
     {
         title: 'Capture and Video Facts',
-        types: ['CaptureSettings', 'VideoInfo'],
+        types: ['CaptureTz', 'CaptureSettings', 'VideoInfo'],
     },
     { title: 'Edits', types: ['EditRecipe', 'CropRect'] },
     {
@@ -71,6 +71,7 @@ export const SECTIONS = [
             'StackType',
             'StackRole',
             'GpsSource',
+            'CaptureTzSource',
             'GpsDatum',
             'HeightReference',
             'AccuracyKind',

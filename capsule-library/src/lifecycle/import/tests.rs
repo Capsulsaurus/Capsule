@@ -14,8 +14,8 @@ use super::*;
 //
 // [precedence rule]: https://docs/design/import/pipeline/#third-party-importers
 
-fn ts(secs: i64) -> Timestamp {
-    Timestamp::from_second(secs).expect("in-range timestamp")
+fn at(secs: i64) -> ResolvedCapture {
+    ResolvedCapture::outside(Timestamp::from_second(secs).expect("in-range timestamp"))
 }
 
 fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
@@ -24,6 +24,7 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
         lon,
         source,
         datum: capsule_core::domain::GpsDatum::Wgs84,
+        unknown: Default::default(),
     }
 }
 
@@ -32,23 +33,28 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
 #[test]
 fn embedded_exif_capture_wins_over_the_folded_record() {
     assert_eq!(
-        folded_capture(Some(1_622_505_600), Some(ts(1_000_000_000))),
-        (1_622_505_600, CaptureSource::Embedded)
+        folded_capture(Some(at(1_622_505_600)), Some(at(1_000_000_000))),
+        (at(1_622_505_600), CaptureSource::Embedded)
     );
 }
 
 #[test]
 fn the_folded_record_fills_capture_when_the_bytes_resolve_none() {
     assert_eq!(
-        folded_capture(None, Some(ts(1_609_502_400))),
-        (1_609_502_400, CaptureSource::Folded)
+        folded_capture(None, Some(at(1_609_502_400))),
+        (at(1_609_502_400), CaptureSource::Folded)
     );
 }
 
 #[test]
 fn capture_falls_back_to_import_time_when_neither_side_has_one() {
     let before = Timestamp::now().as_second();
-    let (secs, source) = folded_capture(None, None);
+    let (capture, source) = folded_capture(None, None);
+    let secs = capture
+        .time
+        .instant_seconds()
+        .expect("a clock reads an instant");
+    assert_eq!(capture.tz, None);
     assert_eq!(source, CaptureSource::ImportTime);
     assert!(secs >= before, "the import clock, not the epoch");
 }
@@ -88,6 +94,8 @@ fn import_bytes_lands_a_signed_asset_and_clears_its_staging_copy() {
     // The extension came off the file name, lowercased, exactly as a file import derives it.
     assert_eq!(ws.asset(&asset).unwrap().ext, "jpg");
     assert!(ws.asset(&asset).unwrap().sidecar.signature.is_some());
+    let named = |ws: &Workspace, id| ws.asset(id).unwrap().sidecar.original_filename.clone();
+    assert_eq!(named(&ws, &asset).as_deref(), Some("IMG_0042.JPG"));
 
     // Move mode released the staged copy: no plaintext is left in the scratch directory.
     let staging = lib.path().join(".library").join("staging");
@@ -447,6 +455,7 @@ fn importer_formed_stack_survives_index_loss_and_rebuild() {
                     StackRole::Member
                 },
                 member_index: Some(seq as u32),
+                unknown: Default::default(),
             }),
             ..Default::default()
         };
@@ -566,6 +575,7 @@ fn stack_membership_register_is_absent_without_a_stack() {
         stack_type: capsule_core::domain::StackType::Burst,
         role: capsule_core::sidecar::sidecar_v1::StackRole::Primary,
         member_index: Some(0),
+        unknown: Default::default(),
     };
     let written = stack_membership_register(Some(membership.clone()), device);
     assert_eq!(written.get(), Some(&Some(membership)));
@@ -774,7 +784,7 @@ fn the_live_index_row_projects_capture_time_from_the_sidecar() {
 
     // Drive them apart in memory: the sidecar says 2001, the shard still says now.
     let corrected = 1_000_000_000;
-    ws.assets.get_mut(&id).unwrap().sidecar.capture_timestamp = capture_rfc3339(corrected);
+    ws.assets.get_mut(&id).unwrap().sidecar.capture_timestamp = at(corrected).time.to_string();
     let asset = ws.assets.get(&id).unwrap();
     assert_ne!(asset.capture_utc, corrected, "the shard is untouched");
     let row = asset_row_from_state(asset);

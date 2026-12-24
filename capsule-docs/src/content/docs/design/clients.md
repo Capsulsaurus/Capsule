@@ -69,7 +69,7 @@ E1. A structure above the client's maximum version is kept byte for byte and nev
 
 E2 (planned #1615). The asset is shown, with a notice that a newer version made it. It is not hidden and not reported as damaged. The core holds such a manifest today, and no client shows the notice.
 
-E3 (planned #1503). Unknown keys inside a known schema survive every rewrite at every depth. Those nested in some values do not yet.
+E3. Unknown keys inside a known schema survive every rewrite at every depth.
 
 E4 (planned #1615). Editing a structure the client cannot fully represent is disabled behind the same notice.
 
@@ -285,4 +285,4 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 
 ## Gaps
 
-Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446) and [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

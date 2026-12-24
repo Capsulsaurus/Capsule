@@ -59,8 +59,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// not returned, because the verified blob has already landed.
     ///
     /// Two failures start over once, from the first byte, because what the partial holds cannot
-    /// be trusted: a flush the disk refused, and a resumed partial whose bytes turn out not to
-    /// be the blob's. A second refused flush is [`FetchError::LocalStorage`]. A disk that is
+    /// be trusted: a flush the disk refused, and bytes that turn out not to be the blob's. A second refused flush is [`FetchError::LocalStorage`]. A disk that is
     /// **full** is neither: the partial is cut back to its last flushed window and kept.
     ///
     /// On [`FetchError::IntegrityFailed`] and [`FetchError::LocalStorage`] the partial is
@@ -161,12 +160,13 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
                 Err(error @ FetchError::IntegrityFailed { .. }) => {
                     drop(file);
                     discard(&partial);
-                    if resumed == 0 || restarted {
+                    if restarted {
                         return Err(error);
                     }
                     tracing::warn!(
                         hash,
-                        "the resumed partial was not the blob's; starting over once"
+                        resumed,
+                        "the bytes were not the blob's; starting over once"
                     );
                     restarted = true;
                 }

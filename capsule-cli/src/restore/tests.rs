@@ -195,9 +195,10 @@ fn options(out: &Path, scope: RestoreScope) -> RestoreOptions {
     }
 }
 
-/// Where a restore into `out` keeps the original addressed by `hash` until it is complete.
-fn staged_original(out: &Scratch, hash: &str) -> PathBuf {
-    out.path().join(STAGING_DIR).join(format!("{hash}.opening"))
+/// Where a restore into `out` keeps `asset`'s original addressed by `hash` until it is complete.
+fn staged_original(out: &Scratch, asset: &Uuid, hash: &str) -> PathBuf {
+    let staging = out.path().join(STAGING_DIR);
+    staging.join(fetch_staging_name(asset, hash))
 }
 
 /// One STREAM chunk, opened, and sealed behind the blob's header: what a resume of these tests holds.
@@ -318,7 +319,7 @@ async fn an_interrupted_restore_resumes_over_whole_window_responses() {
             .all(|(_, max_len)| *max_len == Some(WINDOW)),
         "an unmetered restore still asks for bounded windows"
     );
-    let staged = staged_original(&out, &original.ciphertext_hash);
+    let staged = staged_original(&out, &fx.assets[0], &original.ciphertext_hash);
     assert_eq!(
         std::fs::metadata(&staged)
             .expect("the staging file is kept")
@@ -557,7 +558,7 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     let failed = outcome_of(&first, asset);
     assert_eq!(failed.error.as_ref().expect("a reason").kind, "fetch");
     assert_eq!(failed.fetched_bytes, cut_at);
-    let staged = staged_original(&out, &original.ciphertext_hash);
+    let staged = staged_original(&out, &fx.assets[0], &original.ciphertext_hash);
     assert_eq!(
         std::fs::metadata(&staged)
             .expect("the staging file is kept")
@@ -604,7 +605,7 @@ async fn a_damaged_staging_file_is_dropped_and_the_original_fetched_again() {
     let out = Scratch::new("damaged-out");
     let asset = fx.assets[0];
     let original = fx.entries[0].blobs.original.clone().expect("an original");
-    let staged = staged_original(&out, &original.ciphertext_hash);
+    let staged = staged_original(&out, &fx.assets[0], &original.ciphertext_hash);
     std::fs::create_dir_all(staged.parent().expect("a directory")).expect("staging");
     // One chunk that was never the original's, and the torn start of a second.
     std::fs::write(&staged, vec![0u8; PLAINTEXT_CHUNK + 100]).expect("the staging file writes");
@@ -862,10 +863,15 @@ async fn a_corrupt_blob_is_refused_and_its_staging_file_discarded() {
         summary.outcomes[0].error.as_ref().expect("a reason").kind,
         "fetch"
     );
-    assert!(!staged_original(&out, &original.ciphertext_hash).exists());
+    assert!(!staged_original(&out, &fx.assets[0], &original.ciphertext_hash).exists());
     assert_eq!(
         present_stems(out.path()).expect("the output reads").len(),
         0
+    );
+    assert_eq!(
+        source.requests_for(&original.ciphertext_hash),
+        [0, 0],
+        "it is fetched once more, whole, before it is given up"
     );
 }
 
@@ -932,8 +938,7 @@ async fn bytes_that_disagree_with_a_receipt_are_kept_and_reported() {
         .expect("the run completes");
 
         let failure = summary.outcomes[0].error.as_ref().expect("a reason");
-        let staging = out.path().join(STAGING_DIR);
-        let staged = staging.join(format!("{}.opening", original.ciphertext_hash));
+        let staged = staged_original(&out, &fx.assets[0], &original.ciphertext_hash);
         let kept = staged.with_extension("disagrees");
         assert!(!staged.exists(), "nothing resumes from bad bytes");
         if named {
@@ -1145,7 +1150,7 @@ async fn a_refused_flush_starts_the_original_over_once() {
         "this device's storage failed to save the original: the disk is failing"
     );
     assert_eq!(source.requests_for(&hash), [0, 0], "and never a third time");
-    assert!(!staged_original(&out, &hash).exists());
+    assert!(!staged_original(&out, &fx.assets[0], &hash).exists());
     assert!(present_stems(out.path()).unwrap().is_empty());
 }
 
@@ -1210,7 +1215,7 @@ async fn a_full_disk_at_the_last_flush_keeps_the_staging_file() {
         "write"
     );
     assert_eq!(source.requests_for(&hash), [0], "not downloaded again");
-    assert!(staged_original(&out, &hash).exists());
+    assert!(staged_original(&out, &fx.assets[0], &hash).exists());
 
     let summary = restore_on_a_disk(&fx, &source, &out, vec![Ok(())]).await;
     let outcome = outcome_of(&summary, fx.assets[0]);

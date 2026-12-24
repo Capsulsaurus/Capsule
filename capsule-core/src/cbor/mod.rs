@@ -16,12 +16,15 @@
 pub(crate) mod arbitrary;
 mod encode;
 mod open_map;
+mod unknown;
 
 use ciborium::value::Value;
 pub use open_map::OpenMap;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
+pub use unknown::{OpenValue, Unknown};
+pub(crate) use unknown::{closed_value, merge_unknown, open_record};
 
 /// Errors from (de)serializing through the canonical codec.
 #[derive(Debug, Error)]
@@ -61,6 +64,17 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError
 /// read back; the decoder already refuses that value written as a definite-length bignum,
 /// and this refuses it however else it was framed.
 pub fn canonicalize(bytes: &[u8]) -> Result<Vec<u8>, CanonicalError> {
+    Ok(value_to_canonical_vec(&read_value(bytes)?))
+}
+
+/// Decode CBOR bytes into a [`Value`] whose canonical encoding reads back: the first step of a
+/// document that keeps keys it does not know, and writes them again.
+///
+/// # Errors
+///
+/// [`CanonicalError::Deserialize`] when the bytes are not CBOR, or hold the negative bignum
+/// [`canonicalize`] refuses.
+pub fn read_value(bytes: &[u8]) -> Result<Value, CanonicalError> {
     let value: Value =
         ciborium::de::from_reader(bytes).map_err(|e| CanonicalError::Deserialize(e.to_string()))?;
     if has_unreadable_bignum(&value) {
@@ -68,7 +82,7 @@ pub fn canonicalize(bytes: &[u8]) -> Result<Vec<u8>, CanonicalError> {
             "negative bignum below -2^127 is out of range".into(),
         ));
     }
-    Ok(value_to_canonical_vec(&value))
+    Ok(value)
 }
 
 /// Whether `value` holds a tag-3 bignum whose canonical form the decoder refuses: a

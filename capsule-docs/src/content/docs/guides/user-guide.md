@@ -63,7 +63,7 @@ CLI reference ([](/reference/cli/)) lists them all.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
-  labels, location, capture time.
+  labels, location, capture time, camera, exposure and original file name.
 - `capsule places names --library ./photos` names the places your photos were taken, on this machine
   and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
   language, for both commands. The built-in data knows countries and their regions. For cities,
@@ -71,7 +71,8 @@ CLI reference ([](/reference/cli/)) lists them all.
   detail. It asks public mirrors for those files, which tells them this machine's address and the
   countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
-  EXIF and, with `--apply`, corrects them. `capsule edit location` and
+  EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
+  time zone, which earlier versions dated by the import. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance

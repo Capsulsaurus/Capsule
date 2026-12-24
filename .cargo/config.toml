@@ -1,5 +1,17 @@
-# Repo Cargo config. Scoped strictly to the `wasm32-unknown-unknown` target so host and
-# mobile builds are unaffected.
+# Repo Cargo config.
+
+# The oldest iOS the Rust libraries run on: the app's own floor, `appDeploymentTargets` in
+# capsule-swift/Project.swift. Change the two together. Unset, rustc links for iOS 10 while the C
+# dependencies compile for the SDK's version, and aws-lc then calls `___chkstk_darwin`, which the
+# link for iOS 10 does not find. It is set here because every cargo run reads this file: the CI
+# job, the mise tasks and capsule-swift/Scripts/build-rust-ffi.sh. A value in the environment wins.
+#
+# There is no `MACOSX_DEPLOYMENT_TARGET`. It would apply to the released command-line binaries
+# too, and the app's floor of macOS 26 is above the macOS 15 that builds one of them.
+[env]
+IPHONEOS_DEPLOYMENT_TARGET = "26.0"
+
+# The flags below apply to the `wasm32-unknown-unknown` target only.
 #
 # capsule-core's guest web-upload sealing path (`drop::seal_drop`) draws randomness from
 # `getrandom`, which on `wasm32-unknown-unknown` has no default backend. Select the browser

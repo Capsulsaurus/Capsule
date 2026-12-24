@@ -429,6 +429,61 @@ fn an_interrupted_purge_is_finished_on_the_next_open() {
     assert!(!purge_marker(lib.path(), &gone).exists());
 }
 
+/// A fetch that was cut off keeps the plaintext it opened, so that it can go on; and a process
+/// killed before the original reached its place leaves the whole of it.
+#[test]
+fn a_purge_removes_what_a_fetch_of_the_asset_left_even_when_it_is_interrupted() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 3);
+    let staging = ws.fetch_dir().join(FETCH_STAGING_DIR);
+    fs::create_dir_all(&staging).unwrap();
+    let left = |id: &Uuid| {
+        // Of an original this library has no record of: another device replaced it.
+        let arriving = staging.join(fetch_staging_name(id, &"ab".repeat(32)));
+        [arriving, ws.fetch_dir().join(format!("{id}.jpg"))]
+    };
+    let files: Vec<[PathBuf; 2]> = ids.iter().map(left).collect();
+    for path in files.iter().flatten() {
+        fs::write(path, b"plaintext").unwrap();
+    }
+    let exist = |at: usize| files[at].iter().filter(|path| path.exists()).count();
+
+    ws.soft_delete(&ids[0], 30).unwrap();
+    ws.purge(&ids[0]).unwrap();
+    assert_eq!((exist(0), exist(1), exist(2)), (0, 2, 2));
+
+    // Interrupted before anything went: the marker is all there is.
+    ws.soft_delete(&ids[1], 30).unwrap();
+    ws.mark_purging(&ids[1]).unwrap();
+    drop(ws);
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.asset(&ids[1]).is_none());
+    assert_eq!((exist(1), exist(2)), (0, 2));
+}
+
+/// An earlier build named a file still arriving by its ciphertext alone, so neither a fetch nor a
+/// purge can tell whose it is. The next open removes it, and nothing else that is there.
+#[test]
+fn an_open_removes_a_cut_off_fetch_that_names_no_asset() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (staging, resumable) = {
+        let (ws, ids) = library(&lib, &src, 1);
+        let staging = ws.fetch_dir().join(FETCH_STAGING_DIR);
+        let resumable = staging.join(fetch_staging_name(&ids[0], &"ab".repeat(32)));
+        (staging, resumable)
+    };
+    let unnamed = staging.join(format!("{}.opening", "cd".repeat(32)));
+    let foreign = staging.join("notes.txt");
+    fs::create_dir_all(&staging).unwrap();
+    for path in [&resumable, &unnamed, &foreign] {
+        fs::write(path, b"plaintext").unwrap();
+    }
+
+    Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(!unnamed.exists());
+    assert!(resumable.exists() && foreign.exists());
+}
+
 /// The marker names the chain head it purges, so it can never purge an asset whose chain moved
 /// on: one restored, or deleted again with a new window.
 #[test]

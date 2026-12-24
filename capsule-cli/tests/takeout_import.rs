@@ -49,6 +49,7 @@ use std::process::{Command, Output, Stdio};
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::GpsSource;
 use capsule_library::lifecycle::Workspace;
 use jiff::Timestamp;
@@ -68,8 +69,8 @@ const FAST_KDF: Argon2Params = Argon2Params {
 const BEACH_EXPORTER_TAKEN: i64 = 1_000_000_000;
 /// The exporter's `photoTakenTime` for `plain.jpg`, which nothing in the bytes contests.
 const PLAIN_EXPORTER_TAKEN: i64 = 1_609_502_400;
-/// `beach.jpg`'s embedded `DateTimeOriginal`, as a floating civil time.
-const BEACH_EXIF_CIVIL: &str = "2019-03-04T05:06:07Z";
+/// `beach.jpg`'s embedded `DateTimeOriginal`, at the offset the zone at its fix has.
+const BEACH_EXIF_CIVIL: &str = "2019-03-04T05:06:07+01:00";
 
 // ── Scratch plumbing ─────────────────────────────────────────────────────────
 
@@ -393,8 +394,9 @@ fn capture_secs(ws: &Workspace, bytes: &[u8]) -> i64 {
         .expect("asset")
         .sidecar
         .capture_timestamp
-        .parse::<Timestamp>()
-        .expect("rfc3339 capture timestamp")
+        .parse::<CaptureTime>()
+        .expect("capture time")
+        .order()
         .as_second()
 }
 

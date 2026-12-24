@@ -300,6 +300,13 @@ opt-level = 3
 # nothing else's build.
 [profile.dev.package.gamut-av1]
 opt-level = 3
+# The password derivation. The kill-anywhere suite opens its libraries with the real `capsule`, at
+# the cheapest cost a shipped build accepts. Unoptimized, that unlock takes most of each phase, and
+# the seeded kills land in it and not in the work they are there to cut.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 # The same settings for the test profile, spelled out rather than inherited.
 #

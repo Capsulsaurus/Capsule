@@ -20,12 +20,14 @@ fn sidecar_json(json: &str) -> TakeoutSidecar {
 
 #[test]
 fn taken_time_prefers_embedded_exif_over_exporter() {
-    // EXIF 2021-06-01 00:00:00 UTC == 1622505600; exporter says something else — EXIF wins.
+    // EXIF knows no offset, and the exporter an instant: EXIF wins all the same, and stays floating.
     let exif = exif_floating("2021:06:01 00:00:00");
     let sc = sidecar_json(r#"{"photoTakenTime":{"timestamp":"1000000000"}}"#);
     let m = fold(&exif, Some(&sc), vec![]);
     assert_eq!(m.taken_time_source, FoldSource::Embedded);
-    assert_eq!(m.taken_time.unwrap().as_second(), 1_622_505_600);
+    let taken = m.taken_time.unwrap();
+    assert_eq!(taken.time.to_string(), "2021-06-01T00:00:00");
+    assert_eq!(taken.time.instant_seconds(), None);
 }
 
 #[test]
@@ -34,7 +36,10 @@ fn taken_time_falls_back_to_exporter_when_no_exif() {
     let sc = sidecar_json(r#"{"photoTakenTime":{"timestamp":"1609502400"}}"#);
     let m = fold(&exif, Some(&sc), vec![]);
     assert_eq!(m.taken_time_source, FoldSource::Exporter);
-    assert_eq!(m.taken_time.unwrap().as_second(), 1_609_502_400);
+    assert_eq!(
+        m.taken_time.as_ref().unwrap().time.instant_seconds(),
+        Some(1_609_502_400)
+    );
 }
 
 #[test]
@@ -264,7 +269,10 @@ fn takeout_mapping_table() {
     // Row: taken-time from exporter (no EXIF in the fixture bytes).
     let beach = meta(&ex, tmp.path(), "Vacation/beach.jpg");
     assert_eq!(beach.taken_time_source, FoldSource::Exporter);
-    assert_eq!(beach.taken_time.unwrap().as_second(), 1_622_505_600);
+    assert_eq!(
+        beach.taken_time.as_ref().unwrap().time.instant_seconds(),
+        Some(1_622_505_600)
+    );
     // Row: GPS fold.
     assert_eq!(
         beach.gps.unwrap(),
@@ -284,7 +292,12 @@ fn takeout_mapping_table() {
     // Row: `(1)` duplicate pairs with its own sidecar (counter after the extension).
     let dup = meta(&ex, tmp.path(), "beach(1).jpg");
     assert_eq!(dup.description.as_deref(), Some("Second beach"));
-    assert_eq!(dup.taken_time.unwrap().as_second(), 1_622_509_200);
+    // Row: the record's name, not the one the archive numbered.
+    assert_eq!(dup.original_filename.as_deref(), Some("beach.jpg"));
+    assert_eq!(
+        dup.taken_time.as_ref().unwrap().time.instant_seconds(),
+        Some(1_622_509_200)
+    );
 
     // Row: truncated-filename pairing (no `title`, prefix fallback only).
     let long = meta(
@@ -293,7 +306,10 @@ fn takeout_mapping_table() {
         "this_is_a_very_long_photo_name_1234567.jpg",
     );
     assert_eq!(long.description.as_deref(), Some("Truncated sidecar"));
-    assert_eq!(long.taken_time.unwrap().as_second(), 1_622_700_000);
+    assert_eq!(
+        long.taken_time.as_ref().unwrap().time.instant_seconds(),
+        Some(1_622_700_000)
+    );
 
     // Row: edited/original collapse into ONE stacked candidate.
     let edit_entry = ex
@@ -309,6 +325,18 @@ fn takeout_mapping_table() {
             .members
             .iter()
             .any(|(p, r)| p.ends_with("edit-edited.jpg") && *r == MemberRole::Alternate)
+    );
+    let index = crate::import::SourceMetadataIndex::from_extracted(&ex);
+    let names: Vec<_> = edit_entry
+        .candidate
+        .members
+        .iter()
+        .map(|(path, _)| index.get(path).unwrap().original_filename.as_deref())
+        .collect();
+    assert_eq!(
+        names,
+        [Some("edit.jpg"), None],
+        "an edit keeps its own name"
     );
     // The edited rendition is NOT a standalone entry.
     assert!(
@@ -441,7 +469,10 @@ fn every_non_json_file_is_imported_whatever_its_extension() {
     // Each pairs with its own sidecar where one exists.
     let gif = meta(&ex, tmp.path(), "loop.gif");
     assert_eq!(gif.description.as_deref(), Some("A gif"));
-    assert_eq!(gif.taken_time.unwrap().as_second(), 1_546_300_800);
+    assert_eq!(
+        gif.taken_time.as_ref().unwrap().time.instant_seconds(),
+        Some(1_546_300_800)
+    );
     let webp = meta(&ex, tmp.path(), "sticker.webp");
     assert_eq!(webp.description.as_deref(), Some("A webp"));
     assert!(webp.favorite);

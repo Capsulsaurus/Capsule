@@ -2981,10 +2981,7 @@ async fn fetch_originals(
     workspace: &Workspace,
     wanted: &std::collections::BTreeSet<uuid::Uuid>,
 ) -> Result<std::result::Result<integrity::FetchedOriginals, String>> {
-    let options = restore_options(
-        restore::RestoreScope::Library,
-        workspace.root().join(".library").join("fetch"),
-    );
+    let options = restore_options(restore::RestoreScope::Library, workspace.fetch_dir());
     let remote = remote::RemoteConfig::from_env();
     let fetched =
         remote::fetch_originals(&remote, &session_store()?, workspace, &options, wanted).await;

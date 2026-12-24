@@ -93,6 +93,7 @@ fn a_restored_device_recovers_album_names_and_labels() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
     )
     .unwrap();
@@ -476,6 +477,7 @@ fn an_unreadable_label_record_is_left_out_of_the_export() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
     )
     .unwrap();
@@ -985,6 +987,46 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     assert_eq!(sidecar.caption.get(), a.assets[&held].sidecar.caption.get());
     assert_eq!(sidecar.content_type, content_type);
     assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
+}
+
+/// A peer whose library predates sealed metadata sends no blob, so the held sidecar stays. The
+/// chain it arrives under seals another write, and the sidecar is linked to that one and signed
+/// again, or the next open would refuse the asset.
+#[test]
+fn a_peer_update_with_no_metadata_blob_links_the_held_sidecar_to_its_chain() {
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (mut a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+    let held = *b.assets.keys().next().unwrap();
+    a.set_caption(&held, "the harbour").unwrap();
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
+        .unwrap();
+    // The held sidecar names the create, and the next head seals a write on the caption's record.
+    a.tag_add(&held, "keeper").unwrap();
+    let (mut carried, mut artifact) = restored_from(&a, src.path());
+    let mut restored = carried.remove(&held).unwrap();
+    restored.metadata_blob.clear();
+    let sealing = sealing_manifest(&restored.provenance).unwrap();
+    assert!(!b.assets[&held].sidecar.is_sealed_by(sealing));
+
+    b.apply_peer_restored(&restored, &mut artifact, &a.directory)
+        .unwrap();
+    drop(b);
+
+    let b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
+    let asset = b.asset(&held).expect("the next open admits the asset");
+    assert_eq!(b.local_heads().get(&held), a.local_heads().get(&held));
+    assert!(asset.sidecar.is_sealed_by(sealing));
+    assert_eq!(
+        asset.sidecar.caption.get().map(String::as_str),
+        Some("the harbour")
+    );
+    assert!(asset.sidecar.verify(&b.directory));
+    assert_eq!(b.verify(&held).unwrap(), VerifyOutcome::Accept);
 }
 
 /// A peer asset whose sealed metadata blob is not the one its chain commits to is refused, and

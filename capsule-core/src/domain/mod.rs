@@ -1,3 +1,4 @@
+pub(crate) mod capture_time;
 pub(crate) mod capture_tz_source;
 pub(crate) mod detection_method;
 pub(crate) mod gps_datum;
@@ -7,6 +8,7 @@ pub(crate) mod member_role;
 pub mod model_identity;
 pub(crate) mod stack_type;
 
+pub use capture_time::{CaptureTime, InvalidCaptureTime};
 pub use capture_tz_source::CaptureTzSource;
 pub use detection_method::DetectionMethod;
 pub(crate) use gps_datum::storable;

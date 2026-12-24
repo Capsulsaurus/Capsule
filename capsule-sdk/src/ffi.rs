@@ -1948,10 +1948,10 @@ fn collect_batch(
 }
 
 /// The most [`FfiSession::fetch_metadata_blob`] reads of a metadata blob whose size the feed
-/// does not list (16 MiB, the upload protocol's largest chunk), the bound the CLI's restore
+/// does not list (16 MiB, the bound of every payload that is sealed whole), the bound the CLI's restore
 /// reads one under. A sealed sidecar is a few KiB; the cap only stops a server that keeps
 /// answering full windows from growing the buffer without bound.
-pub const MAX_METADATA_BLOB_BYTES: u64 = crate::upload::PROTOCOL_MAX_CHUNK;
+pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_core::crypto::encryption::MAX_BLOB_LEN as u64;
 
 /// Refuse a `hash` that is not a lowercase hex SHA-256 before it reaches a blob route.
 fn check_content_address(hash: &str) -> Result<(), FfiError> {

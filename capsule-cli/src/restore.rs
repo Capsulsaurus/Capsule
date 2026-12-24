@@ -13,7 +13,7 @@
 //!   staging file. No ciphertext is stored and read again, and whatever the original's size a
 //!   restore holds a few STREAM chunks of it.
 //! - **Resume without re-fetching.** The staging file under `OUT/.capsule-restore/` is named by
-//!   the ciphertext's address, so a later run finds what this one left. It cuts the file back to
+//!   the asset and the ciphertext's address, so a later run finds what this one left. It cuts the file back to
 //!   whole chunks, seals them again under the original's own key, which gives back the exact
 //!   ciphertext they came from, and asks the server only for the bytes after it. The content
 //!   address is still checked over every byte, so a prefix is trusted only once the whole blob
@@ -34,9 +34,11 @@ use capsule_core::crypto::encryption::{Unreadable, held_plaintext};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_core::crypto::verify_asset::PendingReason;
+/// The staging directory under the output directory: originals not yet complete.
+pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 use capsule_library::lifecycle::{
     LifecycleError, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteHead,
-    RemoteOriginal, SyncApplyOutcome, Workspace,
+    RemoteOriginal, SyncApplyOutcome, Workspace, fetch_staging_name,
 };
 use capsule_sdk::fetch::{BlobSource, FetchError, HeldPrefix, RangedFetcher};
 use capsule_sdk::net::{ConnectionClass, StallConfig, SystemClock, TokioSleeper};
@@ -45,9 +47,6 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use tracing::instrument;
 use uuid::Uuid;
-
-/// The staging directory under the output directory: originals not yet complete.
-pub const STAGING_DIR: &str = ".capsule-restore";
 
 /// The largest `Range` window a restore asks for (4 MiB): the most a cut-off run re-fetches.
 pub const RESTORE_RANGE_WINDOW: u64 = 4 * 1024 * 1024;
@@ -538,7 +537,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             original_ciphertext_hash: address,
             local_chain_head,
         };
-        let staged = self.staging.join(format!("{hash}.opening"));
+        let staged = self.staging.join(fetch_staging_name(&head.asset, hash));
         let mut restarted = false;
         loop {
             // Boxed: the attempt holds the whole fetch, which every caller up to the CLI's
@@ -575,7 +574,10 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
                         }
                     }
                 }
-                Attempt::StartOver(failure) if restarted => return Err(failure),
+                Attempt::StartOver(failure) if restarted => {
+                    discard_staged(&staged);
+                    return Err(failure);
+                }
                 Attempt::StartOver(failure) => {
                     tracing::warn!(asset = %head.asset, error = %failure.message, "restore: starting the original over once");
                 }
@@ -647,16 +649,13 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             // Bytes that do not hash to their address are no prefix to resume from.
             Err(error @ FetchError::IntegrityFailed { .. }) => {
                 let failure = AssetRestoreFailure::fetch("original", &error);
-                if resumed {
-                    return Ok(Attempt::StartOver(failure));
-                }
-                discard_staged(staged);
                 let address = remote.original_ciphertext_hash;
-                if self.workspace.holds_receipt_for(&asset, &address) {
+                if !resumed && self.workspace.holds_receipt_for(&asset, &address) {
+                    discard_staged(staged);
                     let failure = AssetRestoreFailure::address_disagreement(&address);
                     return self.keep_disagreeing(hash, size, staged, failure).await;
                 }
-                return Err(failure);
+                return Ok(Attempt::StartOver(failure));
             }
             Err(FetchError::Sink(error)) if is_failed_flush(&error) => {
                 return Ok(Attempt::StartOver(storage_fault(&error)));
@@ -926,10 +925,10 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
     }
 }
 
-/// The most a restore reads of a metadata blob whose size the feed does not list (16 MiB, the
-/// upload protocol's largest chunk). A sealed sidecar is a few KiB; the cap only stops a
+/// The most a restore reads of a metadata blob whose size the feed does not list (16 MiB,
+/// the bound of every payload that is sealed whole). A sealed sidecar is a few KiB; the cap only stops a
 /// server that keeps answering full windows from growing the buffer without bound.
-pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_sdk::upload::PROTOCOL_MAX_CHUNK;
+pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_core::crypto::encryption::MAX_BLOB_LEN as u64;
 
 /// Move a fully written staging file into place as `target`, so that `target` is either absent
 /// or complete: flushed to disk, then renamed (`staging` is under `OUT`, on the same filesystem,

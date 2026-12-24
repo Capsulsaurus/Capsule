@@ -15,6 +15,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
+use capsule_core::cbor::Unknown;
 use capsule_core::metadata::crdt::{AddId, Lww, OrSet, Stamp};
 use capsule_core::sidecar::{
     AlbumDocV1, Region, RegionShape, Regions, SeenVersions, StackDocV1, merge_regions, write_region,
@@ -88,29 +89,39 @@ fn shape(n: u8) -> RegionShape {
     }
 }
 
+/// Keys a newer writer put inside a value.
+fn nested_unknown() -> impl Strategy<Value = Unknown> {
+    unknown().prop_map(|keys| Unknown::try_from(keys).expect("shallow"))
+}
+
 /// One region register: unwritten, deleted, or live with a labels set.
 fn region_register() -> impl Strategy<Value = Lww<Option<Region>>> {
     let written = (1u64..4, 0u8..3, 0u8..3);
-    (0u8..3, written, 0u8..4, or_set()).prop_map(|(kind, (depth, dev, second), s, labels)| {
-        let mut reg = Lww::new();
-        match kind {
-            0 => {}
-            1 => write_region(
-                &mut reg,
-                None,
-                Stamp::new(depth, stamp(second), device(dev)),
-            ),
-            _ => write_region(
-                &mut reg,
-                Some(Region {
-                    shape: shape(s),
-                    labels,
-                }),
-                Stamp::new(depth, stamp(second), device(dev)),
-            ),
-        }
-        reg
-    })
+    let unknown = (nested_unknown(), nested_unknown());
+    (0u8..3, written, 0u8..4, or_set(), unknown).prop_map(
+        |(kind, (depth, dev, second), s, labels, unknown)| {
+            let mut reg = Lww::new();
+            match kind {
+                0 => {}
+                1 => write_region(
+                    &mut reg,
+                    None,
+                    Stamp::new(depth, stamp(second), device(dev)),
+                ),
+                _ => write_region(
+                    &mut reg,
+                    Some(Region {
+                        shape: shape(s),
+                        shape_unknown: unknown.0,
+                        labels,
+                        unknown: unknown.1,
+                    }),
+                    Stamp::new(depth, stamp(second), device(dev)),
+                ),
+            }
+            reg
+        },
+    )
 }
 
 fn regions() -> impl Strategy<Value = Regions> {

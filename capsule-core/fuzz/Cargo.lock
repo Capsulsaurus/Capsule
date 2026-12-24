@@ -254,6 +254,7 @@ dependencies = [
  "hmac",
  "jiff",
  "kamadak-exif",
+ "libm",
  "ml-dsa",
  "ml-kem",
  "openmls",

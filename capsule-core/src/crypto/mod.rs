@@ -67,6 +67,15 @@ pub enum CryptoError {
     #[error("malformed input: {0}")]
     Malformed(&'static str),
 
+    /// A payload that is held whole in memory is over the size it may have.
+    #[error("the payload is {len} bytes; the limit is {limit}")]
+    TooLarge {
+        /// The payload's size.
+        len: usize,
+        /// The most it may be.
+        limit: usize,
+    },
+
     /// A key could not be derived, decoded, or reconstructed from bytes.
     #[error("key error: {0}")]
     Key(&'static str),

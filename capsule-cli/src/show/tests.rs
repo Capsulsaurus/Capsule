@@ -234,8 +234,13 @@ fn sample_view() -> AssetView {
         content_type: "image/jpeg".into(),
         hash: "ab".repeat(32),
         dimensions: Some((8, 8)),
+        original_filename: None,
+        media_subtype: None,
+        camera: None,
+        capture_settings: None,
         capture_timestamp: "2019-03-04T05:06:07Z".into(),
         capture_timestamp_imported: None,
+        capture_tz: None,
         import_timestamp: "2026-09-02T00:00:00Z".into(),
         caption: Some("On the beach".into()),
         rating: Some(5),
@@ -280,17 +285,21 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
             alt: Some(Altitude {
                 m: -12.5,
                 reference: HeightReference::Msl,
+                unknown: Default::default(),
             }),
             accuracy: Some(GpsAccuracy {
                 m: 4.8,
                 kind: AccuracyKind::Bound,
+                unknown: Default::default(),
             }),
             gps_time: Some("2021-06-07T14:03:09Z".into()),
             direction: Some(Bearing {
                 deg: 271.25,
                 reference: Some(NorthReference::Magnetic),
+                unknown: Default::default(),
             }),
             datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+            unknown: Default::default(),
         }),
         ..sample_view()
     };
@@ -329,6 +338,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
             direction: Some(Bearing {
                 deg: 90.0,
                 reference: None,
+                unknown: Default::default(),
             }),
             ..GpsCapture::default()
         }),
@@ -604,5 +614,71 @@ fn the_report_spells_absent_values_as_null() {
     assert_eq!(
         json["dimensions"],
         serde_json::json!({"width": 640, "height": 480})
+    );
+}
+
+/// What the original records about its camera is worded for a reader, and given as stored under
+/// `--json`. An asset without any prints no row for it.
+#[test]
+fn the_camera_and_the_exposure_are_shown() {
+    let labels = ["File name:", "Kind:", "Camera:", "Lens:", "Exposure:"];
+    let shown = |view: &AssetView| -> Vec<String> {
+        rows(view)
+            .into_iter()
+            .filter(|(label, _)| labels.contains(label))
+            .map(|(_, value)| value)
+            .collect()
+    };
+    let mut view = sample_view();
+    assert!(shown(&view).is_empty());
+
+    view.original_filename = Some("IMG_0042.HEIC".into());
+    view.media_subtype = Some(MediaSubtype::Screenshot);
+    view.camera = Some(CameraId {
+        model: "Canon EOS R5".into(),
+        serial: String::new(),
+        unknown: Default::default(),
+    });
+    view.capture_settings = Some(CaptureSettings {
+        camera_make: Some("Canon".into()),
+        lens_make: Some("Sigma".into()),
+        lens_model: Some("50mm F1.4".into()),
+        focal_length: Some([500, 10]),
+        f_number: Some([14, 10]),
+        exposure_time: Some([10, 2500]),
+        iso: Some(400),
+        ..CaptureSettings::default()
+    });
+    assert_eq!(
+        shown(&view),
+        [
+            "IMG_0042.HEIC",
+            "screenshot",
+            "Canon EOS R5",
+            "Sigma 50mm F1.4",
+            "50.0 mm, f/1.4, 1/250 s, ISO 400",
+        ]
+    );
+
+    let json = serde_json::to_value(ShowReport::new(&view, Vec::new())).unwrap();
+    assert_eq!(json["media_subtype"], "screenshot");
+    assert_eq!(json["camera"]["serial"], serde_json::Value::Null);
+    assert_eq!(
+        json["capture_settings"]["exposure_time"],
+        serde_json::json!([10, 2500])
+    );
+}
+
+#[test]
+fn a_time_without_an_offset_is_printed_as_one() {
+    let view = AssetView {
+        capture_timestamp: "2019-03-04T05:06:07".into(),
+        ..sample_view()
+    };
+    let page = render(&view);
+    let captured = page.lines().find(|line| line.contains("Captured:"));
+    assert!(
+        captured.is_some_and(|line| line.ends_with("05:06:07 (local time, offset unknown)")),
+        "{page}"
     );
 }

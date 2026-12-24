@@ -4,7 +4,7 @@ use capsule_core::ml::{CANONICAL_PARTITION, FixtureRunner, TaskKind};
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use tempfile::TempDir;
 
-use super::super::fast_workspace;
+use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
 
 /// A workspace holding one imported asset with `bytes` as its plaintext.
@@ -36,6 +36,7 @@ fn ai_tags_land_in_the_signed_sidecar_and_stay_namespace_separate() {
         tag: tag.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
+        unknown: Default::default(),
     };
 
     // One signed metadata-update carrying two AI tags at the current canonical version.
@@ -109,6 +110,7 @@ fn current_ai_tags_excludes_a_superseded_model_version() {
         tag: format!("t{ver}"),
         model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
+        unknown: Default::default(),
     };
     // One current-version suggestion ("1") and one at a superseded version ("0").
     ws.add_ai_tags(&id, vec![tag("1"), tag("0")]).unwrap();
@@ -268,7 +270,8 @@ fn re_deriving_the_imported_capture_time_never_displaces_a_user_correction() {
     let user = Timestamp::from_second(1_500_000_000).unwrap();
     let exif = Timestamp::from_second(1_000_000_000).unwrap();
     ws.set_capture_timestamp(&id, user).unwrap();
-    ws.correct_imported_capture_timestamp(&id, exif).unwrap();
+    ws.correct_imported_capture_timestamp(&id, ResolvedCapture::outside(exif))
+        .unwrap();
 
     let sidecar = &ws.asset(&id).unwrap().sidecar;
     assert_eq!(sidecar.capture_timestamp, exif.to_string());
@@ -282,9 +285,55 @@ fn re_deriving_the_imported_capture_time_never_displaces_a_user_correction() {
     );
 
     let err = ws
-        .correct_imported_capture_timestamp(&Uuid::now_v7(), exif)
+        .correct_imported_capture_timestamp(&Uuid::now_v7(), ResolvedCapture::outside(exif))
         .unwrap_err();
     assert!(matches!(err, LifecycleError::NotFound(_)), "{err:?}");
+}
+
+/// Re-deriving the capture time replaces `capture_tz` whole, and keeps the keys a newer version put
+/// inside the one it replaces.
+#[test]
+fn re_deriving_the_imported_capture_time_keeps_the_unknown_keys_of_its_zone() {
+    use std::collections::BTreeMap;
+
+    use capsule_core::cbor::Unknown;
+    use capsule_core::domain::CaptureTzSource;
+    use capsule_core::sidecar::CaptureTz;
+    use ciborium::value::Value;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF a newer zone");
+    let newer = BTreeMap::from([("confidence".to_owned(), Value::Integer(3.into()))]);
+    let unknown = Unknown::try_from(newer).unwrap();
+    ws.assets.get_mut(&id).unwrap().sidecar.capture_tz = Some(CaptureTz {
+        unknown: unknown.clone(),
+        ..CaptureTz::new(CaptureTzSource::Floating)
+    });
+
+    let exif = Timestamp::from_second(1_000_000_000).unwrap();
+    let recovered = ResolvedCapture {
+        tz: Some(CaptureTz::new(CaptureTzSource::OffsetExif)),
+        ..ResolvedCapture::outside(exif)
+    };
+    ws.correct_imported_capture_timestamp(&id, recovered)
+        .unwrap();
+
+    let expected = CaptureTz {
+        unknown,
+        ..CaptureTz::new(CaptureTzSource::OffsetExif)
+    };
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.capture_tz.as_ref(),
+        Some(&expected)
+    );
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    drop(ws);
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.capture_tz.as_ref(),
+        Some(&expected)
+    );
 }
 
 /// A location edit is a signed `metadata-update` into the `gps_user` register: a manual fix,
@@ -301,6 +350,7 @@ fn set_location_records_a_manual_fix_beside_the_imported_one() {
         lon: 20.0,
         source: GpsSource::Exif,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     };
     ws.assets.get_mut(&id).unwrap().sidecar.gps = Some(imported.clone());
     let before = chain_len(&ws, &id);
@@ -409,6 +459,25 @@ fn a_bd09_location_edit_is_stored_as_gcj02() {
     assert_eq!(chain_len(&ws, &id), before + 1);
 }
 
+/// L7: a caption of the limit is stored, and a longer one is refused whole and appends nothing.
+#[test]
+fn a_caption_over_the_limit_is_refused_and_appends_nothing() {
+    use capsule_core::sidecar::MAX_CAPTION_BYTES;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF caption limit bytes");
+    let longest = "é".repeat(MAX_CAPTION_BYTES / 2);
+    ws.set_caption(&id, &longest).unwrap();
+    let records = ws.asset(&id).unwrap().chain.records().len();
+
+    let refused = ws.set_caption(&id, &format!("{longest}x"));
+    assert!(matches!(refused, Err(LifecycleError::CaptionTooLong(4097))));
+    let asset = ws.asset(&id).unwrap();
+    assert_eq!(asset.sidecar.caption.get(), Some(&longest));
+    assert_eq!(asset.chain.records().len(), records);
+}
+
 /// The caption and the effective location are projected onto the index row by the same signed
 /// write that records them, and a rebuild from the artifacts on disk projects the same values:
 /// `asset_row_from_state` and `rebuild::signed_asset_row` agree. An empty caption is no caption.
@@ -461,6 +530,7 @@ fn clearing_the_location_clears_the_projected_coordinates() {
         lon: 20.0,
         source: GpsSource::Exif,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     });
     ws.set_caption(&id, "re-indexes the imported fix").unwrap();
     let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
@@ -486,6 +556,7 @@ fn the_ai_tag_sink_impl_round_trips_tags_into_the_signed_sidecar() {
         tag: t.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
+        unknown: Default::default(),
     };
     // Written through the seam, not the inherent method.
     AiTagSink::add_ai_tags(&mut ws, &id, vec![tag("beach"), tag("sunset")]).unwrap();
@@ -696,6 +767,7 @@ fn promote_ai_tag_applies_the_label_rule() {
         tag: tag.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
+        unknown: Default::default(),
     };
     let too_long = "y".repeat(257);
     ws.add_ai_tags(&id, vec![ai(" beach "), ai("   "), ai(&too_long)])

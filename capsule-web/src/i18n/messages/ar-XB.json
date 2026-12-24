@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "\u200f\u202eCapsule is making the keys that protect your library. Each step is listed below.\u202c\u200f",
   "app.enrollment.title": "\u200f\u202eSetting Up This Device\u202c\u200f",
   "app.export.action": "\u200f\u202eExport\u202c\u200f",
-  "app.export.disposition.reduced": "\u200f\u202eReduced to a city\u202c\u200f",
+  "app.export.disposition.reduced": "\u200f\u202eApproximate area only\u202c\u200f",
   "app.export.disposition.removed": "\u200f\u202eRemoved\u202c\u200f",
   "app.export.disposition.retained": "\u200f\u202eKept\u202c\u200f",
   "app.export.field.camera_serial": "\u200f\u202eCamera serial number\u202c\u200f",

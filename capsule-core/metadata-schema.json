@@ -3,16 +3,18 @@
   "schemars": "1.2.3",
   "sources": {
     "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
-    "capsule-core/src/crypto/keys/hybrid_sig.rs": "ea0956ad1a2142184ab3424d04c8c5ac76de8fb3fd7209aa65e1cf77c3c4a834",
+    "capsule-core/src/crypto/keys/hybrid_sig.rs": "5b864ee455a4bc5acaae50de5971b8e3439aaf9005190b04499f9de49365f036",
+    "capsule-core/src/domain/capture_tz_source.rs": "fb9b06bd8461e5a360c42fefcef57234f28a3111f528496ffaa8a34beb6ebb20",
     "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
-    "capsule-core/src/metadata/crdt/lww.rs": "b0d6823c969b152dbe5f0fdbe586d962242dd4777c759a1bb3a1a1a1c3b26520",
-    "capsule-core/src/metadata/crdt/or_set.rs": "94b666d9b38bccb8e521fe41973a7ab13fef4f4ab3ad1cd5b5d0c151e0023e15",
-    "capsule-core/src/sidecar/gps_capture.rs": "692efd70301570fe396f016dbcc9f2c518067af5a64916103c7470f02b7a1438",
-    "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
-    "capsule-core/src/sidecar/region.rs": "1c61494932acaa9f84d8fb8415c3b55ce9ba8ca9543ebb65342818f2c938c9d0",
-    "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "ad7424d761add1bb1a80f4aa19d2142b01af6e434fe3c22b89a653d9708b635f",
+    "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
+    "capsule-core/src/metadata/crdt/or_set.rs": "8b01ca6a6e387cf049ba31f8124378f024326e7cea3675f4d318813862ca4a44",
+    "capsule-core/src/sidecar/capture_facts.rs": "067e94c27cd78860b450313c0e2ce422ad80924b63c1ff18f6c4b048a969b21e",
+    "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
+    "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
+    "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
+    "capsule-core/src/sidecar/schema.rs": "0e60167865399a8c5c01ae28b7308ad367d2089d5b9a51ededb61efc2913dd84",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "504771f0846ca1c24524b7710151719b2037bb5698c81cb5025f13e72a32ba81",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -59,7 +61,15 @@
           "group": "Identity and import",
           "type": "RFC3339",
           "presence": "required",
-          "doc": "Capture time **as imported** (A1). A user's correction never overwrites it.",
+          "doc": "Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A user's correction never overwrites it.",
+          "status": "live"
+        },
+        {
+          "key": "capture_tz",
+          "group": "Identity and import",
+          "type": "CaptureTz",
+          "presence": "optional",
+          "doc": "How the as-imported capture time got its offset (A9). Absent when the time is not the original's own.",
           "status": "live"
         },
         {
@@ -84,6 +94,22 @@
           "type": "String",
           "presence": "required",
           "doc": "Canonical media type, from a closed set (E1, E2).",
+          "status": "live"
+        },
+        {
+          "key": "media_subtype",
+          "group": "Identity and import",
+          "type": "MediaSubtype",
+          "presence": "optional",
+          "doc": "The kind of capture, as imported (E3). Absent for an ordinary capture.",
+          "status": "live"
+        },
+        {
+          "key": "original_filename",
+          "group": "Identity and import",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown. Stripped on export.",
           "status": "live"
         },
         {
@@ -129,9 +155,9 @@
         {
           "key": "rating",
           "group": "Collaborative metadata",
-          "type": "Lww<u8>",
+          "type": "LwwLatest<u8>",
           "presence": "required",
-          "doc": "Rating.",
+          "doc": "Rating. Keeps no displaced values.",
           "status": "live"
         },
         {
@@ -172,6 +198,14 @@
           "type": "CameraId",
           "presence": "optional",
           "doc": "Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.",
+          "status": "live"
+        },
+        {
+          "key": "capture_settings",
+          "group": "Identifiers",
+          "type": "CaptureSettings",
+          "presence": "optional",
+          "doc": "The lens and the exposure, as imported (K1–K6). Absent when the original records none.",
           "status": "live"
         },
         {
@@ -247,30 +281,6 @@
           "status": "live"
         },
         {
-          "key": "media_subtype",
-          "group": "Planned",
-          "type": "MediaSubtype",
-          "presence": "optional",
-          "doc": "The kind of capture, as imported (E3). Absent for an ordinary capture.",
-          "status": "planned"
-        },
-        {
-          "key": "original_filename",
-          "group": "Planned",
-          "type": "String",
-          "presence": "optional",
-          "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown.",
-          "status": "planned"
-        },
-        {
-          "key": "capture_settings",
-          "group": "Planned",
-          "type": "CaptureSettings",
-          "presence": "optional",
-          "doc": "The lens and the exposure (K1–K6). Absent when the original records none.",
-          "status": "planned"
-        },
-        {
           "key": "video",
           "group": "Planned",
           "type": "VideoInfo",
@@ -322,7 +332,7 @@
     },
     {
       "name": "AddId",
-      "doc": "A per-device, per-(asset, OR-set) monotonic add identifier.",
+      "doc": "A per-device, per-(asset, OR-set) monotonic add identifier. An identifier is compared whole, so one with a key this build does not know does not decode.",
       "status": "live",
       "kind": "record",
       "fields": [
@@ -440,7 +450,7 @@
     {
       "name": "CaptureSettings",
       "doc": "The lens and the exposure, from the original's EXIF. Every rational is kept as stored (K3) and every string cleaned and bounded (K4).",
-      "status": "planned",
+      "status": "live",
       "kind": "record",
       "fields": [
         {
@@ -448,70 +458,119 @@
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `Make`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "lens_make",
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `LensMake`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "lens_model",
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `LensModel`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "focal_length",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `FocalLength`: millimetres, the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "focal_length_35mm",
           "type": "u32",
           "presence": "optional",
-          "doc": "EXIF `FocalLengthIn35mmFilm`.",
-          "status": "planned"
+          "doc": "EXIF `FocalLengthIn35mmFilm`. Absent when the original says it does not know.",
+          "status": "live"
         },
         {
           "key": "f_number",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `FNumber`: the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "exposure_time",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `ExposureTime`: seconds, the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "iso",
           "type": "u32",
           "presence": "optional",
           "doc": "EXIF `PhotographicSensitivity`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "exposure_bias",
           "type": "[i32; 2]",
           "presence": "optional",
           "doc": "EXIF `ExposureBiasValue`: EV, the signed rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "flash_fired",
           "type": "bool",
           "presence": "optional",
           "doc": "EXIF `Flash`, bit 0.",
-          "status": "planned"
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureTz",
+      "doc": "How the capture time got its offset.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "source",
+          "type": "CaptureTzSource",
+          "presence": "required",
+          "doc": "Where the offset came from.",
+          "status": "live"
+        },
+        {
+          "key": "zone",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The IANA name of the time zone at the original's fix, when it was looked up.",
+          "status": "live"
+        },
+        {
+          "key": "zone_db",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The version of the zone boundaries `zone` was looked up in.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureTzSource",
+      "doc": "Where the offset of a capture time came from.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "offset_exif",
+          "doc": "The original records it."
+        },
+        {
+          "value": "gps_lookup",
+          "doc": "The time zone at the original's own fix had it then."
+        },
+        {
+          "value": "floating",
+          "doc": "Nobody knows it: the time is what the clock showed."
         }
       ]
     },
@@ -903,6 +962,21 @@
       ]
     },
     {
+      "name": "LwwLatest<T>",
+      "doc": "An LWW register that keeps only its current write: a rating someone changed is not worth offering back.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "current",
+          "type": "Option<Stamped<T>>",
+          "presence": "required",
+          "doc": "The current authoritative value, if any.",
+          "status": "live"
+        }
+      ]
+    },
+    {
       "name": "Lww<T>",
       "doc": "An LWW register that also retains displaced writes, highest stamp first.",
       "status": "live",
@@ -927,7 +1001,7 @@
     {
       "name": "MediaSubtype",
       "doc": "The kind of capture, where it is not an ordinary one.",
-      "status": "planned",
+      "status": "live",
       "kind": "enum",
       "values": [
         {

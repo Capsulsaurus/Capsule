@@ -374,6 +374,7 @@ impl std::fmt::Debug for HybridVerifyingKey {
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "HybridSignature"))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SigWire {
     /// The classical half: Ed25519 (64 bytes), or DER-encoded ECDSA-P256.
     #[serde(with = "serde_bytes")]

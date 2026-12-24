@@ -3,7 +3,9 @@ use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
 use exif::{DateTime as ExifDateTime, In, Reader, Tag, Value};
 use jiff::civil;
 
+use super::camera::{camera_id, capture_settings, is_screenshot};
 use super::gps::{ExifLocation, read_location};
+use crate::sidecar::{CameraId, CaptureSettings, MediaSubtype};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExifExtract {
@@ -11,8 +13,12 @@ pub struct ExifExtract {
     pub offset_time_original: Option<String>, // e.g. "+09:00"
     /// The GPS IFD's location, in a storable datum; `None` without a valid fix.
     pub gps: Option<ExifLocation>,
-    pub make: Option<String>,
-    pub model: Option<String>,
+    /// The camera body.
+    pub camera_id: Option<CameraId>,
+    /// The lens and the exposure.
+    pub capture_settings: Option<CaptureSettings>,
+    /// The kind of capture the file marks itself as; `None` for an ordinary one.
+    pub media_subtype: Option<MediaSubtype>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration_ms: Option<u64>, // For video; not from EXIF — always None from this extractor
@@ -37,17 +43,7 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtract {
     let Ok(exif) = Reader::new().read_from_container(reader) else {
         // Not a valid EXIF container — return all-None result
-        return ExifExtract {
-            date_time_original: None,
-            offset_time_original: None,
-            gps: None,
-            make: None,
-            model: None,
-            width: None,
-            height: None,
-            duration_ms: None,
-            content_identifier: None,
-        };
+        return ExifExtract::default();
     };
 
     // DateTimeOriginal.
@@ -99,18 +95,6 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     // GPS: tag values to a validated, storable location (`exif::gps`, through geocoordinates).
     let gps = read_location(&exif);
 
-    // Make
-    let make = exif
-        .get_field(Tag::Make, In::PRIMARY)
-        .map(|field| field.display_value().to_string())
-        .map(|s| strip_quotes(&s));
-
-    // Model
-    let model = exif
-        .get_field(Tag::Model, In::PRIMARY)
-        .map(|field| field.display_value().to_string())
-        .map(|s| strip_quotes(&s));
-
     // Width (PixelXDimension)
     let width = exif
         .get_field(Tag::PixelXDimension, In::PRIMARY)
@@ -137,21 +121,13 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         date_time_original,
         offset_time_original,
         gps,
-        make,
-        model,
+        camera_id: camera_id(&exif),
+        capture_settings: capture_settings(&exif),
+        media_subtype: is_screenshot(&exif).then_some(MediaSubtype::Screenshot),
         width,
         height,
         duration_ms: None,
         content_identifier,
-    }
-}
-
-fn strip_quotes(s: &str) -> String {
-    let s = s.trim();
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        s[1..s.len() - 1].to_string()
-    } else {
-        s.to_string()
     }
 }
 

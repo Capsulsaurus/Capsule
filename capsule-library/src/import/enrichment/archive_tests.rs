@@ -1,6 +1,7 @@
 use std::fs;
 
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::domain::{CaptureTime, CaptureTzSource};
 use jiff::Timestamp;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -182,8 +183,9 @@ fn capture_secs(ws: &Workspace, id: &Uuid) -> i64 {
         .expect("asset")
         .sidecar
         .capture_timestamp
-        .parse::<Timestamp>()
-        .expect("rfc3339 capture timestamp")
+        .parse::<CaptureTime>()
+        .expect("capture time")
+        .order()
         .as_second()
 }
 
@@ -205,9 +207,12 @@ fn embedded_exif_beats_the_exporter_and_the_exporter_authoritative_fields_land()
     // absent, the exporter would win by default.
     assert_eq!(
         capture_secs(&ws, &id),
-        1_622_505_600 + 12 * 3600,
+        1_622_505_600 + 11 * 3600,
         "the file's own EXIF capture time must win over the exporter's"
     );
+    // Its offset is the one the zone at its fix has: an hour ahead of UTC, at 10°N 20°E.
+    let tz = sidecar.capture_tz.as_ref().expect("an EXIF time");
+    assert_eq!(tz.source, CaptureTzSource::GpsLookup);
 
     // Row: GPS fold — the embedded fix wins, and is recorded as EXIF-sourced.
     let gps = sidecar.gps.as_ref().expect("a fix reached the sidecar");
@@ -249,6 +254,7 @@ fn embedded_exif_beats_the_exporter_and_the_exporter_authoritative_fields_land()
         .expect("the enriched asset is in the timeline");
     assert_eq!(row.rating, i64::from(FAVORITE_RATING));
     assert_eq!(row.capture_timestamp, 1_622_505_600 + 12 * 3600);
+    assert_eq!(row.capture_utc, Some(1_622_505_600 + 11 * 3600));
 }
 
 #[test]
@@ -325,7 +331,7 @@ fn an_edit_then_a_re_import_keeps_both_the_imported_and_the_user_values() {
     let check = |ws: &Workspace| {
         let sidecar = &ws.asset(&id).expect("asset").sidecar;
         // As imported: the file's own EXIF, exactly as the first import recorded it.
-        assert_eq!(capture_secs(ws, &id), 1_622_505_600 + 12 * 3600);
+        assert_eq!(capture_secs(ws, &id), 1_622_505_600 + 11 * 3600);
         let imported = sidecar.gps.as_ref().expect("the EXIF fix is kept");
         assert_eq!((imported.lat, imported.lon), (10.0, 20.0));
         assert_eq!(imported.source, GpsSource::Exif);
@@ -382,6 +388,41 @@ fn an_edit_then_a_re_import_keeps_both_the_imported_and_the_user_values() {
         .expect("index")
         .expect("back in the rebuilt index");
     assert_eq!(rebuilt.capture_timestamp, 1_000_000_000);
+}
+
+/// A camera that wrote no offset: neither UTC, nor the exporter's instant, nor the import clock
+/// takes the place of what its clock showed, and a rebuilt index says the same.
+#[test]
+fn a_capture_time_without_an_offset_is_kept_as_the_clock_showed_it() {
+    let src = TempDir::new().expect("src");
+    let lib = TempDir::new().expect("lib");
+    let bytes = jpeg_with_exif(b"2021:06:01 12:00:00\0", None);
+    write(&src.path().join("Photos/IMG_1.jpg"), &bytes);
+    write(
+        &src.path().join("Photos/IMG_1.jpg.json"),
+        br#"{"title":"IMG_1.jpg","photoTakenTime":{"timestamp":"1000000000"}}"#,
+    );
+    let mut ws = signed_workspace(lib.path());
+    import_archive(src.path(), &mut ws);
+    let id = asset_for(&ws, &bytes);
+
+    let sidecar = &ws.asset(&id).expect("asset").sidecar;
+    assert_eq!(sidecar.capture_timestamp, "2021-06-01T12:00:00");
+    let tz = sidecar.capture_tz.as_ref().expect("an EXIF time");
+    assert_eq!(tz.source, CaptureTzSource::Floating);
+
+    let row = ws.db().find_by_uuid(&id.to_string());
+    let row = row.expect("index").expect("indexed");
+    assert_eq!(row.capture_timestamp, 1_622_505_600 + 12 * 3600);
+    assert_eq!(row.capture_utc, None);
+    assert_eq!(row.capture_tz_source.as_deref(), Some("floating"));
+    drop(ws);
+
+    std::fs::remove_file(lib.path().join("index/library.sqlite")).expect("drop index");
+    let library = crate::library::open_library(lib.path()).expect("library");
+    crate::library::rebuild_index(&library).expect("rebuild");
+    let rebuilt = library.db.find_by_uuid(&id.to_string()).expect("index");
+    assert_eq!(rebuilt.as_ref(), Some(&row));
 }
 
 // ── Byte stability ──────────────────────────────────────────────────────

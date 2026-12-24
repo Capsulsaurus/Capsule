@@ -255,7 +255,7 @@ proptest! {
                 lat,
                 lon,
                 source: GpsSource::Exif,
-                datum: if china { GpsDatum::Gcj02 } else { GpsDatum::Wgs84 },
+                datum: if china { GpsDatum::Gcj02 } else { GpsDatum::Wgs84 }, unknown: Default::default(),
             });
             if hidden {
                 let device = sidecar.device_id;

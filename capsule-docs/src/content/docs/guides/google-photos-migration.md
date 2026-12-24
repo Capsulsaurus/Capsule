@@ -75,6 +75,8 @@ hash.
 | From Takeout         | Becomes                                                                             |
 | -------------------- | ----------------------------------------------------------------------------------- |
 | Capture time and GPS | The file's own EXIF wins; the JSON fills gaps. Google's `(0, 0)` means no location. |
+| EXIF time, no offset | The offset of the time zone at the EXIF location; else kept as local time           |
+| JSON title           | The original file name, even where the archive shortened or numbered it             |
 | Description          | Caption                                                                             |
 | Favorite             | 5-star rating (Capsule has no separate favorite flag)                               |
 | Album                | A user tag with the album title; assets land in the library's default album         |

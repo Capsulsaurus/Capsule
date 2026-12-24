@@ -59,15 +59,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
-use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
+use capsule_core::crypto::provenance::{Action, ProvenanceRecord, sealing_manifest};
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::shape;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::bounded::read_whole;
 use crate::db::LocationRow;
-use crate::db::rows::{AssetRow, AssetStackRow, StackMemberRow};
+use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 
@@ -198,7 +199,7 @@ pub(crate) fn reindex_sidecars(
 /// Read and decode one `{uuid}.cbor` as the signed shape, warning (and returning `None`) when
 /// it is unreadable or any other shape.
 fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
-    let bytes = match fs::read(path) {
+    let bytes = match read_whole(path) {
         Ok(b) => b,
         Err(e) => {
             tracing::warn!(
@@ -220,7 +221,7 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
                 shape = "sidecar-v1-signed",
                 "rebuild_index: decoded sidecar"
             );
-            let facts = chain_facts(&dir, &sidecar.uuid)?;
+            let facts = chain_facts(&dir, &sidecar)?;
             Some(SignedOnDisk { sidecar, facts })
         }
         Err(signed_err) => {
@@ -275,7 +276,8 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
 /// state (a `delete` moves an asset to trash, a later `trash-restore` brings it back) and for
 /// the owning album (the head manifest names it). Signatures are not checked here; see the
 /// module docs.
-fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
+fn chain_facts(dir: &Path, sidecar: &SidecarV1) -> Option<ChainFacts> {
+    let asset_id = &sidecar.uuid;
     let path = dir.join(format!("{}.provenance.cbor", asset_id.simple()));
     let bytes = match fs::read(&path) {
         Ok(b) => b,
@@ -304,6 +306,13 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
 
     // A chain with no record says as little as a missing one.
     let head = records.last()?;
+    if !sealing_manifest(&records).is_some_and(|sealing| sidecar.is_sealed_by(sealing)) {
+        tracing::warn!(
+            asset_id = %asset_id,
+            "rebuild_index: the chain seals another version of this sidecar; it is not indexed"
+        );
+        return None;
+    }
     let mut facts = ChainFacts {
         album_id: Some(head.manifest.core.album_id.to_string()),
         ..ChainFacts::default()
@@ -340,15 +349,7 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
 fn signed_asset_row(s: &SidecarV1, facts: &ChainFacts, prior: Option<&AssetRow>) -> AssetRow {
     // The timeline is dated by the user's correction when there is one, else the as-imported
     // instant — the same rule the write path applies.
-    let capture = s.effective_capture_timestamp();
-    let capture_utc = rfc3339_to_secs(capture);
-    if capture_utc.is_none() {
-        tracing::warn!(
-            asset_id = %s.uuid,
-            capture_timestamp = %capture,
-            "rebuild_index: unparseable capture timestamp; indexing it as the epoch"
-        );
-    }
+    let capture = CaptureColumns::of(s);
     // Three cases, and the middle one is why this matches on `get()` rather than flattening
     // through `and_then(Option::as_ref)`: a *stamped* `None` and a *never-written* register are
     // different facts, and collapsing them resurrects placement the user deliberately removed.
@@ -385,9 +386,9 @@ fn signed_asset_row(s: &SidecarV1, facts: &ChainFacts, prior: Option<&AssetRow>)
         } else {
             "photo".to_string()
         },
-        capture_timestamp: capture_utc.unwrap_or(0),
-        capture_utc: Some(capture_utc.unwrap_or(0)),
-        capture_tz_source: None,
+        capture_timestamp: capture.local,
+        capture_utc: capture.utc,
+        capture_tz_source: capture.tz_source,
         import_timestamp: rfc3339_to_secs(&s.import_timestamp).unwrap_or(0),
         hash_sha256: s.hash.to_hex(),
         width: s.dimensions.as_ref().map(|d| i64::from(d.width)),

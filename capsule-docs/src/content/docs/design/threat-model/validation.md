@@ -201,8 +201,8 @@ C8. Discarding the only copy of irreplaceable bytes requires every condition of
 C9 (planned #1580). The client keeps a high-water mark of each user's `directory_version`, and refuses and shows a
 regression. Peering keeps one; the other paths that read a directory do not.
 
-C10 (planned #1606). An OR-set remove of an unobserved `add_id` is refused. The operation refuses it; a merge of another
-replica's set does not.
+C10. An OR-set remove of an unobserved `add_id` is refused, by the edit that would make it and at the decode of another
+replica's set (:rule[design/metadata/merge#O3]).
 
 C11. `revoke_all_sessions` is acted on only with a proof signed by the User IK over a challenge this server issued.
 

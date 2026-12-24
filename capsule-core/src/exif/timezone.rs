@@ -1,91 +1,120 @@
+use std::sync::LazyLock;
+
+use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
+use tzf_rs::DefaultFinder;
 
-use crate::domain::CaptureTzSource;
+use crate::domain::{CaptureTime, CaptureTzSource};
 use crate::exif::ExifExtract;
+use crate::sidecar::CaptureTz;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TimezoneResolution {
-    pub capture_timestamp: Option<i64>, // local wall-clock as Unix epoch (no TZ applied)
-    pub capture_utc: Option<i64>,       // UTC timestamp; None when floating
-    pub capture_tz: Option<String>,     // IANA name or "+HH:MM"; None when floating
-    pub capture_tz_source: Option<CaptureTzSource>,
-    pub tz_db_version: Option<String>,
+/// A capture time, and how far its offset can be trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCapture {
+    /// The time.
+    pub time: CaptureTime,
+    /// Where its offset came from. `None` when the time is not the original's own.
+    pub tz: Option<CaptureTz>,
 }
 
-pub fn resolve_timezone(extract: &ExifExtract) -> TimezoneResolution {
-    let capture_timestamp = extract
-        .date_time_original
-        .and_then(|dt| dt.to_zoned_datetime(TimeZone::UTC).ok())
-        .map(|z| z.timestamp().as_second());
+impl ResolvedCapture {
+    /// An instant from outside the original: an exporter's record, or a clock.
+    #[must_use]
+    pub const fn outside(at: Timestamp) -> Self {
+        Self {
+            time: CaptureTime::utc(at),
+            tz: None,
+        }
+    }
+}
 
-    // Case 1: OffsetTimeOriginal present
-    if let (Some(dt), Some(offset_str)) =
-        (extract.date_time_original, &extract.offset_time_original)
-        && let Some(offset) = parse_offset(offset_str)
+/// The capture time the original records, `None` when it records none.
+///
+/// EXIF holds what the camera's clock showed. That is an instant only beside an offset: the one the
+/// camera wrote, else the one the fix's time zone had then. Without either, or where that zone's
+/// clocks showed the time twice or never, the time stays floating. It is never taken for UTC.
+pub fn resolve_timezone(extract: &ExifExtract) -> Option<ResolvedCapture> {
+    let local = extract.date_time_original?;
+    let at_offset = |offset: Offset| {
+        Some(CaptureTime::Instant {
+            at: offset.to_timestamp(local).ok()?,
+            offset: Some(offset),
+        })
+    };
+
+    if let Some(time) = extract
+        .offset_time_original
+        .as_deref()
+        .and_then(parse_offset)
+        .and_then(at_offset)
     {
-        // A fixed offset is never ambiguous, so this either resolves or the datetime
-        // itself is out of range.
-        let local = dt.to_zoned_datetime(TimeZone::fixed(offset)).ok();
-        let capture_utc = local.map(|t| t.timestamp().as_second());
-        return TimezoneResolution {
-            capture_timestamp,
-            capture_utc,
-            capture_tz: Some(offset_str.clone()),
-            capture_tz_source: Some(CaptureTzSource::OffsetExif),
-            tz_db_version: None,
-        };
+        return Some(ResolvedCapture {
+            time,
+            tz: Some(CaptureTz::new(CaptureTzSource::OffsetExif)),
+        });
     }
 
-    // Case 2: GPS coordinates present → offline timezone lookup. A GCJ-02 fix is at most ~700 m
-    // off its WGS-84 position, far below a time zone's resolution, so it is looked up as is.
-    if let Some(gps) = &extract.gps
-        && let Some((tz_name, tz_db_ver)) = lookup_timezone(gps.lat, gps.lon)
-    {
-        return TimezoneResolution {
-            capture_timestamp,
-            capture_utc: None, // Applying the IANA tz is deferred; leave as None
-            capture_tz: Some(tz_name),
-            capture_tz_source: Some(CaptureTzSource::GpsLookup),
-            tz_db_version: Some(tz_db_ver),
-        };
-    }
-
-    // Case 3: Floating
-    TimezoneResolution {
-        capture_timestamp,
-        capture_utc: None,
-        capture_tz: None,
-        capture_tz_source: Some(CaptureTzSource::Floating),
-        tz_db_version: None,
-    }
+    // A GCJ-02 fix is at most ~700 m off its WGS-84 position, far below a time zone's
+    // resolution, so it is looked up as is.
+    let zone = extract
+        .gps
+        .as_ref()
+        .and_then(|gps| lookup_timezone(gps.lat, gps.lon));
+    let zoned = zone.as_ref().and_then(|(name, _)| {
+        let zone = TimeZone::get(name)
+            .inspect_err(|error| tracing::warn!(name, %error, "capture time: unknown time zone"))
+            .ok()?;
+        let offset = zone.to_ambiguous_timestamp(local).offset();
+        match offset {
+            jiff::tz::AmbiguousOffset::Unambiguous { offset } => at_offset(offset),
+            _ => None,
+        }
+    });
+    Some(match (zone, zoned) {
+        (Some((name, version)), Some(time)) => ResolvedCapture {
+            time,
+            tz: Some(CaptureTz {
+                zone: Some(name),
+                zone_db: Some(version),
+                ..CaptureTz::new(CaptureTzSource::GpsLookup)
+            }),
+        },
+        (zone, _) => ResolvedCapture {
+            time: CaptureTime::Floating(local),
+            // A zone that could not settle the instant still says where the clock stood.
+            tz: Some(CaptureTz {
+                zone_db: zone.as_ref().map(|(_, version)| version.clone()),
+                zone: zone.map(|(name, _)| name),
+                ..CaptureTz::new(CaptureTzSource::Floating)
+            }),
+        },
+    })
 }
 
-fn parse_offset(s: &str) -> Option<Offset> {
-    // Parse "+HH:MM" or "-HH:MM"
-    let s = s.trim();
-    if s.len() < 6 {
-        return None;
-    }
-    let sign: i32 = if s.starts_with('-') { -1 } else { 1 };
-    let parts: Vec<&str> = s[1..].split(':').collect();
-    if parts.len() != 2 {
-        return None;
-    }
-    let hours: i32 = parts[0].parse().ok()?;
-    let minutes: i32 = parts[1].parse().ok()?;
-    let total_secs = sign * (hours * 3600 + minutes * 60);
-    Offset::from_seconds(total_secs).ok()
+/// `±HH:MM`, as EXIF writes an offset. Blank, as it writes an unknown one, is none.
+fn parse_offset(text: &str) -> Option<Offset> {
+    let text = text.trim();
+    let sign = match text.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (hours, minutes) = text[1..].split_once(':')?;
+    let number = |digits: &str| {
+        (digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse::<i32>().ok())
+            .flatten()
+    };
+    let minutes = number(minutes).filter(|minutes| *minutes < 60)?;
+    Offset::from_seconds(sign * (number(hours)? * 3600 + minutes * 60)).ok()
 }
 
+/// The IANA zone at a position, and the version of the boundaries it was looked up in.
 fn lookup_timezone(lat: f64, lon: f64) -> Option<(String, String)> {
-    use tzf_rs::DefaultFinder;
-    let finder = DefaultFinder::new();
-    let tz_name = finder.get_tz_name(lon, lat); // tzf-rs takes (lon, lat)
-    if tz_name.is_empty() {
-        return None;
-    }
-    let tz_db_version = finder.data_version().to_string();
-    Some((tz_name.to_string(), tz_db_version))
+    // Reading the boundaries takes far longer than asking them.
+    static ZONES: LazyLock<DefaultFinder> = LazyLock::new(DefaultFinder::new);
+    let name = ZONES.get_tz_name(lon, lat); // tzf-rs takes (lon, lat)
+    (!name.is_empty()).then(|| (name.to_owned(), ZONES.data_version().to_owned()))
 }
 
 #[cfg(test)]

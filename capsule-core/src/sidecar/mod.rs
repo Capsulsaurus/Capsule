@@ -1,4 +1,5 @@
 pub(crate) mod album_doc;
+pub(crate) mod capture_facts;
 pub(crate) mod export;
 pub mod gps_capture;
 pub(crate) mod label;
@@ -17,6 +18,10 @@ pub(crate) mod smart_album;
 pub(crate) mod stack_doc;
 
 pub use album_doc::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1};
+pub use capture_facts::{
+    CaptureSettings, CaptureTz, MAX_CAPTION_BYTES, MAX_EXIF_TEXT_BYTES, MAX_FILE_NAME_BYTES,
+    MediaSubtype, clean_exif_text, clean_file_name,
+};
 pub use export::{ExportPrivacy, sidecar_for_export};
 pub use gps_capture::GpsCapture;
 pub use label::{LabelError, MAX_LABEL_BYTES, normalize_label};

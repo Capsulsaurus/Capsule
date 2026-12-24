@@ -113,6 +113,7 @@ fn stack_and_album_labels_land_in_their_records() {
                 stack_type: StackType::Burst,
                 role: StackRole::Primary,
                 member_index: None,
+                unknown: Default::default(),
             }),
         )
         .expect("stack");

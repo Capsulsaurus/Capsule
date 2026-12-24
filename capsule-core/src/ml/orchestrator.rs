@@ -269,6 +269,7 @@ pub fn auto_tag<R: ModelRunner, S: AiTagSink>(
                 tag: (*label).to_string(),
                 model_id: canon.model_id.to_string(),
                 model_version: canon.canonical_version.to_string(),
+                unknown: Default::default(),
             });
         }
     }

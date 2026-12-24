@@ -847,9 +847,18 @@ async fn a_verified_head_is_remembered_with_its_wrapped_key() {
         1;
         60
     ]));
+    let mut rewrapped = wrapped.clone();
+    rewrapped.wrapped_file_key = Some(capsule_core::crypto::provenance::WrappedFileKey(vec![
+        2;
+        60
+    ]));
     let derived = core(asset, Action::Replace, None);
 
-    for (seq, core, binds) in [(1, wrapped, true), (2, derived, false)] {
+    for (seq, core, binds) in [
+        (1, wrapped, true),
+        (2, rewrapped, true),
+        (3, derived, false),
+    ] {
         let record = signed(core);
         let entry = FeedEntry {
             manifest_cbor: capsule_core::cbor::to_canonical_vec(&record).expect("encodes"),

@@ -358,6 +358,22 @@ pub enum SharingError {
     /// metadata version, or a record that breaks one of its rules).
     #[error("malformed share material: {0}")]
     Malformed(&'static str),
+    /// The sealed metadata record is over [`MAX_SHARE_RECORD_LEN`]: the link covers more than one
+    /// record can describe.
+    #[error("the share's record is {0} bytes; the limit is {MAX_SHARE_RECORD_LEN}")]
+    TooLarge(usize),
+}
+
+/// The most a link's sealed metadata record may hold: 8 MiB. A record carries a few hundred bytes
+/// per covered asset. A server refuses a longer one, so none is ever published.
+pub const MAX_SHARE_RECORD_LEN: usize = 8 * 1024 * 1024;
+
+/// Refuse a sealed record of `len` bytes that is over [`MAX_SHARE_RECORD_LEN`].
+fn check_record_len(len: usize) -> Result<(), SharingError> {
+    if len > MAX_SHARE_RECORD_LEN {
+        return Err(SharingError::TooLarge(len));
+    }
+    Ok(())
 }
 
 /// Draw a fresh opaque URL-path id: a full 128 bits of CSPRNG entropy, **not** a
