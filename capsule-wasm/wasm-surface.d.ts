@@ -686,6 +686,12 @@ export interface SyncEntry {
      */
     readonly purged?: boolean;
     /**
+     * On a tombstone in the trash, how long after `changed_at` a `trash-restore` is still taken, in
+     * seconds. The window is counted from when the server received the delete, so it is this and
+     * not the record's own `retention_until` a client goes by. Absent for one that never closes.
+     */
+    readonly retention_secs?: number | null;
+    /**
      * The entry's position: the owner's sequence number on the owner's own feed, the album's on
      * an album page. Strictly increasing within a page, and therefore within any album the page
      * touches; the two numberings are not comparable.
@@ -1171,7 +1177,7 @@ export class WasmSealedDrop {
  * Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
  * the core's one projection: the same sections and rows, in the same order, as every other
  * client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
- * `place`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+ * `place`, `otherAlbums`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
  *
  * Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
  * for a sidecar of a newer schema.
