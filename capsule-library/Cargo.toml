@@ -68,7 +68,7 @@ zeroize = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7", "serde"] }
 walkdir = "2"
 # Google Takeout archives read in place (`import::archive`), and the writer of the export's ZIP
-# files (ADR-0052). Its reader parses the central directory and nothing else: entry bytes are
+# files (ADR-0055). Its reader parses the central directory and nothing else: entry bytes are
 # inflated by `flate2` in this crate, against the declared size and CRC. `extract`, where every
 # one of its advisories sits, is never called. Defaults off: they bring C codecs, AES and `time`.
 # Refused: `rc-zip`, which needs `chrono`, and `async_zip` (0.0.x, one maintainer).

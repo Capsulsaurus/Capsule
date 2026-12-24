@@ -1,4 +1,4 @@
-# ADR-0052 — Archives are read with `zip`'s directory parser, not with `rc-zip`
+# ADR-0055 — Archives are read with `zip`'s directory parser, not with `rc-zip`
 
 - **Status:** accepted
 - **Date:** 2026-12-23

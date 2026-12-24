@@ -139,7 +139,7 @@ S3. JSON is `{name}.{ext}.json`, a `capsule-export-sidecar/v1` object: asset id,
 
 ## Archive Format
 
-Archives are written with `zip`, and its directory parser reads them (:adr[0052]).
+Archives are written with `zip`, and its directory parser reads them (:adr[0055]).
 
 :::rules[Archives]{complete}
 

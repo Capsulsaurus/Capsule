@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-11-20
 - **Supersedes:** —
-- **Superseded by:** [ADR-0052](0052-archives-are-read-with-zips-directory-parser.md), for reading
+- **Superseded by:** [ADR-0055](0055-archives-are-read-with-zips-directory-parser.md), for reading
 - **Contract:** [Export — Archive Format](../capsule-docs/src/content/docs/design/export.md#archive-format)
 - **Issues:** —
 

@@ -1,4 +1,4 @@
-//! **E2E case 19** — `capsule import --stream` against the real server: an import that keeps no
+//! **E2E case 23** — `capsule import --stream` against the real server: an import that keeps no
 //! local original.
 //!
 //! The library's own tests drive the window over scripted servers. This one drives what the CLI
@@ -48,7 +48,7 @@ async fn stream(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none() {
+async fn e2e_case_23_a_streaming_import_keeps_no_local_original_and_loses_none() {
     let server = Server::boot().await;
     let mut device = Device::register(&server, "streaming-import").await;
     let source = device.staging.path().join("card");
@@ -138,7 +138,7 @@ async fn e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none()
 /// A run that lost the server keeps the file it was at. The same command goes on: it uploads and
 /// releases that one, though its plan now calls the source a duplicate, and imports the rest.
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_case_19_a_paused_streaming_import_releases_what_it_kept() {
+async fn e2e_case_23_a_paused_streaming_import_releases_what_it_kept() {
     let server = Server::boot().await;
     let mut device = Device::register(&server, "streaming-paused").await;
     let source = device.staging.path().join("card");
