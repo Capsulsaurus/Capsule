@@ -373,46 +373,4 @@ extension FFISyncDriverFixture {
             drains.append(drain)
         }
     }
-
-    /// One write the catalog double was handed, with what the staged plaintext
-    /// held at that moment.
-    struct CatalogCall: Equatable {
-        let action: String
-        let hasMetadata: Bool
-        /// The plaintext's bytes, `nil` when no original was handed over.
-        let original: Data?
-        let originalPath: URL?
-    }
-
-    /// A catalog writer double: records each write and answers it as scripted,
-    /// throwing for the asset ids it is told to.
-    final class RecordingCatalog: FFISyncCatalogWriting, @unchecked Sendable {
-        private let lock = NSLock()
-        private var calls: [CatalogCall] = []
-        private let failing: Set<String>
-
-        init(failing: Set<String> = []) {
-            self.failing = failing
-        }
-
-        var writes: [CatalogCall] {
-            lock.withLock { calls }
-        }
-
-        func write(_ facts: FfiAssetFacts, original: URL?) throws -> FFISyncCatalogWrite {
-            let bytes = try original.map { try Data(contentsOf: $0) }
-            lock.withLock {
-                calls.append(CatalogCall(
-                    action: facts.action,
-                    hasMetadata: facts.metadata != nil,
-                    original: bytes,
-                    originalPath: original
-                ))
-            }
-            if failing.contains(facts.assetId) {
-                throw FfiError.Workspace(detail: "catalog write refused")
-            }
-            return facts.metadata == nil ? .unwritten : .upserted(placedOriginal: original != nil)
-        }
-    }
 }

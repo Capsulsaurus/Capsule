@@ -263,11 +263,7 @@ struct AppEnvironment {
             managed: managed
         )
         protocolVersion = lane.protocolVersion
-        albumProvider = PortBackedAlbumProvider(
-            albums: mock.albums,
-            library: mock.library,
-            protocolVersion: lane.protocolVersion
-        )
+        albumProvider = PortBackedAlbumProvider(albums: mock.albums, library: mock.library, protocolVersion: lane.protocolVersion)
         // Constructed here rather than at its own assignment below because the
         // trash adapter holds the SR1 gate and needs the same authenticator the
         // Security screen reports on — two instances would be two gates.
