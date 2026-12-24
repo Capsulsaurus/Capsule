@@ -214,12 +214,12 @@ D7. The server admits a derivative manifest at finalize only for the session's a
 
 ## Failure Modes
 
-| Failure                                     | Contained by                                                        | Outcome                                  |
-| ------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------- |
-| An old, valid manifest is served again      | The chain, at client and server                                     | Quarantine                               |
-| A suite is downgraded                       | Both signatures                                                     | Quarantine                               |
-| A derivative is poisoned                    | Its chain and signatures                                            | Refused. The existing derivative is kept |
-| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement)  | Refused at upload                        |
+| Failure                                     | Contained by                                                       | Outcome                                  |
+| ------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------- |
+| An old, valid manifest is served again      | The chain, at client and server                                    | Quarantine                               |
+| A suite is downgraded                       | Both signatures                                                    | Quarantine                               |
+| A derivative is poisoned                    | Its chain and signatures                                           | Refused. The existing derivative is kept |
+| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement) | Refused at upload                        |
 
 ## Validation
 
