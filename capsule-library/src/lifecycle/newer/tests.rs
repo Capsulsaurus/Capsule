@@ -325,7 +325,7 @@ fn a_feed_record_is_not_adopted_over_what_a_newer_version_wrote() {
             .b
             .adopt_remote_history(
                 entry(pair.album, &edit, head).head(),
-                &[create.manifest_cbor.clone()],
+                std::slice::from_ref(&create.manifest_cbor),
                 &plaintext,
             )
             .unwrap();

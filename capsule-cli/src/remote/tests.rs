@@ -3710,8 +3710,8 @@ fn from_a_newer_schema(mut entry: serde_json::Value) -> (serde_json::Value, Vec<
 /// library open. The edits of the asset stay refused.
 #[tokio::test]
 async fn a_resync_keeps_what_is_held_from_a_newer_version() {
-    let newer: [fn(serde_json::Value) -> (serde_json::Value, Vec<u8>); 2] =
-        [from_a_later_protocol, from_a_newer_schema];
+    type Rewrite = fn(serde_json::Value) -> (serde_json::Value, Vec<u8>);
+    let newer: [Rewrite; 2] = [from_a_later_protocol, from_a_newer_schema];
     for write in newer {
         for (served_again, with_library) in
             [(true, true), (true, false), (false, true), (false, false)]
