@@ -645,18 +645,20 @@ impl HeldRow {
              AND (tombstoned = 0 OR head IS NOT NULL)",
             [asset_id],
         )?;
-        // The wait goes on through a sync that could not judge the entry, and ends with a refusal.
-        let waiting_since: Option<i64> = match hold.state {
-            HoldState::Pending => conn
-                .query_row(
-                    "SELECT waiting_since FROM synced_held WHERE asset_id = ?1",
-                    [asset_id],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten()
-                .or_else(|| hold.waits_for_a_key().then(|| Timestamp::now().as_second())),
-            HoldState::Quarantined => None,
+        // The wait goes on through a sync that judged nothing of the entry. Any other reason than a
+        // missing key ends it.
+        let waits = hold.waits_for_a_key();
+        let waiting_since: Option<i64> = if waits || hold.judged_nothing() {
+            conn.query_row(
+                "SELECT waiting_since FROM synced_held WHERE asset_id = ?1",
+                [asset_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten()
+            .or_else(|| waits.then(|| Timestamp::now().as_second()))
+        } else {
+            None
         };
         conn.execute(
             "INSERT OR REPLACE INTO synced_held \

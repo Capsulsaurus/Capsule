@@ -100,7 +100,7 @@ O1. A rejected manifest is quarantined with its reason and shown. It is never de
 
 O2. A manifest of a later schema is held verbatim until the client is updated, and nothing in it is relied on.
 
-O3. A pending asset whose key has not come within 7 days is reported to the user, with what brings the key. The wait is counted from the first sync that found the key missing, and the record of it outlives a restart. The key comes from another device of the account, which may be switched off for some days.
+O3. A pending asset whose key has not come within 7 days is reported to the user, with what brings the key. The wait is counted from the first sync that found the key missing, and the record of it outlives a restart. It ends when the asset verifies or is held for another reason, and goes on through a sync that could not judge the asset. The key comes from another device of the account, which may be switched off for some days.
 
 O4. A client that keeps a rejected entry judges it again, so an entry of an epoch above its ledger waits like one whose key is missing. The verifier cannot tell an epoch another device opened from one that was made up, and applies neither.
 
@@ -185,7 +185,7 @@ The negative cases are the point of this page, and each rejection has a test.
 - `capsule-core/src/crypto/verify_derivative/tests.rs`: one test per step, `rejects_a_derivative_transplanted_from_another_asset` among them.
 - Both authorities agree over one history: `authority/openmls_authority/tests.rs::parity_with_reference_authority_over_equivalent_history`.
 - A synced entry before it is listed: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies` and `an_entry_that_does_not_verify_replaces_nothing`.
-- A key that does not come: `capsule-cli/src/remote/tests.rs::an_asset_whose_key_does_not_come_is_reported_after_a_week` and `capsule-cli/src/syncverify/tests.rs::an_epoch_not_known_here_waits_and_a_bad_signature_does_not`.
+- A key that does not come: `capsule-cli/src/remote/tests.rs::an_asset_whose_key_does_not_come_is_reported_after_a_week`, `a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason` and `capsule-cli/src/syncverify/tests.rs::an_epoch_not_known_here_waits_and_a_bad_signature_does_not`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
 - Closed epochs, in the core: `verify_asset/tests.rs::a_create_signed_after_its_epoch_closed_is_held`, `an_admitted_create_cannot_be_exchanged_for_another_of_the_asset`, `a_later_action_of_a_closed_epoch_is_judged_by_its_chain`; `authority/admission/tests.rs::a_create_is_judged_by_every_epoch_closed_since`, `an_admission_needs_the_current_write_key_and_a_live_device`; `authority/reference/tests.rs::a_ledger_carries_what_each_epoch_admitted`; `authority/openmls_authority/accept/tests.rs::a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw`.
 - Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`, `a_rotation_admits_the_create_of_a_purged_asset`, `a_rotation_admits_a_late_create_the_feed_holds`.

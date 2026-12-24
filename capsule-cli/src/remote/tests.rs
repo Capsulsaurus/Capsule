@@ -3733,6 +3733,42 @@ async fn an_asset_whose_key_does_not_come_is_reported_after_a_week() {
     }
 }
 
+/// D3 of #1532's review: once the key is there and something else is missing, no key is waited for,
+/// and a later wait for one starts anew.
+#[tokio::test]
+async fn a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason() {
+    let scratch = Scratch::new();
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    let page: SyncPage = {
+        let (ws, asset) = trash_library(&scratch);
+        let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+        let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session).unwrap();
+        let mut state =
+            SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+        consumer.pull_into(&mut state, 10).await.unwrap()
+    };
+    let hold_as = async |reason: &'static str| {
+        let hold = crate::syncverify::Hold {
+            state: crate::syncverify::HoldState::Pending,
+            reason,
+            detail: String::new(),
+        };
+        let held = HashMap::from([(page.entries[0].asset_id.clone(), hold)]);
+        syncstore::persist_page(&db, &page, &HashSet::new(), &held)
+            .await
+            .expect("kept");
+        let kept = syncstore::unverified(&db).await.expect("reads");
+        assert_eq!(kept[0].reason, reason);
+        kept[0].waiting_since.is_some()
+    };
+    for judged in ["not_admitted", "newer_manifest_version", "server_behind"] {
+        assert!(hold_as("awaiting_keys").await);
+        assert!(hold_as("history_unavailable").await);
+        assert!(!hold_as(judged).await, "{judged}");
+        assert!(!hold_as("history_unavailable").await);
+    }
+}
+
 /// An asset an older build listed, which the server serves from before the head this device took:
 /// no sync can verify it, so once the resync is over it says that the server is behind.
 #[tokio::test]
