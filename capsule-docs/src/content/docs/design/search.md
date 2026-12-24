@@ -271,7 +271,7 @@ H1. At most 20 are kept, on the device only, never synced or backed up. Searches
 - Hostile text, and the capped scan for a short word: `capsule-library/src/db/search/tests.rs`.
 - The CLI: `capsule-cli/tests/json_contract.rs::search_json_finds_suggests_explains_and_remembers`, and with no network in `capsule-cli/tests/places_offline.rs`.
 
-No budget is measured, and no test runs the same search on two targets.
+The budgets were measured by hand, no gate holds a change to them, and no test runs the same search on two targets.
 
 ## Gaps
 
