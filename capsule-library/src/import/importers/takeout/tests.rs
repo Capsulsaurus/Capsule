@@ -895,8 +895,11 @@ fn a_missing_part_stops_the_run() {
 
 // ── Sources, roots and folders ───────────────────────────────────────────
 
-/// The caption each photo of `roots` gets, by its bytes, and what is reported.
-fn captions(roots: &[PathBuf]) -> (BTreeMap<String, Option<String>>, Vec<(PathBuf, ScanNote)>) {
+/// The caption of each photo, by the photo's bytes.
+type Captions = BTreeMap<String, Option<String>>;
+
+/// The caption each photo of `roots` gets, and what is reported.
+fn captions(roots: &[PathBuf]) -> (Captions, Vec<(PathBuf, ScanNote)>) {
     let extracted = TakeoutAdapter::new().extract(roots).unwrap();
     let entries = extracted.entries.iter().map(|entry| {
         let bytes = archive::read_bounded(entry.primary_path(), 1024).unwrap();
