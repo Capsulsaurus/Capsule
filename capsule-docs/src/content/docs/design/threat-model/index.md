@@ -156,7 +156,9 @@ nonce prefix, which breaks the seal of both files (:rule[design/threat-model/ris
 
 A12. The primitives hold, and so do their implementations. Several have never been independently audited, and the
 hybrid combiners are composed in this repository ([](/design/cryptography/)). _If it fails:_ where a construction is
-hybrid, both halves must break before it does. MLS leaf signatures are classical only.
+hybrid, both halves must break before it does. A hybrid device signature covers
+every MLS leaf and KeyPackage, while MLS commits, messages and GroupInfo stay classical
+([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783)).
 
 A13. The recovery secret has at least 128 bits of entropy and only the owner has it. _If it fails:_ whoever reads the
 escrow blob opens the account, and the server always can read the blob.

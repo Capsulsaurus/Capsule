@@ -14,8 +14,8 @@
 //!
 //! # What lives where
 //!
-//! - [`capability`] — the EdDSA-JWT and the codec that mints and reads it, over the **same**
-//!   key the session tokens are signed with, which is the key `server-info` publishes.
+//! - [`capability`] — the JWT and the codec that mints and reads it, under the **same** hybrid
+//!   operational key the session tokens are signed with, which is the key `server-info` publishes.
 //! - [`store`] — [`CapabilityStore`], the record of every capability this server issued. It
 //!   **is** the revocation list: the adapters implement
 //!   [`RevocationList`](crate::discovery::revocation::RevocationList) and
