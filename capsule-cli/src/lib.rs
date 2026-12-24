@@ -4337,7 +4337,13 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
             println!("{}", "Nothing is handed to another device.".yellow());
         }
         for view in &summary.delegations {
-            println!("{}: {}", view.asset_id, view.status);
+            let held = view.server.as_ref().map_or_else(String::new, |server| {
+                format!(
+                    " (the server holds {} of {} blobs)",
+                    server.members_held, server.members
+                )
+            });
+            println!("{}: {}{held}", view.asset_id, view.status);
         }
         for refused in &summary.refused_acks {
             println!(

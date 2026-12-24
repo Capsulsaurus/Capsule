@@ -107,6 +107,7 @@ use crate::upload::chunk::{
 };
 use crate::upload::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope};
 use crate::upload::finalize::{self, FinalizeFailure};
+use crate::upload::hand_off::{self, HandOffState};
 use crate::upload::{AlbumWriteAccess, UploadContext};
 
 /// The operations that move an asset's bytes to the server.
@@ -216,6 +217,12 @@ pub struct CreateUploadRequest {
     /// Carried onto the session verbatim and read by nobody in this port; the album-upgrade
     /// ceremony gives it meaning.
     pub intent_id: Option<String>,
+    /// The registered hand-off this blob is uploaded under, when one device of the account
+    /// uploads what another sealed.
+    ///
+    /// Coordination, never authority: it can refuse this create and cannot admit it. One that is
+    /// not underway is `409 error.upload.handoff_closed`.
+    pub hand_off_id: Option<String>,
 }
 
 /// What a client needs to start sending bytes.
@@ -502,6 +509,17 @@ pub enum CreateRejection {
         /// The asset that already holds the blob.
         #[problem(extension)]
         existing_asset: String,
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The hand-off the request names is not underway: it was never started, it was forfeited,
+    /// withdrawn or let go, or it is of another asset. The device that sent this keeps what it
+    /// holds and stops.
+    #[error("the hand-off this upload belongs to is not underway")]
+    #[problem(status = 409, title = "Hand-off closed")]
+    HandOffClosed {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -1223,6 +1241,11 @@ async fn open_session(
     }
     .map_err(CreateRejection::from_gate)?;
 
+    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
+    if let Some(id) = request.hand_off_id.as_deref() {
+        require_underway(&upload, uploader, id, &asset_id).await?;
+    }
+
     // Idempotent creation. The tuple is `(owner, hash, album)` and the *uploader's* live
     // sessions are where an active one for it can be: only the uploader may append, so
     // handing back a session opened by somebody else would hand back one this caller could not
@@ -1313,8 +1336,6 @@ async fn open_session(
         tracing::error!(%error, "a gate-passed hash is not a content address");
         CreateRejection::unavailable()
     })?;
-    // The asset the manifest names — "the same id across the bundle's members".
-    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
     let duplicate = upload
         .index()
         .find_by_address(&owner, &album, &address)
@@ -1344,6 +1365,9 @@ async fn open_session(
     let adopting = match duplicate {
         Some(existing) if existing == asset_id || request.manifest_envelope.action != "create" => {
             tracing::info!(%owner, existing_asset = %existing, "an upload was refused: already held");
+            if existing == asset_id {
+                hand_off::member_held(&upload, uploader, &asset_id, &address).await;
+            }
             return Err(CreateRejection::duplicate_blob(&existing));
         }
         other => other,
@@ -1399,6 +1423,7 @@ async fn open_session(
                 | crate::upload::adopt::Adopted::Declined),
             ) => {
                 tracing::info!(%owner, existing_asset = %existing, %asset_id, adoption = ?outcome, "an upload was refused: already held by another asset");
+                hand_off::member_held(&upload, uploader, &asset_id, &address).await;
                 return Err(CreateRejection::duplicate_blob(&existing));
             }
             // Nothing to adopt: the bytes are gone from the store. An ordinary session puts
@@ -2153,6 +2178,39 @@ async fn require_replaced_members(
     Ok(())
 }
 
+/// Refuse a create that names a hand-off which is not underway.
+async fn require_underway(
+    upload: &UploadContext,
+    uploader: &UserId,
+    id: &str,
+    asset: &AssetId,
+) -> Result<(), CreateRejection> {
+    let record = match Uuid::try_parse(id) {
+        Ok(id) => hand_off::current(upload, uploader, id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "a hand-off could not be judged");
+                CreateRejection::unavailable()
+            })?,
+        Err(_) => None,
+    };
+    // A completed one is a retry whose answer was lost, and deduplication answers it.
+    let underway = record.is_some_and(|record| {
+        record.asset_id == *asset
+            && matches!(
+                record.state,
+                HandOffState::Started | HandOffState::Completed
+            )
+    });
+    if underway {
+        return Ok(());
+    }
+    tracing::info!(%uploader, hand_off = id, %asset, "an upload was refused: its hand-off is not underway");
+    Err(CreateRejection::HandOffClosed {
+        code: error_codes::UPLOAD_HANDOFF_CLOSED.into(),
+    })
+}
+
 /// The uploader's live session for this `(owner, hash, album)` tuple, if one is open.
 fn active_session_for<'a>(
     mut live: impl Iterator<Item = &'a UploadSessionRecord>,
@@ -2286,6 +2344,7 @@ impl CreateRejection {
         | Self::RateLimited { code, .. }
         | Self::StorageFull { code, .. }
         | Self::Unavailable { code, .. }
+        | Self::HandOffClosed { code, .. }
         | Self::ReplaceIncomplete { code, .. }) = self;
         code.as_str()
     }

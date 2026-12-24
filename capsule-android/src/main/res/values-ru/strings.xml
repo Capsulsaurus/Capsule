@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">Этот файл превышает ограничение сервера по размеру.</string>
     <string name="error_upload_finalize_in_progress">Эта загрузка уже завершается.</string>
     <string name="error_upload_forbidden">У вас нет доступа к этой загрузке.</string>
+    <string name="error_upload_handoff_closed">Это устройство больше не загружает этот объект.</string>
+    <string name="error_upload_handoff_invalid">Не удалось прочитать данные передачи.</string>
+    <string name="error_upload_handoff_not_found">Такой передачи нет.</string>
     <string name="error_upload_invalid_action">Это изменение использует действие, которое альбом не разрешает.</string>
     <string name="error_upload_invalid_hash">Заявленный хеш содержимого загрузки недействителен.</string>
     <string name="error_upload_invalid_size">Заявленный размер загрузки недействителен.</string>

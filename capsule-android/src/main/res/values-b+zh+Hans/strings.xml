@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">此文件超过了服务器的大小限制。</string>
     <string name="error_upload_finalize_in_progress">此上传正在完成中。</string>
     <string name="error_upload_forbidden">您无权访问此上传。</string>
+    <string name="error_upload_handoff_closed">此设备不再负责上传此项目。</string>
+    <string name="error_upload_handoff_invalid">无法读取移交信息。</string>
+    <string name="error_upload_handoff_not_found">没有这样的移交。</string>
     <string name="error_upload_invalid_action">此更改使用了该相册不允许的操作。</string>
     <string name="error_upload_invalid_hash">上传声明的内容哈希无效。</string>
     <string name="error_upload_invalid_size">上传声明的大小无效。</string>

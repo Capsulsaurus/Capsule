@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">此檔案超過了伺服器的大小限制。</string>
     <string name="error_upload_finalize_in_progress">此上傳正在完成中。</string>
     <string name="error_upload_forbidden">您無權存取此上傳。</string>
+    <string name="error_upload_handoff_closed">此裝置不再負責上傳此項目。</string>
+    <string name="error_upload_handoff_invalid">無法讀取移交資訊。</string>
+    <string name="error_upload_handoff_not_found">沒有這樣的移交。</string>
     <string name="error_upload_invalid_action">此變更使用了該相簿不允許的操作。</string>
     <string name="error_upload_invalid_hash">上傳宣告的內容雜湊無效。</string>
     <string name="error_upload_invalid_size">上傳宣告的大小無效。</string>

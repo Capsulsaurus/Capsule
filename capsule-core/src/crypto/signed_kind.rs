@@ -89,6 +89,12 @@ signed_kinds! {
         BackupManifest = "capsule/backup-manifest/v1",
         /// A peering hello's proof of its device key, over the TLS exporter.
         PeeringHello = "capsule/peering-hello/v1",
+        /// An origin's registration of an upload hand-off with the server.
+        HandOffRegistration = "capsule/hand-off-registration/v1",
+        /// A courier's start of a registered hand-off.
+        HandOffStart = "capsule/hand-off-start/v1",
+        /// An origin's withdrawal of a hand-off it registered.
+        HandOffWithdrawal = "capsule/hand-off-withdrawal/v1",
         /// A share link's record, by the key made for that link alone.
         ShareRecord = "capsule/share-record/v1",
         /// A server's receipt for bytes it took custody of.

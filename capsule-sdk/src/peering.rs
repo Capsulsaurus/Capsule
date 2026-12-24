@@ -26,7 +26,8 @@
 //!   never resurrect a locally-superseded asset.
 //! - [`delegation`] — upload delegation: a device hands sealed, signed upload bundles to another
 //!   device of the account, which uploads them as an opaque courier; the origin releases its
-//!   original only on custody it checked itself.
+//!   original only on custody it checked itself. [`registration`] is the server's record of one,
+//!   and [`contents`] what lets one be longer than memory.
 //!
 //! Trust is *identity*, never *content*: the channel authenticates **who** you talk to; every
 //! received asset is still re-verified by restore (ciphertext hash, STREAM tags, `verify_asset`).
@@ -36,9 +37,11 @@
 //! [backup artifact]: https://docs/design/backup-recovery/#backup-artifact
 
 pub mod channel;
+pub mod contents;
 pub mod delegation;
 pub mod delta;
 pub mod discovery;
+pub mod registration;
 pub mod session;
 pub mod transfer;
 
@@ -51,6 +54,7 @@ pub use channel::{
     PEERING_PROTOCOL_MIN, PeerChannel, PeerClient, PeerHello, PinnedTrust, RangeFailure,
     ServeReport, ServedRange, UpdateDevice, VerifiedPeer, VersionWindow, accept, connect, serve,
 };
+pub use contents::Contents;
 pub use delegation::{
     DelegateInbox, DelegatedUpload, Delegation, DelegationError, DelegationState,
     DeleteDisposition, HandOff, HandOffAck, HeldFailure, MemoryInbox, OriginLedger,
@@ -69,6 +73,7 @@ pub use discovery::{
     DiscoveredPeer, Discovery, MockDiscovery, OpaqueAdvertisement, RotationEpoch, SERVICE_TYPE,
     keep_advertised, new_boot_id, rotation_epoch,
 };
+pub use registration::{HandOffClient, HandOffState, HandOffStatus, RegistrationError};
 pub use session::{
     DirectoryVersions, HandshakeLimiter, MemoryDirectoryVersions, PeerSession, SharedTrust,
     TrustSource,

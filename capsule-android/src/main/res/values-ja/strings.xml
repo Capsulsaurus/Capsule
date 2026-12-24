@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">このファイルはサーバーのサイズ制限を超えています。</string>
     <string name="error_upload_finalize_in_progress">このアップロードはすでに確定処理中です。</string>
     <string name="error_upload_forbidden">このアップロードにアクセスする権限がありません。</string>
+    <string name="error_upload_handoff_closed">このデバイスは、この項目をアップロードする担当ではなくなりました。</string>
+    <string name="error_upload_handoff_invalid">引き継ぎを読み取れませんでした。</string>
+    <string name="error_upload_handoff_not_found">その引き継ぎは存在しません。</string>
     <string name="error_upload_invalid_action">この変更は、このアルバムで許可されていない操作を使用しています。</string>
     <string name="error_upload_invalid_hash">アップロードで宣言されたコンテンツハッシュが無効です。</string>
     <string name="error_upload_invalid_size">アップロードで宣言されたサイズが無効です。</string>

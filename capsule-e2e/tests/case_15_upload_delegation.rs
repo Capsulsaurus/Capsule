@@ -29,7 +29,8 @@ use std::time::Duration;
 
 use capsule_cli::db::LocalDb;
 use capsule_cli::peer::{
-    self, ACK_SUFFIX, AcceptOptions, BootClock, DelegateOptions, PeerListener, PeerState,
+    self, ACK_SUFFIX, AcceptOptions, AcceptSummary, BootClock, DelegateOptions, PeerListener,
+    PeerState,
 };
 use capsule_cli::peering_state::DbDirectoryVersions;
 use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig};
@@ -43,7 +44,7 @@ use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::Session;
 use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::net::ConnectionClass;
-use capsule_sdk::peering::{DelegationState, RequeueReason};
+use capsule_sdk::peering::{DelegationState, HandOffState, RequeueReason};
 use capsule_sdk::push::{bundle_blobs, create_request};
 use capsule_sdk::recovery::RecoveryClient;
 use capsule_sdk::sync::ChangeKind;
@@ -669,13 +670,14 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
     let remote = remote_for(&server);
     let mut a = Device::register(&server, "delegation-requeue").await;
     let asset = a.import_file("stranded.jpg", &synthetic_jpeg());
-    let (_b_root, b, _session_b) = second_device(&server, &a).await;
+    let (_b_root, b, session_b) = second_device(&server, &a).await;
     let cli_a = Cli::signed_in(&a.login_again(&server).await, a.workspace.device_id()).await;
+    let cli_b = Cli::signed_in(&session_b, b.device_id()).await;
     let clock = Clock(AtomicU64::new(0));
     let out = tempfile::tempdir().expect("the courier's directory");
 
     let mut options = DelegateOptions::new(b.device_id(), vec![asset], out.path().to_owned());
-    options.deadline_ms = 60_000;
+    options.deadline_ms = 1_000;
     peer::delegate(
         &remote,
         &cli_a.store,
@@ -710,8 +712,9 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
         "the server has not seen the asset"
     );
 
-    // B took the bundle and died before uploading a byte. Nothing arrives; the deadline passes.
-    clock.0.store(60_000, Ordering::SeqCst);
+    // B took the bundle and died before uploading a byte. Nothing arrives, and the deadline
+    // passes on the server's clock; this device's own has not moved.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
     let due = peer::status(
         &remote,
         &cli_a.store,
@@ -726,11 +729,26 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
     assert_eq!(due.delegations[0].state, DelegationState::Requeued);
     assert_eq!(
         due.delegations[0].requeued_because,
-        Some(RequeueReason::DeadlineExpired)
+        Some(RequeueReason::Forfeited)
     );
     assert_eq!(
         due.delegations[0].status,
         "re-queued to upload from this device"
+    );
+    let server_view = due.delegations[0]
+        .server
+        .as_ref()
+        .expect("the server's word");
+    assert_eq!(server_view.state, HandOffState::Forfeited);
+    assert_eq!(server_view.members_held, 0);
+
+    // B wakes up too late: it uploads nothing, and keeps its copy while the asset is nowhere.
+    let late = accept_file(&remote, &cli_b, &b, hand_off_file(out.path(), asset)).await;
+    assert_eq!(late.uploads[0].outcome, "kept", "{late:#?}");
+    assert_eq!(late.uploads[0].kind, Some("hand_off_closed"));
+    assert!(
+        kinds_of(&a.feed(&server).await, asset).is_empty(),
+        "a late courier uploads nothing"
     );
 
     // A re-queued asset is pushed from here: A uploads it itself, and either upload's custody
@@ -770,6 +788,87 @@ async fn e2e_case_15_a_delegate_that_dies_mid_upload_is_re_queued_and_the_origin
     .await
     .expect("status runs");
     assert_eq!(released.delegations[0].state, DelegationState::Released);
+
+    // Now the server holds every member, whoever uploaded them, and B's copy can go.
+    let settled = accept_held(&remote, &cli_b, &b).await;
+    assert_eq!(settled.uploads[0].outcome, "removed", "{settled:#?}");
+}
+
+/// B takes the hand-off in `file` and goes through everything it holds.
+async fn accept_file(
+    remote: &RemoteConfig,
+    cli: &Cli,
+    b: &Workspace,
+    file: PathBuf,
+) -> AcceptSummary {
+    accept_from(remote, cli, b, vec![file]).await
+}
+
+/// B goes through what it holds.
+async fn accept_held(remote: &RemoteConfig, cli: &Cli, b: &Workspace) -> AcceptSummary {
+    accept_from(remote, cli, b, Vec::new()).await
+}
+
+async fn accept_from(
+    remote: &RemoteConfig,
+    cli: &Cli,
+    b: &Workspace,
+    from: Vec<PathBuf>,
+) -> AcceptSummary {
+    peer::accept(
+        remote,
+        &cli.store,
+        b,
+        &cli.state,
+        &cli.versions,
+        &AcceptOptions {
+            from,
+            policy: UploadPolicy::Full,
+            connection: ConnectionClass::Unmetered,
+            listen: None,
+        },
+    )
+    .await
+    .expect("the accept runs")
+}
+
+/// Handing an asset to a second device takes the upload back from the first.
+#[tokio::test]
+async fn e2e_case_15_handing_off_again_withdraws_the_first_hand_off() {
+    let server = Server::boot().await;
+    let remote = remote_for(&server);
+    let mut a = Device::register(&server, "delegation-again").await;
+    let asset = a.import_file("again.jpg", &synthetic_jpeg());
+    let (_b_root, b, session_b) = second_device(&server, &a).await;
+    let cli_a = Cli::signed_in(&a.login_again(&server).await, a.workspace.device_id()).await;
+    let cli_b = Cli::signed_in(&session_b, b.device_id()).await;
+    let clock = Clock(AtomicU64::new(0));
+    let first = tempfile::tempdir().expect("a directory");
+    let second = tempfile::tempdir().expect("a directory");
+    for out in [&first, &second] {
+        let options = DelegateOptions::new(b.device_id(), vec![asset], out.path().to_owned());
+        let handed = peer::delegate(
+            &remote,
+            &cli_a.store,
+            &a.workspace,
+            &cli_a.state,
+            &cli_a.versions,
+            &clock,
+            &options,
+        )
+        .await
+        .expect("the hand-off runs");
+        assert!(handed.failed.is_empty(), "{handed:#?}");
+    }
+    let old = accept_file(&remote, &cli_b, &b, hand_off_file(first.path(), asset)).await;
+    assert_eq!(old.uploads[0].outcome, "kept", "{old:#?}");
+    assert_eq!(old.uploads[0].kind, Some("hand_off_closed"));
+    let new = accept_file(&remote, &cli_b, &b, hand_off_file(second.path(), asset)).await;
+    assert_eq!(new.uploads.len(), 2);
+    assert!(
+        new.uploads.iter().any(|upload| upload.outcome == "removed"),
+        "{new:#?}"
+    );
 }
 
 #[tokio::test]

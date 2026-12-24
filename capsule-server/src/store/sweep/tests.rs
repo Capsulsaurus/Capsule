@@ -18,8 +18,9 @@ fn every_state_table_is_swept() {
         }
         assert!(swept.contains(table), "`{table}` is never swept");
     }
-    // Not state that expires: what answers a replay after the row is the chain.
-    for table in swept.iter().filter(|table| **table != "applied_manifests") {
+    // Two came later: replays, which the chain answers after the row, and hand-offs.
+    let later = ["applied_manifests", "upload_hand_offs"];
+    for table in swept.iter().filter(|table| !later.contains(table)) {
         assert!(
             created.contains(table),
             "`{table}` is swept but not created by 000031"

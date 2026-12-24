@@ -130,6 +130,7 @@ use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
     AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority,
 };
+use capsule_server::upload::hand_off::{HandOffRecord, HandOffStore, InMemoryHandOffs, Registered};
 use capsule_server::upload::{ChunkPace, ChunkReadPace, UploadContext, UploadPolicy, WriteRole};
 use capsule_server::verify::VerifyContext;
 use jiff::{SignedDuration, Timestamp};
@@ -3489,6 +3490,63 @@ impl AuthorityFacts for TestAuthority {
     }
 }
 
+/// Hand-offs over the shipped adapter, for an account that can be told it has too many.
+#[derive(Debug, Default)]
+pub(crate) struct CappedHandOffs {
+    inner: InMemoryHandOffs,
+    full: AtomicBool,
+}
+
+impl CappedHandOffs {
+    /// Refuse every new registration as one too many, or stop.
+    pub(crate) fn set_full(&self, full: bool) {
+        self.full.store(full, Ordering::SeqCst);
+    }
+}
+
+impl HandOffStore for CappedHandOffs {
+    fn register(
+        &self,
+        record: HandOffRecord,
+        limit: u64,
+        now: Timestamp,
+    ) -> StoreFuture<'_, Registered> {
+        let limit = if self.full.load(Ordering::SeqCst) {
+            0
+        } else {
+            limit
+        };
+        self.inner.register(record, limit, now)
+    }
+
+    fn find<'a>(
+        &'a self,
+        user: &'a UserId,
+        id: Uuid,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<HandOffRecord>> {
+        self.inner.find(user, id, now)
+    }
+
+    fn replace<'a>(
+        &'a self,
+        from: &'a HandOffRecord,
+        to: &'a HandOffRecord,
+    ) -> StoreFuture<'a, bool> {
+        self.inner.replace(from, to)
+    }
+
+    fn member_held<'a>(
+        &'a self,
+        user: &'a UserId,
+        asset: &'a AssetId,
+        member: &'a ContentAddress,
+        at: Timestamp,
+    ) -> StoreFuture<'a, u64> {
+        self.inner.member_held(user, asset, member, at)
+    }
+}
+
 impl WriteAuthority for TestAuthority {
     fn album_write_access<'a>(
         &'a self,
@@ -4898,6 +4956,8 @@ pub(crate) struct Fixture {
     pub(crate) blobs: Arc<SwallowingBlobs>,
     /// The album and device facts invariants 6 and 7 were decided against.
     pub(crate) authority: Arc<TestAuthority>,
+    /// The upload hand-offs of its accounts.
+    pub(crate) hand_offs: Arc<CappedHandOffs>,
     /// The durable asset index the feed reads from.
     pub(crate) index: Arc<SwitchableIndex>,
     /// The crash seam wrapped around it, disarmed unless a case arms it (E2E case 11).
@@ -5148,6 +5208,7 @@ impl Fixture {
         let activity_context = ActivityContext::new(activity.clone(), clock.clone());
         let readiness = Arc::new(SwitchableReadiness::default());
 
+        let hand_offs = Arc::new(CappedHandOffs::default());
         let upload = UploadContext::new(
             uploads.clone(),
             claimed.clone(),
@@ -5157,7 +5218,8 @@ impl Fixture {
             dropstore.clone(),
             clock.clone(),
             UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
-        );
+        )
+        .with_hand_offs(hand_offs.clone());
         // One index behind both modules, which is what makes "upload it, then read it back off
         // the feed" a test of the server rather than of two disconnected doubles.
         let app = App::new(Modules {
@@ -5300,6 +5362,7 @@ impl Fixture {
             oidc_authorizations,
             oidc_devices,
             chunk_pace,
+            hand_offs,
             activity,
             readiness,
             activity_context,

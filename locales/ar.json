@@ -10524,6 +10524,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "لم يعد هذا الجهاز هو الذي يرفع هذا العنصر.",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "تعذّرت قراءة عملية التسليم.",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "لا توجد عملية تسليم كهذه.",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "يستخدم هذا التغيير إجراءً لا يسمح به الألبوم.",
     "origin": "machine",

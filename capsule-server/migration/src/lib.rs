@@ -67,6 +67,7 @@
 //! - `000045` (#1511, #1473, #1637): a drop keeps every field its key wrap binds and loses its
 //!   readable file name, and `drop_links` gains the sealed private half of the Drop Key.
 //! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped.
+//! - `000047` (#1481): `upload_hand_offs`, which device uploads another's bundle and until when.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -215,6 +216,7 @@ migrations![
     m20260902_000044_subscription_failing_since,
     m20260902_000045_drop_bound_fields,
     m20260902_000046_let_go_addresses,
+    m20260902_000047_upload_hand_offs,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

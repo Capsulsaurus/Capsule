@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">Ce fichier dépasse la limite de taille du serveur.</string>
     <string name="error_upload_finalize_in_progress">Ce téléversement est déjà en cours de finalisation.</string>
     <string name="error_upload_forbidden">Vous n\'avez pas accès à ce téléversement.</string>
+    <string name="error_upload_handoff_closed">Cet appareil n’est plus celui qui importe cet élément.</string>
+    <string name="error_upload_handoff_invalid">Le transfert n’a pas pu être lu.</string>
+    <string name="error_upload_handoff_not_found">Ce transfert n’existe pas.</string>
     <string name="error_upload_invalid_action">Cette modification utilise une action que l\'album n\'autorise pas.</string>
     <string name="error_upload_invalid_hash">Le hachage de contenu déclaré pour le téléversement est invalide.</string>
     <string name="error_upload_invalid_size">La taille déclarée pour le téléversement est invalide.</string>

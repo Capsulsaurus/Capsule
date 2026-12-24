@@ -371,6 +371,7 @@ pub fn create_request(
         album_id: Nullable::Value(bundle.album_id.to_string()),
         owner_id: Nullable::Absent,
         intent_id: Nullable::Absent,
+        hand_off_id: Nullable::Absent,
     }
 }
 

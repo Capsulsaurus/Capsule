@@ -58,6 +58,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use capsule_core::crypto::hand_off::Withdrawal;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_library::import::UploadPolicy;
@@ -67,11 +68,12 @@ use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::peering::delegation::DEFAULT_HAND_OFF_DEADLINE_MS;
 use capsule_sdk::peering::{
-    DelegateInbox, DelegationError, DelegationState, DeleteDisposition, DirectoryVersions, HandOff,
-    HandOffAck, HandshakeLimiter, HeldFailure, LocalPeer, OriginLedger, PeerChannel, PeerClient,
-    PeeringError, PinnedTrust, Quarantine, ReleaseOutcome, RequeueReason, SealedHandOff, Settled,
-    TrustSource, accept_hand_off, dispose_failure, is_lan, offer_hand_offs, seal, settle,
-    take_hand_offs, upload_hand_off, verify_hand_off,
+    Contents, DelegateInbox, DelegatedUpload, Delegation, DelegationError, DelegationState,
+    DeleteDisposition, DirectoryVersions, HandOff, HandOffAck, HandOffClient, HandOffStatus,
+    HandshakeLimiter, HeldFailure, LocalPeer, OriginLedger, PeerChannel, PeerClient, PeeringError,
+    PinnedTrust, Quarantine, RegistrationError, ReleaseOutcome, RequeueReason, SealedHandOff,
+    Settled, TrustSource, VerifiedHandOff, accept_hand_off, dispose_failure, is_lan,
+    offer_hand_offs, seal, settle, take_hand_offs, upload_hand_off, verify_hand_off,
 };
 use capsule_sdk::staged::StagedScheduler;
 use capsule_sdk::upload::{UploadClient, UploadTransport};
@@ -162,13 +164,13 @@ fn state_error(what: &str) -> impl Fn(io::Error) -> PeerError + '_ {
 /// A flush the disk refuses says nothing about which bytes were saved, so the temporary file is
 /// deleted and written again, once. A full disk is not retried.
 pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_durably_flushing(path, bytes, fs::File::sync_all)
+    write_durably_flushing(path, |file| file.write_all(bytes), fs::File::sync_all)
 }
 
 /// [`write_durably`] with the flush injected, so a test can refuse one.
 fn write_durably_flushing(
     path: &Path,
-    bytes: &[u8],
+    mut fill: impl FnMut(&mut fs::File) -> io::Result<()>,
     mut flush: impl FnMut(&fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path
@@ -183,7 +185,7 @@ fn write_durably_flushing(
     ));
     let mut write = || {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
+        fill(&mut file)?;
         flush(&file)
     };
     let full = |error: &io::Error| {
@@ -301,6 +303,13 @@ impl PeerState {
         }
     }
 
+    /// Where a hand-off is sealed that leaves over the channel, for as long as it is offered.
+    fn outgoing(&self) -> io::Result<PathBuf> {
+        let dir = self.root.join("outgoing");
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
     /// The directory every piece of this device's peer state lives under.
     #[must_use]
     pub fn root(&self) -> &Path {
@@ -322,6 +331,22 @@ pub struct FileInbox {
 }
 
 impl FileInbox {
+    /// Where pulls land, on the disk they are kept on. What one session left behind there, the
+    /// next with the same origin resumes, within [`ABANDONED_AFTER`].
+    fn incoming(&self) -> io::Result<PathBuf> {
+        let dir = self.dir.join("incoming");
+        fs::create_dir_all(&dir)?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let age = entry.metadata()?.modified()?.elapsed().unwrap_or_default();
+            if age > ABANDONED_AFTER {
+                tracing::info!(file = %entry.path().display(), "peer accept: deleting an abandoned pull");
+                remove_if_present(&entry.path())?;
+            }
+        }
+        Ok(dir)
+    }
+
     fn path(&self, address: &str) -> io::Result<PathBuf> {
         // An address is a content address this device computed; anything else is refused rather
         // than joined onto a path.
@@ -355,6 +380,9 @@ impl FileInbox {
     }
 }
 
+/// How long a pull that broke off is kept for a later session to finish.
+const ABANDONED_AFTER: Duration = Duration::from_hours(7 * 24);
+
 /// The file suffix a quarantined copy's note is written under, beside the copy.
 const QUARANTINE_NOTE_SUFFIX: &str = "quarantine.json";
 
@@ -366,17 +394,25 @@ fn remove_if_present(path: &Path) -> io::Result<bool> {
     }
 }
 
+fn open_if_present(path: &Path) -> io::Result<Option<Contents>> {
+    match Contents::open(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 impl DelegateInbox for FileInbox {
-    fn persist(&self, address: &str, bytes: &[u8]) -> io::Result<()> {
-        write_durably(&self.path(address)?, bytes)
+    fn persist(&self, address: &str, contents: &Contents) -> io::Result<()> {
+        write_durably_flushing(
+            &self.path(address)?,
+            |file| contents.copy_to(file),
+            fs::File::sync_all,
+        )
     }
 
-    fn load(&self, address: &str) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.path(address)?) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+    fn load(&self, address: &str) -> io::Result<Option<Contents>> {
+        open_if_present(&self.path(address)?)
     }
 
     fn addresses(&self) -> io::Result<Vec<String>> {
@@ -442,12 +478,8 @@ impl DelegateInbox for FileInbox {
         Ok(quarantined)
     }
 
-    fn load_quarantined(&self, address: &str) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.quarantined_path(address)?) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+    fn load_quarantined(&self, address: &str) -> io::Result<Option<Contents>> {
+        open_if_present(&self.quarantined_path(address)?)
     }
 
     /// The copy is removed before its note, so a crash between the two leaves an orphaned note
@@ -739,10 +771,18 @@ async fn delegate_with(
     options: &DelegateOptions,
 ) -> Result<DelegateSummary, PeerError> {
     let trust = pinned_trust(remote, workspace, session.clone(), versions).await?;
+    let origin = Origin {
+        workspace,
+        state,
+        clock,
+        options,
+        trust: &trust,
+        server: HandOffClient::new(session.clone(), &remote.auth_endpoint),
+    };
     let summary = match &options.route {
         HandOffRoute::Files(out) => {
             let to = options.to.ok_or(PeerError::NoDelegate)?;
-            delegate_to_files(workspace, state, clock, options, to, out, &trust)?
+            origin.to_files(to, out).await?
         }
         HandOffRoute::Peer(peer) => {
             let published = PublishedTrust {
@@ -762,7 +802,7 @@ async fn delegate_with(
                 local,
                 published: &published,
             };
-            delegate_over_peer(workspace, state, versions, clock, options, &sessions).await?
+            delegate_over_peer(&origin, versions, &sessions).await?
         }
     };
     tracing::info!(
@@ -773,66 +813,127 @@ async fn delegate_with(
     Ok(summary)
 }
 
-/// Seal each asset for `delegate`, reporting each that cannot be sealed in `failed`.
-fn seal_each(
-    workspace: &Workspace,
-    delegate: Uuid,
-    trust: &PinnedTrust,
-    assets: &[Uuid],
-    failed: &mut Vec<PeerFailure>,
-) -> Vec<SealedHandOff> {
-    let mut sealed = Vec::new();
-    for asset_id in assets {
-        let outcome = workspace
-            .upload_bundle(asset_id)
-            .map_err(|error| PeerFailure::new(asset_id.to_string(), "bundle", error.to_string()))
-            .and_then(|bundle| {
-                seal(&bundle, delegate, trust)
-                    .map_err(|error| PeerFailure::delegation(asset_id.to_string(), &error))
-            });
-        match outcome {
-            Ok(hand_off) => sealed.push(hand_off),
-            Err(failure) => {
-                // A delegate the directory does not admit fails every asset alike; it is still
-                // reported per asset so the run's report names what was not handed off.
-                tracing::warn!(%asset_id, kind = failure.kind, error = %failure.message, "peer delegate: not handed off");
-                failed.push(failure);
-            }
-        }
-    }
-    sealed
+/// What this device hands off with: its library and ledger, and the server that is told.
+struct Origin<'a> {
+    workspace: &'a Workspace,
+    state: &'a PeerState,
+    clock: &'a dyn BootClock,
+    options: &'a DelegateOptions,
+    trust: &'a PinnedTrust,
+    server: HandOffClient,
 }
 
-fn delegate_to_files(
-    workspace: &Workspace,
-    state: &PeerState,
-    clock: &dyn BootClock,
-    options: &DelegateOptions,
-    to: Uuid,
-    out: &Path,
-    trust: &PinnedTrust,
-) -> Result<DelegateSummary, PeerError> {
-    let mut ledger = state.load_ledger()?;
-    let mut summary = DelegateSummary {
-        delegate: Some(to),
-        peer: None,
-        handed_off: Vec::new(),
-        failed: Vec::new(),
-    };
-    for sealed in seal_each(workspace, to, trust, &options.assets, &mut summary.failed) {
-        let file = out.join(format!("{}.{HAND_OFF_SUFFIX}", sealed.asset_id.simple()));
-        write_durably(&file, &sealed.bytes).map_err(state_error("write the hand-off"))?;
-        ledger.hand_off(&sealed, &clock.epoch(), clock.now_ms(), options.deadline_ms);
-        state.save_ledger(&ledger)?;
-        summary.handed_off.push(HandedOff {
-            asset_id: sealed.asset_id,
-            file: Some(file.display().to_string()),
-            hand_off: sealed.address,
-            bytes: sealed.bytes.len() as u64,
-            acknowledged: false,
-        });
+impl Origin<'_> {
+    /// Seal `asset_id` for `delegate` into `file`, register it with the server and record it in
+    /// `ledger`, in that order: nobody may have a bundle the server and this device do not know
+    /// of. An open hand-off of the asset is withdrawn first, so that two devices do not upload it.
+    async fn hand_off(
+        &self,
+        ledger: &mut OriginLedger,
+        asset_id: &Uuid,
+        delegate: Uuid,
+        file: &Path,
+    ) -> Result<SealedHandOff, PeerFailure> {
+        let subject = || asset_id.to_string();
+        let refused = |error: DelegationError| PeerFailure::delegation(subject(), &error);
+        let bundle = self
+            .workspace
+            .upload_bundle(asset_id)
+            .map_err(|error| PeerFailure::new(subject(), "bundle", error.to_string()))?;
+        let sealed = seal(&bundle, delegate, self.trust, file).map_err(refused)?;
+        let registration = sealed
+            .registration(self.options.deadline_ms)
+            .map_err(refused)?;
+        if let Some(open) = ledger.get(asset_id).filter(|d| d.is_open()) {
+            withdraw(&self.server, self.workspace, open)
+                .await
+                .map_err(|error| refused(error.into()))?;
+        }
+        self.server
+            .register(registration, self.workspace.device_signer())
+            .await
+            .map_err(|error| refused(error.into()))?;
+        ledger.hand_off(
+            &sealed,
+            &self.clock.epoch(),
+            self.clock.now_ms(),
+            self.options.deadline_ms,
+        );
+        self.state
+            .save_ledger(ledger)
+            .map_err(|error| PeerFailure::new(subject(), "state", error.to_string()))?;
+        Ok(sealed)
     }
-    Ok(summary)
+
+    /// Write each asset's hand-off for `to` into the directory `out`. A file appears under its
+    /// name only once the server knows of it.
+    async fn to_files(&self, to: Uuid, out: &Path) -> Result<DelegateSummary, PeerError> {
+        fs::create_dir_all(out).map_err(state_error("create the output directory"))?;
+        let mut ledger = self.state.load_ledger()?;
+        let mut summary = DelegateSummary {
+            delegate: Some(to),
+            peer: None,
+            handed_off: Vec::new(),
+            failed: Vec::new(),
+        };
+        for asset_id in &self.options.assets {
+            let file = out.join(format!("{}.{HAND_OFF_SUFFIX}", asset_id.simple()));
+            let unreleased = file.with_extension("unreleased");
+            match self.hand_off(&mut ledger, asset_id, to, &unreleased).await {
+                Ok(sealed) => {
+                    fs::rename(&unreleased, &file)
+                        .and_then(|()| fs::File::open(out)?.sync_all())
+                        .map_err(state_error("write the hand-off"))?;
+                    summary.handed_off.push(HandedOff {
+                        asset_id: sealed.asset_id,
+                        file: Some(file.display().to_string()),
+                        hand_off: sealed.address,
+                        bytes: sealed.contents.len(),
+                        acknowledged: false,
+                    });
+                }
+                Err(failure) => {
+                    delete_unsent(&unreleased);
+                    not_handed_off(&mut summary, failure);
+                }
+            }
+        }
+        Ok(summary)
+    }
+}
+
+/// Report an asset that was not handed off. A delegate the directory does not admit fails every
+/// asset alike, and each is still named.
+fn not_handed_off(summary: &mut DelegateSummary, failure: PeerFailure) {
+    tracing::warn!(asset = %failure.subject, kind = failure.kind, error = %failure.message, "peer delegate: not handed off");
+    summary.failed.push(failure);
+}
+
+/// Delete a sealed file that nobody is to read.
+fn delete_unsent(file: &Path) {
+    if let Err(error) = remove_if_present(file) {
+        tracing::warn!(file = %file.display(), %error, "peer delegate: a sealed file could not be deleted");
+    }
+}
+
+/// Tell the server that this device takes the upload of `delegation` back. One the server has
+/// closed already, or never knew, is what was wanted.
+async fn withdraw(
+    server: &HandOffClient,
+    workspace: &Workspace,
+    delegation: &Delegation,
+) -> Result<(), RegistrationError> {
+    let Some(hand_off_id) = delegation.hand_off_id else {
+        return Ok(());
+    };
+    let withdrawal = Withdrawal {
+        hand_off_id,
+        origin_device: workspace.device_id(),
+    };
+    match server.withdraw(withdrawal, workspace.device_signer()).await {
+        Ok(_) | Err(RegistrationError::Closed | RegistrationError::NotFound) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// The account's directory as the server publishes it **now**, verified under the library's
@@ -910,18 +1011,16 @@ fn severed(error: &DelegationError) -> bool {
 }
 
 /// `peer delegate --peer`: dial the delegate, seal each asset for the device the handshake
-/// verified, record each in the ledger before a byte of it leaves, then serve the session,
+/// verified, register and record each before a byte of it leaves, then serve the session,
 /// dialing again (up to [`MAX_REDIALS`] times) when the channel is severed. An asset the
 /// delegate did not acknowledge is reported failed; the ledger keeps it pinned and re-queues it
 /// at its deadline.
 async fn delegate_over_peer(
-    workspace: &Workspace,
-    state: &PeerState,
+    origin: &Origin<'_>,
     versions: &DbDirectoryVersions,
-    clock: &dyn BootClock,
-    options: &DelegateOptions,
     sessions: &OverPeer<'_>,
 ) -> Result<DelegateSummary, PeerError> {
+    let Origin { state, options, .. } = origin;
     let mut summary = DelegateSummary {
         delegate: None,
         peer: Some(sessions.peer.to_owned()),
@@ -954,30 +1053,29 @@ async fn delegate_over_peer(
         return Ok(summary);
     }
 
-    let sealed = seal_each(
-        workspace,
-        delegate,
-        sessions.local.trust,
-        &options.assets,
-        &mut summary.failed,
-    );
+    let outgoing = state
+        .outgoing()
+        .map_err(state_error("create the outgoing directory"))?;
     let mut ledger = state.load_ledger()?;
-    for hand_off in &sealed {
-        ledger.hand_off(
-            hand_off,
-            &clock.epoch(),
-            clock.now_ms(),
-            options.deadline_ms,
-        );
+    let mut sealed = Vec::new();
+    for asset_id in &options.assets {
+        let file = outgoing.join(asset_id.simple().to_string());
+        let handed = origin
+            .hand_off(&mut ledger, asset_id, delegate, &file)
+            .await;
+        // The open file is what is served; nothing needs its name.
+        delete_unsent(&file);
+        match handed {
+            Ok(hand_off) => sealed.push(hand_off),
+            Err(failure) => not_handed_off(&mut summary, failure),
+        }
     }
-    state.save_ledger(&ledger)?;
 
     let mut acknowledged: BTreeSet<Uuid> = BTreeSet::new();
     let mut redials = 0;
     let ended: Option<(&'static str, String)> = loop {
         // Served even when empty (nothing sealed, or everything acknowledged before a sever),
-        // so the delegate's session ends cleanly instead of waiting out its timeout. A clone
-        // shares the sealed bytes; only the small per-blob records are copied.
+        // so the delegate's session ends cleanly instead of waiting out its timeout.
         let pending: Vec<SealedHandOff> = sealed
             .iter()
             .filter(|hand_off| !acknowledged.contains(&hand_off.asset_id))
@@ -1028,7 +1126,7 @@ async fn delegate_over_peer(
                 asset_id: hand_off.asset_id,
                 file: None,
                 hand_off: hand_off.address,
-                bytes: hand_off.bytes.len() as u64,
+                bytes: hand_off.contents.len(),
                 acknowledged: true,
             });
         } else {
@@ -1158,7 +1256,8 @@ pub struct Courier {
     /// it and `peer discard` deletes it).
     pub outcome: &'static str,
     /// A stable name for why it was kept (a retain reason: `not_durable`, `receipt_missing`,
-    /// `verify_unavailable`, `receipt_unavailable` or `read_back_mismatch`), failed or was
+    /// `verify_unavailable`, `receipt_unavailable` or `read_back_mismatch`, or `hand_off_closed`
+    /// when the server no longer waits for this device), failed or was
     /// quarantined (a [`PeerFailure::kind`], or `copy_missing` when the inbox no longer holds
     /// it).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1263,11 +1362,11 @@ async fn accept_with(
 
     for file in &options.from {
         let subject = file.display().to_string();
-        let taken = fs::read(file)
+        let taken = Contents::open(file)
             .map_err(|error| PeerFailure::new(&subject, "read", error.to_string()))
-            .and_then(|bytes| {
+            .and_then(|contents| {
                 accept_hand_off(
-                    &bytes,
+                    &contents,
                     &trust,
                     versions,
                     device,
@@ -1314,6 +1413,7 @@ async fn accept_with(
         .await;
     }
 
+    let hand_offs = HandOffClient::new(session.clone(), &remote.auth_endpoint);
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
@@ -1327,23 +1427,21 @@ async fn accept_with(
     ));
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, keys);
+    let leg = CourierLeg {
+        inbox: &inbox,
+        trust: &trust,
+        versions,
+        workspace,
+        max_protocol: &remote.protocol_version,
+        server: hand_offs,
+        upload,
+        scheduler,
+        coordinator,
+    };
 
     let addresses = inbox.addresses().map_err(state_error("list the inbox"))?;
     for address in addresses {
-        summary.uploads.push(
-            courier(
-                &inbox,
-                &address,
-                &trust,
-                versions,
-                device,
-                remote,
-                &upload,
-                &scheduler,
-                &coordinator,
-            )
-            .await,
-        );
+        summary.uploads.push(leg.run(&address).await);
     }
     tracing::info!(
         accepted = summary.accepted.len(),
@@ -1389,7 +1487,15 @@ async fn listen(
         (source, client)
     };
     let mut admission = Admission::new();
-    let mut partials: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let incoming = match inbox.incoming() {
+        Ok(dir) => dir,
+        Err(error) => {
+            summary
+                .refused
+                .push(PeerFailure::new(&subject, "inbox", error.to_string()));
+            return;
+        }
+    };
     // A pull the channel lost waits here for a later session to finish it.
     let mut interrupted: BTreeMap<String, PeerFailure> = BTreeMap::new();
     let mut sessions = 0_u32;
@@ -1425,7 +1531,7 @@ async fn listen(
             local.device_id,
             max_protocol,
             inbox,
-            &mut partials,
+            &incoming,
         )
         .await;
         for item in taken.taken {
@@ -1459,7 +1565,6 @@ async fn listen(
             break;
         }
         tracing::info!(
-            partial = partials.len(),
             "peer accept: the session was severed; waiting for the origin to dial again"
         );
     }
@@ -1636,54 +1741,85 @@ enum Admitted<T> {
     Failed,
 }
 
-/// Upload one hand-off the inbox holds and settle it. Re-verified first: the inbox is local
-/// state, and what was verified when it was taken is checked again before it is sent. A failure
-/// that can never clear quarantines the copy ([`refused`]).
-#[allow(clippy::too_many_arguments)]
-async fn courier(
-    inbox: &dyn DelegateInbox,
-    address: &str,
-    trust: &PinnedTrust,
-    versions: &dyn DirectoryVersions,
-    device: Uuid,
-    remote: &RemoteConfig,
-    upload: &UploadClient,
-    scheduler: &StagedScheduler,
-    coordinator: &ReleaseCoordinator,
-) -> Courier {
-    let bytes = match inbox.load(address) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => {
-            return Courier::failed(
-                Uuid::nil(),
-                address,
-                "copy_missing",
-                "the copy is gone".into(),
-            );
+/// What this device uploads the hand-offs it holds with.
+struct CourierLeg<'a> {
+    inbox: &'a FileInbox,
+    trust: &'a PinnedTrust,
+    versions: &'a dyn DirectoryVersions,
+    workspace: &'a Workspace,
+    max_protocol: &'a str,
+    server: HandOffClient,
+    upload: UploadClient,
+    scheduler: StagedScheduler,
+    coordinator: ReleaseCoordinator,
+}
+
+impl CourierLeg<'_> {
+    /// Upload one hand-off the inbox holds and settle it. Re-verified first: the inbox is local
+    /// state, and what was verified when it was taken is checked again before it is sent. A
+    /// failure that can never clear quarantines the copy ([`refused`]).
+    async fn run(&self, address: &str) -> Courier {
+        let inbox = self.inbox;
+        let contents = match inbox.load(address) {
+            Ok(Some(contents)) => contents,
+            Ok(None) => {
+                return Courier::failed(
+                    Uuid::nil(),
+                    address,
+                    "copy_missing",
+                    "the copy is gone".into(),
+                );
+            }
+            Err(error) => {
+                return Courier::failed(Uuid::nil(), address, "inbox", error.to_string());
+            }
+        };
+        let verified = match verify_hand_off(
+            &contents,
+            self.trust,
+            self.versions,
+            self.workspace.device_id(),
+            self.max_protocol,
+        ) {
+            Ok(verified) => verified,
+            Err(error) => {
+                // The asset is named from the unverified header, so a quarantined copy says which
+                // asset it would recover; nil when even the header does not read.
+                let asset_id =
+                    HandOff::decode(&contents).map_or(Uuid::nil(), |h| h.header.asset_id);
+                return refused(inbox, address, asset_id, &error);
+            }
+        };
+        let asset_id = verified.asset_id();
+        let (deferred, closed) = match self.send(&verified).await {
+            Ok(report) => (report.deferred, false),
+            // Another device may have uploaded it all, and then the copy can go.
+            Err(error) if error.is_closed() => {
+                tracing::info!(%asset_id, %error, "peer accept: the hand-off is closed; asking for custody only");
+                (Vec::new(), true)
+            }
+            Err(error) => return refused(inbox, address, asset_id, &error),
+        };
+        match settle(&self.coordinator, &verified, &deferred, inbox).await {
+            Ok(Settled::Removed) => Courier::settled(asset_id, address, "removed", None),
+            Ok(Settled::Kept(_)) if closed => {
+                Courier::settled(asset_id, address, "kept", Some("hand_off_closed"))
+            }
+            Ok(Settled::Kept(reason)) => {
+                Courier::settled(asset_id, address, "kept", Some(reason.as_str()))
+            }
+            Err(error) => refused(inbox, address, asset_id, &error),
         }
-        Err(error) => return Courier::failed(Uuid::nil(), address, "inbox", error.to_string()),
-    };
-    let verified = match verify_hand_off(&bytes, trust, versions, device, &remote.protocol_version)
-    {
-        Ok(verified) => verified,
-        Err(error) => {
-            // The asset is named from the unverified header, so a quarantined copy says which
-            // asset it would recover; nil when even the header does not read.
-            let asset_id = HandOff::decode(&bytes).map_or(Uuid::nil(), |h| h.header.asset_id);
-            return refused(inbox, address, asset_id, &error);
+    }
+
+    /// Start the hand-off on the server, when it is one the server knows, and upload it.
+    async fn send(&self, verified: &VerifiedHandOff) -> Result<DelegatedUpload, DelegationError> {
+        if let Some(start) = verified.start()? {
+            self.server
+                .start(start, self.workspace.device_signer())
+                .await?;
         }
-    };
-    let asset_id = verified.asset_id();
-    let report = match upload_hand_off(upload, scheduler, &verified).await {
-        Ok(report) => report,
-        Err(error) => return refused(inbox, address, asset_id, &error),
-    };
-    match settle(coordinator, &verified, &report.deferred, inbox).await {
-        Ok(Settled::Removed) => Courier::settled(asset_id, address, "removed", None),
-        Ok(Settled::Kept(reason)) => {
-            Courier::settled(asset_id, address, "kept", Some(reason.as_str()))
-        }
-        Err(error) => refused(inbox, address, asset_id, &error),
+        upload_hand_off(&self.upload, &self.scheduler, verified).await
     }
 }
 
@@ -1731,6 +1867,11 @@ pub struct DelegationView {
     pub requeued_because: Option<RequeueReason>,
     /// Why it is still pinned, when the server does not hold it yet.
     pub kept_because: Option<&'static str>,
+    /// How the hand-off stands on the server: its state, how many of its members are held, and
+    /// the seconds until it is forfeited. Absent when the server was not asked, does not know it
+    /// or did not answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<HandOffStatus>,
 }
 
 /// One hand-off this device quarantined, as `capsule peer status` reports it.
@@ -2177,6 +2318,34 @@ pub async fn status(
     outcome
 }
 
+/// Ask the server how each open hand-off stands and let `ledger` go by it. A hand-off it does not
+/// answer for is left to this device's own deadline.
+async fn take_standings(
+    server: &HandOffClient,
+    ledger: &mut OriginLedger,
+    clock: &dyn BootClock,
+) -> BTreeMap<Uuid, HandOffStatus> {
+    let open: Vec<(Uuid, Uuid)> = ledger
+        .delegations()
+        .filter(|d| d.is_open())
+        .filter_map(|d| Some((d.asset_id, d.hand_off_id?)))
+        .collect();
+    let mut standings = BTreeMap::new();
+    for (asset_id, hand_off_id) in open {
+        let standing = match server.read(hand_off_id).await {
+            Ok(status) => Some(status),
+            Err(RegistrationError::NotFound) => None,
+            Err(error) => {
+                tracing::warn!(%asset_id, %error, "peer status: the server did not say how a hand-off stands");
+                continue;
+            }
+        };
+        ledger.stands(&asset_id, standing.as_ref(), &clock.epoch(), clock.now_ms());
+        standings.extend(standing.map(|status| (asset_id, status)));
+    }
+    standings
+}
+
 async fn status_with(
     remote: &RemoteConfig,
     workspace: &Workspace,
@@ -2207,7 +2376,16 @@ async fn status_with(
             refused_acks.push(failure);
         }
     }
-    ledger.due(&trust, &clock.epoch(), clock.now_ms());
+    let server = HandOffClient::new(session.clone(), &remote.auth_endpoint);
+    let standings = take_standings(&server, &mut ledger, clock).await;
+    for (asset_id, reason) in ledger.due(&trust, &clock.epoch(), clock.now_ms()) {
+        // The server may still wait for a delegate this device has given up on.
+        if let Some(delegation) = ledger.get(&asset_id)
+            && let Err(error) = withdraw(&server, workspace, delegation).await
+        {
+            tracing::warn!(%asset_id, ?reason, %error, "peer status: a hand-off taken back could not be withdrawn");
+        }
+    }
     // A delete made since the hand-off waits in the ledger for the create's custody.
     let newly_held = hold_deletes(&mut ledger, workspace)?;
     if !newly_held.is_empty() {
@@ -2304,6 +2482,7 @@ async fn status_with(
             status: d.status_line(&delegate_name(d.delegate)),
             requeued_because: d.requeued_because,
             kept_because: kept.get(&d.asset_id).copied(),
+            server: standings.get(&d.asset_id).cloned(),
         })
         .collect();
     Ok(StatusSummary {

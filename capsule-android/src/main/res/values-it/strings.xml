@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">Questo file supera il limite di dimensione del server.</string>
     <string name="error_upload_finalize_in_progress">Questo caricamento è già in fase di finalizzazione.</string>
     <string name="error_upload_forbidden">Non hai accesso a questo caricamento.</string>
+    <string name="error_upload_handoff_closed">Questo dispositivo non è più quello che carica questo elemento.</string>
+    <string name="error_upload_handoff_invalid">Impossibile leggere il passaggio.</string>
+    <string name="error_upload_handoff_not_found">Questo passaggio non esiste.</string>
     <string name="error_upload_invalid_action">Questa modifica usa un\'azione che l\'album non consente.</string>
     <string name="error_upload_invalid_hash">L\'hash del contenuto dichiarato per il caricamento non è valido.</string>
     <string name="error_upload_invalid_size">La dimensione dichiarata per il caricamento non è valida.</string>

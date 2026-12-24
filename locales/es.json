@@ -10524,6 +10524,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "Este dispositivo ya no es el que sube este elemento.",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "No se pudo leer la transferencia.",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "No existe esa transferencia.",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "Este cambio usa una acción que el álbum no permite.",
     "origin": "machine",

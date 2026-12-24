@@ -21,6 +21,7 @@
 pub mod attestation_keys;
 pub mod authority;
 pub mod encryption;
+pub mod hand_off;
 pub mod hash;
 pub mod kdf;
 pub mod keys;

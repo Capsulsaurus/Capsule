@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">Este archivo supera el límite de tamaño del servidor.</string>
     <string name="error_upload_finalize_in_progress">Esta subida ya se está finalizando.</string>
     <string name="error_upload_forbidden">No tienes acceso a esta subida.</string>
+    <string name="error_upload_handoff_closed">Este dispositivo ya no es el que sube este elemento.</string>
+    <string name="error_upload_handoff_invalid">No se pudo leer la transferencia.</string>
+    <string name="error_upload_handoff_not_found">No existe esa transferencia.</string>
     <string name="error_upload_invalid_action">Este cambio usa una acción que el álbum no permite.</string>
     <string name="error_upload_invalid_hash">El hash de contenido declarado para la subida no es válido.</string>
     <string name="error_upload_invalid_size">El tamaño declarado para la subida no es válido.</string>

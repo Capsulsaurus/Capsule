@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">يتجاوز هذا الملف حدّ الحجم في الخادم.</string>
     <string name="error_upload_finalize_in_progress">تجري بالفعل عملية إنهاء هذا الرفع.</string>
     <string name="error_upload_forbidden">ليس لديك حق الوصول إلى هذا الرفع.</string>
+    <string name="error_upload_handoff_closed">لم يعد هذا الجهاز هو الذي يرفع هذا العنصر.</string>
+    <string name="error_upload_handoff_invalid">تعذّرت قراءة عملية التسليم.</string>
+    <string name="error_upload_handoff_not_found">لا توجد عملية تسليم كهذه.</string>
     <string name="error_upload_invalid_action">يستخدم هذا التغيير إجراءً لا يسمح به الألبوم.</string>
     <string name="error_upload_invalid_hash">قيمة تجزئة المحتوى المُعلنة للرفع غير صالحة.</string>
     <string name="error_upload_invalid_size">الحجم المُعلن للرفع غير صالح.</string>

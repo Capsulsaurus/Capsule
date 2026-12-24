@@ -1534,12 +1534,13 @@ pub(crate) enum PeerCommands {
         /// same channel. Only a local-network address is dialed
         #[arg(long, value_name = "HOST:PORT")]
         peer: Option<String>,
-        /// Hours to wait for the server to hold the assets before taking the uploads back
+        /// Hours the other device has to start, and then between one sign of progress and the
+        /// next, before the server closes the hand-off and the upload is this device's again
         #[arg(
             long,
             value_name = "HOURS",
             default_value_t = 24,
-            value_parser = clap::value_parser!(u64).range(1..)
+            value_parser = clap::value_parser!(u64).range(1..=720)
         )]
         deadline_hours: u64,
         /// Read the library passphrase from stdin instead of prompting, so the command

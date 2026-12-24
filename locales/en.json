@@ -8439,6 +8439,18 @@
     "message": "You don't have access to this upload.",
     "context": "HTTP 403: caller is neither the session's uploader nor the asset owner."
   },
+  "error.upload.handoff_closed": {
+    "message": "This device is no longer the one uploading this item.",
+    "context": "HTTP 409 on POST /v1/upload naming a hand-off that is not underway, and on starting or withdrawing one that has ended. The device keeps its copy until the server holds every part."
+  },
+  "error.upload.handoff_invalid": {
+    "message": "The hand-off could not be read.",
+    "context": "HTTP 400 on the hand-off endpoints: the signed statement is malformed, or contradicts the path or the registration. Always a client bug."
+  },
+  "error.upload.handoff_not_found": {
+    "message": "There is no such hand-off.",
+    "context": "HTTP 404 on the hand-off endpoints: this account has no hand-off of that id, or it ended more than 30 days ago."
+  },
   "error.upload.invalid_action": {
     "message": "This change uses an action the album doesn't allow.",
     "context": "HTTP 400 on POST /albums/{album_id}/ops, invariant 16: the manifest's action is outside the closed lifecycle-action set, or is create/replace (which ride the upload protocol, not this surface). Always a client bug."

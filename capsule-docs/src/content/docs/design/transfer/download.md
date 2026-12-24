@@ -121,7 +121,7 @@ V1. Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on
 
 V2. Each response body goes into its destination as it arrives, so no window is held whole and a dropped connection costs only what had not been received.
 
-V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. A delegated hand-off is the exception (:rule[design/peering-delegation#B4]).
+V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. So is a delegated hand-off (:rule[design/peering-delegation#B4]).
 
 V4. A file download is written to a partial beside its destination, flushed per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. A full disk keeps what was flushed; a refused flush starts the download over (:rule[design/transfer#F5]).
 

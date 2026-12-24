@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">Este arquivo excede o limite de tamanho do servidor.</string>
     <string name="error_upload_finalize_in_progress">Este envio já está sendo finalizado.</string>
     <string name="error_upload_forbidden">Você não tem acesso a este envio.</string>
+    <string name="error_upload_handoff_closed">Este dispositivo não é mais o que envia este item.</string>
+    <string name="error_upload_handoff_invalid">Não foi possível ler a transferência.</string>
+    <string name="error_upload_handoff_not_found">Essa transferência não existe.</string>
     <string name="error_upload_invalid_action">Esta alteração usa uma ação que o álbum não permite.</string>
     <string name="error_upload_invalid_hash">O hash de conteúdo declarado para o envio é inválido.</string>
     <string name="error_upload_invalid_size">O tamanho declarado para o envio é inválido.</string>

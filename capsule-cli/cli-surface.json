@@ -3464,7 +3464,7 @@
               "default_values": [
                 "24"
               ],
-              "help": "Hours to wait for the server to hold the assets before taking the uploads back",
+              "help": "Hours the other device has to start, and then between one sign of progress and the next, before the server closes the hand-off and the upload is this device's again",
               "id": "deadline_hours",
               "long": "deadline-hours",
               "positional": false,

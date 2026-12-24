@@ -609,6 +609,8 @@ impl From<FfiUploadRequest> for CreateUploadRequest {
             album_id: absent_unless(req.album_id),
             owner_id: absent_unless(req.owner_id),
             intent_id: absent_unless(req.intent_id),
+            // The apps have no peering: they upload only what is their own.
+            hand_off_id: Nullable::Absent,
         }
     }
 }

@@ -10524,6 +10524,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "이 기기는 더 이상 이 항목을 업로드하는 기기가 아닙니다.",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "인계 정보를 읽을 수 없습니다.",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "해당 인계가 없습니다.",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "이 변경은 앨범에서 허용하지 않는 작업을 사용합니다.",
     "origin": "machine",

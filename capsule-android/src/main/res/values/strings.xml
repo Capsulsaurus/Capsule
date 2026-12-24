@@ -2087,6 +2087,9 @@
     <string name="error_upload_file_too_large">This file exceeds the server\'s size limit.</string>
     <string name="error_upload_finalize_in_progress">This upload is already being finalized.</string>
     <string name="error_upload_forbidden">You don\'t have access to this upload.</string>
+    <string name="error_upload_handoff_closed">This device is no longer the one uploading this item.</string>
+    <string name="error_upload_handoff_invalid">The hand-off could not be read.</string>
+    <string name="error_upload_handoff_not_found">There is no such hand-off.</string>
     <string name="error_upload_invalid_action">This change uses an action the album doesn\'t allow.</string>
     <string name="error_upload_invalid_hash">The upload\'s declared content hash is invalid.</string>
     <string name="error_upload_invalid_size">The upload\'s declared size is invalid.</string>

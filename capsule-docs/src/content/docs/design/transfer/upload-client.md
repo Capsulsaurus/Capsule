@@ -79,7 +79,7 @@ R6. A chunk answered with a `5xx` may have been kept, so its wait resumes from `
 
 R7. `error.upload.storage_failed` backs off, then re-creates the session and restarts the blob, charging the recovery budget.
 
-R8 (planned #1481). A courier answered `error.upload.handoff_closed` stops, and keeps its copy until it fetches custody of every member itself ([](/design/peering/#delegation)).
+R8. A courier answered `error.upload.handoff_closed` stops, and keeps its copy until it fetches custody of every member itself ([](/design/peering/#delegation)).
 
 :::
 
@@ -186,4 +186,4 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 
 ## Gaps
 
-Missing epoch key [#1491](https://github.com/Capsulsaurus/Capsule/issues/1491), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481), scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Missing epoch key [#1491](https://github.com/Capsulsaurus/Capsule/issues/1491), scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
