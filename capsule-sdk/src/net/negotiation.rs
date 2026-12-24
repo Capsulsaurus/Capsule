@@ -219,6 +219,19 @@ pub fn advertised(url: &Url) -> Option<ServerWindow> {
         .cloned()
 }
 
+/// Every window advertised to this process, by origin.
+#[must_use]
+pub fn observed() -> Vec<(String, ServerWindow)> {
+    let mut windows: Vec<_> = latch()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(origin, window)| (origin.clone(), window.clone()))
+        .collect();
+    windows.sort_by(|(a, _), (b, _)| a.cmp(b));
+    windows
+}
+
 /// Whether this build is outside the window `url`'s server last advertised — the read-side
 /// signal: a read is served regardless, and this is what tells the UI to ask for an update.
 #[must_use]

@@ -26,6 +26,7 @@ pub mod cache_budget;
 pub mod client;
 pub mod cohort;
 pub mod deadline;
+pub mod diagnostics;
 pub mod directory;
 pub mod drop_guest;
 pub mod drop_inbox;

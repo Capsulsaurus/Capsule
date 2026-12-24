@@ -207,4 +207,4 @@ The passphrase proof is pinned by `capsule-core/tests/vectors/drop-proof.json`, 
 
 ## Gaps
 
-No app reviews or adopts a drop. An adopted asset does not say that a guest sent it.
+No app reviews or adopts a drop. An adopted asset does not say that a guest sent it ([#1834](https://github.com/Capsulsaurus/Capsule/issues/1834)).

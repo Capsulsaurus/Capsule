@@ -2322,3 +2322,18 @@ fn an_album_is_created_and_imported_into() {
         "{photos}"
     );
 }
+
+/// The developer page as a command: what waits on the given path, and why.
+#[test]
+fn diagnostics_json_names_what_waits() {
+    let scratch = Scratch::new();
+    let args = ["diagnostics", "--json", "--path-cost", "metered"];
+    let shown = document(&spawn(&scratch, &args, "off"));
+    assert_eq!(shown["admission"]["hold"], "cost");
+    assert_eq!(
+        shown["admission"]["waiting"],
+        serde_json::json!(["preview", "original"])
+    );
+    assert_eq!(shown["servers"], serde_json::json!([]), "nobody was asked");
+    assert_eq!(shown["transfers"]["chunks_sent"], 0);
+}

@@ -621,3 +621,29 @@ fn set_up_recovery(machine: &Machine, root: &Path) -> String {
     assert!(ended.success(), "{}", logged.join().expect("the log"));
     secret.to_owned()
 }
+
+/// The window a real server advertises is on the developer page once the server was asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostics_show_the_window_of_a_server_that_was_asked() {
+    let server = Box::pin(Server::boot()).await;
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let machine = Machine::new(&scratch, "home", &server);
+    let origin = server.base_url().to_owned();
+    off_the_runtime(move || {
+        let fields = [
+            "client_build",
+            "protocol_version",
+            "path",
+            "admission",
+            "servers",
+            "transfers",
+        ];
+        let args = ["diagnostics", "--ask-server", "--json"];
+        let shown = machine.document(&args, "", &fields);
+        let answered = &shown["servers"][0];
+        assert_eq!(answered["origin"], origin.trim_end_matches('/'), "{shown}");
+        assert!(answered["protocol_min"].is_string(), "{shown}");
+        assert_eq!(answered["outside"], Value::Null, "{shown}");
+    })
+    .await;
+}

@@ -10,6 +10,8 @@ governs:
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-library/src/lifecycle/sync_apply.rs
   - capsule-sdk/src/net
+  - capsule-sdk/src/diagnostics.rs
+  - capsule-sdk/src/diagnostics
   - capsule-cli/src/show.rs
   - capsule-cli/src/tui
   - capsule-web/src
@@ -254,11 +256,13 @@ Q4. A settings page lists every class with its policy on metered and constrained
 
 ### Developer Live Metrics
 
-:::rules[Live metrics]{complete planned="#1448"}
+:::rules[Live metrics]{complete}
 
-M1. Every client has a hidden developer page with the core's diagnostics snapshot, what only native code can measure, the path snapshot, the work admission is holding, and the protocol window of each server. The CLI gives the same data with `--json`.
+M1. The SDK has one diagnostics snapshot: the path, the work admission is holding and why, the protocol window of each server that answered, and what was transferred. The TUI shows it on a page its home screen does not name, and `capsule diagnostics --json` prints it.
 
-M2. The page pulls nothing while closed, and sends nothing ever. A user may share a text export of it.
+M2. The page pulls nothing while closed, and sends nothing ever. It names servers and counts, never an asset or a blob. A user may share a text export of it.
+
+M3 (planned #1832). Every app has the same hidden page, with what only native code can measure beside it.
 
 :::
 
@@ -280,9 +284,10 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 - Newer state: :rule[E1]: `capsule-library/src/lifecycle/newer/tests.rs::an_older_backup_or_peer_copy_never_replaces_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::a_feed_record_is_not_adopted_over_what_a_newer_version_wrote`, `capsule-library/src/lifecycle/newer/tests.rs::no_writer_of_an_assets_files_replaces_what_a_newer_version_wrote`, `capsule-cli/src/remote/tests.rs::a_resync_keeps_what_is_held_from_a_newer_version`, `capsule-cli/src/syncstore/tests.rs::what_a_newer_version_made_is_let_go_only_by_what_follows_it`. :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/newer/tests.rs::a_readable_asset_of_a_later_protocol_is_shown_and_not_edited`, `capsule-library/src/lifecycle/newer/tests.rs::an_unreadable_asset_of_a_newer_version_is_named_and_not_damage`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-cli/src/tui/library/catalogue/tests.rs::an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited`. Also `capsule-library/src/lifecycle/sync_apply/tests.rs::a_manifest_of_a_newer_schema_is_held_not_applied`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::unknown_fields_are_preserved_and_signed`, `capsule-sdk/src/albums/tests.rs::album_writes_under_a_latched_floor_never_leave`.
 - Decoding: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_panicking_decoder_is_caught_at_the_boundary`, and the `media_decode` fuzz target.
 - Response: `capsule-cli/src/tui/driver/tests.rs::every_press_that_sends_an_action_changes_the_next_frame`.
+- Live metrics: `capsule-sdk/src/diagnostics/tests.rs::a_metered_path_names_what_waits`, `capsule-sdk/src/diagnostics/tests.rs::a_tally_counts_and_names_nothing`, `capsule-cli/src/tui/runtime/tests.rs::the_developer_page_reads_only_while_it_is_open`, `capsule-cli/tests/with_server/main.rs::diagnostics_show_the_window_of_a_server_that_was_asked`.
 - Benchmark: `xtask/src/bench_apps/tests.rs::another_device_platform_or_library_size_is_refused`, `xtask/src/bench_apps/tests.rs::a_baselined_metric_that_disappears_fails_the_gate`.
 - Not tested: any sandbox, that every receiving path reaches `verify_asset`, and the native apps against these rules.
 
 ## Gaps
 
-Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
+Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), the apps' developer page [#1832](https://github.com/Capsulsaurus/Capsule/issues/1832), the other client metrics [#1833](https://github.com/Capsulsaurus/Capsule/issues/1833), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

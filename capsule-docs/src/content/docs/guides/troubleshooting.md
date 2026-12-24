@@ -42,6 +42,10 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
   outcome. Attach it when a command reports failures. The exit status and the last line of stderr
   say what kind of failure it was ([](/reference/cli/#in-a-script)).
 
+`capsule diagnostics --ask-server` prints what the client sees of your connection, which uploads wait on
+it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
+names your server and no photo.
+
 **Redact before you share.** Remove passphrases, recovery secrets, tokens, keys, server addresses
 and personal file paths. Never paste a library passphrase or a recovery secret anywhere, including
 a private report.

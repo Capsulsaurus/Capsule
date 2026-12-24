@@ -453,12 +453,10 @@ pub struct PathFlags {
     pub background_deadline: Option<Duration>,
 }
 
-/// The path snapshot a CLI transfer plans from: the class `source` reports now, as a desktop
-/// sample, with `flags` laid over it. A class source that reports `adverse` reports link
-/// behaviour, not a path, so it reads as an adverse link over an unmetered path.
-pub fn path_plan<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> TransferPlan {
-    let class = source.current();
-    let mut sample = PathSample::from_class(class);
+/// The path a CLI transfer plans from: the class `source` reports now, as a desktop sample, with
+/// `flags` laid over it.
+pub fn path_snapshot<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> PathSnapshot {
+    let mut sample = PathSample::from_class(source.current());
     if let Some(cost) = flags.cost {
         sample.cost = cost;
     }
@@ -474,16 +472,22 @@ pub fn path_plan<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> Tran
     if let Some(deadline) = flags.background_deadline {
         sample.execution = Execution::Background { deadline };
     }
-    let snapshot = PathSnapshot {
+    PathSnapshot {
         sample,
         generation: PathGeneration(1),
-    };
+    }
+}
+
+/// The plan for [`path_snapshot`]. A class source that reports `adverse` reports link behaviour,
+/// not a path, so it reads as an adverse link over an unmetered path.
+pub fn path_plan<S: ConnectionClassSource>(source: &S, flags: PathFlags) -> TransferPlan {
+    let snapshot = path_snapshot(source, flags);
     let link = LinkBehaviour {
-        adverse: class == ConnectionClass::Adverse,
+        adverse: source.current() == ConnectionClass::Adverse,
     };
     let plan = plan_transfer(&snapshot, link, HeldAdvice::none(), LaneWindows::default());
     debug!(
-        ?sample,
+        sample = ?snapshot.sample,
         class = class_name(plan.class),
         admission = ?plan.admission,
         hold = ?plan.hold,

@@ -118,6 +118,11 @@ pub use notify::{
     evaluate_alerts, next_alert_deadline, pre_arm_deadlines,
 };
 
+/// The developer page: what a session is doing, as lines and as a text report.
+mod diagnostics;
+
+pub use diagnostics::{FfiDiagnosticsRow, FfiDiagnosticsSnapshot};
+
 /// The path snapshot an app's OS listeners report, flattened, and what a finished push tells
 /// the adverse detector. Separated because it is the session's one input that is device state
 /// rather than a request.
@@ -1236,6 +1241,18 @@ impl FfiSession {
     pub fn set_path(&self, snapshot: FfiPathSnapshot) -> u64 {
         let update = self.path.observe(snapshot.into());
         update.plan().generation.0
+    }
+
+    /// What this session is doing now, for the app's developer page: the path and what admission
+    /// holds on it, each server's window, and the tallies of the transfers. Reads memory only and
+    /// sends nothing. Call it while the page is open.
+    pub fn diagnostics_snapshot(&self) -> FfiDiagnosticsSnapshot {
+        crate::diagnostics::snapshot(
+            &self.path.snapshot(),
+            &self.path.plan(),
+            self.events.tally(),
+        )
+        .into()
     }
 
     /// Subscribe to the step-by-step progress of every upload, push and fetch this session

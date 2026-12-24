@@ -53,6 +53,7 @@ pub mod cull;
 pub mod db;
 pub mod demo;
 mod device;
+mod diagnostics;
 mod docs;
 mod drop_inbox;
 pub mod drop_links;
@@ -1383,6 +1384,11 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Server info ───────────────────────────────────────────────────
         Commands::ServerInfo { json } => server_info(json).await?,
+        Commands::Diagnostics {
+            ask_server,
+            path,
+            json,
+        } => diagnostics::run(path.flags(), ask_server, json).await?,
         Commands::ServerKeys {
             library,
             trust,

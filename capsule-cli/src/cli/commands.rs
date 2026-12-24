@@ -370,6 +370,18 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Print what the client is doing, for developers: the path it sees, what waits on it and why,
+    /// each server's protocol window, and what was transferred. Sends nothing
+    Diagnostics {
+        /// Read the server's public record first, so its protocol window is shown
+        #[arg(long)]
+        ask_server: bool,
+        #[command(flatten)]
+        path: PathArgs,
+        /// Print the snapshot as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// List the keys the server signs its receipts with, and which of them a library trusts. A
     /// new key is trusted by itself when the one before it signed it in
     ServerKeys {
