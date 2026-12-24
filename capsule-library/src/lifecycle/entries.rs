@@ -228,6 +228,49 @@ impl Workspace {
         })
     }
 
+    /// Move the photo of `asset_id` to `album_id`: it gets an entry there
+    /// ([`add_to_album`](Self::add_to_album)), leaves the stack it was in, and a signed departure
+    /// ends `asset_id` in its own album. The departure says that the photo left, and not where to.
+    ///
+    /// The entry comes first, so a move that was cut off leaves the photo in both albums and never
+    /// in neither. Asked again, it goes on from what it finds, and once the photo is where it
+    /// should be it changes nothing. Two devices that move one photo to different albums leave it
+    /// in both of those.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`add_to_album`](Self::add_to_album).
+    #[tracing::instrument(skip(self), fields(asset_id = %asset_id, album_id = %album_id))]
+    pub fn move_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<AddedEntry> {
+        let asset = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        let trashed = asset_is_deleted(asset);
+        if asset.album_id == album_id && !trashed {
+            return Ok(AddedEntry {
+                asset_id: *asset_id,
+                created: false,
+            });
+        }
+        // What the entry needs nothing of when the album has the photo already, the departure does.
+        self.album(&asset.album_id)?.write_tier_signer()?;
+        let stacked = asset
+            .sidecar
+            .stack_membership
+            .get()
+            .is_some_and(Option::is_some);
+        let entry = self.add_to_album(asset_id, album_id)?;
+        if !trashed {
+            if stacked {
+                self.set_stack_membership(asset_id, None)?;
+            }
+            self.depart(asset_id)?;
+            tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
+        }
+        Ok(entry)
+    }
+
     /// The path of an original on this device whose bytes hash to `digest`: that of another entry
     /// of the photo.
     pub(super) fn entry_original(&self, digest: &Hash32) -> Option<std::path::PathBuf> {
@@ -381,6 +424,7 @@ impl Workspace {
             key_mode: KeyMode::Wrapped,
             wrapped_file_key: Some(WrappedFileKey(seal_file_key(&amk, &asset_id, file_key))),
             key_epoch: None,
+            departed: false,
             sealed_epoch: (named != capsule_core::crypto::encryption::NO_EPOCH)
                 .then_some(AmkVersion(named)),
             metadata_blob_hash: Some(blob_ciphertext_hash(&metadata_blob)),

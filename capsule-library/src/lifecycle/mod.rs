@@ -37,6 +37,7 @@ mod album;
 mod authors;
 mod backup;
 mod commit;
+mod default_album;
 mod derivatives;
 mod drops;
 mod enrollment;
@@ -117,7 +118,8 @@ pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
-    FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
+    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry,
+    fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};

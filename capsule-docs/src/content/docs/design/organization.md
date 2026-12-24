@@ -10,6 +10,7 @@ governs:
   - capsule-library/src/lifecycle/organize.rs
   - capsule-library/src/lifecycle/album.rs
   - capsule-library/src/lifecycle/entries.rs
+  - capsule-library/src/lifecycle/default_album.rs
   - capsule-library/src/db/album_order.rs
   - capsule-core/src/import/default_album.rs
   - capsule-core/src/import/scope.rs
@@ -45,7 +46,9 @@ A2 (planned #1787). A role is read, write or admin, and is held as keys delivere
 
 A3 (planned #1787). An invitation adds all of the invitee's verified devices, and the history they receive follows the album's `history_policy` ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). A removal starts a new epoch.
 
-A4 (planned #1620). A move is a signed action naming the asset, the target album and the epoch. A replay finds the target state and does nothing, and concurrent moves resolve by commit order. No such action exists.
+A4. A move takes write access to both albums and is two signed records: a `create` of the photo's entry in the target ([](#several-albums)), then a **departure** from the source, a `delete` that says the photo left and not where to. The original passes on its key and is not sent again. The entry comes first, so a move cut off half way leaves the photo in both albums, and asking again finishes it. Two devices that move one photo to different albums leave it in both of those.
+
+A6. A departure keeps the source's window like any delete, so its bytes stay on the server while the entry in the target is on its way. The trash does not show it while the photo has another entry.
 
 A5. An album's policy is fixed at creation and changes only through an upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)).
 
@@ -83,7 +86,7 @@ D1. Every owner has a default album from first-device enrollment onward ([](/des
 
 D2. Its id is derived once, at account creation, and then stored sealed with the identity key, and never derived again (:rule[design/cryptography/keys#K7]). A device that derived it from a later master key would name a different, empty album.
 
-D3 (planned #1620). The current default is a pointer on the server's owner record, which starts at the stored id. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. Today no server stores it.
+D3. The current default is a pointer on the server's owner record, and is the stored id until the owner sets it. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. A sync brings it to a device, which keeps the last one it read and passes over an album it does not hold.
 
 D4. The first of these that is present wins: the user's pick, the owner's pointer, the default album. The answer is always a container album, is a pure function of its inputs, and names the rule that chose it.
 
@@ -149,7 +152,7 @@ S1. A stack edit writes the `stack_membership` register of each member and signs
 
 S2. Every member of a stack is in the same container album, whose key seals the stack's record. A join that would split a stack is refused.
 
-S3 (planned #1620). Moving a member to another album removes it from the stack.
+S3. Moving a member to another album removes it from the stack.
 
 S4. An edit of several members is staged and committed as one ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
 
@@ -277,6 +280,8 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 
 - Default album and scopes: `capsule-core/src/import/default_album/tests.rs::explicit_pick_wins`, `capsule-core/src/import/default_album/tests.rs::unbound_context_is_refused`, `capsule-core/src/import/scope/tests.rs::separator_in_locator_cannot_forge_another_scope`.
 - Several albums: :rule[E1], :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/entries/tests.rs::a_photo_in_a_second_album_is_the_same_stored_original`, `capsule-library/src/lifecycle/entries/tests.rs::metadata_starts_the_same_and_is_edited_apart`. :rule[E3]: `capsule-server/tests/upload.rs::a_photo_in_a_second_album_takes_the_original_the_server_holds`, `capsule-server/tests/upload.rs::an_original_of_an_album_the_uploader_cannot_write_is_not_taken`, `capsule-e2e/tests/case_24_photo_in_two_albums.rs::e2e_case_24_a_photo_in_a_second_album_is_not_sent_again`. :rule[E5]: `capsule-cli/tests/json_contract.rs::album_add_json_puts_a_photo_in_a_second_album_once`. :rule[E6]: `capsule-library/src/lifecycle/entries/tests.rs::purging_one_entry_leaves_the_others`.
+- Moves: :rule[A4], :rule[A6] and :rule[S3]: `capsule-library/src/lifecycle/entries/tests.rs::a_move_leaves_a_signed_departure_that_names_no_album`, `capsule-library/src/lifecycle/entries/tests.rs::a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry`, `capsule-library/src/lifecycle/entries/tests.rs::a_move_from_an_album_this_device_cannot_write_to_changes_nothing`.
+- The owner's default: :rule[D3]: `capsule-server/src/album/conformance.rs::a_default_album_is_one_of_the_owners`, `capsule-library/src/lifecycle/default_album/tests.rs::the_owners_album_is_kept_and_yields_to_a_pick_and_to_one_not_held`.
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.

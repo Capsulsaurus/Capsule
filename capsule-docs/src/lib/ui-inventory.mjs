@@ -947,8 +947,8 @@ export const UI_ELEMENTS = [
         name: 'Move to album',
         kind: 'flow',
         area: 'albums',
-        backedBy: 'planned',
-        purpose: 'Move an asset between containers as a signed action',
+        backedBy: 'capsule-library::lifecycle::entries',
+        purpose: 'Move a photo between albums with a signed departure',
         platforms: {
             cli: 'full',
             macos: 'full',
@@ -958,7 +958,7 @@ export const UI_ELEMENTS = [
             tvos: 'none',
         },
         milestone: 'v1',
-        status: 'planned',
+        status: 'partial',
     },
     {
         id: 'album-members',

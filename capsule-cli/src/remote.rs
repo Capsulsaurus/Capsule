@@ -228,6 +228,9 @@ pub enum RemoteError {
     /// The account profile could not be read, so the account's server id is unknown.
     #[error("the account profile could not be read: {0}")]
     Profile(String),
+    /// A call about the account's albums failed.
+    #[error(transparent)]
+    Album(#[from] capsule_sdk::albums::AlbumError),
     /// The account activity log could not be read (`capsule auth activity`).
     #[error("the account activity log could not be read: {0}")]
     Activity(String),
@@ -1722,6 +1725,7 @@ pub async fn sync(
             .ok();
         if !dry_run {
             take_newer_epochs(remote, session.clone(), library).await;
+            crate::album::take_default(remote, session.clone(), library).await;
         }
     }
     let outcome = sync_with(

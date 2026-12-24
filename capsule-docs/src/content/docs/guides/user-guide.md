@@ -78,7 +78,8 @@ CLI reference ([](/reference/cli/)) lists them all.
 
 - **Albums** can share photos: `capsule album create Family`, then `capsule album add --album <id> --asset <id>`.
   The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
-  per album, and the people in one album do not learn of the other.
+  per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
+  of the album it was in. `capsule album default --set <id>` chooses where new photos go, on every device.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,

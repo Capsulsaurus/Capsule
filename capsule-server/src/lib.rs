@@ -232,6 +232,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 // The library's own bounded writes: albums, upgrades, rosters, verification.
                 .mount(kynos::routes![
                     routes::albums::provision_album,
+                    routes::albums::get_default_album,
+                    routes::albums::set_default_album,
                     routes::upgrade::begin_album_upgrade,
                     routes::upgrade::abort_album_upgrade,
                     routes::roster::publish_album_roster,

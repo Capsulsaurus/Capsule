@@ -81,6 +81,7 @@ fn manifest(asset: &AssetId, metadata: &ContentAddress) -> Vec<u8> {
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: Some(Hash32::from_hex(metadata.as_str()).expect("a digest")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: SIGNER,

@@ -20,7 +20,10 @@ use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
 mod trash;
 
-pub use trash::{FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name};
+pub use trash::{
+    DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry,
+    fetch_staging_name,
+};
 
 impl Workspace {
     // ── Culling workflow ────────────────────────────────────────────────

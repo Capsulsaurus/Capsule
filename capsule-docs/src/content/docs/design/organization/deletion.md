@@ -47,6 +47,8 @@ S2. Live and trashed are derived from the asset's signed chain and never stored 
 
 S3. Purged is recorded only by this device's own purge, or on the evidence [](/design/sync/#deletes) names. Missing bytes are never evidence: a device that syncs metadata only holds none.
 
+S5. A photo moved to another album leaves its old one by a `delete` marked as a departure (:rule[design/organization#A4]). It is trashed, expires and can be restored like any other.
+
 S4. A hard delete happens only when the user empties the trash, the window closes, or the user asks for it at once. A purge never skips the trash.
 
 :::

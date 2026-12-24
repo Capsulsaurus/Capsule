@@ -617,6 +617,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
             key_epoch: None,
             sealed_epoch: None,
+            departed: false,
             metadata_blob_hash: Some(metadata_blob_hash),
             metadata_key_commitment: blob_commitment(&metadata_blob),
             created_by_user: self.account.user_id,

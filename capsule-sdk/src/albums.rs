@@ -237,6 +237,56 @@ impl AlbumClient {
         })
     }
 
+    /// The album the owner pointed their imports at, or `None` for the one their devices derive.
+    ///
+    /// # Errors
+    ///
+    /// Any [`AlbumError`] of the request.
+    #[instrument(skip(self))]
+    pub async fn default_album(&self) -> Result<Option<Uuid>, AlbumError> {
+        let answer = self
+            .transport
+            .caller
+            .call(|client| async move {
+                let params = crate::rest::GetDefaultAlbumParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                };
+                client.get_default_album(params).await
+            })
+            .await?;
+        answer
+            .into_inner()
+            .album_id
+            .into_option()
+            .map(|album| Uuid::parse_str(&album))
+            .transpose()
+            .map_err(|e| AlbumError::Malformed(format!("default album_id: {e}")))
+    }
+
+    /// Point the owner's imports at `album_id`, one of their albums the server knows.
+    ///
+    /// # Errors
+    ///
+    /// Any [`AlbumError`] of the request. An album that is not the caller's, or that the server
+    /// has not been told of, is `403 error.album.not_available`.
+    #[instrument(skip(self), fields(album_id = %album_id))]
+    pub async fn set_default_album(&self, album_id: Uuid) -> Result<(), AlbumError> {
+        self.transport
+            .caller
+            .call(|client| async move {
+                let params = crate::rest::SetDefaultAlbumParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                };
+                let request = crate::rest::types::DefaultAlbumRequest {
+                    album_id: album_id.hyphenated().to_string(),
+                };
+                client.set_default_album(params, request).await
+            })
+            .await?;
+        tracing::info!("the owner's default album is set");
+        Ok(())
+    }
+
     /// Publish `signed` as the roster of the album it names.
     ///
     /// Orchestration only, and deliberately thin: the roster is signed in

@@ -3988,6 +3988,7 @@ pub(crate) fn signed_provenance_by(
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: hash("metadata_blob_hash"),
         metadata_key_commitment: hash("metadata_blob_hash").map(|_| Hash32([0; 32])),
         created_by_user: uuid("created_by_user"),
@@ -4499,6 +4500,20 @@ impl AlbumStore for SwitchableAlbums {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.end_upgrade(album, owner, intent_id, now)
+    }
+
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.default_of(owner)
+    }
+
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_default(owner, album)
     }
 }
 
@@ -6386,6 +6401,7 @@ pub(crate) fn signed_create_by(
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: Some(hash_bytes(metadata)),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: created_by,

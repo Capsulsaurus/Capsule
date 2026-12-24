@@ -260,3 +260,33 @@ async fn the_surface_and_the_store_agree_on_what_happened() {
         .expect("the store answers");
     assert!(matches!(outcome, ProvisionOutcome::AlreadyProvisioned(_)));
 }
+
+/// An owner points their imports at one of their albums, every device reads it, and an album that
+/// is not theirs is refused as one that does not exist.
+#[tokio::test]
+async fn an_owner_points_their_imports_at_an_album_of_theirs() {
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let read = async || {
+        let request = fixture.client.get("/v1/albums/default");
+        let answer = request.header("authorization", &bearer).send().await;
+        answer.assert_status(StatusCode::OK).json::<Value>()
+    };
+    let point = async |album: &str| {
+        let request = fixture.client.put("/v1/albums/default");
+        let request = request.header("authorization", &bearer);
+        request.json(&json!({ "album_id": album })).send().await
+    };
+    assert_eq!(read().await, json!({ "album_id": null }));
+    let unknown = point(DERIVED).await;
+    unknown.assert_status(StatusCode::FORBIDDEN);
+    let body = json!({ "album_id": DERIVED });
+    provision(&fixture, &bearer, &body, StatusCode::CREATED).await;
+    point(DERIVED).await.assert_status(StatusCode::OK);
+    assert_eq!(read().await, body);
+    let malformed = point("Holidays").await;
+    malformed.assert_status(StatusCode::BAD_REQUEST);
+    let nobody = fixture.client.get("/v1/albums/default").send().await;
+    nobody.assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(read().await, body);
+}

@@ -3,7 +3,8 @@
 use std::fs;
 
 use capsule_core::crypto::encryption::{BlobHeader, HEADER_LEN, decrypt_asset_vec};
-use capsule_core::crypto::provenance::{DerivativeManifest, KeyMode};
+use capsule_core::crypto::provenance::{Action, DerivativeManifest, KeyMode};
+use capsule_core::domain::StackType;
 use capsule_core::sidecar::RegionShape;
 use capsule_core::sidecar::sidecar_v1::{StackMembership, StackRole};
 use tempfile::TempDir;
@@ -361,4 +362,116 @@ fn another_device_takes_the_entry_from_the_original_it_has() {
     assert_eq!(adoption, Some(Adoption::Adopted), "{outcome:?}");
     assert_eq!(pair.b.photo_albums(&pair.asset), [pair.album, album]);
     assert_eq!(pair.b.read_plaintext(&added).unwrap(), pair.original);
+}
+
+/// A move is an entry in the new album and a signed departure from the old one, which says no
+/// more than that the photo left. The stack stays behind, and a move asked for again, or cut off
+/// before the departure, ends the same way.
+#[test]
+fn a_move_leaves_a_signed_departure_that_names_no_album() {
+    let Fixture {
+        lib: _lib,
+        mut ws,
+        trip,
+        family,
+        asset,
+        ..
+    } = photo();
+    ws.set_stack_membership(
+        &asset,
+        Some(StackMembership {
+            stack_id: Uuid::now_v7(),
+            stack_type: StackType::Custom,
+            role: StackRole::Primary,
+            member_index: None,
+            unknown: capsule_core::cbor::Unknown::default(),
+        }),
+    )
+    .unwrap();
+    // The half of a move a crash can leave.
+    let entry = ws.add_to_album(&asset, family).unwrap();
+
+    let moved = ws.move_to_album(&asset, family).unwrap();
+    assert_eq!(moved.asset_id, entry.asset_id);
+    assert_eq!(ws.photo_albums(&asset), [family]);
+    let records = ws.asset(&asset).unwrap().chain.records().to_vec();
+    let actions: Vec<Action> = records.iter().map(|r| r.manifest.core.action).collect();
+    assert_eq!(
+        actions[actions.len() - 2..],
+        [Action::MetadataUpdate, Action::Delete]
+    );
+    let departure = head(&ws, &asset);
+    assert!(departure.departed);
+    assert_eq!(departure.album_id, trip);
+    let signed = departure.signing_bytes();
+    for secret in [family, entry.asset_id] {
+        assert!(!signed.windows(16).any(|w| w == secret.as_bytes()));
+        let text = secret.to_string();
+        assert!(!signed.windows(text.len()).any(|w| w == text.as_bytes()));
+    }
+    for id in [&asset, &entry.asset_id] {
+        let sidecar = &ws.asset(id).unwrap().sidecar;
+        assert!(sidecar.stack_membership.get().is_none_or(Option::is_none));
+    }
+
+    let again = ws.move_to_album(&asset, family).unwrap();
+    assert_eq!(
+        again,
+        AddedEntry {
+            created: false,
+            ..entry
+        }
+    );
+    assert_eq!(
+        ws.asset(&asset).unwrap().chain.records().len(),
+        records.len()
+    );
+}
+
+/// What a move left behind is not in the trash a user is shown, until it is the last of the photo.
+#[test]
+fn a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry() {
+    let Fixture {
+        lib: _lib,
+        mut ws,
+        trip,
+        family,
+        asset,
+        ..
+    } = photo();
+    let entry = ws.move_to_album(&asset, family).unwrap().asset_id;
+    let listed = |ws: &Workspace| {
+        let listed = ws.trash_listing();
+        listed
+            .iter()
+            .map(|entry| entry.asset_id)
+            .collect::<Vec<_>>()
+    };
+    assert!(listed(&ws).is_empty());
+    assert_eq!(ws.trash().len(), 1, "it expires like any other");
+    ws.soft_delete(&entry, 30).unwrap();
+    assert_eq!(listed(&ws), [entry]);
+    ws.purge(&entry).unwrap();
+    assert_eq!(listed(&ws), [asset]);
+    ws.restore(&asset).unwrap();
+    assert_eq!(ws.photo_albums(&asset), [trip]);
+    assert!(!head(&ws, &asset).departed);
+}
+
+/// A move takes write access to the album the photo leaves, also when the other has it already.
+#[test]
+fn a_move_from_an_album_this_device_cannot_write_to_changes_nothing() {
+    let Fixture {
+        lib: _lib,
+        mut ws,
+        trip,
+        family,
+        asset,
+        ..
+    } = photo();
+    ws.add_to_album(&asset, family).unwrap();
+    ws.albums.get_mut(&trip).unwrap().write_tier = None;
+    let error = ws.move_to_album(&asset, family).unwrap_err();
+    assert!(matches!(error, LifecycleError::AlbumReadOnly(_)), "{error}");
+    assert!(!ws.is_trashed(&asset));
 }

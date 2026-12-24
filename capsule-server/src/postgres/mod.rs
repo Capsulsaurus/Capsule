@@ -270,6 +270,10 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000053_upload_hand_offs",
         checksum: "41947a9f0da864cd7b45cbe3c4fba774cccfc4d7f23f9069da59ee3561f0d19b",
     },
+    ExpectedMigration {
+        name: "m20260902_000054_owner_default_albums",
+        checksum: "418c37346783fce995d42f21607a216cfa3ce83d2f55f55370fa8c81a811e046",
+    },
 ];
 
 /// The command an operator runs to apply them.

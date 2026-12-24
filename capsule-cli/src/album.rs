@@ -1,13 +1,17 @@
 //! `capsule album`: making albums and putting photos in them.
 
-use capsule_library::lifecycle::{LifecycleError, Workspace};
+use capsule_library::lifecycle::{AddedEntry, LifecycleError, Workspace};
+use capsule_sdk::albums::{AlbumClient, AlbumError, AlbumTransport};
+use capsule_sdk::auth::Session;
 use colored::*;
 use eyre::{Result, eyre};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::cli::{AlbumArgs, AlbumCommands};
-use crate::open_workspace;
+use crate::remote::{self, RemoteConfig, RemoteError};
+use crate::session::SessionStore;
+use crate::{describe_remote_error, open_workspace, session_store};
 
 /// What became of one photo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,11 +59,24 @@ pub struct Report {
 
 /// Put each of `assets` in `album`. One that cannot be does not stop the others.
 pub fn add(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
+    each(album, assets, |asset| ws.add_to_album(asset, album))
+}
+
+/// Move each of `assets` to `album`. One that cannot be does not stop the others.
+pub fn relocate(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
+    each(album, assets, |asset| ws.move_to_album(asset, album))
+}
+
+fn each(
+    album: Uuid,
+    assets: &[Uuid],
+    mut place: impl FnMut(&Uuid) -> Result<AddedEntry, LifecycleError>,
+) -> Report {
     let placed: Vec<Placed> = assets
         .iter()
         .map(|asset_id| Placed {
             asset_id: *asset_id,
-            outcome: match ws.add_to_album(asset_id, album) {
+            outcome: match place(asset_id) {
                 Ok(added) if added.created => Outcome::Added {
                     entry: added.asset_id,
                 },
@@ -100,7 +117,7 @@ fn kind(error: &LifecycleError) -> &'static str {
 }
 
 /// Run a `capsule album` command.
-pub(crate) fn run(command: AlbumCommands) -> Result<()> {
+pub(crate) async fn run(command: AlbumCommands) -> Result<()> {
     match command {
         AlbumCommands::Create { name, args } => {
             let mut ws = open(&args)?;
@@ -117,6 +134,87 @@ pub(crate) fn run(command: AlbumCommands) -> Result<()> {
             let mut ws = open(&args)?;
             finish(&add(&mut ws, album, &asset), args.json)
         }
+        AlbumCommands::Move { album, asset, args } => {
+            let mut ws = open(&args)?;
+            finish(&relocate(&mut ws, album, &asset), args.json)
+        }
+        AlbumCommands::Default { set, args } => {
+            let ws = open(&args)?;
+            if let Some(album) = set {
+                choose_default(&RemoteConfig::from_env(), &session_store()?, &ws, album)
+                    .await
+                    .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+            }
+            show_default(&ws, args.json)
+        }
+    }
+}
+
+fn show_default(ws: &Workspace, json: bool) -> Result<()> {
+    let chosen = ws.chosen_default_album();
+    let album = chosen.unwrap_or_else(|| ws.default_album_id());
+    let name = ws.album_name(&album);
+    if json {
+        return print_json(&serde_json::json!({
+            "album_id": album,
+            "name": name,
+            "chosen": chosen.is_some(),
+        }));
+    }
+    println!("New photos go to {} ({album}).", name.unwrap_or("album"));
+    Ok(())
+}
+
+fn album_client(remote: &RemoteConfig, session: Session) -> AlbumClient {
+    AlbumClient::new(AlbumTransport::with_session(
+        session,
+        &remote.albums_endpoint,
+    ))
+}
+
+/// Point the owner's imports at `album`, on the server and here.
+///
+/// # Errors
+///
+/// Any [`RemoteError`] of the calls, and [`LifecycleError::NotFound`] for an album the library
+/// does not hold.
+pub async fn choose_default(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    ws: &Workspace,
+    album: Uuid,
+) -> Result<(), RemoteError> {
+    if !ws.has_album(&album) {
+        return Err(LifecycleError::NotFound(format!("album {album}")).into());
+    }
+    let session = remote::resume_session(remote, store).await?;
+    let client = album_client(remote, session.clone());
+    let chosen = async {
+        // An album made since the last push is not on the server yet.
+        client.provision(album).await?;
+        client.set_default_album(album).await
+    };
+    let chosen = chosen.await;
+    remote::checkpoint(store, &session).await;
+    chosen?;
+    Ok(ws.keep_chosen_default_album(Some(album))?)
+}
+
+/// Read the album the owner chose on any device, and keep it here. What was kept stands when it
+/// cannot be read, and the next sync asks again.
+pub(crate) async fn take_default(remote: &RemoteConfig, session: Session, ws: &Workspace) {
+    let chosen = album_client(remote, session).default_album().await;
+    match chosen {
+        Ok(album) => {
+            if let Err(error) = ws.keep_chosen_default_album(album) {
+                tracing::warn!(%error, "sync: the default album was not kept");
+            }
+        }
+        // A server that does not have it yet has none chosen.
+        Err(AlbumError::Status { status: 404, .. }) => {
+            tracing::debug!("sync: the server keeps no default album");
+        }
+        Err(error) => tracing::warn!(%error, "sync: the default album was not read"),
     }
 }
 
@@ -150,7 +248,7 @@ fn finish(report: &Report, json: bool) -> Result<()> {
     }
     if report.failed > 0 {
         return Err(eyre!(
-            "{} of {} photos were not put in the album",
+            "{} of {} photos are not in the album",
             report.failed,
             report.assets.len()
         ));

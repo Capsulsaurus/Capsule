@@ -20,6 +20,7 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
@@ -365,6 +366,27 @@ fn an_absent_lineage_is_wire_absent_and_does_not_move_the_signature() {
     let back: ManifestCore =
         crate::cbor::from_slice(&present).expect("a core with a lineage decodes");
     assert_eq!(back.upgraded_from, forked.upgraded_from);
+}
+
+/// A departure is a delete with one signed word more, which nothing else may carry and which is
+/// not written when it is not said.
+#[test]
+fn only_a_delete_is_a_departure() {
+    let device = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
+    let ok = |core: &ManifestCore| core.clone().sign(&device, &write).unwrap().structural_ok();
+    let mut core = valid_core(Action::Delete);
+    let plain = core.signing_bytes();
+    assert!(!plain.windows(8).any(|w| w == b"departed"));
+    core.departed = true;
+    assert!(ok(&core));
+    assert_ne!(core.signing_bytes(), plain);
+    let back: ManifestCore = cbor::from_slice(&core.signing_bytes()).unwrap();
+    assert_eq!(back, core);
+    let mut restore = valid_core(Action::TrashRestore);
+    assert!(ok(&restore));
+    restore.departed = true;
+    assert!(!ok(&restore));
 }
 
 /// An entry's manifest names the epoch in its original's header, which belongs to another album:

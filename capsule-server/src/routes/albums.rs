@@ -151,13 +151,7 @@ pub async fn provision_album(
             created_at: albums.clock().now(),
         })
         .await
-        .map_err(|error| {
-            tracing::error!(%error, %owner, "the album store could not provision");
-            ProvisionRejection::Unavailable {
-                retry: RetryAfterHeader::outage(),
-                code: error_codes::ALBUM_UNAVAILABLE.into(),
-            }
-        })?;
+        .map_err(|error| unavailable(&error, &owner))?;
 
     match outcome {
         ProvisionOutcome::Created(record) => Ok(ProvisionReply::Created(describe(&record, true))),
@@ -167,6 +161,74 @@ pub async fn provision_album(
         ProvisionOutcome::NotAvailable => Err(ProvisionRejection::NotAvailable {
             code: error_codes::ALBUM_NOT_AVAILABLE.into(),
         }),
+    }
+}
+
+/// The album an owner's imports go to.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultAlbumRequest {
+    /// The album, as a canonical lowercase hyphenated UUID. One of the caller's.
+    pub album_id: String,
+}
+
+/// Where an owner's imports go.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DefaultAlbumResponse {
+    /// The album the owner chose, or `null` for the one every device of theirs derives.
+    pub album_id: Option<String>,
+}
+
+/// The album the caller's imports go to when the user picks none.
+///
+/// It is no secret and grants nothing: an import still needs the album's write key.
+#[kynos::get("/v1/albums/default", operation_id = "get_default_album", tag = AlbumsTag)]
+pub async fn get_default_album(
+    Auth(credential): Auth<AccessToken>,
+    Inject(albums): Inject<AlbumContext>,
+) -> Result<Json<DefaultAlbumResponse>, ProvisionRejection> {
+    let owner = OwnerId::new(credential.user.as_str());
+    let album = albums.albums().default_of(&owner).await;
+    let album = album.map_err(|error| unavailable(&error, &owner))?;
+    Ok(Json(DefaultAlbumResponse {
+        album_id: album.map(|album| album.as_str().to_owned()),
+    }))
+}
+
+/// Send the caller's imports to one of their albums, on every device.
+///
+/// An album that is not the caller's and one that does not exist are the same refusal.
+#[kynos::put("/v1/albums/default", operation_id = "set_default_album", tag = AlbumsTag)]
+pub async fn set_default_album(
+    Auth(credential): Auth<AccessToken>,
+    Inject(albums): Inject<AlbumContext>,
+    Json(request): Json<DefaultAlbumRequest>,
+) -> Result<Json<DefaultAlbumResponse>, ProvisionRejection> {
+    if !is_canonical_album_id(&request.album_id) {
+        return Err(ProvisionRejection::InvalidId {
+            code: error_codes::ALBUM_INVALID_ID.into(),
+        });
+    }
+    let owner = OwnerId::new(credential.user.as_str());
+    let album = AlbumId::new(&request.album_id);
+    let set = albums.albums().set_default(&owner, &album).await;
+    if !set.map_err(|error| unavailable(&error, &owner))? {
+        return Err(ProvisionRejection::NotAvailable {
+            code: error_codes::ALBUM_NOT_AVAILABLE.into(),
+        });
+    }
+    tracing::info!(%owner, %album, "an owner pointed their imports at an album");
+    Ok(Json(DefaultAlbumResponse {
+        album_id: Some(request.album_id),
+    }))
+}
+
+/// The answer to a store that could not.
+fn unavailable(error: &crate::store::StoreError, owner: &OwnerId) -> ProvisionRejection {
+    tracing::error!(%error, %owner, "the album store could not answer");
+    ProvisionRejection::Unavailable {
+        retry: RetryAfterHeader::outage(),
+        code: error_codes::ALBUM_UNAVAILABLE.into(),
     }
 }
 

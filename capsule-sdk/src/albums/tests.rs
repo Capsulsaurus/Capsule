@@ -56,6 +56,26 @@ fn client_for(server: &MockServer) -> AlbumClient {
     ))
 }
 
+/// The pointer is read as an album or as none, and set by its canonical id.
+#[tokio::test]
+async fn the_default_album_is_read_and_set() {
+    let (server, seen) = recording(|req| {
+        let body = match req.method.as_str() {
+            "GET" => r#"{"album_id":null}"#.to_owned(),
+            _ => format!(r#"{{"album_id":"{}"}}"#, album()),
+        };
+        MockResponse::new(200, "OK").json_body(body)
+    })
+    .await;
+    let client = client_for(&server);
+    assert_eq!(client.default_album().await.unwrap(), None);
+    client.set_default_album(album()).await.unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|req| req.path == "/v1/albums/default"));
+    let sent = String::from_utf8_lossy(&seen[1].body);
+    assert!(sent.contains(&album().to_string()), "{sent}");
+}
+
 /// Start a mock that records every request it serves and answers with `respond`.
 async fn recording<F>(respond: F) -> (MockServer, Arc<Mutex<Vec<MockRequest>>>)
 where

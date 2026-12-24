@@ -57,7 +57,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 <!-- inventory:start -->
 
-191 rows: 35 built, 97 partial, 59 planned.
+191 rows: 35 built, 98 partial, 58 planned.
 
 ### Library and timeline
 
@@ -138,7 +138,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | Album page              | `album-detail`       | page  | `capsule-core-ffi::catalog`           | Show one album                                       | `FFFFSS`  | mvp       | partial |
 | Create and rename album | `album-create`       | flow  | `capsule-sdk::ffi::workspace`         | Create or rename a container album                   | `FFFF--`  | macos     | partial |
 | Albums of a photo       | `asset-albums`       | panel | `capsule-library::lifecycle::entries` | Show every album a photo is in; put it in another    | `FFFF--`  | v1        | partial |
-| Move to album           | `album-move`         | flow  | planned                               | Move an asset between containers as a signed action  | `FFFF--`  | v1        | planned |
+| Move to album           | `album-move`         | flow  | `capsule-library::lifecycle::entries` | Move a photo between albums with a signed departure  | `FFFF--`  | v1        | partial |
 | Album members           | `album-members`      | page  | `capsule-library::lifecycle::album`   | List members and roles; leave                        | `FFFF--`  | v1        | partial |
 | Album policy            | `album-policy`       | page  | planned                               | Show retention, roles, protocol pin; rotate keys     | `FFFF--`  | v1        | partial |
 | Smart-album builder     | `smart-album-editor` | flow  | `capsule-core::sidecar::smart_album`  | Compose a predicate and show its assets              | `SFFF--`  | v1        | partial |

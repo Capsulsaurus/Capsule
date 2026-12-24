@@ -2356,7 +2356,8 @@ impl FfiWorkspace {
         })
     }
 
-    /// Every asset in the trash with its signed retention window, most recently deleted first.
+    /// Every asset in the trash with its signed retention window, most recently deleted first. An
+    /// asset whose photo was moved to another album is not among them while the photo is there.
     ///
     /// This is the retention data, not the Recently Deleted *view*: a surface that shows the
     /// trash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`
@@ -2365,7 +2366,7 @@ impl FfiWorkspace {
         let now = Timestamp::now();
         self.with(|ws| {
             Ok(ws
-                .trash()
+                .trash_listing()
                 .iter()
                 .map(|entry| FfiTrashEntry::new(entry, now))
                 .collect())

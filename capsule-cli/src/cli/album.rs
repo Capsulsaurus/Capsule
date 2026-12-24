@@ -43,4 +43,30 @@ pub(crate) enum AlbumCommands {
         #[command(flatten)]
         args: AlbumArgs,
     },
+    /// Move photos to another album
+    ///
+    /// The photo gets a place in the new album and then leaves the one it was in, and the stack it
+    /// was in there. The people in the old album are told that it left, and not where to. Nothing
+    /// is uploaded again. Run it again if it was interrupted.
+    Move {
+        /// The album to move them to
+        #[arg(long, value_name = "ALBUM_ID")]
+        album: Uuid,
+        /// The photo to move (repeatable)
+        #[arg(long, value_name = "ASSET_ID", required = true)]
+        asset: Vec<Uuid>,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
+    /// Show the album that new photos go to, or choose one
+    ///
+    /// The choice is kept on your server and followed by every device after its next sync, so
+    /// choosing needs you to be signed in. It gives nobody access to anything.
+    Default {
+        /// The album to send new photos to from now on
+        #[arg(long, value_name = "ALBUM_ID")]
+        set: Option<Uuid>,
+        #[command(flatten)]
+        args: AlbumArgs,
+    },
 }

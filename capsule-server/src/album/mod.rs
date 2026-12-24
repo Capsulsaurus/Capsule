@@ -188,12 +188,21 @@ pub trait AlbumStore: std::fmt::Debug + Send + Sync {
         intent_id: Uuid,
         now: Timestamp,
     ) -> StoreFuture<'a, UpgradeOutcome>;
+
+    /// The album `owner` pointed its imports at, or `None` while it never did: then it is the
+    /// default album every device derives.
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>>;
+
+    /// Point `owner`'s imports at `album`, and say whether it is theirs to point at. The album
+    /// stays for as long as it is pointed at.
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool>;
 }
 
 /// A deterministic in-memory adapter.
 #[derive(Debug, Default)]
 pub struct InMemoryAlbums {
     albums: Mutex<BTreeMap<AlbumId, AlbumRecord>>,
+    defaults: Mutex<BTreeMap<OwnerId, AlbumId>>,
 }
 
 impl InMemoryAlbums {
@@ -314,6 +323,22 @@ impl AlbumStore for InMemoryAlbums {
                 tracing::info!(%album, intent = %intent_id, "an album left upgrade quiescence");
             }
             Ok(UpgradeOutcome::Cleared(Box::new(record.clone())))
+        })
+    }
+
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>> {
+        Box::pin(async move { Ok(lock(&self.defaults).get(owner).cloned()) })
+    }
+
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let owned = lock(&self.albums)
+                .get(album)
+                .is_some_and(|record| record.owner_id == *owner);
+            if owned {
+                lock(&self.defaults).insert(owner.clone(), album.clone());
+            }
+            Ok(owned)
         })
     }
 }

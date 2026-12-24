@@ -149,6 +149,7 @@
 //!   non-zero exit, empty stdout, the reason on stderr.
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 1 with the same document when one could not be put there.
+//! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
 //! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
 //!   languages asked for only, and a second run finds nothing left.
@@ -1299,6 +1300,34 @@ fn album_add_json_puts_a_photo_in_a_second_album_once() {
     assert_eq!(failed.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&failed.stdout).expect("one document");
     assert_eq!(report["assets"][0]["kind"], "not_found");
+}
+
+/// A move answers with the photo's new place, and asked for again it changes nothing. Where new
+/// photos go is reported with whether anybody chose it.
+#[test]
+fn album_move_and_default_json_report_where_photos_are_and_go() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let default = run_json(&scratch, &["album", "default"]);
+    assert_eq!(default["chosen"], false);
+    let created = run_json(&scratch, &["album", "create", "Family"]);
+    let album = created["album_id"]
+        .as_str()
+        .expect("an album id")
+        .to_owned();
+    assert_ne!(default["album_id"], album.as_str());
+    let relocate = ["album", "move", "--album", &album, "--asset", &asset];
+    let moved = run_json(&scratch, &relocate);
+    assert_eq!(moved["assets"][0]["status"], "added");
+    assert_eq!(
+        run_json(&scratch, &relocate)["assets"][0]["status"],
+        "already_there"
+    );
+    let timeline = run_json(&scratch, &["library", "list"]);
+    let listed = timeline["assets"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["album_id"], album.as_str());
 }
 
 /// `run`, with `asset` and the `region_id` the report names replaced by fixed markers, so a

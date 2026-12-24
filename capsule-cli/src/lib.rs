@@ -669,9 +669,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                     ImportMode::Copy
                 },
                 force_reimport_duplicates: force,
-                // No explicit pick and no owner pointer on the CLI yet: bind the library's
-                // derived de facto album so the plan records the rule that fired.
-                album: DefaultAlbumContext::derived(ws.default_album_id()),
+                // No pick: the album the owner chose, or else the derived one, bound here so
+                // that the plan records the rule that fired.
+                album: ws.default_albums(&DefaultAlbumContext::default()),
                 ..Default::default()
             };
 
@@ -1226,7 +1226,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
-        Commands::Album { command } => album::run(command)?,
+        Commands::Album { command } => album::run(command).await?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {

@@ -33,7 +33,7 @@ use crate::cli::CullFlagArg;
 /// default trash retention ([Organization — Recycling]).
 ///
 /// [Organization — Recycling]: https://docs/design/organization/#recycling
-pub const DEFAULT_RETAIN_DAYS: i64 = 30;
+pub const DEFAULT_RETAIN_DAYS: i64 = capsule_library::lifecycle::DEFAULT_RETENTION_DAYS;
 
 /// One `capsule cull` invocation, independent of the argument parser so the loop is drivable
 /// (and testable) without a `clap` round trip.

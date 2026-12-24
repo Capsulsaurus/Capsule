@@ -52,6 +52,7 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0xB1),

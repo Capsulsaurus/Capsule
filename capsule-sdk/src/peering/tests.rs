@@ -201,6 +201,7 @@ impl Fx {
                 wrapped_file_key: None,
                 key_epoch: None,
                 sealed_epoch: None,
+                departed: false,
                 metadata_blob_hash,
                 metadata_key_commitment: metadata_blob_hash.map(|_| Hash32([0; 32])),
                 created_by_user: Uuid::from_u128(USER),

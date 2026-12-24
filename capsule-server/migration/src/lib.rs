@@ -76,6 +76,7 @@
 //! - `000052` (#1720): `used_account_ids.kept_for`, the key that may have a deleted account's id
 //!   again.
 //! - `000053` (#1481): `upload_hand_offs`, which device uploads another's bundle and until when.
+//! - `000054` (#1620): `owner_default_albums`, the album each owner pointed their imports at.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -231,6 +232,7 @@ migrations![
     m20260902_000051_account_revocation,
     m20260902_000052_released_account_ids,
     m20260902_000053_upload_hand_offs,
+    m20260902_000054_owner_default_albums,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

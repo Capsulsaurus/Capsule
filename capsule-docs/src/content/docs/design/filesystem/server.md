@@ -151,7 +151,7 @@ P1. No plaintext capture date, dimension, EXIF field, tag or file name reaches t
 
 P2. Every content address is stored as 32 raw bytes, and the database checks the length.
 
-P3 (planned #1620). The owner record carries the default album's id beside the sealed identity ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
+P3. The owner record carries the id of the album the owner pointed their imports at ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
 
 :::
 
@@ -255,4 +255,4 @@ Every write is structurally validated before any state is persisted ([](/design/
 
 ## Gaps
 
-Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1620](https://github.com/Capsulsaurus/Capsule/issues/1620).
+Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479).

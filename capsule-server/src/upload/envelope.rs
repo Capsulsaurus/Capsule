@@ -645,6 +645,7 @@ fn build_manifest_core(
         wrapped_file_key: None,
         key_epoch: None,
         sealed_epoch: None,
+        departed: false,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::nil(),
