@@ -12,7 +12,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use capsule_core::cbor;
-use capsule_core::crypto::escrow_write::{AlbumEscrow, RootAuthority, RootBlobs, RootEscrow};
+use capsule_core::crypto::escrow_write::{
+    AlbumEscrow, RootAuthority, RootBlobs, RootEscrow, next_generation,
+};
 use capsule_core::crypto::keys::{DeviceDirectory, HybridSigningKey};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::pwkdf::{self, WrapPurpose};
@@ -35,6 +37,17 @@ pub struct SeenEscrow {
     pub generation: u64,
     /// The hash of its blobs, lowercase hex.
     pub digest: String,
+}
+
+impl SeenEscrow {
+    /// `escrow` as a status names it.
+    #[must_use]
+    pub fn of(escrow: &RootEscrow) -> Self {
+        Self {
+            generation: escrow.generation(),
+            digest: hex::encode(escrow.blobs.digest()),
+        }
+    }
 }
 
 /// How the escrow in force compares with the one this device last saw.
@@ -145,12 +158,17 @@ impl Workspace {
     /// `escrow` is the server's word for what is in force, so it is believed only when it is
     /// signed: by the recovery key the directory names, by `current`, or by the identity key.
     /// `current` is the recovery key it replaces, when the caller has it. That one then signs the
-    /// change, and other accounts follow it without a warning.
+    /// change, and other accounts follow it without a warning. It may also be the escrow's own key,
+    /// from the secret the person typed, who so says which one is in force.
+    ///
+    /// A signature does not say that an escrow is the newest. So one this device knows to be old is
+    /// refused, and so is one the identity key alone signed when the directory names another key and
+    /// this device never saw an escrow: it may be the one that key replaced.
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::UntrustedEscrow`] when none of those keys signed it, with the directory
-    /// unchanged.
+    /// [`LifecycleError::UntrustedEscrow`] when none of those keys signed it or it may be an old
+    /// one, with the directory unchanged.
     #[tracing::instrument(skip_all, fields(generation = escrow.generation()))]
     pub fn adopt_recovery_key(
         &mut self,
@@ -168,8 +186,18 @@ impl Workspace {
         {
             return Ok(None);
         }
+        if self.compare_escrow(&SeenEscrow::of(escrow))? == EscrowChange::RolledBack {
+            return Err(self.untrusted_escrow("this device saw a later one"));
+        }
         let current_public = current.map(HybridSigningKey::verifying_key);
+        let typed = current_public.as_ref() == Some(&write.recovery.key);
         let signed = match write.authority {
+            _ if typed => escrow.confirmed(user_id),
+            RootAuthority::Identity if held.is_some() && self.seen_escrow()?.is_none() => {
+                return Err(
+                    self.untrusted_escrow("it may be older than the key the directory names")
+                );
+            }
             RootAuthority::Identity => {
                 escrow.verify(user_id, &self.account.user_ik.verifying_key())
             }
@@ -270,6 +298,68 @@ impl Workspace {
             EscrowChange::Unchanged | EscrowChange::RolledBack => return Ok(()),
             EscrowChange::First | EscrowChange::Replaced => {}
         }
+        self.write_seen_escrow(escrow)
+    }
+
+    /// Remember an escrow the server took from this device, whatever its generation: after a loss
+    /// the slot may go on below what it once held.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Io`] when it cannot be written.
+    pub fn remember_own_escrow(&self, escrow: &RootEscrow) -> Result<()> {
+        self.write_seen_escrow(&SeenEscrow::of(escrow))
+    }
+
+    /// Take `escrow`, which is in force at a generation below one this device saw, for a new
+    /// beginning and not a rollback, when the account's own keys say so: the directory names its
+    /// recovery key, that key signed it, and the backup this device holds a copy of is under
+    /// another. The slot was lost and another device set recovery up again. Answers whether it was,
+    /// and remembers it then.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`recovery_copy`](Self::recovery_copy) and
+    /// [`remember_own_escrow`](Self::remember_own_escrow).
+    pub fn take_restarted_escrow(&self, escrow: &RootEscrow) -> Result<bool> {
+        let named = self
+            .directory
+            .core
+            .recovery
+            .as_ref()
+            .map(|held| &held.anchor);
+        let restarted = named.is_some()
+            && escrow.write.as_ref().map(|write| &write.recovery) == named
+            && escrow.confirmed(self.account.user_id)
+            && self
+                .recovery_copy()?
+                .and_then(|copy| copy.root.write)
+                .is_some_and(|write| Some(&write.recovery) != named);
+        if restarted {
+            tracing::warn!(
+                generation = escrow.generation(),
+                "the recovery backup began again under the key the directory names"
+            );
+            self.remember_own_escrow(escrow)?;
+        }
+        Ok(restarted)
+    }
+
+    /// The generation to store the root escrow under, over a slot at `at`, `None` for an empty one.
+    /// After a loss it goes on above whatever this device knows the slot to have held.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`seen_escrow`](Self::seen_escrow) and [`recovery_copy`](Self::recovery_copy).
+    pub fn next_escrow_generation(&self, at: Option<u64>) -> Result<u64> {
+        let seen = self.seen_escrow()?.map_or(0, |seen| seen.generation);
+        let copied = self
+            .recovery_copy()?
+            .map_or(0, |copy| copy.root.generation());
+        Ok(next_generation(at.unwrap_or(0), seen.max(copied)))
+    }
+
+    fn write_seen_escrow(&self, escrow: &SeenEscrow) -> Result<()> {
         let bytes = cbor::to_canonical_vec(escrow)
             .map_err(|error| LifecycleError::Cbor(error.to_string()))?;
         write_durable(&self.seen_escrow_path(), &bytes)

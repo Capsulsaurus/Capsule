@@ -111,10 +111,11 @@ pub(crate) async fn check(library: &Path, stdin: (bool, bool), json: bool) -> Re
 
 /// `capsule auth recovery --restore`.
 pub(crate) async fn restore(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
-    let workspace = open_workspace(library, passphrase_stdin)?;
-    let restored = recovery_kit::restore(&RemoteConfig::from_env(), &session_store()?, &workspace)
-        .await
-        .map_err(|error| eyre!("The backup was not stored: {}", reason(&error)))?;
+    let mut workspace = open_workspace(library, passphrase_stdin)?;
+    let restored =
+        recovery_kit::restore(&RemoteConfig::from_env(), &session_store()?, &mut workspace)
+            .await
+            .map_err(|error| eyre!("The backup was not stored: {}", reason(&error)))?;
     if json {
         println!("{}", serde_json::to_string_pretty(&restored)?);
     } else if restored.backup || restored.albums > 0 {

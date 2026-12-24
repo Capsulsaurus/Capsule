@@ -56,13 +56,14 @@ impl SealedEscrows {
             .map(|(album_id, escrowed)| (*album_id, escrowed.blob.clone()))
             .collect();
         let plan = workspace.plan_album_key_escrows(&sealed)?;
-        let next = |album_id: &Uuid| held.get(album_id).map_or(0, |held| held.generation) + 1;
         Ok(Self {
             to_store: plan
                 .to_store
                 .into_iter()
                 .map(|album_id| {
-                    let escrow = workspace.sign_album_key_escrow(&album_id, next(&album_id))?;
+                    let at = held.get(&album_id).map_or(0, |held| held.generation);
+                    let next = workspace.next_album_generation(&album_id, at)?;
+                    let escrow = workspace.sign_album_key_escrow(&album_id, next)?;
                     Ok((album_id, escrow))
                 })
                 .collect::<Result<_, LifecycleError>>()?,

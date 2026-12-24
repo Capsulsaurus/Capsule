@@ -13,16 +13,19 @@ use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_library::lifecycle::{LifecycleError, SeenEscrow, Workspace};
+use capsule_sdk::directory::DirectoryClient;
 use capsule_sdk::recovery::{
-    EscrowedAlbumKeys, RearmTrigger, RecoveryCadence, RecoveryClient, VerificationState,
+    EscrowStanding, EscrowedAlbumKeys, RearmTrigger, RecoveryCadence, RecoveryClient,
+    VerificationState,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
 use super::{
-    RemoteConfig, RemoteError, checkpoint, discard_new_library, open_escrow,
-    recovery_secret_candidates, resume_session, seen_escrow,
+    RemoteConfig, RemoteError, account_id, checkpoint, discard_new_library,
+    ensure_identity_anchors_account, join_account_directory, open_escrow,
+    recovery_secret_candidates, resume_session, settle_account_id,
 };
 use crate::session::SessionStore;
 
@@ -37,6 +40,36 @@ struct Checks {
     cadence: RecoveryCadence,
     /// The hash of the kit written last.
     kit: Option<String>,
+    /// The last backup the account's keys do not vouch for.
+    #[serde(default)]
+    refused: Option<Refused>,
+}
+
+/// A backup that is not fetched again while the account's directory is the one it was judged by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Refused {
+    digest: String,
+    directory_version: u64,
+}
+
+impl Refused {
+    fn of(library: &Workspace, seen: &SeenEscrow) -> Self {
+        Self {
+            digest: seen.digest.clone(),
+            directory_version: library.device_directory().core.directory_version,
+        }
+    }
+}
+
+impl Checks {
+    fn new(seen: &SeenEscrow, now: Timestamp) -> Self {
+        Self {
+            digest: seen.digest.clone(),
+            cadence: RecoveryCadence::armed_at_setup(now),
+            kit: None,
+            refused: None,
+        }
+    }
 }
 
 /// Whether the person should check their recovery secret now.
@@ -129,11 +162,7 @@ fn scheduled(
     seen: &SeenEscrow,
     now: Timestamp,
 ) -> Result<Checks, RemoteError> {
-    let mut checks = load(library)?.unwrap_or_else(|| Checks {
-        digest: seen.digest.clone(),
-        cadence: RecoveryCadence::armed_at_setup(now),
-        kit: None,
-    });
+    let mut checks = load(library)?.unwrap_or_else(|| Checks::new(seen, now));
     if checks.digest != seen.digest {
         checks.digest.clone_from(&seen.digest);
         checks.cadence.rearm(now, RearmTrigger::SecretRotated);
@@ -163,23 +192,46 @@ fn kit_digest(kit: &RecoveryKit) -> String {
     hash_bytes(&kit.to_bytes()).to_hex()
 }
 
-/// Bring the copy level with the backup `seen`, which is in force, and say how the checks stand. A
-/// `dry_run` writes nothing.
+/// Whether this device fetched the backup `seen` before and does not trust it.
+pub(super) fn is_refused(library: &Workspace, seen: &SeenEscrow) -> Result<bool, RemoteError> {
+    let refused = load(library)?.and_then(|checks| checks.refused);
+    Ok(refused == Some(Refused::of(library, seen)))
+}
+
+/// Do not fetch the backup `seen` again.
+pub(super) fn refuse(library: &Workspace, seen: &SeenEscrow) -> Result<(), RemoteError> {
+    let mut checks = load(library)?.unwrap_or_else(|| Checks::new(seen, Timestamp::now()));
+    checks.refused = Some(Refused::of(library, seen));
+    save(library, &checks)
+}
+
+/// Bring the copy level with the backup in force and say how the checks stand. A `dry_run` writes
+/// nothing. A backup that is unsigned, or under another key than the account's directory names,
+/// cannot be kept, so it is not fetched.
 pub(super) async fn watch(
     recovery: &RecoveryClient,
     library: &Workspace,
-    seen: &SeenEscrow,
+    standing: &EscrowStanding,
     dry_run: bool,
 ) -> Result<CheckReport, RemoteError> {
+    let seen = &standing.current.seen;
     let now = Timestamp::now();
     let checks = scheduled(library, seen, now)?;
     if !dry_run {
         save(library, &checks)?;
-        let level = library
-            .recovery_copy()?
-            .is_some_and(|copy| seen_escrow(&copy.root) == *seen);
-        if !level {
+        let level = || {
+            library
+                .recovery_copy()
+                .map(|copy| copy.is_some_and(|copy| SeenEscrow::of(&copy.root) == *seen))
+        };
+        let named = library.device_directory().core.recovery.as_ref();
+        let keepable = standing.recovery.is_some()
+            && named.map(|named| &named.anchor) == standing.recovery.as_ref();
+        if keepable && checks.refused != Some(Refused::of(library, seen)) && !level()? {
             refresh(recovery, library).await?;
+            if !level()? {
+                refuse(library, seen)?;
+            }
         }
     }
     Ok(report(&checks, library.recovery_copy()?.as_ref(), now))
@@ -199,11 +251,20 @@ pub(super) async fn refresh_albums(
     recovery: &RecoveryClient,
     library: &Workspace,
 ) -> Result<(), RemoteError> {
-    let Some(copy) = library.recovery_copy()? else {
+    if library.recovery_copy()?.is_none() {
         return Ok(());
-    };
-    let albums = recovery.list_album_keys().await?;
-    library.keep_recovery_copy(&copy.root, albums.into_iter().map(kit_album).collect())?;
+    }
+    keep_albums(library, recovery.list_album_keys().await?)
+}
+
+/// Bring the albums of the copy, if there is one, level with those the server `listed`.
+pub(super) fn keep_albums(
+    library: &Workspace,
+    listed: Vec<EscrowedAlbumKeys>,
+) -> Result<(), RemoteError> {
+    if let Some(copy) = library.recovery_copy()? {
+        library.keep_recovery_copy(&copy.root, listed.into_iter().map(kit_album).collect())?;
+    }
     Ok(())
 }
 
@@ -262,7 +323,7 @@ pub async fn write_kit(
     std::io::Write::write_all(&mut file, &copy.to_bytes()).map_err(io)?;
     file.sync_all().map_err(io)?;
 
-    let mut checks = scheduled(library, &seen_escrow(&copy.root), Timestamp::now())?;
+    let mut checks = scheduled(library, &SeenEscrow::of(&copy.root), Timestamp::now())?;
     checks.kit = Some(kit_digest(&copy));
     save(library, &checks)?;
     tracing::info!(
@@ -314,7 +375,7 @@ pub async fn check(
         return Err(RemoteError::NoRecoveryCopy);
     };
     let now = Timestamp::now();
-    let mut checks = scheduled(library, &seen_escrow(&copy.root), now)?;
+    let mut checks = scheduled(library, &SeenEscrow::of(&copy.root), now)?;
     if opened {
         checks.cadence.record_success(now);
     } else {
@@ -345,13 +406,17 @@ fn opens(library: &Workspace, typed: &str) -> Result<Option<bool>, RemoteError> 
 /// What `capsule auth recovery --restore` stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Restored {
-    /// Whether the server had lost the backup and took it again.
+    /// Whether the server had lost the backup, or gone back to an older one, and took it again.
     pub backup: bool,
     /// How many albums' keys it had lost and took again.
     pub albums: usize,
 }
 
 /// Store what the server lost again, from this library's copy.
+///
+/// A server that lost the whole account has a new one by now. That takes the id this library signs
+/// under and its directory first, as a setup does, because the server knows the backup's recovery
+/// key from there.
 ///
 /// # Errors
 ///
@@ -361,7 +426,7 @@ pub struct Restored {
 pub async fn restore(
     remote: &RemoteConfig,
     store: &SessionStore,
-    library: &Workspace,
+    library: &mut Workspace,
 ) -> Result<Restored, RemoteError> {
     let copy = library
         .recovery_copy()?
@@ -369,19 +434,32 @@ pub async fn restore(
     let session = resume_session(remote, store).await?;
     let outcome = async {
         let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
-        let lost = recovery.standing().await?.is_none();
+        // Gone, or an older one under the same recovery key, as a server restored from its own
+        // backup has. One under another key is somebody's newer setup, or not the account's.
+        let ours = copy.root.write.as_ref().map(|write| &write.recovery);
+        let lost = recovery.standing().await?.is_none_or(|held| {
+            held.current.seen.generation < copy.root.generation()
+                && (held.recovery.is_none() || held.recovery.as_ref() == ours)
+        });
         if lost {
+            let user_id = account_id(&remote.sync_endpoint, session.clone()).await?;
+            let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
+            ensure_identity_anchors_account(&directory, user_id, library).await?;
+            recovery.ensure_fresh().await?;
+            settle_account_id(remote, &session, user_id, library).await?;
+            join_account_directory(&directory, library).await?;
             recovery.store_escrow(&copy.root).await?;
+            library.remember_own_escrow(&copy.root)?;
         }
         let held = recovery.list_album_keys().await?;
-        let mut albums = 0;
-        for album in &copy.albums {
-            if held.iter().any(|held| held.album_id == album.album_id) {
-                continue;
-            }
-            let escrow = library.sign_copied_album_escrow(album.album_id)?;
-            recovery.store_album_keys(album.album_id, &escrow).await?;
-            albums += 1;
+        let held: Vec<_> = held.into_iter().map(kit_album).collect();
+        let restored = library.restored_album_escrows(&held)?;
+        let albums = restored.len();
+        for (album_id, escrow) in restored {
+            recovery.store_album_keys(album_id, &escrow).await?;
+        }
+        if albums > 0 {
+            refresh_albums(&recovery, library).await?;
         }
         tracing::info!(
             backup = lost,

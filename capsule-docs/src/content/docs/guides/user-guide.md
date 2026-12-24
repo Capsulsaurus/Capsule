@@ -164,6 +164,9 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
 - `capsule auth recovery --library ./photos --check` asks for your recovery secret and tells you whether it
   still works. It does not send it anywhere. `capsule sync` says when it is time.
 - `capsule auth recovery` shows how recovery stands and whether a change is waiting.
+- `capsule auth recovery --library ./photos --restore` gives a server that lost your recovery backup, or the
+  whole account, what this library has a copy of. If the account itself is gone, register again first with the
+  same library.
 - `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
   copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
   they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives

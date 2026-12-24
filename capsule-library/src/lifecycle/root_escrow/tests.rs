@@ -154,3 +154,98 @@ fn an_escrow_that_goes_back_keeps_being_reported() {
     fs::write(ws.seen_escrow_path(), b"torn").unwrap();
     assert!(ws.compare_escrow(&seen(4, "d")).is_err());
 }
+
+/// A hostile server names a later generation and serves the first escrow, which the identity key
+/// signed. Its key was replaced since, and no device puts it back into the directory.
+#[test]
+fn an_old_escrow_does_not_bring_its_recovery_key_back() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let first = ws.sign_root_escrow(OLD, FAST_PARAMS, 1, None).unwrap();
+    ws.adopt_recovery_key(&first, None).unwrap();
+    let old = anchor(&first).open(OLD, ws.user_id()).unwrap();
+    let second = ws
+        .sign_root_escrow(NEW, FAST_PARAMS, 2, Some(&old))
+        .unwrap();
+    ws.adopt_recovery_key(&second, Some(&old)).unwrap();
+    let refused = |ws: &mut Workspace| {
+        let before = ws.device_directory().clone();
+        assert!(matches!(
+            ws.adopt_recovery_key(&first, None),
+            Err(LifecycleError::UntrustedEscrow(_))
+        ));
+        assert_eq!(ws.device_directory(), &before);
+    };
+    // A device that just joined has the directory and has seen no escrow.
+    refused(&mut ws);
+    ws.remember_own_escrow(&second).unwrap();
+    refused(&mut ws);
+
+    // One that saw what came before takes the key of an owner who lost the secret and waited.
+    let third = ws.sign_root_escrow(OLD, FAST_PARAMS, 3, None).unwrap();
+    assert!(ws.adopt_recovery_key(&third, None).unwrap().is_some());
+}
+
+/// The person who types the secret of the backup says which one is in force.
+#[test]
+fn a_typed_secret_vouches_for_its_own_escrow() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let first = ws.sign_root_escrow(OLD, FAST_PARAMS, 1, None).unwrap();
+    ws.adopt_recovery_key(&first, None).unwrap();
+    let next = ws.sign_root_escrow(NEW, FAST_PARAMS, 2, None).unwrap();
+    assert!(ws.adopt_recovery_key(&next, None).is_err());
+    let typed = anchor(&next).open(NEW, ws.user_id()).unwrap();
+    assert!(
+        ws.adopt_recovery_key(&next, Some(&typed))
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// The server lost the escrow and recovery was set up again here: it is this device's own, whatever
+/// its number, and the number goes on above what the slot held.
+#[test]
+fn a_device_remembers_what_it_stored_after_a_loss() {
+    let dir = TempDir::new().unwrap();
+    let ws = fast_workspace(dir.path());
+    assert_eq!(ws.next_escrow_generation(None).unwrap(), 1);
+    let seen = ws.sign_root_escrow(OLD, FAST_PARAMS, 6, None).unwrap();
+    ws.remember_own_escrow(&seen).unwrap();
+    assert_eq!(ws.next_escrow_generation(None).unwrap(), 7);
+    assert_eq!(ws.next_escrow_generation(Some(2)).unwrap(), 3);
+    let again = ws.sign_root_escrow(NEW, FAST_PARAMS, 1, None).unwrap();
+    ws.remember_own_escrow(&again).unwrap();
+    assert_eq!(
+        ws.compare_escrow(&SeenEscrow::of(&again)).unwrap(),
+        EscrowChange::Unchanged
+    );
+}
+
+/// Another device set recovery up again after a loss. The directory it published says so, and only
+/// an escrow under the key named there, over a copy under another, is a new beginning.
+#[test]
+fn a_backup_that_began_again_is_told_from_one_that_went_back() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let first = ws.sign_root_escrow(OLD, FAST_PARAMS, 5, None).unwrap();
+    ws.adopt_recovery_key(&first, None).unwrap();
+    ws.remember_own_escrow(&first).unwrap();
+    ws.keep_recovery_copy(&first, Vec::new()).unwrap();
+    let older = ws.sign_root_escrow(OLD, FAST_PARAMS, 4, None).unwrap();
+    let again = ws.sign_root_escrow(NEW, FAST_PARAMS, 1, None).unwrap();
+    for escrow in [&older, &again] {
+        assert!(!ws.take_restarted_escrow(escrow).unwrap());
+    }
+
+    let mut core = ws.device_directory().core.clone();
+    core.directory_version += 1;
+    core.recovery.as_mut().unwrap().anchor = anchor(&again).clone();
+    let published = core.sign(&ws.account.user_ik);
+    ws.extend_account_directory(&published).unwrap();
+    assert!(!ws.take_restarted_escrow(&older).unwrap());
+    assert!(ws.take_restarted_escrow(&again).unwrap());
+    assert_eq!(ws.seen_escrow().unwrap(), Some(SeenEscrow::of(&again)));
+    ws.keep_recovery_copy(&again, Vec::new()).unwrap();
+    assert_eq!(ws.recovery_copy().unwrap().unwrap().root, again);
+}

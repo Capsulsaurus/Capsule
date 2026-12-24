@@ -879,13 +879,16 @@ impl RecoveryClient {
             return Err(RecoveryError::SecretNotTypedBack);
         }
 
-        let generation = self
+        let at = self
             .standing()
             .await?
-            .map_or(0, |standing| standing.current.seen.generation);
+            .map(|standing| standing.current.seen.generation);
+        let generation = workspace
+            .next_escrow_generation(at)
+            .map_err(|error| RecoveryError::Wrap(error.to_string()))?;
         // The SAME master key under the fresh secret: the escrow is the only thing that changes.
         let escrow = workspace
-            .sign_root_escrow(secret.as_bytes(), params, generation + 1, current)
+            .sign_root_escrow(secret.as_bytes(), params, generation, current)
             .map_err(|error| RecoveryError::Wrap(error.to_string()))?;
         let stored = self.store_escrow(&escrow).await?;
         tracing::info!(

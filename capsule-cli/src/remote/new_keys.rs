@@ -19,7 +19,7 @@
 use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_library::lifecycle::{RootKeys, Workspace};
+use capsule_library::lifecycle::{EscrowChange, LifecycleError, RootKeys, SeenEscrow, Workspace};
 use capsule_sdk::auth::Session;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::recovery::RecoveryClient;
@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 use super::{
     RemoteConfig, RemoteError, checkpoint, join_account_directory, name_recovery_key,
-    open_recovery_key, resume_session, seen_escrow,
+    open_recovery_key, resume_session,
 };
 use crate::session::SessionStore;
 
@@ -130,6 +130,13 @@ impl KeyReplacement {
         let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
         recovery.ensure_fresh().await?;
         let escrow = recovery.fetch_escrow().await?.escrow().clone();
+        // The new keys go on top of it, and an old one has what the account no longer uses.
+        if workspace.compare_escrow(&SeenEscrow::of(&escrow))? == EscrowChange::RolledBack {
+            return Err(LifecycleError::UntrustedEscrow(
+                "the server went back to an older one than this device saw".to_owned(),
+            )
+            .into());
+        }
         let (secret, key) = open_recovery_key(workspace, &escrow, recovery_secret)?
             .ok_or(RemoteError::NoRecoveryKey)?;
         let next = workspace.escrowed_root_keys(&escrow, &secret)?;
@@ -212,7 +219,7 @@ impl KeyReplacement {
         // A library that stopped inside step 3 has the keys and not the directory.
         join_account_directory(&self.directory, workspace).await?;
         for held in self.recovery.list_album_keys().await? {
-            let next = held.generation + 1;
+            let next = workspace.next_album_generation(&held.album_id, held.generation)?;
             if let Some(sealed) = workspace.reseal_album_escrow(held.album_id, &held.blob, next)? {
                 self.recovery
                     .store_album_keys(held.album_id, &sealed)
@@ -235,7 +242,7 @@ impl KeyReplacement {
         let escrow =
             workspace.escrow_root_keys(keys, &self.escrow, &self.secret, &self.key, self.params)?;
         self.recovery.store_escrow(&escrow).await?;
-        workspace.remember_escrow(&seen_escrow(&escrow))?;
+        workspace.remember_own_escrow(&escrow)?;
         self.escrow = escrow;
         Ok(())
     }

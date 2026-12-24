@@ -151,3 +151,59 @@ fn a_kit_and_the_secret_restore_the_account_without_a_server() {
         assert_eq!(adopted.adopted, albums.len());
     }
 }
+
+/// The server's number for an album is nobody's word. A restored album starts again under a lower
+/// one, and a hostile server gives a genuine escrow a huge one: the later epoch is kept in both.
+#[test]
+fn a_later_epoch_is_kept_whatever_number_the_server_gives() {
+    let dir = TempDir::new().unwrap();
+    let (mut ws, escrow) = set_up(&dir);
+    let trip = ws.create_album("Trip").unwrap();
+    ws.keep_recovery_copy(&escrow, vec![album(&ws, trip, u64::MAX)])
+        .unwrap();
+    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    let later = album(&ws, trip, 1);
+    ws.keep_recovery_copy(&escrow, vec![later.clone()]).unwrap();
+    assert_eq!(ws.recovery_copy().unwrap().unwrap().albums, [later]);
+}
+
+/// What the server lost or went back on is signed above the number it had, so nothing signed before
+/// is next, and what it still has is left alone.
+#[test]
+fn only_the_albums_the_server_lost_are_signed_again() {
+    let dir = TempDir::new().unwrap();
+    let (mut ws, escrow) = set_up(&dir);
+    let mut ids: Vec<_> = ["lost", "behind", "level", "foreign"]
+        .iter()
+        .map(|name| ws.create_album(name).unwrap())
+        .collect();
+    let behind = album(&ws, ids[1], 2);
+    ws.rotate_epoch(ids[1], &FeedCreates::default()).unwrap();
+    let copied: Vec<_> = ids.iter().map(|id| album(&ws, *id, 7)).collect();
+    ws.keep_recovery_copy(&escrow, copied.clone()).unwrap();
+    let foreign = KitAlbum {
+        sealed: vec![7; 96],
+        ..copied[3].clone()
+    };
+    let held = [behind, copied[2].clone(), foreign];
+    let mut signed: Vec<_> = ws
+        .restored_album_escrows(&held)
+        .unwrap()
+        .into_iter()
+        .map(|(id, bytes)| {
+            let escrow =
+                capsule_core::crypto::escrow_write::AlbumEscrow::from_bytes(&bytes).unwrap();
+            assert!(escrow.verify(id, ws.device_directory()));
+            (id, escrow.generation)
+        })
+        .collect();
+    signed.sort();
+    let mut expected = vec![(ids[0], 8), (ids[1], 3)];
+    expected.sort();
+    assert_eq!(signed, expected);
+
+    let lost = ids.remove(0);
+    assert_eq!(ws.next_album_generation(&lost, 0).unwrap(), 8);
+    assert_eq!(ws.next_album_generation(&lost, 3).unwrap(), 4);
+    assert_eq!(ws.next_album_generation(&Uuid::now_v7(), 0).unwrap(), 1);
+}

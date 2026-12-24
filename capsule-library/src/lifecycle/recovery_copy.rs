@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use capsule_core::backup::kit::{KitAlbum, RecoveryKit};
 use capsule_core::backup::{VerifyOutcome, verify_recovery_secret};
 use capsule_core::cbor;
-use capsule_core::crypto::escrow_write::RootEscrow;
+use capsule_core::crypto::escrow_write::{RootEscrow, next_generation};
 use capsule_core::crypto::keys::PersistedAlbum;
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use uuid::Uuid;
@@ -26,11 +26,13 @@ const COPY_FILE: &str = "recovery-copy.cbor";
 impl Workspace {
     /// Keep `root` and `albums`, as the server serves them, beside the library.
     ///
-    /// An album the server lacks stays in the copy, and so does whatever is of a later generation
-    /// than what the server serves: the copy is there for a server that lost something. `root` is
-    /// kept only when its recovery key is the one this account's directory names, and an album only
-    /// when its keys open and reach as far as those in the copy, so the server cannot spoil the copy
-    /// with an escrow of its own or an old one under a new number.
+    /// An album the server lacks stays in the copy, and so does whatever is newer than what the
+    /// server serves: the copy is there for a server that lost something. `root` is kept only when
+    /// its recovery key is the one this account's directory names. Under the key the copy has too it
+    /// is newer by its signed generation, and under another it replaces the copy, whose secret is no
+    /// longer the account's. An album is kept only when its keys open, and is newer by its epoch.
+    /// The generation the server gives an album is signed for nobody here, so it only decides
+    /// between two of one epoch.
     ///
     /// # Errors
     ///
@@ -41,9 +43,10 @@ impl Workspace {
         let ours = root.confirmed(self.account.user_id)
             && root.write.as_ref().map(|write| &write.recovery) == named.map(|held| &held.anchor);
         let held = self.recovery_copy()?;
-        let newer = held
-            .as_ref()
-            .is_none_or(|held| held.root.generation() <= root.generation());
+        let anchor = |root: &RootEscrow| root.write.as_ref().map(|write| write.recovery.clone());
+        let newer = held.as_ref().is_none_or(|held| {
+            held.root.generation() <= root.generation() || anchor(&held.root) != anchor(root)
+        });
         let root = match (&held, ours && newer) {
             (_, true) => root.clone(),
             (Some(held), false) => held.root.clone(),
@@ -61,9 +64,12 @@ impl Workspace {
                 continue;
             };
             match kept.iter_mut().find(|kept| kept.album_id == album.album_id) {
-                Some(kept) if kept.generation > album.generation => {}
-                Some(kept) if self.copied_epoch(kept).is_some_and(|epoch| epoch > offered) => {
-                    tracing::warn!(album_id = %album.album_id, "the album's escrow is an old one; not copied");
+                Some(kept)
+                    if self.copied_epoch(kept).is_some_and(|epoch| {
+                        (epoch, kept.generation) > (offered, album.generation)
+                    }) =>
+                {
+                    tracing::debug!(album_id = %album.album_id, "the album's escrow is an old one; not copied");
                 }
                 Some(kept) => *kept = album,
                 None => kept.push(album),
@@ -110,24 +116,54 @@ impl Workspace {
         Ok((copy.user_id == self.account.user_id).then_some(copy))
     }
 
-    /// Sign the copy of `album_id`'s keys into an empty slot of the server. This device need not
-    /// hold the album, nor be able to open it.
+    /// The albums whose escrow the server lost, or went back on, given all it `held` now: each
+    /// signed again from the copy, for the caller to store. This device need not hold the album.
+    ///
+    /// Each goes on above the generation the copy has, so an escrow signed before the loss is never
+    /// the next one. A slot that does not open here is left alone: the copy says nothing of it.
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::NotFound`] when the copy has no such album, and those of
-    /// [`recovery_copy`](Self::recovery_copy).
-    pub fn sign_copied_album_escrow(&self, album_id: Uuid) -> Result<Vec<u8>> {
-        let sealed = self
-            .recovery_copy()?
-            .and_then(|copy| {
-                copy.albums
-                    .into_iter()
-                    .find(|album| album.album_id == album_id)
-            })
-            .ok_or_else(|| LifecycleError::NotFound(format!("a copy of album {album_id}")))?
-            .sealed;
-        self.sign_album_escrow(sealed, album_id, 1)
+    /// Those of [`recovery_copy`](Self::recovery_copy), and [`LifecycleError::Crypto`] when the
+    /// device's signer refuses.
+    pub fn restored_album_escrows(&self, held: &[KitAlbum]) -> Result<Vec<(Uuid, Vec<u8>)>> {
+        let Some(copy) = self.recovery_copy()? else {
+            return Ok(Vec::new());
+        };
+        let mut lost = Vec::new();
+        for album in copy.albums {
+            let slot = held.iter().find(|held| held.album_id == album.album_id);
+            let behind = slot.is_none_or(|slot| {
+                self.copied_epoch(slot)
+                    .is_some_and(|epoch| self.copied_epoch(&album) > Some(epoch))
+            });
+            if behind {
+                let at = slot.map_or(0, |slot| slot.generation);
+                let next = next_generation(at, album.generation);
+                let signed = self.sign_album_escrow(album.sealed, album.album_id, next)?;
+                lost.push((album.album_id, signed));
+            }
+        }
+        Ok(lost)
+    }
+
+    /// The generation to store `album_id`'s escrow under, over a slot at `at`, 0 for an empty one.
+    /// After a loss it goes on above the one in the copy.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`recovery_copy`](Self::recovery_copy).
+    pub fn next_album_generation(&self, album_id: &Uuid, at: u64) -> Result<u64> {
+        if at > 0 {
+            return Ok(next_generation(at, 0));
+        }
+        let copied = self.recovery_copy()?.and_then(|copy| {
+            copy.albums
+                .iter()
+                .find(|album| album.album_id == *album_id)
+                .map(|album| album.generation)
+        });
+        Ok(next_generation(0, copied.unwrap_or(0)))
     }
 
     /// Whether `secret` opens the copy to this account's master key. Nothing leaves the device.

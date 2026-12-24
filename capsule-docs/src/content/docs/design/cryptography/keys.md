@@ -250,7 +250,7 @@ Z6. An account with no recovery key takes its first one under the identity key a
 
 Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the identity key alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change. A peer that compared the safety number takes neither kind of change until its user compares again (:rule[design/cryptography/devices#N3]).
 
-Z8. The directory's signed core carries the recovery key in force, so a peer can follow a later rotation without trusting anew. A publish may keep the key the last one named or take the one in force, and may neither drop it nor name another. A device names a key only after it checked that the account's own keys signed the escrow it comes from, never on the server's word.
+Z8. The directory's signed core carries the recovery key in force, so a peer can follow a later rotation without trusting anew. A publish may keep the key the last one named or take the one in force, and may neither drop it nor name another. Only an account's first directory on a server that has no escrow for it brings its key along: that server lost the account, and takes the escrow back under the key the directory names. A device names a key only after it checked that the account's own keys signed the escrow it comes from, never on the server's word. An escrow older than one it saw does not count. Nor does one the identity key alone signed, when the directory names another key and the device never saw an escrow before, since it may be the one that key replaced. The user who types its secret vouches for it.
 
 :::
 
