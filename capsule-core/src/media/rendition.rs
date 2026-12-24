@@ -22,6 +22,8 @@ use super::error::MediaError;
 use super::resize::downscale_rgba8;
 use crate::lqip::RgbaImage;
 
+mod icc;
+
 /// What a still can be exported as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenditionFormat {
@@ -140,6 +142,17 @@ pub fn render_still(
             format: format.extension(),
             detail,
         };
+        // The rendition is RGB, so a profile of another colour space would describe nothing in it.
+        // A grey one with sRGB's own tones says what sRGB says of equal channels.
+        let profile = match profile {
+            Some(profile) if icc::is_srgb_grey(&profile) => None,
+            Some(profile) if !icc::is_rgb(&profile) => {
+                return Err(failed(
+                    "this photo's colour profile is not one for RGB".to_owned(),
+                ));
+            }
+            profile => profile,
+        };
         let common = CommonEncodeOptions {
             metadata: MetadataEmbedOptions {
                 embed_icc: profile.is_none(),
@@ -202,20 +215,13 @@ fn with_profile(made: &[u8], format: RenditionFormat, profile: &[u8]) -> Option<
         }
         // Its encoder describes the colours as sRGB inside the codestream.
         RenditionFormat::Jxl { .. } => {
-            if !holds_srgb(profile) {
+            if !icc::is_srgb(profile) {
                 return None;
             }
             out.extend_from_slice(made);
         }
     }
     Some(out)
-}
-
-/// Whether the profile calls itself sRGB, in ASCII or in UTF-16.
-fn holds_srgb(profile: &[u8]) -> bool {
-    [&b"sRGB"[..], b"s\0R\0G\0B"]
-        .iter()
-        .any(|name| profile.windows(name.len()).any(|window| window == *name))
 }
 
 fn widen(frame: &RgbaImage) -> Result<RgbImage, String> {
