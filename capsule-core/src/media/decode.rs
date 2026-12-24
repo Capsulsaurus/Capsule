@@ -76,7 +76,8 @@
 //!   placeholder and the thumbnail is composited onto a grid — but a caller must not *assume*
 //!   transparency survived, so a test pins the flattening rather than leaving it to be
 //!   discovered.
-//! - **16-bit is narrowed to 8.** `(sample >> 8) as u8` is the exact inverse of the crate's own
+//! - **16-bit is narrowed to 8** for everything but [`decode_frame`], which keeps the decoder's
+//!   own depth for tools that measure. `(sample >> 8) as u8` is the exact inverse of the crate's own
 //!   `u8_to_u16` widening (`v * 257`), so an 8-bit source round-trips bit-exactly and only a
 //!   genuinely deeper source loses its low byte. That is the same narrowing every encode
 //!   backend in the crate performs anyway.
@@ -185,6 +186,65 @@ impl DecodedImage {
     }
 }
 
+/// A decoded still at the depth it is decoded to: upright, opaque, interleaved RGB of 16 bits.
+///
+/// What an inspection tool measures ([Inspection Tools](https://docs/design/apps/shared/inspection-tools/)).
+/// Everything shown or encoded takes [`DecodedImage`], the same frame narrowed to 8 bits.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DecodedFrame {
+    /// Width in pixels, upright.
+    pub width: u32,
+    /// Height in pixels, upright.
+    pub height: u32,
+    /// `width * height * 3` samples, row by row, display-referred sRGB. An 8-bit source is spread
+    /// over the whole range (`v * 257`), so 255 is 65535 whatever the source's depth.
+    pub rgb: Vec<u16>,
+    /// Bits per channel in the file, where its header says so cheaply.
+    pub source_depth: Option<u8>,
+    /// Whether the samples are only taken to be sRGB: the decoder does not convert from a colour
+    /// profile the file may carry. A RAW is rendered into sRGB, so for one this is `false`.
+    pub srgb_assumed: bool,
+    /// The EXIF orientation value that was consumed, as in [`DecodedImage`].
+    pub orientation_applied: u16,
+    /// The format the pixels came out of. A RAW one makes the frame a rendering of the sensor
+    /// data and not the data.
+    pub format: StillFormat,
+}
+
+impl std::fmt::Debug for DecodedFrame {
+    // The pixels never reach the log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodedFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("source_depth", &self.source_depth)
+            .field("srgb_assumed", &self.srgb_assumed)
+            .field("orientation_applied", &self.orientation_applied)
+            .field("format", &self.format)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Decode a still at full depth, behind every bound and the unwind guard of [`decode_guarded`].
+///
+/// # Errors
+///
+/// As [`decode_guarded`].
+pub fn decode_frame(bytes: &[u8], ext: &str) -> Result<DecodedFrame, MediaError> {
+    guarded("frame decode", || {
+        let (rgb, probed) = decode_rgb(bytes, ext)?;
+        Ok(DecodedFrame {
+            width: rgb.width(),
+            height: rgb.height(),
+            source_depth: probed.bit_depth,
+            srgb_assumed: !probed.format.is_raw(),
+            orientation_applied: probed.orientation.unwrap_or(ORIENTATION_NORMAL),
+            format: probed.format,
+            rgb: rgb.into_data(),
+        })
+    })
+}
+
 /// The still-decode seam.
 ///
 /// A trait with exactly one production implementation ([`RawshiftDecoder`]), and that is the
@@ -266,11 +326,23 @@ impl Decoder for RawshiftDecoder {
 
     #[tracing::instrument(level = "debug", skip_all, fields(bytes = bytes.len(), ext))]
     fn decode(&self, bytes: &[u8], ext: &str) -> Result<DecodedImage, MediaError> {
-        let format = gate(bytes, ext, FormatOp::Decode)?;
-        if format.is_raw() {
-            return decode_raw(bytes, format);
-        }
-        let probed = self.probe(bytes, ext)?;
+        let (rgb, probed) = decode_rgb(bytes, ext)?;
+        Ok(DecodedImage {
+            image: to_rgba8(&rgb),
+            gamut: probed.gamut,
+            orientation_applied: probed.orientation.unwrap_or(ORIENTATION_NORMAL),
+            format: probed.format,
+        })
+    }
+}
+
+/// Decode a still to upright RGB at the decoder's own depth, with what its header said.
+fn decode_rgb(bytes: &[u8], ext: &str) -> Result<(RgbImage, MediaMetadata), MediaError> {
+    let format = gate(bytes, ext, FormatOp::Decode)?;
+    let (rgb, probed) = if format.is_raw() {
+        develop_raw(bytes, format)?
+    } else {
+        let probed = RawshiftDecoder.probe(bytes, ext)?;
         let format = probed.format;
         let mut rgb = decode_standard_image(bytes, standard_format(format))
             .map_err(|e| standard_error(format, e))?;
@@ -279,28 +351,20 @@ impl Decoder for RawshiftDecoder {
         // (an AVIF's `ispe` is only a claim about its AV1 frame), so the decoded frame is held to
         // it too before Capsule copies or resamples it.
         check_frame_budget(format, rgb.width(), rgb.height(), MAX_DECODE_PIXELS)?;
-
-        let orientation = probed.orientation.unwrap_or(ORIENTATION_NORMAL);
-        if orientation != ORIENTATION_NORMAL {
+        if let Some(orientation) = probed.orientation.filter(|o| *o != ORIENTATION_NORMAL) {
             apply_orientation(&mut rgb, orientation);
             check_rgb_buffer(&rgb, format)?;
         }
-
-        let image = to_rgba8(&rgb);
-        tracing::debug!(
-            %format,
-            width = image.width,
-            height = image.height,
-            orientation,
-            "media: decoded a still"
-        );
-        Ok(DecodedImage {
-            image,
-            gamut: probed.gamut,
-            orientation_applied: orientation,
-            format,
-        })
-    }
+        (rgb, probed)
+    };
+    tracing::debug!(
+        format = %probed.format,
+        width = rgb.width(),
+        height = rgb.height(),
+        orientation = ?probed.orientation,
+        "media: decoded a still"
+    );
+    Ok((rgb, probed))
 }
 
 /// Run `decoder.decode` with the unwind boundary an import needs.
@@ -464,7 +528,7 @@ fn raw_processing_options() -> ProcessingOptions {
 /// the byte-range check and the probe all read the same numbers.
 #[derive(Debug)]
 struct RawLayout {
-    /// The full sensor frame `decode_raw` allocates.
+    /// The full sensor frame `develop_raw` allocates.
     sensor: (u32, u32),
     /// The active area (`x`, `y`, `w`, `h`) the demosaic allocates and indexes the sensor by.
     active: (u32, u32, u32, u32),
@@ -857,7 +921,7 @@ pub(super) fn probe_raw(
 }
 
 /// Open a RAW still and probe it: parse the IFDs, read the layout, and hold it to the budget.
-/// Reads no pixels. The opened file is returned so [`decode_raw`] does not parse it twice.
+/// Reads no pixels. The opened file is returned so [`develop_raw`] does not parse it twice.
 fn open_raw(bytes: &[u8], format: StillFormat) -> Result<(OpenRaw<'_>, MediaMetadata), MediaError> {
     open_raw_within(bytes, format, MAX_DECODE_PIXELS)
 }
@@ -953,28 +1017,14 @@ fn open_raw_within(
 }
 
 /// Decode a RAW still to upright, packed RGBA8 through the crate's full processing pipeline.
-fn decode_raw(bytes: &[u8], format: StillFormat) -> Result<DecodedImage, MediaError> {
+fn develop_raw(bytes: &[u8], format: StillFormat) -> Result<(RgbImage, MediaMetadata), MediaError> {
     let (mut raw, probed) = open_raw(bytes, format)?;
     let rgb = raw
         .process(&raw_processing_options())
         .map_err(|e| raw_error(format, "process", e))?;
     check_rgb_buffer(&rgb, format)?;
-    // `process` has already applied the orientation; this only reports it.
-    let orientation = probed.orientation.unwrap_or(ORIENTATION_NORMAL);
-    let image = to_rgba8(&rgb);
-    tracing::debug!(
-        %format,
-        width = image.width,
-        height = image.height,
-        orientation,
-        "media: decoded a RAW still"
-    );
-    Ok(DecodedImage {
-        image,
-        gamut: probed.gamut,
-        orientation_applied: orientation,
-        format,
-    })
+    // `process` has already applied the orientation the probe reports.
+    Ok((rgb, probed))
 }
 
 /// A RAW file's embedded, camera-rendered JPEG, extracted without developing the RAW.
@@ -1160,7 +1210,7 @@ pub fn decode_embedded_preview(preview: &EmbeddedPreview) -> Result<DecodedImage
 /// Map Capsule's format onto the crate's standard-image formats.
 ///
 /// Only the decodable set reaches here through [`gate`], which refuses the rest first, and the
-/// decodable RAW families are routed to [`decode_raw`] before it — of the grouped arms below,
+/// decodable RAW families are routed to [`develop_raw`] before it — of the grouped arms below,
 /// `Tiff` is the sole reachable one. The unreachable variants are still mapped to the container
 /// the crate would actually see (a TIFF-based RAW *is* a TIFF to it, and a CR3 is an ISO-BMFF
 /// file it can only reach through its HEIC arm) rather than panicking, so a future routing or

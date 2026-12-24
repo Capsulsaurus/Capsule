@@ -77,8 +77,8 @@ mod tiff_bounds;
 #[cfg(feature = "native")]
 pub use self::decode::guarded;
 pub use self::decode::{
-    DecodedImage, Decoder, EmbeddedPreview, MediaMetadata, RawshiftDecoder,
-    decode_embedded_preview, decode_guarded, extract_embedded_preview,
+    DecodedFrame, DecodedImage, Decoder, EmbeddedPreview, MediaMetadata, RawshiftDecoder,
+    decode_embedded_preview, decode_frame, decode_guarded, extract_embedded_preview,
 };
 pub use self::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, SealedDerivative,

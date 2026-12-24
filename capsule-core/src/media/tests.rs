@@ -34,8 +34,8 @@ use rawshift_image::formats::export::{
 use uuid::Uuid;
 
 use super::decode::{
-    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_guarded,
-    embedded_preview_within, extract_embedded_preview, probe_raw, standard_error,
+    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_frame,
+    decode_guarded, embedded_preview_within, extract_embedded_preview, probe_raw, standard_error,
 };
 #[cfg(feature = "media-linked-codecs")]
 use super::derivative::jxl_distance;
@@ -662,6 +662,76 @@ fn png_alpha_is_flattened_to_opaque() {
         .decode(&png, "png")
         .expect("RGBA PNG decodes");
     assert_eq!(decoded.image.rgba, vec![0, 0, 0, 255], "alpha is dropped");
+}
+
+/// A 2x1 PNG of 16-bit samples, stored.
+fn deep_png(samples: [u16; 6]) -> Vec<u8> {
+    let mut raw = vec![0u8]; // filter 0
+    raw.extend(samples.iter().flat_map(|sample| sample.to_be_bytes()));
+    let mut zlib = vec![0x78, 0x01, 0x01];
+    zlib.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+    zlib.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut ihdr = [2u32.to_be_bytes(), 1u32.to_be_bytes()].concat();
+    ihdr.extend_from_slice(&[16, 2, 0, 0, 0]);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(png_chunk(b"IHDR", &ihdr));
+    png.extend(png_chunk(b"IDAT", &zlib));
+    png.extend(png_chunk(b"IEND", &[]));
+    png
+}
+
+/// A frame keeps every bit of a 16-bit source, which the 8-bit image drops, and spreads an 8-bit
+/// source over the same range.
+#[test]
+fn a_frame_keeps_the_depth_the_file_holds() {
+    let samples = [0x1234, 0x1235, 0xFFFF, 0, 1, 0x8001];
+    let png = deep_png(samples);
+    let frame = decode_frame(&png, "png").expect("decode");
+    assert_eq!((frame.width, frame.height), (2, 1));
+    assert_eq!(frame.rgb, samples);
+    assert_eq!(frame.source_depth, Some(16));
+    assert!(frame.srgb_assumed);
+    let narrowed = RawshiftDecoder.decode(&png, "png").expect("decode");
+    assert_eq!(
+        narrowed.image.rgba,
+        [0x12, 0x12, 0xFF, 255, 0, 0, 0x80, 255]
+    );
+
+    let eight = gradient(8, 4);
+    let frame = decode_frame(&png_bytes(&eight), "png").expect("decode");
+    let spread: Vec<u16> = eight
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|px| [px[0], px[1], px[2]].map(|v| u16::from(v) * 257))
+        .collect();
+    assert_eq!(frame.rgb, spread);
+}
+
+/// A RAW frame is a rendering into sRGB, deeper than the 8-bit image of it, and passes the same
+/// gate as any input.
+#[test]
+fn a_raw_frame_is_a_rendering_into_srgb() {
+    let dng = dng_cfa(16, 16, &split_cfa(16, 16, 50_000, 5_000), |_| {});
+    let frame = decode_frame(&dng, "dng").expect("decode");
+    assert!(frame.format.is_raw() && !frame.srgb_assumed);
+    let image = RawshiftDecoder.decode(&dng, "dng").expect("decode").image;
+    let narrowed: Vec<u8> = frame.rgb.iter().map(|v| (v >> 8) as u8).collect();
+    let shown: Vec<u8> = image
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    assert_eq!(narrowed, shown);
+    assert!(
+        frame.rgb.iter().any(|v| v % 257 != 0),
+        "no more than 8 bits"
+    );
+    assert_eq!(
+        decode_frame(b"no picture", "txt"),
+        Err(MediaError::NotAStillImage)
+    );
 }
 
 /// A recognised format with no codec refuses **before** any decoder runs, and says which half
@@ -3925,7 +3995,8 @@ fn manifests_of_one_role_form_an_append_only_chain() {
 /// sequence.
 #[test]
 fn each_tier_starts_its_own_role_chain() {
-    let frame = gradient(512, 384);
+    // Over both caps, so that every build encodes both tiers.
+    let frame = gradient(3200, 64);
     let original = png_bytes(&frame);
     let (device, write_tier) = signers();
     let decoded = RawshiftDecoder.decode(&original, "png").expect("decode");
@@ -4044,8 +4115,7 @@ fn two_derivatives_of_one_asset_never_share_a_nonce_prefix() {
 /// it does carry the fix. Capsule's derivative does not.
 #[test]
 fn a_thumbnail_carries_no_exif_and_no_gps() {
-    // Over both caps, so that every build encodes both tiers.
-    let frame = gradient(3200, 64);
+    let frame = gradient(512, 384);
     let located_metadata = located();
     let source = jpeg_bytes(&frame, Some(&located_metadata));
 
