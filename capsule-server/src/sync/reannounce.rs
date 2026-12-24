@@ -86,7 +86,7 @@ use crate::blob::ContentAddress;
 use crate::index::authority::WritePrecondition;
 use crate::index::{
     AssetRow, AssetState, BlobRef, FeedPosition, LifecycleOp, NamedBlobs, OpAction, OpBlob,
-    OpOutcome, RestoreOutcome,
+    OpOutcome, RestoreOutcome, restore_window_closed,
 };
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
@@ -831,6 +831,12 @@ async fn advance(
             }
         };
         let now = context.upload.clock().now();
+        let closed = restore_window_closed(row.state, row.retention_until, false, now).is_some();
+        let accepted = if action == OpAction::TrashRestore && closed {
+            first_received(context, &authority.owner, &asset, walked.hash, now).await?
+        } else {
+            now
+        };
         let size = context
             .upload
             .blobs()
@@ -858,7 +864,7 @@ async fn advance(
             original: None,
             releases,
             retention_until: retention_floor(&walked.manifest),
-            at: now,
+            at: accepted,
         };
         let outcome = context
             .upload
@@ -900,6 +906,41 @@ async fn advance(
         asset,
         sync_seq: position.map(|position| position.told_to(owns)),
     })
+}
+
+/// When this server first received the record `hash`, as the owner's ledger has it, or `now` when it
+/// holds no entry of it.
+///
+/// An index that came back from a backup may lack a restore its ledger holds. The delete's window is
+/// judged by that entry's time, because the restore was in time then. The time its device signed
+/// proves nothing: a slow clock would open a window that has closed.
+async fn first_received(
+    context: Reannounce<'_>,
+    owner: &OwnerId,
+    asset: &AssetId,
+    hash: Hash32,
+    now: Timestamp,
+) -> Result<Timestamp, Unavailable> {
+    let scan = context
+        .attestation
+        .ledger()
+        .scan(owner)
+        .await
+        .map_err(|error| Unavailable(format!("read the owner ledger: {error}")))?;
+    let received = scan
+        .entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                &entry.core.event,
+                LedgerEvent::Lifecycle { asset_id, manifest_hash, .. }
+                    if asset_id == asset.as_str() && *manifest_hash == Some(hash)
+            )
+        })
+        .filter_map(|entry| entry.core.recorded_at.parse::<Timestamp>().ok())
+        .min();
+    tracing::info!(%asset, ?received, "a restore came back after the window of its delete");
+    Ok(received.map_or(now, |received| received.min(now)))
 }
 
 /// The lifecycle token a manifest after the metadata-bearing one is ledgered under, as the ops

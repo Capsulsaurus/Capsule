@@ -1698,6 +1698,44 @@ async fn a_hold_keeps_the_records_the_row_had_not_reached() {
     assert_eq!(rebuilt.superseded, whole);
 }
 
+/// The index came back from a backup without a restore that the server had received in time. The
+/// owner ledger still says when, so the re-announced restore wins over the delete it undoes. One
+/// first received after the window is refused, whatever its device signed as its time.
+#[tokio::test]
+async fn a_restore_received_in_time_is_taken_after_the_window() {
+    for in_time in [true, false] {
+        let server = Server::new();
+        let asset = Asset::new("restored-in-time");
+        asset.hold(&server).await;
+        let (chain, _) = moved(&asset, &[Action::Delete, Action::TrashRestore]);
+        announce_all(&server, &chain[..2]).await;
+        if in_time {
+            ledger_unanswered(&server, &asset, &chain[2]).await;
+        }
+        server
+            .clock
+            .advance(jiff::SignedDuration::from_hours(24 * 90));
+        server.store(&chain[2]).await;
+
+        // The refused attempt is ledgered too, so the second is judged by when that one came.
+        for _ in 0..2 {
+            let answer = server.reannounce(alice(), &chain[2]).await;
+            assert_eq!(
+                matches!(answer, Answer::Refused { .. }),
+                !in_time,
+                "{answer:?}"
+            );
+        }
+        let row = row_of(&server.index, &asset).await;
+        let state = if in_time {
+            AssetState::Visible
+        } else {
+            AssetState::Tombstoned
+        };
+        assert_eq!(row.state, state);
+    }
+}
+
 /// The ledger holds no holds, so a rebuild cannot tell that one kept a released record. It keeps
 /// every one the store still has.
 #[tokio::test]
