@@ -326,12 +326,12 @@ impl Classify for RemoteError {
             Self::Enrollment(error) => error.classify(),
             Self::Album(error) => error.classify(),
             Self::Moderation(error) => error.classify(),
-            Self::ModerationEvidence(_) => plain(Kind::Failed),
             Self::NotAuthenticated => plain(Kind::NotAuthenticated),
             Self::AttestationKeyPin(_) => plain(Kind::Integrity),
             Self::Profile(_) | Self::Activity(_) => plain(Kind::Unreachable),
             Self::ServerOrigin { .. } => plain(Kind::Usage),
             Self::Session(_)
+            | Self::ModerationEvidence(_)
             | Self::SyncStore(_)
             | Self::EmptySession
             | Self::WrongRecoverySecret
