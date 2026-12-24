@@ -32,7 +32,9 @@ use sea_orm::{
     TransactionTrait, Value,
 };
 
-use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory};
+use super::{
+    DeviceDirectoryStore, EndOutcome, PublishOutcome, PublishedDirectory, Succession, refusal,
+};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, stored, to_micros};
 use crate::store::{StoreError, StoreFuture, UserId};
@@ -80,7 +82,7 @@ async fn fetch_through<C: ConnectionTrait>(
     let Some(row) = connection
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT directory_version, document, identity_key, published_at \
+            "SELECT directory_version, document, identity_key, published_at, revocation \
              FROM device_directories WHERE user_id = $1",
             [Value::from(user.as_str().to_owned())],
         ))
@@ -94,7 +96,9 @@ async fn fetch_through<C: ConnectionTrait>(
     let document: Vec<u8> = row.try_get("", "document").map_err(&failed)?;
     let identity_key: Vec<u8> = row.try_get("", "identity_key").map_err(&failed)?;
     let published_at: i64 = row.try_get("", "published_at").map_err(&failed)?;
+    let revoked: Option<Vec<u8>> = row.try_get("", "revocation").map_err(&failed)?;
     Ok(Some(PublishedDirectory {
+        revoked,
         user_id: user.clone(),
         directory_version: u64::try_from(directory_version).map_err(|_| {
             PORT.undecodable(format!("{directory_version} is not a directory version"))
@@ -127,7 +131,11 @@ pub(crate) async fn fetch_held(
 }
 
 impl DeviceDirectoryStore for PostgresDeviceDirectory {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
 
@@ -141,33 +149,9 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                 .await
                 .map_err(PORT.failing("locking an account's device directory"))?;
 
-            if let Some(held) = fetch_through(&transaction, &record.user_id).await? {
-                // The anchor first, for the reason the in-memory adapter gives: a document under
-                // the wrong key is refused for *that*, never for being stale.
-                if held.identity_key != record.identity_key {
-                    tracing::warn!(
-                        user = %record.user_id,
-                        "a device directory publish was refused: it is signed under a key that \
-                         is not this account's identity anchor"
-                    );
-                    return Ok(PublishOutcome::IdentityMismatch);
-                }
-                if record.directory_version <= held.directory_version {
-                    tracing::info!(
-                        user = %record.user_id,
-                        stored = held.directory_version,
-                        submitted = record.directory_version,
-                        "a device directory publish was refused: it does not advance"
-                    );
-                    return Ok(PublishOutcome::Stale {
-                        stored: held.directory_version,
-                    });
-                }
-            } else {
-                tracing::info!(
-                    user = %record.user_id,
-                    "a first device directory establishes this account's identity anchor"
-                );
+            let held = fetch_through(&transaction, &record.user_id).await?;
+            if let Some(refused) = refusal(held.as_ref(), &record, after.as_ref()) {
+                return Ok(refused);
             }
 
             let version =
@@ -179,8 +163,8 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                     ),
                 })?;
             let published_at = stored(record.published_at);
-            // The anchor column is written on the first publish and rewritten on later ones
-            // with the value it already holds — the comparison above is what makes that true.
+            // The anchor column moves only by a rotation: otherwise the comparison above made it
+            // the value it already holds.
             transaction
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -190,6 +174,7 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
                      ON CONFLICT (user_id) DO UPDATE SET \
                        directory_version = EXCLUDED.directory_version, \
                        document = EXCLUDED.document, \
+                       identity_key = EXCLUDED.identity_key, \
                        published_at = EXCLUDED.published_at",
                     [
                         Value::from(record.user_id.as_str().to_owned()),
@@ -211,6 +196,47 @@ impl DeviceDirectoryStore for PostgresDeviceDirectory {
             Ok(PublishOutcome::Published {
                 directory_version: record.directory_version,
             })
+        })
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        Box::pin(async move {
+            let transaction = begin(&self.connection).await?;
+            // The lock a publish takes, so the key compared is the one in force at the commit.
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT pg_advisory_xact_lock(hashtext('device_directories:' || $1))",
+                    [Value::from(user.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("locking an account's device directory"))?;
+            let held = fetch_through(&transaction, user).await?;
+            let Some(held) = held.filter(|held| held.identity_key == identity_key) else {
+                return Ok(EndOutcome::IdentityMismatch);
+            };
+            if held.revoked.is_some() {
+                return Ok(EndOutcome::AlreadyRevoked);
+            }
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE device_directories SET revocation = $2 WHERE user_id = $1",
+                    [
+                        Value::from(user.as_str().to_owned()),
+                        Value::from(certificate),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("ending an account"))?;
+            commit(transaction).await?;
+            tracing::warn!(%user, "an account was ended by its owner");
+            Ok(EndOutcome::Revoked)
         })
     }
 

@@ -162865,6 +162865,170 @@
         }
       }
     },
+    "error.auth.account_id_used": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server has already used that library's account id, so it cannot adopt it. Your library is unchanged."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este servidor ya ha usado el identificador de cuenta de esa biblioteca, así que no puede adoptarlo. Tu biblioteca no ha cambiado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce serveur a déjà utilisé l'identifiant de compte de cette bibliothèque et ne peut donc pas l'adopter. Votre bibliothèque est inchangée."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह सर्वर उस लाइब्रेरी की खाता आईडी पहले ही इस्तेमाल कर चुका है, इसलिए उसे अपना नहीं सकता। आपकी लाइब्रेरी में कोई बदलाव नहीं हुआ।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo server ha già usato l'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 서버는 해당 라이브러리의 계정 ID를 이미 사용한 적이 있어 받아들일 수 없습니다. 라이브러리는 변경되지 않았습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este servidor já usou o ID de conta dessa biblioteca, então não pode adotá-lo. Sua biblioteca não mudou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот сервер уже использовал идентификатор учётной записи этой библиотеки и не может его принять. Ваша библиотека не изменилась."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器已使用过该图库的账户 ID，因此无法采用它。你的图库未作更改。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。"
+          }
+        }
+      }
+    },
+    "error.auth.account_in_use": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account is already in use, so it cannot take over your library's id. Create a new account for this library."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta cuenta ya está en uso, así que no puede tomar el identificador de tu biblioteca. Crea una cuenta nueva para esta biblioteca."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce compte est déjà utilisé et ne peut donc pas reprendre l'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह खाता पहले से उपयोग में है, इसलिए आपकी लाइब्रेरी की आईडी नहीं ले सकता। इस लाइब्रेरी के लिए नया खाता बनाएँ।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo account è già in uso, quindi non può prendere l'ID della tua libreria. Crea un nuovo account per questa libreria."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 계정은 이미 사용 중이라 라이브러리의 ID를 이어받을 수 없습니다. 이 라이브러리용 새 계정을 만드세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta conta já está em uso, então não pode assumir o ID da sua biblioteca. Crie uma nova conta para esta biblioteca."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта учётная запись уже используется и не может принять идентификатор вашей библиотеки. Создайте для этой библиотеки новую учётную запись."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此账户已在使用中，无法接管你图库的 ID。请为此图库创建新账户。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。"
+          }
+        }
+      }
+    },
     "error.auth.at_capacity": {
       "localizations": {
         "ar": {
@@ -164915,6 +165079,88 @@
         }
       }
     },
+    "error.auth.registration_proof_invalid": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على هذا الجهاز إثبات أنه يملك مفتاح الحساب الجديد. تحقّق من عنوان الخادم وحاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät konnte nicht nachweisen, dass es den Schlüssel des neuen Kontos besitzt. Prüfe die Serveradresse und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device could not prove that it holds the new account's key. Check the server address and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo no pudo demostrar que tiene la clave de la cuenta nueva. Comprueba la dirección del servidor e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet appareil n'a pas pu prouver qu'il détient la clé du nouveau compte. Vérifiez l'adresse du serveur et réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह डिवाइस साबित नहीं कर सका कि उसके पास नए खाते की कुंजी है। सर्वर का पता जाँचें और फिर से कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo dispositivo non è riuscito a dimostrare di avere la chiave del nuovo account. Controlla l'indirizzo del server e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기가 새 계정의 키를 가지고 있음을 증명하지 못했습니다. 서버 주소를 확인하고 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo não conseguiu provar que tem a chave da nova conta. Verifique o endereço do servidor e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройству не удалось подтвердить, что у него есть ключ новой учётной записи. Проверьте адрес сервера и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。"
+          }
+        }
+      }
+    },
     "error.auth.revoke_proof_invalid": {
       "localizations": {
         "ar": {
@@ -166391,6 +166637,88 @@
         }
       }
     },
+    "error.directory.account_ended": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The owner ended this account. It cannot add anything new."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者がこのアカウントを終了しました。新しいものは追加できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소유자가 이 계정을 종료했습니다. 새로운 항목을 추가할 수 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O proprietário encerrou esta conta. Ela não pode adicionar nada novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Владелец закрыл этот аккаунт навсегда. Добавить что-либо новое нельзя."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者已终止此账户。它无法再添加任何新内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "擁有者已終止此帳戶。它無法再新增任何內容。"
+          }
+        }
+      }
+    },
     "error.directory.identity_mismatch": {
       "localizations": {
         "ar": {
@@ -166633,6 +166961,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "該帳戶尚未發布裝置清單。"
+          }
+        }
+      }
+    },
+    "error.directory.recovery_mismatch": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يملك هذا الجهاز مفتاح الاسترداد الحالي لحسابك. زامنه وحاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät hat nicht den aktuellen Wiederherstellungsschlüssel deines Kontos. Synchronisiere es und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn't have your account's current recovery key. Sync it and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo no tiene la clave de recuperación actual de tu cuenta. Sincronízalo e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet appareil n'a pas la clé de récupération actuelle de votre compte. Synchronisez-le et réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस डिवाइस के पास आपके खाते की मौजूदा रिकवरी कुंजी नहीं है। इसे सिंक करें और फिर से कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo dispositivo non ha la chiave di recupero attuale del tuo account. Sincronizzalo e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスにはアカウントの現在の復元キーがありません。同期してからもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기에 계정의 현재 복구 키가 없습니다. 동기화한 후 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo não tem a chave de recuperação atual da sua conta. Sincronize-o e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом устройстве нет текущего ключа восстановления вашей учётной записи. Синхронизируйте его и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备没有你账户当前的恢复密钥。请同步后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。"
           }
         }
       }
@@ -168769,6 +169179,88 @@
         }
       }
     },
+    "error.escrow.generation_conflict": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تغيير نسخة الاسترداد الاحتياطية على جهاز آخر. حدّث الصفحة وحاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Wiederherstellungssicherung wurde auf einem anderen Gerät geändert. Aktualisiere und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your recovery backup was changed on another device. Refresh and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu copia de recuperación se cambió en otro dispositivo. Actualiza e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre sauvegarde de récupération a été modifiée sur un autre appareil. Actualisez et réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपका रिकवरी बैकअप किसी दूसरे डिवाइस पर बदला गया। रीफ़्रेश करें और फिर से कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il backup di recupero è stato modificato su un altro dispositivo. Aggiorna e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元用バックアップが別のデバイスで変更されました。更新してもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 기기에서 복구 백업이 변경되었습니다. 새로 고친 후 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seu backup de recuperação foi alterado em outro dispositivo. Atualize e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервная копия для восстановления изменена на другом устройстве. Обновите данные и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的恢复备份已在另一台设备上更改。请刷新后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的復原備份已在另一部裝置上變更。請重新整理後再試一次。"
+          }
+        }
+      }
+    },
     "error.escrow.identity_not_stored": {
       "localizations": {
         "ar": {
@@ -169011,6 +169503,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "此帳號沒有儲存任何復原備份。"
+          }
+        }
+      }
+    },
+    "error.escrow.proof_invalid": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على هذا الجهاز إثبات أنه يحق له تغيير نسخة الاسترداد الاحتياطية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät konnte nicht nachweisen, dass es deine Wiederherstellungssicherung ändern darf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device could not prove that it may change your recovery backup."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo no pudo demostrar que puede cambiar tu copia de recuperación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet appareil n'a pas pu prouver qu'il peut modifier votre sauvegarde de récupération."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह डिवाइस साबित नहीं कर सका कि वह आपका रिकवरी बैकअप बदल सकता है।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo dispositivo non è riuscito a dimostrare di poter modificare il backup di recupero."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスが復元用バックアップを変更できることを証明できませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기가 복구 백업을 변경할 수 있음을 증명하지 못했습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo não conseguiu provar que pode alterar seu backup de recuperação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройству не удалось подтвердить право изменять резервную копию для восстановления."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备无法证明它有权更改你的恢复备份。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置無法證明它有權變更你的復原備份。"
           }
         }
       }

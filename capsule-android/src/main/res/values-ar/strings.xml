@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">تعذّر على Capsule قراءة طلب ترقية الألبوم هذا.</string>
     <string name="error_album_upgrade_not_found">هذا الألبوم ليس لك، أو غير موجود.</string>
     <string name="error_album_upgrade_proposer">لا يمكن ترقية الألبوم إلا من جهاز مسؤول على هذا الحساب.</string>
+    <string name="error_auth_account_id_used">سبق لهذا الخادم أن استخدم معرّف حساب هذه المكتبة، لذا لا يمكنه اعتماده. لم تتغيّر مكتبتك.</string>
+    <string name="error_auth_account_in_use">هذا الحساب مستخدَم بالفعل، لذا لا يمكنه أخذ معرّف مكتبتك. أنشئ حسابًا جديدًا لهذه المكتبة.</string>
     <string name="error_auth_at_capacity">يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.</string>
     <string name="error_auth_credential_stale">أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.</string>
     <string name="error_auth_current_password_invalid">هذه ليست كلمة المرور الحالية.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">محاولات كثيرة جدًا. يُرجى الانتظار ثم المحاولة مرة أخرى.</string>
     <string name="error_auth_registration_at_capacity">يتعامل هذا الخادم مع عدد كبير جدًا من عمليات التسجيل حاليًا. يُرجى المحاولة مرة أخرى بعد قليل.</string>
     <string name="error_auth_registration_invalid">لا يمكن استخدام هذا البريد الإلكتروني أو كلمة المرور. يجب أن تتكون كلمة المرور من 12 حرفًا على الأقل.</string>
+    <string name="error_auth_registration_proof_invalid">تعذّر على هذا الجهاز إثبات أنه يملك مفتاح الحساب الجديد. تحقّق من عنوان الخادم وحاول مرة أخرى.</string>
     <string name="error_auth_revoke_proof_invalid">لم يتم التأكد من هويتك. لم يتم تسجيل الخروج من أي جهاز.</string>
     <string name="error_auth_revoke_proof_required">أكِّد بمفتاح حسابك لتسجيل الخروج من جميع الأجهزة.</string>
     <string name="error_auth_session_expired">انتهت جلستك. يُرجى تسجيل الدخول مرة أخرى.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">تعذّر على Capsule الوصول إلى ملف الصورة. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_client_unclassified">حدث خطأ ما.</string>
     <string name="error_client_unexpected">واجه Capsule مشكلة غير متوقعة.</string>
+    <string name="error_directory_account_ended">أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد.</string>
     <string name="error_directory_identity_mismatch">قائمة الأجهزة هذه موقّعة بمفتاح حساب مختلف.</string>
     <string name="error_directory_malformed">تعذّرت قراءة قائمة الأجهزة.</string>
     <string name="error_directory_not_published">لم ينشر هذا الحساب قائمة أجهزة بعد.</string>
+    <string name="error_directory_recovery_mismatch">لا يملك هذا الجهاز مفتاح الاسترداد الحالي لحسابك. زامنه وحاول مرة أخرى.</string>
     <string name="error_directory_unavailable">تعذّر على Capsule الوصول إلى قائمة الأجهزة. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_directory_unsupported_media_type">تعذّرت قراءة قائمة الأجهزة هذه.</string>
     <string name="error_directory_untrusted_signature">قائمة أجهزة هذا الحساب غير موقّعة بمفتاح الحساب الذي يثق به هذا الجهاز.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">محاولات كثيرة جدًا لإضافة جهاز. يُرجى الانتظار ثم المحاولة مرة أخرى.</string>
     <string name="error_enrollment_relay_malformed">تعذّرت قراءة طلب إضافة الجهاز.</string>
     <string name="error_escrow_album_keys_full">لا تتسع النسخة الاحتياطية للاسترداد في هذا الحساب لمفاتيح ألبوم آخر.</string>
+    <string name="error_escrow_generation_conflict">تم تغيير نسخة الاسترداد الاحتياطية على جهاز آخر. حدّث الصفحة وحاول مرة أخرى.</string>
     <string name="error_escrow_identity_not_stored">لا تتضمن النسخة الاحتياطية للاسترداد في هذا الحساب مفتاح الهوية، لذا لا يمكن استرداد هذا الجهاز بوصفه الحساب نفسه. أعد إعداد الاسترداد من جهاز لا تزال مكتبة هذا الحساب تُفتح عليه، ثم استرد باستخدام سر الاسترداد الجديد.</string>
     <string name="error_escrow_malformed">تعذّر حفظ النسخة الاحتياطية للاسترداد.</string>
     <string name="error_escrow_not_stored">لا توجد نسخة احتياطية للاسترداد محفوظة لهذا الحساب.</string>
+    <string name="error_escrow_proof_invalid">تعذّر على هذا الجهاز إثبات أنه يحق له تغيير نسخة الاسترداد الاحتياطية.</string>
     <string name="error_escrow_unavailable">تعذّر على Capsule الوصول إلى النسخة الاحتياطية للاسترداد. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_federation_album_not_found">تعذّر العثور على هذا الألبوم.</string>
     <string name="error_federation_audience_mismatch">منح الوصول هذا مخصص لألبوم آخر.</string>

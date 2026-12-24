@@ -32,6 +32,7 @@ fn summary(applied: usize, resynced: bool) -> SyncSummary {
         albums: 2,
         pages: 1,
         dry_run: false,
+        recovery: None,
         resynced,
         held: Vec::new(),
         unverified: Vec::new(),
@@ -158,4 +159,34 @@ fn what_did_not_verify_is_surfaced() {
                 && line.contains("capsule sync --library")),
         "{text:?}"
     );
+}
+
+/// A person who syncs in the TUI hears of a change to the recovery backup, in the CLI's words.
+#[test]
+fn a_change_to_the_recovery_backup_is_shown() {
+    use crate::remote::{RecoveryChange, RecoveryReport};
+    let shown = |change, change_effective_in| {
+        let summary = SyncSummary {
+            recovery: Some(RecoveryReport {
+                backup: None,
+                change,
+                change_effective_in,
+                keys_unfinished: false,
+                checks: None,
+            }),
+            ..summary(0, false)
+        };
+        summary_lines(&summary)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(shown(None, None), "Already up to date.");
+    assert!(shown(Some(RecoveryChange::Replaced), None).contains("was replaced"));
+    assert!(shown(Some(RecoveryChange::RolledBack), None).contains("older recovery backup"));
+    assert!(shown(Some(RecoveryChange::Removed), None).contains("no longer has"));
+    let waiting = shown(None, Some(7 * 86_400));
+    assert!(waiting.contains("in 7 days"), "{waiting}");
+    assert!(waiting.contains("--cancel"), "{waiting}");
 }

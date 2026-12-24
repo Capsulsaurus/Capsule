@@ -295,6 +295,7 @@ impl Ports for ScriptedPorts {
             resynced: from_start,
             held: Vec::new(),
             unverified: Vec::new(),
+            recovery: None,
         })
     }
 

@@ -243,7 +243,31 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         checksum: "c498ed09f2844a2ebbfac2da2d54472d43a4c56b467a6e720f1a9fb626491006",
     },
     ExpectedMigration {
-        name: "m20260902_000047_upload_hand_offs",
+        name: "m20260902_000047_identity_anchor",
+        checksum: "da4c411fda4273a1d7f73237266be7081b5d8c3fca499251fb0278b667a68ea3",
+    },
+    ExpectedMigration {
+        name: "m20260902_000048_used_account_ids",
+        checksum: "eff758733ddd21e08d9116aaba9226b611bee8b10ecd0881a09a310d88009494",
+    },
+    ExpectedMigration {
+        name: "m20260902_000049_signed_escrows",
+        checksum: "b6b3c7df7080f5e92598c2a094ea7fb49a749c9fa2a00c04f4e4959e2fa5f804",
+    },
+    ExpectedMigration {
+        name: "m20260902_000050_enrollment_channel",
+        checksum: "12475948f7b71450ae661fcfe22df84cc780e29ffee8463755d6aca18871fd90",
+    },
+    ExpectedMigration {
+        name: "m20260902_000051_account_revocation",
+        checksum: "a7e965f3e8b052438070e9003006a8fc1846afd602fa11a747d020794836e80c",
+    },
+    ExpectedMigration {
+        name: "m20260902_000052_released_account_ids",
+        checksum: "e50f96d63442b0a500b4c39b84603617e731d777478f4b5f0ebffd131ebe3040",
+    },
+    ExpectedMigration {
+        name: "m20260902_000053_upload_hand_offs",
         checksum: "41947a9f0da864cd7b45cbe3c4fba774cccfc4d7f23f9069da59ee3561f0d19b",
     },
 ];

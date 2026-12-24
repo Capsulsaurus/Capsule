@@ -55,9 +55,11 @@ pub mod camera_discovery;
 pub mod camera_import;
 pub mod camera_pairing;
 pub mod cli;
+mod contact;
 pub mod cull;
 pub mod db;
 pub mod demo;
+mod device;
 mod docs;
 pub mod drop_links;
 pub mod edit;
@@ -77,6 +79,7 @@ pub mod peering_state;
 pub mod place;
 pub mod places;
 pub mod reannounce;
+mod recovery_kit;
 pub mod remote;
 pub mod repair;
 pub mod restore;
@@ -155,10 +158,19 @@ fn describe_remote_error(error: &remote::RemoteError) -> String {
     match error.error_code() {
         // The one refusal whose remedy is another command.
         Some(capsule_i18n::error_codes::AUTH_CREDENTIAL_STALE) => CREDENTIAL_STALE.to_owned(),
+        Some(capsule_i18n::error_codes::DIRECTORY_UNTRUSTED_SIGNATURE) => format!(
+            "{} {OTHER_IDENTITY}",
+            error_message(capsule_i18n::error_codes::DIRECTORY_UNTRUSTED_SIGNATURE)
+        ),
         Some(code) => error_message(code),
         None => error.to_string(),
     }
 }
+
+/// What to do when the account's directory is under another identity key than the library's.
+const OTHER_IDENTITY: &str = "If you replaced the account's keys on another device, run 'capsule \
+                              auth recover' into a new library here. If you were replacing them on \
+                              this one, run 'capsule auth rotate-keys' again.";
 
 /// Render an opaque feed id for display: UTF-8 when the bytes are valid text
 /// (nanoids), else base64 (raw UUIDs).
@@ -350,9 +362,12 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Auth ──────────────────────────────────────────────────────────
         Commands::Auth { command } => match command {
             AuthCommands::Register {
+                library,
                 email,
                 password_stdin,
-            } => auth_register(email, password_stdin).await?,
+                passphrase_stdin,
+                json,
+            } => auth_register(&library, email, password_stdin, passphrase_stdin, json).await?,
             AuthCommands::Login {
                 oidc: true,
                 device: true,
@@ -375,12 +390,64 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 passphrase_stdin,
                 replace,
-            } => auth_escrow(&library, passphrase_stdin, replace).await?,
+                current_secret,
+                current_secret_stdin,
+            } => {
+                let current = CurrentSecret::of(current_secret, current_secret_stdin);
+                auth_escrow(&library, passphrase_stdin, replace, current).await?;
+            }
+            AuthCommands::Recovery {
+                library,
+                passphrase_stdin,
+                cancel,
+                check,
+                restore,
+                recovery_secret_stdin,
+                json,
+            } => match library.as_deref() {
+                Some(library) if check => {
+                    let stdin = (passphrase_stdin, recovery_secret_stdin);
+                    recovery_kit::check(library, stdin, json).await?;
+                }
+                Some(library) if restore => {
+                    recovery_kit::restore(library, passphrase_stdin, json).await?;
+                }
+                library => {
+                    let cancel = cancel.then_some(recovery_secret_stdin);
+                    auth_recovery(library, passphrase_stdin, cancel, json).await?;
+                }
+            },
+            AuthCommands::RecoveryKit {
+                library,
+                out,
+                passphrase_stdin,
+                json,
+            } => recovery_kit::write(&library, &out, passphrase_stdin, json).await?,
+            AuthCommands::RotateKeys {
+                library,
+                passphrase_stdin,
+                recovery_secret_stdin,
+                yes,
+                json,
+            } => {
+                let stdin = (passphrase_stdin, recovery_secret_stdin);
+                auth_rotate_keys(&library, stdin, yes, json).await?;
+            }
+            AuthCommands::EndAccount {
+                library,
+                passphrase_stdin,
+                yes,
+                json,
+            } => contact::end_account(&library, passphrase_stdin, yes, json).await?,
             AuthCommands::Recover {
                 library,
+                kit,
                 recovery_secret_stdin,
                 passphrase_stdin,
-            } => auth_recover(&library, recovery_secret_stdin, passphrase_stdin).await?,
+            } => {
+                let stdin = (recovery_secret_stdin, passphrase_stdin);
+                auth_recover(&library, kit.as_deref(), stdin).await?;
+            }
             AuthCommands::Reauth {
                 password_stdin,
                 oidc,
@@ -1158,6 +1225,8 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Contact { command } => contact::run(command).await?,
+        Commands::Device { command } => device::run(command).await?,
         Commands::Drop {
             command: DropCommands::Link { command },
         } => match command {
@@ -1611,8 +1680,18 @@ async fn refuse_password_if_disabled(remote: &remote::RemoteConfig) -> Result<bo
     Ok(disabled)
 }
 
-/// `capsule auth register`: create an account over the SDK and persist the session.
-async fn auth_register(email: Option<String>, password_stdin: bool) -> Result<()> {
+/// `capsule auth register`: create an account for the library at `library` over the SDK, persist
+/// the session, and publish the library's device directory.
+///
+/// The password is read before the library passphrase, which is also the order of the two stdin
+/// lines when both `--*-stdin` flags are given.
+async fn auth_register(
+    library: &Path,
+    email: Option<String>,
+    password_stdin: bool,
+    passphrase_stdin: bool,
+    json: bool,
+) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     refuse_password_if_disabled(&remote)
@@ -1629,20 +1708,79 @@ async fn auth_register(email: Option<String>, password_stdin: bool) -> Result<()
         PASSWORD_PROMPT.to_owned(),
     )?;
 
-    println!("{}", "Creating your Capsule account…".green());
-    match remote::auth_register(&remote, &store, &email, &password).await {
-        Ok(()) => {
-            println!(
-                "{}",
-                format!("Account created. Signed in as {email}.").green()
-            );
-            Ok(())
+    let passphrase = read_password(
+        passphrase_stdin.then_some("--passphrase-stdin"),
+        "Library passphrase".to_owned(),
+    )?;
+    // Before the server hears of the account: opening writes the library's keys if it has none.
+    let mut workspace = as_capsule_cli(
+        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
+            .map_err(|e| eyre!("Could not create the account: {e}"))?,
+    );
+
+    progress(json, "Creating your Capsule account…".green());
+    let registered =
+        match remote::auth_register(&remote, &store, &mut workspace, &email, &password).await {
+            Ok(registered) => registered,
+            Err(error @ remote::RemoteError::Auth(_)) => {
+                return Err(eyre!(
+                    "Could not create the account: {}",
+                    describe_remote_error(&error)
+                ));
+            }
+            Err(error) => {
+                return Err(eyre!(
+                    "The account was created and its key is in the library at {}, but this device \
+                     is not listed on the server yet: {} Run 'capsule auth escrow --library {}' to \
+                     finish.",
+                    library.display(),
+                    describe_remote_error(&error),
+                    library.display()
+                ));
+            }
+        };
+    let report = RegisterReport {
+        registered: true,
+        email,
+        user_id: registered.user_id,
+        published: registered.directory_version.is_some(),
+        directory_version: registered.directory_version,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}",
+            format!("Account created. Signed in as {}.", report.email).green()
+        );
+        if !report.published {
+            println!("{}", REGISTER_UNPUBLISHED.yellow());
         }
-        Err(error) => Err(eyre!(
-            "Could not create the account: {}",
-            describe_remote_error(&error)
-        )),
     }
+    Ok(())
+}
+
+/// What `capsule auth register` adds for a library that already holds assets.
+const REGISTER_UNPUBLISHED: &str = "This library already holds photos under its own id, so \
+                                    nothing can be backed up yet. Run 'capsule auth escrow' on \
+                                    it next, and the server takes over that id. Do it within 7 \
+                                    days: an account that publishes no device \
+                                    is deleted after that.";
+
+/// What `capsule auth register --json` prints once the account exists and its session is stored.
+#[derive(Debug, serde::Serialize)]
+struct RegisterReport {
+    /// Always true: a registration the server refused exits non-zero and prints no document.
+    registered: bool,
+    /// The address the account signs in with.
+    email: String,
+    /// The server's id for the account.
+    user_id: uuid::Uuid,
+    /// Whether this device is listed in the account's directory, without which nothing can be
+    /// backed up. `false` for a library that held assets already: `capsule auth escrow` is next.
+    published: bool,
+    /// The version of the directory that lists it.
+    directory_version: Option<u64>,
 }
 
 /// The prompt for an account's email address.
@@ -2134,7 +2272,12 @@ pub(crate) fn describe_oidc_error(error: &oidc::OidcLoginError) -> String {
 /// `capsule auth escrow`: set recovery up for the library at `library`, as the signed-in
 /// account (#624). [`remote::auth_escrow`] owns the flow; this is its terminal: the library
 /// passphrase, the one showing of the minted secret, and the type-back gate.
-async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> Result<()> {
+async fn auth_escrow(
+    library: &Path,
+    passphrase_stdin: bool,
+    replace: bool,
+    current: CurrentSecret,
+) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
 
@@ -2146,6 +2289,19 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| eyre!("{}", escrow_failed(&e.to_string())))?,
     );
+
+    let current = match current {
+        CurrentSecret::NotGiven => None,
+        given => Some(zeroize::Zeroizing::new(read_password(
+            (given == CurrentSecret::Stdin).then_some("--current-secret-stdin"),
+            "Current recovery secret".to_owned(),
+        )?)),
+    };
+    let replace = match &current {
+        Some(current) => remote::Replace::AtOnce { current },
+        None if replace => remote::Replace::AfterWait,
+        None => remote::Replace::No,
+    };
 
     let path = library.display().to_string();
     println!(
@@ -2179,6 +2335,13 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
     )
     .await
     {
+        Ok(remote::EscrowSetup {
+            effective_in: Some(seconds),
+            ..
+        }) => {
+            println!("{}", escrow_waits(seconds).yellow());
+            Ok(())
+        }
         Ok(setup) => {
             println!(
                 "{}",
@@ -2192,12 +2355,181 @@ async fn auth_escrow(library: &Path, passphrase_stdin: bool, replace: bool) -> R
             if setup.replaced {
                 println!("{}", ESCROW_REPLACED.yellow());
             }
+            println!("{}", recovery_kit::OFFER);
             Ok(())
         }
         Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),
         Err(error) => Err(eyre!("{}", describe_escrow_error(&error))),
     }
 }
+
+/// Where `capsule auth escrow --replace` reads the current recovery secret, if it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurrentSecret {
+    NotGiven,
+    Prompt,
+    Stdin,
+}
+
+impl CurrentSecret {
+    fn of(prompt: bool, stdin: bool) -> Self {
+        match (prompt, stdin) {
+            (_, true) => Self::Stdin,
+            (true, false) => Self::Prompt,
+            (false, false) => Self::NotGiven,
+        }
+    }
+}
+
+/// What `capsule auth escrow --replace` prints when the new backup waits.
+fn escrow_waits(seconds: u64) -> String {
+    format!(
+        "The new recovery secret takes effect in {}. Until then the current one keeps working, \
+         and 'capsule auth recovery --cancel' with it stops the change. Keep both. If you still \
+         have the current one, run this again with --current-secret to change it at once.",
+        remote::approximate_wait(seconds)
+    )
+}
+
+/// `capsule auth recovery`: how the account's recovery backup stands, or, with `cancel` (whether
+/// its secret comes from stdin), stop a change that waits.
+async fn auth_recovery(
+    library: Option<&Path>,
+    passphrase_stdin: bool,
+    cancel: Option<bool>,
+    json: bool,
+) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let mut workspace = library
+        .map(|library| open_workspace(library, passphrase_stdin))
+        .transpose()?;
+    let outcome = match (cancel, workspace.as_mut()) {
+        (Some(stdin), Some(workspace)) => {
+            let current = zeroize::Zeroizing::new(read_password(
+                stdin.then_some("--recovery-secret-stdin"),
+                "Current recovery secret".to_owned(),
+            )?);
+            remote::auth_recovery_cancel(&remote, &store, workspace, &current, DeviceTier::Normal)
+                .await
+        }
+        (_, library) => remote::auth_recovery(&remote, &store, library).await,
+    };
+    let report = outcome.map_err(|error| match error {
+        remote::RemoteError::NotAuthenticated => eyre!(NOT_AUTHENTICATED),
+        remote::RemoteError::NoRecoveryChange => {
+            eyre!("No change to the recovery backup is waiting; there is nothing to stop.")
+        }
+        other => eyre!("{}", describe_remote_error(&other)),
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if cancel.is_some() {
+        println!(
+            "{}",
+            "The change is stopped. Your current recovery secret still works.".green()
+        );
+    }
+    match &report.backup {
+        Some(backup) => {
+            println!(
+                "Recovery is set up: backup {} was stored at {}.",
+                backup.generation, backup.stored_at
+            );
+            if let Some(checks) = &report.checks {
+                println!("{}", recovery_kit::kit_line(checks.kit));
+            }
+        }
+        None => println!(
+            "{}",
+            "Recovery is not set up. Run 'capsule auth escrow' to set it up.".yellow()
+        ),
+    }
+    for warning in report.warnings() {
+        println!("{}", warning.yellow());
+    }
+    Ok(())
+}
+
+/// `capsule auth rotate-keys`: replace the account's identity key and master key
+/// ([`remote::new_keys`]). `stdin` says whether the library passphrase and the recovery secret are
+/// read from there.
+async fn auth_rotate_keys(
+    library: &Path,
+    stdin: (bool, bool),
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let passphrase = zeroize::Zeroizing::new(read_password(
+        stdin.0.then_some("--passphrase-stdin"),
+        "Library passphrase".to_owned(),
+    )?);
+    let mut workspace = open_workspace_with(library, &passphrase)?;
+    let secret = zeroize::Zeroizing::new(read_password(
+        stdin.1.then_some("--recovery-secret-stdin"),
+        "Recovery secret".to_owned(),
+    )?);
+    let confirmed = yes
+        || Confirm::new()
+            .with_prompt(
+                "Every other device is removed from the account, and what it has not pushed stays \
+                 only there. Replace the account's keys?",
+            )
+            .default(false)
+            .interact()?;
+    if !confirmed {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    let done = remote::new_keys::auth_rotate_keys(
+        &remote,
+        &store,
+        &mut workspace,
+        &secret,
+        passphrase.as_bytes(),
+        DeviceTier::Normal.params(),
+    )
+    .await
+    .map_err(|error| {
+        let reason = match error {
+            remote::RemoteError::NotAuthenticated => return eyre!(NOT_AUTHENTICATED),
+            remote::RemoteError::WrongRecoverySecret => {
+                "That recovery secret does not open this account's recovery backup.".to_owned()
+            }
+            remote::RemoteError::NoRecoveryKey => {
+                "This account's recovery backup is from an earlier version. Run 'capsule auth \
+                 escrow --replace' first."
+                    .to_owned()
+            }
+            other => describe_remote_error(&other),
+        };
+        eyre!("Replacing the account's keys stopped: {reason} Run the command again to finish it.")
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&done)?);
+        return Ok(());
+    }
+    println!("{}", keys_replaced(&done).green());
+    println!("{}", OLD_UPLOAD_LINKS.yellow());
+    Ok(())
+}
+
+/// The line `capsule auth rotate-keys` ends with.
+fn keys_replaced(done: &remote::new_keys::KeysReplaced) -> String {
+    format!(
+        "The account has new keys. Devices removed: {}. Album keys sealed again: {}. Your recovery \
+         secret still works.",
+        done.devices_removed, done.albums_resealed
+    )
+}
+
+/// What replacing the account's keys cannot do for upload links.
+const OLD_UPLOAD_LINKS: &str = "Upload links made before this still use the old keys. Revoke them \
+                                and make new ones.";
 
 /// The warning `capsule auth escrow --replace` prints once it has replaced an earlier backup.
 const ESCROW_REPLACED: &str = "This replaced the account's earlier recovery backup: the previous \
@@ -2209,14 +2541,14 @@ fn escrow_failed(reason: &str) -> String {
     format!("Recovery setup failed: {reason}")
 }
 
-/// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
-/// already stored, the type-back gate, a library that already holds assets), and the
-/// generic failure line wrapping any other reason.
+/// The line `capsule auth escrow` prints for a refusal: the two it names itself (an escrow
+/// already stored, the type-back gate), and the generic failure line wrapping any other reason.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
             "This account already has recovery set up. Run the command again with --replace to \
-             store a new recovery secret; the old one will stop working."
+             store a new recovery secret; the old one stops working seven days later, or at once \
+             with --current-secret."
                 .to_owned()
         }
         remote::RemoteError::RecoverySecretNotConfirmed => {
@@ -2224,12 +2556,6 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
              command again for a new secret."
                 .to_owned()
         }
-        remote::RemoteError::Lifecycle(
-            capsule_library::lifecycle::LifecycleError::AccountRebind(_),
-        ) => "This library already holds assets created under its own account id, so it \
-               cannot be bound to your server account. Run 'capsule auth escrow' on a fresh \
-               library instead."
-            .to_owned(),
         other => escrow_failed(&describe_remote_error(other)),
     }
 }
@@ -2248,11 +2574,10 @@ fn typed_back_matches(secret: &capsule_sdk::recovery::MintedSecret, typed: &str)
 /// the order of the two stdin lines when both `--*-stdin` flags are given.
 async fn auth_recover(
     library: &Path,
-    recovery_secret_stdin: bool,
-    passphrase_stdin: bool,
+    kit: Option<&Path>,
+    (recovery_secret_stdin, passphrase_stdin): (bool, bool),
 ) -> Result<()> {
-    let remote = remote::RemoteConfig::from_env();
-    let store = session_store()?;
+    let kit = kit.map(recovery_kit::read).transpose()?;
 
     let secret = read_password(
         recovery_secret_stdin.then_some("--recovery-secret-stdin"),
@@ -2276,13 +2601,19 @@ async fn auth_recover(
         "{}",
         format!("Recovering your account into {path}…").green()
     );
+    let params = DeviceTier::Normal.params();
+    if let Some(kit) = kit {
+        return recovery_kit::recover(&kit, library, &secret, passphrase.as_bytes(), params);
+    }
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
     match remote::auth_recover(
         &remote,
         &store,
         library,
         &secret,
         passphrase.as_bytes(),
-        DeviceTier::Normal.params(),
+        params,
     )
     .await
     {
@@ -2296,6 +2627,9 @@ async fn auth_recover(
                 )
                 .green()
             );
+            if workspace.key_replacement_unfinished() {
+                println!("{}", remote::KEYS_UNFINISHED.yellow());
+            }
             Ok(())
         }
         Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),
@@ -2458,6 +2792,13 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                     )
                     .green()
                 );
+            }
+            for warning in summary
+                .recovery
+                .iter()
+                .flat_map(remote::RecoveryReport::warnings)
+            {
+                println!("{}", warning.yellow());
             }
             print_unverified(&summary.unverified, library.is_some());
             if !summary.resynced && summary.held.is_empty() {

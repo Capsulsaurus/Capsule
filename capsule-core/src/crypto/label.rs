@@ -43,6 +43,10 @@ labels! {
     /// salt, input or output takes a new label rather than a new meaning for this one.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum Label {
+        // HKDF-SHA512, under the Argon2id output of the recovery secret and salted with the user id.
+        /// The seed of the account's recovery key.
+        RecoveryAnchor = "recovery-anchor/v1",
+
         // HKDF-SHA512, under an album key.
         /// The AES key of an asset file, salted with `file_id || nonce_prefix`.
         AssetFile = "asset-file/v1",
@@ -95,6 +99,11 @@ labels! {
         /// The key that wraps a drop's file key and name, salted with the hash of the link and the
         /// descriptor.
         DropKeyWrap = "drop-key-wrap/v1",
+
+        // HKDF-SHA512, under the KEM secret of a device enrollment.
+        /// The key that seals the account's keys for a new device, salted with the hash of what the
+        /// two devices compared.
+        EnrollmentKeyTransfer = "enrollment-key-transfer/v1",
 
         // HMAC-SHA-256, under an upload link's passphrase verifier.
         /// Opens the message of a guest's proof that it knows the passphrase.
@@ -165,6 +174,8 @@ labels! {
         AmkCommitment = "capsule amk commitment v1",
         /// The safety code two devices show during enrollment.
         SafetyCode = "capsule/enrollment/safety-code/v1",
+        /// The safety number two accounts compare.
+        ContactNumber = "capsule/contact/safety-number/v1",
         /// The enrollee's commitment to its keys.
         KeyCommitment = "capsule/enrollment/key-commitment/v1",
         /// The rotating name a device advertises on the local network.

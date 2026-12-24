@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-01
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** [ADR-0054](0054-a-sponsored-account-belongs-to-its-sponsor.md), in part: how an account leaves its sponsor
 - **Contract:** [Sponsored accounts](../capsule-docs/src/content/docs/design/protocol/identity/sponsored-accounts.md)
 - **Issues:** #1538, #1386
 

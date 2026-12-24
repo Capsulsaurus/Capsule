@@ -16,7 +16,11 @@ governs:
   - capsule-core/src/crypto/keys/p256/**
   - capsule-core/src/crypto/keys/safety_code.rs
   - capsule-core/src/crypto/keys/safety_code/**
+  - capsule-core/src/crypto/keys/safety_number.rs
+  - capsule-core/src/crypto/keys/safety_number/**
+  - capsule-cli/src/remote/contacts.rs
   - capsule-library/src/lifecycle/authors.rs
+  - capsule-library/src/lifecycle/own_directory.rs
   - capsule-core/src/crypto/keys/signer.rs
   - capsule-core/src/crypto/keys/software.rs
   - capsule-core/src/enrollment.rs
@@ -29,19 +33,19 @@ A photo's authorship is a device's signature. For that to mean anything, the peo
 
 The server can serve an old directory, hide a revocation, or offer a device key of its own. An enrollment relay can swap the keys that two devices show each other. A thief can copy what a device's storage holds. Six limits:
 
-- **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
+- **First contact is trust on first use.** Until two people compare their safety number, the server can put a key of its own between them, and nothing shows (:rule[D6]).
 - **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
-- **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
-- **A device does not refuse a rolled-back directory of its own account.** Peering does, and so does a reader of another account's directory (:rule[D4]).
-- **No client runs the enrollment ceremony.** Its parts are built and run in tests, and it does not transfer the master key ([](/design/device-enrollment/)).
+- **Removing a device does not cut off a thief.** It had the account's root keys, and removal takes none back (:rule[V5]).
+- **A first look cannot tell an old directory.** A device that never saw a newer one takes what the server serves (:rule[D4]).
+- **Every device holds the root keys.** Enrollment hands them over, so one compromised device is the account (:adr[0050]).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
 
 ## Device Keys
 
-| Key                         | Classical half                | Post-quantum half | Purpose                                                                                         |
-| --------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
-| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                                                  |
-| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5]); unused until then |
+| Key                         | Classical half                | Post-quantum half | Purpose                                                                      |
+| --------------------------- | ----------------------------- | ----------------- | ---------------------------------------------------------------------------- |
+| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                               |
+| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5]) |
 
 Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half is meant to live in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
 
@@ -83,21 +87,21 @@ sequenceDiagram
     P->>P: verify under it, version not below the highest seen
 ```
 
-The document omits the identity key, because a document that names its own signer proves nothing. Publishing sends the key beside it, in `X-Capsule-Identity-Key`, and the server checks it against the account's **anchor**: the key pinned by the account's first publish. Global sign-out depends on the same anchor ([](/design/authentication/#explicit-revocation)).
+The document omits the identity key, because a document that names its own signer proves nothing. Publishing sends the key beside it, in `X-Capsule-Identity-Key`, and the server checks it against the account's **anchor**: the key a password account registered with, or the one a provider-created account's first publish was under. Global sign-out depends on the same anchor ([](/design/authentication/#explicit-revocation)).
 
 :::rules[Directory]{complete}
 
 D1. The user's identity key signs the directory. It covers every device entry, including keys a newer writer added.
 
-D2. `directory_version` rises on every change. The server refuses a publish that does not advance it.
+D2. `directory_version` rises on every change. The server refuses a publish that does not advance it, and one more than 65,536 ahead of the version in force. No account changes its devices that often, so a device that was offline for long still passes. Without the bound, whoever copied the identity key could publish the highest number there is, and the owner could remove no device any more.
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
-D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake and a reader of another account's directory (:rule[D10]) do this today. A device that fetches its own account's does not.
+D4. Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one: the peering handshake, a reader of another account's directory (:rule[D10]), and a device that fetches its own account's. A device that joins takes the version its ceremony gave it as the first one. For its own account a device also refuses another directory of the version it holds, and remembers only what the server served or accepted, since its own copy may be ahead.
 
-D5 (planned #1441). Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
+D5. Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
-D6 (planned #1581). With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers, and an account's own by the enrollment ceremony.
+D6. With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers ([](#safety-numbers)), and an account's own by the enrollment ceremony.
 
 D7. An unset `dek_public` or `revoked_at` is an absent key, never a `null`. Presence is inside the signed bytes, so a directory signed before a field existed still verifies.
 
@@ -139,19 +143,43 @@ E1. The code covers both sides' advertised keys and fresh random values, length-
 
 E2. The new device sends a commitment to its keys before it sees the other side's, and the reveal is checked against it. A mismatch aborts.
 
-E3 (planned #1582). A client runs this ceremony. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
+E3. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
 
-E4 (planned #1514). The channel itself has a specified key agreement and seal, so the master key that crosses it is protected independently of the relay.
+E4. The account's keys cross the channel sealed to the new device's encryption key, which the code covers, so they are protected independently of the relay ([](/design/device-enrollment/#the-key-transfer)).
 
 :::
 
 ::source{file="capsule-core/src/crypto/keys/safety_code.rs" symbol="safety_code"}
 
+## Safety Numbers
+
+Two people who share an album can make sure that no key between them is the server's. Each sees a number computed from both accounts' ids and identity keys, and one reads it to the other in person or on a call.
+
+There is no ceremony here with fresh randomness, because the two are not online together. Whoever makes keys can therefore search for ones that give a wanted number, at leisure. So the number is long: 60 digits, about 199 bits. A server that stands between two people needs a key for each side that gives both the same number, a search of about 2^99.
+
+:::rules[Safety numbers]{complete}
+
+N1. The number covers both accounts' ids and identity keys, length-prefixed and ordered by id, under a domain separator of its own. Both people see the same one: twelve groups of five digits.
+
+N2. A client takes a comparison by having the person enter the number the other one reads out, and computes its own. A wrong number confirms nothing.
+
+N3. A key the person compared is verified, across restarts. Any other key of that account is refused until the person compares again, one that the recovery key signed included. The key held before stays in force meanwhile.
+
+N4. A client shows whether a key is unverified, verified or changed since it was compared, and says of a changed one that somebody may be between the two.
+
+N5. Comparing pins the identity key and the recovery key of the directory at hand. It does not excuse a directory older than one seen under the same key.
+
+:::
+
+::source{file="capsule-core/src/crypto/keys/safety_number.rs" symbol="safety_number"}
+
+What it does not show: that the other person's device is sound, or that the album's owner put only people they meant on it. Each device keeps its own list of who was compared, and another device of the same account starts from nothing.
+
 ## Revocation
 
 :::rules[Removing a device]{complete}
 
-V1 (planned #1579). A client removes a device by publishing a directory with the entry's `revoked_at` set, then removing the device's leaves from every group. The remaining devices open a new epoch in each album the device held.
+V1. A client removes a device by publishing a directory with the entry's `revoked_at` set. It makes every album due for a new epoch before that, so a run that stops leaves nothing undone. The next push opens the epochs once the account has one device left. With more, they wait until a new epoch can be delivered to the others ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)), and so does removing the device's leaf from the groups.
 
 V2. A revoked entry is kept and never deleted, and it still reserves its id and signing key.
 
@@ -159,15 +187,20 @@ V3. Nothing is encapsulated to a revoked device.
 
 V4. A revoked device cannot attest an album roster, propose an album upgrade, or have a manifest admitted by the server.
 
+V5. A client that removes a device says that this does not lock out whoever has it or a copy of it, and names the command that does. It removes any device but the one it runs on.
+
 :::
 
-Revoking a device does not undo what it holds. It had the master key, so a lost device calls for [](/design/cryptography/keys/#master-key-compromise) and not only for removal.
+Revoking a device does not undo what it holds. It had the master key and the identity key, so whoever has it can open every album escrow, sign a directory that lists a device of theirs, and go on with the session if it still lives. A device that is lost or was copied therefore calls for [](/design/cryptography/keys/#master-key-compromise). Removal is for a device its owner gave away wiped, or that broke.
+
+An operator who restores the server from an old backup brings an old directory back. Each device then refuses it and says so, until a device whose own copy is newer publishes again.
 
 ## Failure Handling
 
 | Failure                                 | Outcome                                            |
 | --------------------------------------- | -------------------------------------------------- |
-| The server serves an older directory    | Peering refuses it. Elsewhere see :rule[D4]        |
+| The server serves an older directory    | Refused with both versions named (:rule[D4])       |
+| A version too far ahead                 | `409` with the version in force (:rule[D2])        |
 | The directory does not verify           | Refused before the caller sees it                  |
 | A publish under another identity key    | `403`, with no detail                              |
 | The secure element refuses or is absent | An error that names it, never a software signature |
@@ -180,12 +213,15 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 - Rollback, in peering: `capsule-sdk/src/peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`.
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
+- The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`, `capsule-library/src/lifecycle/key_rotation/tests.rs::a_directory_that_went_back_is_not_rotated_nor_taken`, and while a device joins `capsule-library/src/lifecycle/enrollment/tests.rs`.
+- The bound on a version's jump: `capsule-server/src/directory/succession/tests.rs::a_version_does_not_jump_out_of_the_owners_reach`.
+- Removing a device: `capsule-e2e/tests/case_20_add_device.rs::e2e_case_20_a_removed_device_adds_nothing_more`.
+- Safety number: `capsule-core/src/crypto/keys/safety_number/tests.rs::the_number_is_pinned`, `capsule-library/src/lifecycle/authors/tests.rs::a_verified_persons_changed_key_is_refused_until_it_is_compared_again`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
 - What a directory says about a manifest: `capsule-server/src/upload/authority/tests.rs`, `capsule-server/src/album/tests.rs::a_revoked_device_may_not_sign_new_manifests`, `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`, `capsule-core/src/crypto/verify_derivative/tests.rs::accepts_a_derivative_dated_before_its_device_was_added`.
 - Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.
 
 ## Gaps
 
-- [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441): identity key and proof of possession at registration.
-- [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel's key agreement.
-- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): the recovery key in the directory ([](/design/cryptography/keys/#identity-rotation)).
+- [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): a new album epoch reaches one device only.

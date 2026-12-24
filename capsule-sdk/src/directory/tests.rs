@@ -52,6 +52,7 @@ impl Fixture {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(signer)

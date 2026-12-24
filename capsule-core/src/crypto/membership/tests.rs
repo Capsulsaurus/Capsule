@@ -35,6 +35,7 @@ fn directory_for(user_id: Uuid, revoked: bool) -> DeviceDirectory {
             revoked_at: revoked.then(|| "2026-09-02T00:00:00Z".to_owned()),
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik())

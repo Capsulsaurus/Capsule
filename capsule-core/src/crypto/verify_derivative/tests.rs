@@ -39,6 +39,7 @@ fn directory_with(dsk: crate::crypto::keys::HybridVerifyingKey) -> DeviceDirecto
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]))

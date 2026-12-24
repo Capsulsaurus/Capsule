@@ -23,6 +23,7 @@ fn directory() -> DeviceDirectory {
         directory_version: 1,
         updated_at: "2026-05-31T00:00:00Z".into(),
         devices: vec![entry(1, 1, false), entry(2, 2, false), entry(3, 3, true)],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&key(50))

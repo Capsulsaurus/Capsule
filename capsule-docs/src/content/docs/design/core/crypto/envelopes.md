@@ -18,7 +18,7 @@ An envelope seals a key, or a record of keys, inside another record. Photos are 
 
 ## Threat
 
-A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. One question none of them answers today: no envelope says that it is the newest, so an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
+A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. One question none of them answers: no envelope says that it is the newest, so an older escrow opens. The generation a store is signed for (:rule[design/backup-recovery#E4]) stops a client that would put one back, and not a server that serves one.
 
 ## Inventory
 
@@ -41,7 +41,7 @@ Every nonce is 12 random bytes drawn for that seal, and the list is closed: a ne
 | 13  | Master key, in the escrow and the account file | Argon2id of the recovery secret, or of the library passphrase                                 | Its purpose, salt and parameters                            |
 | 14  | Backup's AMK ledger                            | The backup's ledger key ([](/design/backup-recovery/#container-format))                       | Its hash in the backup's manifest, and the backup's salt    |
 | 15  | Write-tier private half (planned)              | The writer's leaf key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)) | Album, epoch and MLS label                                  |
-| 16  | The enrollment channel (planned)               | Not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514))                  | Not specified                                               |
+| 16  | Account keys to a new device                   | HKDF of the KEM shared secret, `enrollment-key-transfer/v1`                                   | Purpose, both devices, their keys and nonces, in the salt   |
 
 ```mermaid title="Who can open what"
 flowchart LR
@@ -127,11 +127,11 @@ B2. Every export draws a fresh salt and every ledger seal a fresh nonce. An entr
 - Drop wrap: `capsule-core/src/drop/tests.rs::a_descriptor_changed_in_any_field_does_not_open`.
 - File-key wrap: `encryption/keywrap/tests.rs::wrong_amk_or_file_id_rejects`.
 - Share scope: `capsule-core/src/sharing/tests.rs::link_only_round_trip_is_bound_to_opaque_id`. The browser opens the same vectors (`cargo xtask share-kat`).
+- Account keys to a new device: `capsule-core/src/enrollment/key_transfer/tests.rs::keys_sealed_in_one_ceremony_open_in_no_other`.
 - Password wrap: `pwkdf/tests.rs::wrong_passphrase_is_rejected`, `tampered_ciphertext_is_rejected`, `a_wrap_opens_only_for_its_own_purpose`, `a_cost_out_of_bounds_is_refused_before_it_is_paid`.
 
-Not tested: an old escrow served as the newest, which nothing detects.
+Not tested: an old album escrow served as the newest, which only a device that holds the album detects.
 
 ## Gaps
 
-- [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes carry no signature, generation or time lock.
-- [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel.
+- [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): every device holds the master key that opens rows 5 to 12.

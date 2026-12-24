@@ -19,7 +19,7 @@ async fn seeded() -> InMemoryAccounts {
         InMemoryAccounts::new(Credentials::with_reduced_cost().expect("the platform hashes"));
     assert_eq!(
         accounts
-            .create(EMAIL, PASSWORD, &user(), Timestamp::UNIX_EPOCH)
+            .create(EMAIL, PASSWORD, &user(), b"key", Timestamp::UNIX_EPOCH)
             .await
             .expect("it writes"),
         Registration::Created(user())
@@ -65,6 +65,7 @@ async fn a_taken_address_is_reported_and_nothing_is_written() {
                 EMAIL,
                 "a different password entirely",
                 &other,
+                b"key",
                 Timestamp::UNIX_EPOCH
             )
             .await

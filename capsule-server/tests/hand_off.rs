@@ -308,6 +308,27 @@ async fn a_withdrawn_or_revoked_courier_no_longer_uploads() {
     }
 }
 
+/// No device of an ended account signs anything new, a hand-off as little as an upload.
+#[tokio::test]
+async fn an_ended_account_hands_nothing_off() {
+    let case = Case::new().await;
+    case.register().await.assert_status(StatusCode::OK);
+    case.start().await.assert_status(StatusCode::OK);
+    case.fixture.authority.end_account(&user());
+    assert_eq!(case.state().await["state"], "forfeited");
+    for answer in [
+        case.register().await,
+        case.start().await,
+        case.withdraw().await,
+    ] {
+        refused(
+            answer,
+            StatusCode::FORBIDDEN,
+            "error.upload.device_not_authorized",
+        );
+    }
+}
+
 #[tokio::test]
 async fn only_the_devices_named_may_speak_for_a_hand_off() {
     let case = Case::new().await;

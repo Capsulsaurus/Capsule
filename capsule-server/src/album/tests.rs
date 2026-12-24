@@ -117,6 +117,7 @@ fn directory(
         directory_version: 1,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: vec![entry],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&signing);
@@ -181,16 +182,20 @@ async fn invariant_seven_reads_the_directory_in_force() {
     let device = uuid::Uuid::parse_str("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e6f").expect("a uuid");
     let directories = Arc::new(InMemoryDeviceDirectory::new());
     directories
-        .publish(PublishedDirectory {
-            user_id: user.clone(),
-            directory_version: 1,
-            document: directory(&user, device, "2026-03-04T05:06:07Z", None),
-            // The authority reads a *stored* directory, which the publish path has already
-            // anchored and verified; these cases seed the store directly, so the
-            // anchor is only along for the ride.
-            identity_key: Vec::new(),
-            published_at: Timestamp::UNIX_EPOCH,
-        })
+        .publish(
+            PublishedDirectory {
+                revoked: None,
+                user_id: user.clone(),
+                directory_version: 1,
+                document: directory(&user, device, "2026-03-04T05:06:07Z", None),
+                // The authority reads a *stored* directory, which the publish path has already
+                // anchored and verified; these cases seed the store directly, so the
+                // anchor is only along for the ride.
+                identity_key: Vec::new(),
+                published_at: Timestamp::UNIX_EPOCH,
+            },
+            None,
+        )
         .await
         .expect("publish");
     let authority = authority(Arc::new(InMemoryAlbums::new()), directories);
@@ -235,18 +240,22 @@ async fn a_revoked_device_may_not_sign_new_manifests() {
     let device = uuid::Uuid::parse_str("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e6f").expect("a uuid");
     let directories = Arc::new(InMemoryDeviceDirectory::new());
     directories
-        .publish(PublishedDirectory {
-            user_id: user.clone(),
-            directory_version: 1,
-            document: directory(
-                &user,
-                device,
-                "2026-03-04T05:06:07Z",
-                Some("2026-04-01T00:00:00Z"),
-            ),
-            identity_key: Vec::new(),
-            published_at: Timestamp::UNIX_EPOCH,
-        })
+        .publish(
+            PublishedDirectory {
+                revoked: None,
+                user_id: user.clone(),
+                directory_version: 1,
+                document: directory(
+                    &user,
+                    device,
+                    "2026-03-04T05:06:07Z",
+                    Some("2026-04-01T00:00:00Z"),
+                ),
+                identity_key: Vec::new(),
+                published_at: Timestamp::UNIX_EPOCH,
+            },
+            None,
+        )
         .await
         .expect("publish");
 

@@ -1112,6 +1112,7 @@ async fn the_chain_verifies_after_finalizations_directory_publishes_and_ops() {
         directory_version: 1,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);
@@ -1248,4 +1249,54 @@ async fn a_member_is_told_an_ops_position_in_the_albums_numbers() {
         .expect("read")
         .expect("the row exists");
     assert_eq!(row.sync_seq, Some(3));
+}
+
+/// After an account ended its owner still deletes, from a device that was in force, and nothing
+/// else is written: not another op, not a delete that brings bytes, not a member's delete.
+#[tokio::test]
+async fn only_the_owners_delete_goes_on_after_the_account_ended() {
+    use capsule_server::membership::MemberRole;
+
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let asset = publish(&fixture).await;
+    fixture.authority.end_account(&user());
+
+    let blob: &[u8] = b"a metadata blob";
+    for (action, seed, metadata) in [
+        ("metadata-update", "m1", Some(blob)),
+        ("trash-restore", "r1", None),
+        ("delete", "d0", Some(blob)),
+    ] {
+        let body = bundle(&fixture, action, seed, Some(&created_head()), metadata);
+        let refused = apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+        assert_eq!(
+            refused["code"], "error.upload.device_not_authorized",
+            "{action}"
+        );
+    }
+    let body = bundle(&fixture, "delete", "d1", Some(&created_head()), None);
+    fixture.authority.revoke_device(&user(), device());
+    apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    fixture.authority.add_device(&user(), device());
+    let applied = apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    assert_eq!(applied["replayed"], false);
+    let row = fixture.index.read(&asset).await.expect("the index answers");
+    assert_eq!(
+        row.expect("indexed").state,
+        capsule_server::index::AssetState::Tombstoned
+    );
+
+    let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
+    fixture
+        .authority
+        .end_account(&capsule_server::store::UserId::new(BOB));
+    let refused = apply(
+        &fixture,
+        &bob,
+        &bobs_delete(&fixture),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(refused["code"], "error.upload.device_not_authorized");
 }

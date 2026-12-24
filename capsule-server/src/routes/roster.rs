@@ -355,6 +355,7 @@ pub async fn publish_album_roster(
             tracing::error!(%error, %user, "the directory store could not answer a roster publish");
             RosterRejection::unavailable()
         })?
+        .filter(|published| published.revoked.is_none())
         .ok_or_else(|| {
             tracing::info!(%user, "a roster was refused: no published device directory");
             RosterRejection::attester()

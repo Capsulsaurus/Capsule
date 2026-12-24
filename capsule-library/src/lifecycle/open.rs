@@ -370,23 +370,33 @@ impl Workspace {
         user_id: Uuid,
         sealed_identity: &[u8],
     ) -> Result<Self> {
-        let user_ik = Account::open_sealed_identity(&master, user_id, sealed_identity).inspect_err(|e| {
+        let identity = Account::open_sealed_identity(&master, user_id, sealed_identity).inspect_err(|e| {
             tracing::warn!(error = %e, "workspace create from master: the sealed identity did not open");
         })?;
         let account = Account::from_parts(
             crate::ambient::system_ids(),
             user_id,
             master,
-            user_ik,
+            identity,
             capsule_core::crypto::keys::DeviceDek::Software(
                 capsule_core::crypto::keys::DekKeypair::generate(),
             ),
         );
+        Self::create_from_account(root, passphrase, params, account)
+    }
+
+    /// Create the library of a new device of an existing `account`.
+    pub(super) fn create_from_account(
+        root: &Path,
+        passphrase: &[u8],
+        params: capsule_core::crypto::primitives::Argon2Params,
+        account: Account,
+    ) -> Result<Self> {
         let library = crate::library::init::init_library(root, "Capsule")
             .map_err(|e| LifecycleError::Io(format!("init library: {e}")))?;
         tracing::info!(
             device = %account.device.device_id,
-            "workspace create from master: a new device of an existing account"
+            "workspace create: a new device of an existing account"
         );
         Self::finish_create(root, library, passphrase, params, account, None)
     }
@@ -479,7 +489,8 @@ impl Workspace {
     ///
     /// Refused, leaving this workspace's directory unchanged, with
     /// [`LifecycleError::UntrustedDirectory`] when `published` does not verify or names another
-    /// account, and with [`LifecycleError::Directory`] when it lists this device's id under
+    /// account, with [`LifecycleError::DirectoryRolledBack`] when it is older than one this library
+    /// took before, and with [`LifecycleError::Directory`] when it lists this device's id under
     /// another key (or revoked), lists this device's signing key under another id, or its version
     /// cannot advance.
     #[tracing::instrument(
@@ -494,7 +505,7 @@ impl Workspace {
         &mut self,
         published: &DeviceDirectory,
     ) -> Result<Option<DeviceDirectory>> {
-        self.require_own_directory(published)?;
+        self.note_published_directory(published)?;
 
         let device_id = self.account.device.device_id;
         let own = self.directory.device(&device_id).cloned().ok_or_else(|| {
@@ -533,16 +544,17 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::UntrustedDirectory`] when `published` does not verify or names another
-    /// account. This workspace's directory is then unchanged.
+    /// account, and [`LifecycleError::DirectoryRolledBack`] when it is older than one this library
+    /// took before. This workspace's directory is then unchanged.
     #[tracing::instrument(skip_all, fields(published_version = published.core.directory_version))]
     pub fn use_account_directory(&mut self, published: DeviceDirectory) -> Result<DeviceDirectory> {
-        self.require_own_directory(&published)?;
+        self.check_published_directory(&published)?;
         tracing::debug!("account directory held in memory; nothing stored");
         Ok(std::mem::replace(&mut self.directory, published))
     }
 
     /// Refuse a directory this account did not sign, or that is another account's.
-    fn require_own_directory(&self, published: &DeviceDirectory) -> Result<()> {
+    pub(super) fn require_own_directory(&self, published: &DeviceDirectory) -> Result<()> {
         if !published.verify(&self.account.user_ik.verifying_key()) {
             tracing::warn!("account directory refused: it does not verify under the user IK");
             return Err(LifecycleError::UntrustedDirectory(
@@ -1283,6 +1295,7 @@ impl Workspace {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&account.user_ik)

@@ -18,9 +18,12 @@
 //! (no network, no global state), so the whole data plane is unit-testable offline
 //! against RFC / FIPS known-answer vectors and exhaustive negative cases.
 
+pub mod account_id;
+pub mod account_revocation;
 pub mod attestation_keys;
 pub mod authority;
 pub mod encryption;
+pub mod escrow_write;
 pub mod hand_off;
 pub mod hash;
 pub mod kdf;
@@ -31,9 +34,12 @@ pub mod primitives;
 pub mod provenance;
 pub mod pwkdf;
 pub mod receipts;
+pub mod recovery_key;
+pub mod registration;
 pub mod revoke;
 pub mod rng;
 pub mod signed_kind;
+pub mod sponsorship;
 pub mod storage_attestation;
 pub mod upgrade;
 pub mod verify_asset;

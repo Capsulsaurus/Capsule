@@ -348,13 +348,13 @@ impl Workspace {
         link: UploadLinkId,
         sealed: &SealedSecret,
     ) -> std::result::Result<DekKeypair, DropError> {
-        let seed = sealed
-            .open(
-                &self.account.master,
-                SealedSecretKind::DropKey,
-                Uuid::from_bytes(link.0),
-            )
-            .map_err(|_| DropError::Crypto("sealed drop key does not open"))?;
+        // A link outlives the master key it was made under, and its sealed key never changes.
+        let before = self.account.replaced.masters.iter().rev();
+        let id = Uuid::from_bytes(link.0);
+        let seed = std::iter::once(&self.account.master)
+            .chain(before)
+            .find_map(|master| sealed.open(master, SealedSecretKind::DropKey, id).ok())
+            .ok_or(DropError::Crypto("sealed drop key does not open"))?;
         let seed: [u8; 32] = seed
             .as_slice()
             .try_into()

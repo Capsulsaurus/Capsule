@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule 无法读取该相册升级请求。</string>
     <string name="error_album_upgrade_not_found">该相册不属于您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此账户中的管理员设备才能升级相册。</string>
+    <string name="error_auth_account_id_used">此服务器已使用过该图库的账户 ID，因此无法采用它。你的图库未作更改。</string>
+    <string name="error_auth_account_in_use">此账户已在使用中，无法接管你图库的 ID。请为此图库创建新账户。</string>
     <string name="error_auth_at_capacity">目前使用的人太多，请稍后重试。</string>
     <string name="error_auth_credential_stale">请重新登录以确认是你本人，然后重试。</string>
     <string name="error_auth_current_password_invalid">这不是您的当前密码。</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">尝试次数过多。请稍候再试。</string>
     <string name="error_auth_registration_at_capacity">此服务器当前正在处理过多注册请求。请稍后再试。</string>
     <string name="error_auth_registration_invalid">无法使用该邮箱或密码。密码至少需要 12 个字符。</string>
+    <string name="error_auth_registration_proof_invalid">此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。</string>
     <string name="error_auth_revoke_proof_invalid">未能确认是您本人。未退出任何设备。</string>
     <string name="error_auth_revoke_proof_required">请使用您的账户密钥确认，以退出所有设备上的登录。</string>
     <string name="error_auth_session_expired">您的会话已结束。请重新登录。</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule 无法访问该照片文件，请重试。</string>
     <string name="error_client_unclassified">出现问题。</string>
     <string name="error_client_unexpected">Capsule 遇到意外问题。</string>
+    <string name="error_directory_account_ended">所有者已终止此账户。它无法再添加任何新内容。</string>
     <string name="error_directory_identity_mismatch">此设备列表由另一个账户密钥签名。</string>
     <string name="error_directory_malformed">无法读取设备列表。</string>
     <string name="error_directory_not_published">该账户尚未发布设备列表。</string>
+    <string name="error_directory_recovery_mismatch">此设备没有你账户当前的恢复密钥。请同步后重试。</string>
     <string name="error_directory_unavailable">Capsule 无法访问设备列表，请重试。</string>
     <string name="error_directory_unsupported_media_type">无法读取该设备列表。</string>
     <string name="error_directory_untrusted_signature">此账户的设备列表并非由此设备信任的账户密钥签名。</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">添加设备的尝试次数过多。请稍候再试。</string>
     <string name="error_enrollment_relay_malformed">无法读取添加设备的请求。</string>
     <string name="error_escrow_album_keys_full">此账户的恢复备份已没有空间存放另一个相册的密钥。</string>
+    <string name="error_escrow_generation_conflict">你的恢复备份已在另一台设备上更改。请刷新后重试。</string>
     <string name="error_escrow_identity_not_stored">此账户的恢复备份不包含其身份密钥，因此无法将此设备恢复为同一账户。请在仍能打开此账户资料库的设备上重新设置恢复，然后使用新的恢复密钥进行恢复。</string>
     <string name="error_escrow_malformed">无法保存恢复备份。</string>
     <string name="error_escrow_not_stored">此账户未保存恢复备份。</string>
+    <string name="error_escrow_proof_invalid">此设备无法证明它有权更改你的恢复备份。</string>
     <string name="error_escrow_unavailable">Capsule 无法访问恢复备份，请重试。</string>
     <string name="error_federation_album_not_found">找不到该相册。</string>
     <string name="error_federation_audience_mismatch">此访问授权是针对另一个相册的。</string>

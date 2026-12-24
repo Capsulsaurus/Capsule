@@ -8,6 +8,9 @@ governs:
   - capsule-server/src/routes/totp.rs
   - capsule-server/src/routes/profile.rs
   - capsule-server/src/discovery
+  - capsule-server/src/store/sweep.rs
+  - capsule-core/src/crypto/registration.rs
+  - capsule-core/src/crypto/account_id.rs
   - capsule-server/src/routes/well_known.rs
   - capsule-sdk/src/auth
 ---
@@ -20,7 +23,12 @@ A server whose operator has an identity provider should turn passwords off and u
 
 The server is not trusted with content, so a password it verifies must not open anything encrypted. An attacker with a phished password, a stolen session or a copy of the database must not gain the account's write identity. A stranger who knows an address must not be able to lock its owner out.
 
-One limit applies today: the server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
+What still gets through:
+
+- **A hostile server** can present the registration proof it received to another server whose name it published as its own. It gains an account there under an address it knows, anchored to a key it does not hold, which it could never write to. It could register that address with a key of its own just as well, so the server's name in the proof stops confusion between honest servers and little else.
+- **A stolen device** that is unlocked holds the identity key, and registration protects nothing on it.
+- **A thief with the identity key** is the account ([](/design/cryptography/keys/#identity-rotation)). Registering first only decides which key that is.
+- **A provider-created account** is anchored by its first publish (:rule[I4]), so whoever holds a session before that publish can pin their own key.
 
 ## Design
 
@@ -49,7 +57,7 @@ A2. The server holds no password reset. A user who loses every device recovers t
 
 A **registered account** has its own identity and master key, and signs in with a password (and optionally TOTP) or through an identity provider. A **sponsored account** is a draft design that nothing implements ([](/design/protocol/identity/sponsored-accounts/)). Everyone else has no account: a share link ([](/design/share-links/)) carries keys in its secret, and an upload link ([](/design/web-upload/)) lets a guest deposit without read access.
 
-Registration takes an address and a password and answers with a token pair. It asks for no name and no invitation, because the server should store as little about a person as it can.
+Registration takes an address, a password and the identity key with its proof, and answers with a token pair. It asks for no name and no invitation, because the server should store as little about a person as it can.
 
 :::rules[Creating an account]{complete}
 
@@ -75,17 +83,37 @@ I1. Every directory publish and every global sign-out verifies under the account
 
 I2. No credential and no operator command replaces an anchor. It changes only through a recovery-signed identity rotation ([](/design/cryptography/keys/#identity-rotation)).
 
-I3 (planned #1441). Registration carries the identity public key and a signature by it over a domain-separated message that names the address and this server's origin. A bad proof creates nothing.
+I3. Registration carries the identity public key and a signature by it over a domain-separated message that names the address and the `server_id` this server publishes. A bad proof creates nothing. The key is stored on the account's own row, in the insert that creates it, and the account's first directory must be under it.
 
 I4. An account created through an identity provider is anchored by its first directory publish.
 
-I5 (planned #1361). The first directory publish, which verifies under the anchor, also pins the account's recovery verification key.
+I5. The account's recovery key is pinned by its first escrow and not by a publish. A publish may name that key and no other, but for the first directory on a server that lost the account (:rule[design/cryptography/keys#Z8]).
 
-I6 (planned #1441). An account that publishes no directory is deleted 7 days after registration. It cannot have written anything, so nothing is lost and the address is free again.
+I6. An account that registered a key and publishes no directory is deleted 7 days after registration, or after it adopted a library's id if that was later, with its sessions and settings. It cannot have written an asset, so nothing is lost and the address is free again. An account a provider created or is linked to is never deleted for this, nor is one registered before registration carried a key, nor one that holds an asset, a share or a drop link. A publish and the deletion exclude each other, and whichever is first wins.
 
-I7 (planned #1441). The client persists its master key and identity key before it registers, so a crash resumes setup instead of orphaning the anchor.
+I7. The client persists its master key and identity key before it registers, so a crash resumes setup instead of orphaning the anchor.
 
 :::
+
+### Adopting a Library's Id
+
+A library works without a server, and signs under an account id it minted itself. The server mints another at registration and admits nothing signed under any but its own. For a library that is still empty the client takes the server's id. One that already holds assets cannot, because every signature in it names the old id, so there the server takes the library's id (:adr[0052]).
+
+:::rules[Changing an account's id]{complete}
+
+N1. The request names the id the library signs under, and carries the identity key and its signature over the present id, the id asked for and this server's `server_id`. It needs a fresh credential. The key must be the one the account registered with; a provider-created account is anchored to it by this request.
+
+N2. Only an account that holds nothing changes its id, and only once. One with a device directory, an asset, an album, an album membership, a share or upload link, or any escrow is refused.
+
+N3. An id that is or ever was an account's on this server is refused, those of deleted accounts and the ids that accounts left included. One exception: an id whose account was deleted before it published (:rule[I6]) stays free for the identity key that held it. A library signs under that id for good, and could otherwise never be on this server.
+
+N4. The change is one transaction, and excludes a publish for either id. The account's history, its second factor, its known devices, its quota limits and any suspension follow it. Every session of it ends, and the caller gets a new one.
+
+N5. The client asks for this only during `capsule auth escrow`, before it publishes. If the answer is lost, signing in again finds the account under either id, and the same command finishes.
+
+:::
+
+An id is not derived from a key, so the signature proves who asks and not that the id was theirs to begin with. Someone who learns the id of a library that is on no server yet can take it first, with a key of their own. That keeps the owner's library off this one server. It gives the thief nothing the owner signed, since none of it verifies under the thief's key.
 
 ## The Second Factor
 
@@ -167,7 +195,7 @@ A handle has the form `user@server.tld`. Discovery documents describe the server
 
 :::rules[Discovery]{complete}
 
-D1. Every `.well-known/capsule/*` path is public, takes no credential and never enumerates users. A new path adds a row below.
+D1. Every `.well-known/capsule/*` path is public, takes no credential and never enumerates users: a record about one account answers only for an id the caller already has. A new path adds a row below.
 
 D2. Reading another account's device directory requires a session. A federation capability opens only the federated reads ([](/design/federation/#federation-capabilities)).
 
@@ -180,6 +208,7 @@ D3 (planned #1612). Anonymous WebFinger returns only what the user opted into, b
 | `server-info`                     | API base, authentication and federation endpoints, server signing key, accepted protocol window | this page                                                  |
 | `moved/{user}`                    | Signed moved certificate; not built                                                             | [](#account-portability)                                   |
 | `revoked-jti`                     | Federation capability revocations                                                               | [](/design/federation/#token-lifecycle-and-chain-of-trust) |
+| `account-revocations/{user_id}`   | The certificate that ended an account; `404` for any other id                                   | [](/design/cryptography/keys/#master-key-compromise)       |
 | `deprecation`                     | Minimum-supported-client announcements                                                          | [](/design/threat-model/schema-rules/)                     |
 | `attestation-keys`                | Storage-attestation keys and their append-only history                                          | [](/design/transfer/durability/)                           |
 
@@ -213,6 +242,9 @@ A directory or session store that cannot answer is a server error, never a refus
 
 ## Validation
 
+- Registration proof: `capsule-core/src/crypto/registration/tests.rs::a_proof_names_its_server_and_its_address`, `auth.rs::a_registration_without_a_valid_proof_creates_nothing` and `directory.rs::a_registered_accounts_first_directory_is_under_the_key_it_registered`.
+- A library's id: `directory.rs::an_account_that_holds_nothing_takes_its_librarys_id_once`, `an_id_is_not_taken_from_another_account_or_under_another_key` and `a_stale_session_does_not_change_an_account_id`, `capsule-server/src/auth/account_id/conformance.rs` over both adapters, `capsule-server/src/auth/account_id/tests.rs::an_id_is_never_lost_to_the_library_that_signs_under_it`, and `capsule-cli/tests/escrow_publishes_directory.rs::a_library_that_began_offline_is_backed_up_and_recovered` end to end.
+- Unpublished accounts: `capsule-server/src/store/sweep/tests.rs::only_an_account_that_registered_a_key_and_never_published_is_deleted` and `a_publish_under_way_keeps_its_account`.
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.
 - Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::an_operator_removes_a_lost_second_factor_and_ends_the_sessions`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.

@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "यह सर्वर उस लाइब्रेरी की खाता आईडी पहले ही इस्तेमाल कर चुका है, इसलिए उसे अपना नहीं सकता। आपकी लाइब्रेरी में कोई बदलाव नहीं हुआ।",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "यह खाता पहले से उपयोग में है, इसलिए आपकी लाइब्रेरी की आईडी नहीं ले सकता। इस लाइब्रेरी के लिए नया खाता बनाएँ।",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "यह डिवाइस साबित नहीं कर सका कि उसके पास नए खाते की कुंजी है। सर्वर का पता जाँचें और फिर से कोशिश करें।",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "आपकी पहचान की पुष्टि नहीं हुई। किसी को भी लॉग आउट नहीं किया गया।",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "यह डिवाइस सूची किसी दूसरी खाता कुंजी से हस्ताक्षरित है।",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "इस खाते ने अभी तक डिवाइस सूची प्रकाशित नहीं की है।",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "इस डिवाइस के पास आपके खाते की मौजूदा रिकवरी कुंजी नहीं है। इसे सिंक करें और फिर से कोशिश करें।",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule डिवाइस सूची तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "आपका रिकवरी बैकअप किसी दूसरे डिवाइस पर बदला गया। रीफ़्रेश करें और फिर से कोशिश करें।",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "इस खाते के रिकवरी बैकअप में इसकी पहचान कुंजी शामिल नहीं है, इसलिए इस डिवाइस को उसी खाते के रूप में रिकवर नहीं किया जा सकता। किसी ऐसे डिवाइस से रिकवरी फिर से सेट करें जहाँ इस खाते की लाइब्रेरी अब भी खुलती है, फिर नए रिकवरी सीक्रेट से रिकवर करें।",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "इस खाते के लिए कोई रिकवरी बैकअप सहेजा नहीं गया है।",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "यह डिवाइस साबित नहीं कर सका कि वह आपका रिकवरी बैकअप बदल सकता है।",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule रिकवरी बैकअप तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।",

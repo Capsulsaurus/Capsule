@@ -66,7 +66,6 @@ mod postgres_conformance {
         ("custody_receipts", "receipt_hash", Some("not a blob")),
         ("device_cohorts", "cohort_hash", Some("not a blob")),
         ("drop_inbox", "address", None),
-        ("escrows", "blob", Some("sealed bytes, not an address")),
         (
             "federated_reports",
             "asset_hash",
@@ -113,11 +112,6 @@ mod postgres_conformance {
             "scrub_position",
             "after_address",
             Some("where a walk stopped"),
-        ),
-        (
-            "sealed_identities",
-            "blob",
-            Some("sealed bytes, not an address"),
         ),
         (
             "share_serves",

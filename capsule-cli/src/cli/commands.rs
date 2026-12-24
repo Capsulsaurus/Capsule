@@ -46,6 +46,16 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Make sure that the people you share with are who they seem to be
+    Contact {
+        #[command(subcommand)]
+        command: ContactCommands,
+    },
+    /// Add, list and remove the devices of this account
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommands,
+    },
     /// Import files into a local Capsule library
     Import {
         /// Source file or directory to import. Repeatable: a split Takeout export is imported by
@@ -1754,8 +1764,14 @@ pub(crate) enum PeerCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AuthCommands {
-    /// Create a Capsule account and sign in
+    /// Create a Capsule account for a library and sign in
+    ///
+    /// The library's identity key signs the registration, and the account belongs to that key
+    /// from then on. Keep the library: until recovery is set up, nothing else holds the key.
     Register {
+        /// Path to the Capsule library the account is for
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
         /// Account email (prompted when omitted)
         #[arg(long)]
         email: Option<String>,
@@ -1763,6 +1779,12 @@ pub(crate) enum AuthCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         password_stdin: bool,
+        /// Read the library passphrase from the next line of stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout; prompts and progress go to stderr
+        #[arg(long)]
+        json: bool,
     },
     /// Login to Capsule
     Login {
@@ -1803,15 +1825,117 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Replace the account's existing recovery backup; the previous recovery secret stops
-        /// working
+        /// working seven days later, or at once with --current-secret
         #[arg(long)]
         replace: bool,
+        /// With --replace, prompt for the current recovery secret, so that the new one takes
+        /// effect at once
+        #[arg(long, requires = "replace")]
+        current_secret: bool,
+        /// Read the current recovery secret from the next line of stdin instead of prompting
+        #[arg(long, requires = "replace", conflicts_with = "current_secret")]
+        current_secret_stdin: bool,
+    },
+    /// Show how the account's recovery backup stands, or stop a change to it
+    ///
+    /// A new recovery secret stored without the current one waits seven days. Every sync says so,
+    /// and --cancel stops it with the current secret.
+    Recovery {
+        /// Path to the Capsule library, to compare the backup with the one it last saw
+        #[arg(long, value_name = "PATH")]
+        library: Option<PathBuf>,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long, requires = "library")]
+        passphrase_stdin: bool,
+        /// Stop the change that waits, and keep the current recovery secret
+        #[arg(long, requires = "library")]
+        cancel: bool,
+        /// Check that you still have the recovery secret, on this device and without sending it
+        #[arg(long, requires = "library", conflicts_with = "cancel")]
+        check: bool,
+        /// Store the backup again from this library's copy, on a server that lost it
+        #[arg(long, requires = "library", conflicts_with_all = ["cancel", "check"])]
+        restore: bool,
+        /// With --cancel or --check, read the recovery secret from the next line of stdin instead
+        /// of prompting
+        #[arg(long, requires = "library", conflicts_with = "restore")]
+        recovery_secret_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: the backup in force, how it differs
+        /// from the one this library last saw, and the seconds until a change takes effect
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a recovery kit: your account's recovery backup, for you to keep
+    ///
+    /// The kit replaces the server's copy if the server is lost. It opens nothing without the
+    /// recovery secret, so keep the two apart. The command also prints a short part to put on
+    /// paper, which brings the account back without its album keys.
+    RecoveryKit {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Where to write the kit; the file must not exist
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout, with the part to print
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace the account's keys, after somebody copied or took one of your devices
+    ///
+    /// Every other device is removed from the account and signed out, and its copy of the keys
+    /// opens nothing that is stored from then on. Photos it could already read stay readable to
+    /// it. Push what your other devices hold first: they come back only with 'capsule auth
+    /// recover', into a new library. The recovery secret stays the same. A run that stops is
+    /// finished by running it again.
+    RotateKeys {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Read the recovery secret from the next line of stdin instead of prompting
+        #[arg(long)]
+        recovery_secret_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
+    /// End your account for good, when you cannot take it back from somebody who has its keys
+    ///
+    /// For when a device was taken and you no longer have the recovery secret. With the secret, use
+    /// 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing
+    /// new from the account afterwards. You can still read, export and delete what it holds.
+    /// Nothing takes this back.
+    EndAccount {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
     },
     /// Recover the signed-in account onto this machine from its recovery backup
     Recover {
         /// Directory for the recovered library; it must not hold a library yet
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
+        /// Recover from this recovery kit, or its printed part typed into a file, with no server
+        #[arg(long, value_name = "FILE")]
+        kit: Option<PathBuf>,
         /// Read the recovery secret from the first line of stdin instead of prompting
         #[arg(long)]
         recovery_secret_stdin: bool,
@@ -1859,6 +1983,114 @@ pub(crate) enum AuthCommands {
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
         /// Print the events as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum DeviceCommands {
+    /// Add another device to this account, from one that has the library
+    ///
+    /// Shows a code to enter on the other device with 'capsule device join'. Then both devices show
+    /// a safety code: compare them before you confirm. The new device gets the account's keys and
+    /// can do all that this one can.
+    Add {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+    /// List the account's devices, removed ones included
+    List {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the devices as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a device from the account
+    ///
+    /// From then on the server refuses what it uploads. For a device you still have, or that is
+    /// broken. It does not lock out somebody who took or copied the device: for that, run
+    /// 'capsule auth rotate-keys'.
+    Remove {
+        /// The device's id, from 'capsule device list'
+        device_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
+    /// Make this machine a device of the signed-in account, with the code another device shows
+    Join {
+        /// The code 'capsule device add' shows, long or eight digits
+        code: String,
+        /// Where to create the library: a path that does not exist, or an empty directory
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the new library's passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum ContactCommands {
+    /// Show the safety number you and another person have in common, and whether you compared it
+    ///
+    /// Works for people you share an album with.
+    Show {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Confirm another person's key with the safety number they read to you
+    ///
+    /// Compare in person or on a call, never through the server you both use. From then on this
+    /// library refuses any other key of theirs until you compare again.
+    Verify {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// The safety number the other person sees, in quotes or without spaces
+        number: String,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

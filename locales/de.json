@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "Dieses Gerät konnte nicht nachweisen, dass es den Schlüssel des neuen Kontos besitzt. Prüfe die Serveradresse und versuche es erneut.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "Deine Identität konnte nicht bestätigt werden. Es wurde nichts abgemeldet.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "Dieses Konto hat noch keine Geräteliste veröffentlicht.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "Dieses Gerät hat nicht den aktuellen Wiederherstellungsschlüssel deines Kontos. Synchronisiere es und versuche es erneut.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule konnte die Geräteliste nicht erreichen. Bitte versuche es erneut.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "Deine Wiederherstellungssicherung wurde auf einem anderen Gerät geändert. Aktualisiere und versuche es erneut.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "Das Wiederherstellungs-Backup dieses Kontos enthält nicht dessen Identitätsschlüssel, daher kann dieses Gerät nicht als dasselbe Konto wiederhergestellt werden. Richte die Wiederherstellung auf einem Gerät neu ein, auf dem sich die Mediathek dieses Kontos noch öffnen lässt, und stelle dann mit dem neuen Wiederherstellungsgeheimnis wieder her.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "Für dieses Konto ist kein Wiederherstellungs-Backup gespeichert.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "Dieses Gerät konnte nicht nachweisen, dass es deine Wiederherstellungssicherung ändern darf.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule konnte das Wiederherstellungs-Backup nicht erreichen. Bitte versuche es erneut.",

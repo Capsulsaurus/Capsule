@@ -124,7 +124,7 @@ use crate::ledger::LedgerEvent;
 use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, AssetId, OwnerId};
 use crate::upload::envelope::{GateContext, GateReject, ManifestEnvelope, check_op};
-use crate::upload::{AlbumWriteAccess, UploadContext};
+use crate::upload::{AlbumWriteAccess, UploadContext, WriteRole};
 
 /// The lifecycle surface: every write that changes an asset without moving its bytes.
 #[derive(Tag)]
@@ -302,6 +302,9 @@ pub enum OpRejection {
 /// `403 error.quota.grace_locked`, and while the operator has suspended the account's quota
 /// `403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.
 ///
+/// An account that has ended keeps one of these: the owner's own `delete`, sent without a metadata
+/// blob. Every other write is `400 error.upload.device_not_authorized`.
+///
 /// A suspended account is refused none of these: a moderation suspension removes uploading and
 /// sharing, and leaves its holder every edit and delete of what they already have.
 ///
@@ -355,6 +358,7 @@ pub async fn apply_op(
     // one every member's devices read.
     let AlbumWriteAccess::Writable {
         owner_id: owner,
+        role,
         protocol_pin,
         ..
     } = upload
@@ -373,14 +377,20 @@ pub async fn apply_op(
     // Invariant 7.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(OpRejection::from_gate)?;
-    let Some(signer) = upload
-        .authority()
-        .device_in_force(&caller, device)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the write authority could not answer for a device");
-            OpRejection::unavailable()
-        })?
+    // Deleting goes on after the account ended (keys C3): the owner's own delete, and only one
+    // that brings no bytes. `check_op` refuses an action token it does not know.
+    let owners_delete = role == WriteRole::Owner
+        && request.manifest_envelope.action == "delete"
+        && request.metadata_blob.is_none();
+    let judged = if owners_delete {
+        upload.authority().device_for_owners_delete(&caller, device)
+    } else {
+        upload.authority().device_in_force(&caller, device)
+    };
+    let Some(signer) = judged.await.map_err(|error| {
+        tracing::error!(%error, "the write authority could not answer for a device");
+        OpRejection::unavailable()
+    })?
     else {
         tracing::info!(%caller, %device, "a lifecycle write was refused: unknown device");
         return Err(OpRejection::invalid(
@@ -515,6 +525,7 @@ pub async fn apply_op(
         album: album.clone(),
         owner: owner.clone(),
         protocol_pin,
+        owners_delete,
     };
     let op = LifecycleOp {
         asset_id: asset_id.clone(),

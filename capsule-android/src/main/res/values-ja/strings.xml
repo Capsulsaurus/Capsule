@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule はそのアルバムのアップグレードリクエストを読み取れませんでした。</string>
     <string name="error_album_upgrade_not_found">そのアルバムはあなたのものではないか、存在しません。</string>
     <string name="error_album_upgrade_proposer">アルバムをアップグレードできるのは、このアカウントの管理者デバイスのみです。</string>
+    <string name="error_auth_account_id_used">このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。</string>
+    <string name="error_auth_account_in_use">このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。</string>
     <string name="error_auth_at_capacity">現在、利用者が多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_credential_stale">もう一度サインインして本人確認を行ってから、再試行してください。</string>
     <string name="error_auth_current_password_invalid">現在のパスワードが正しくありません。</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">試行回数が多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_registration_at_capacity">このサーバーは現在、多数の新規登録を処理しています。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_registration_invalid">そのメールアドレスまたはパスワードは使用できません。パスワードは 12 文字以上にしてください。</string>
+    <string name="error_auth_registration_proof_invalid">このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。</string>
     <string name="error_auth_revoke_proof_invalid">本人確認ができませんでした。ログアウトは行われていません。</string>
     <string name="error_auth_revoke_proof_required">すべてのデバイスからログアウトするには、アカウントキーで確認してください。</string>
     <string name="error_auth_session_expired">セッションが終了しました。もう一度サインインしてください。</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule はその写真ファイルにアクセスできませんでした。もう一度お試しください。</string>
     <string name="error_client_unclassified">問題が発生しました。</string>
     <string name="error_client_unexpected">Capsule で予期しない問題が発生しました。</string>
+    <string name="error_directory_account_ended">所有者がこのアカウントを終了しました。新しいものは追加できません。</string>
     <string name="error_directory_identity_mismatch">このデバイス一覧は別のアカウントキーで署名されています。</string>
     <string name="error_directory_malformed">デバイス一覧を読み取れませんでした。</string>
     <string name="error_directory_not_published">このアカウントはまだデバイス一覧を公開していません。</string>
+    <string name="error_directory_recovery_mismatch">このデバイスにはアカウントの現在の復元キーがありません。同期してからもう一度お試しください。</string>
     <string name="error_directory_unavailable">Capsule はデバイス一覧にアクセスできませんでした。もう一度お試しください。</string>
     <string name="error_directory_unsupported_media_type">そのデバイス一覧を読み取れませんでした。</string>
     <string name="error_directory_untrusted_signature">このアカウントのデバイス一覧は、このデバイスが信頼するアカウントキーで署名されていません。</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">デバイス追加の試行回数が多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="error_enrollment_relay_malformed">デバイス追加のリクエストを読み取れませんでした。</string>
     <string name="error_escrow_album_keys_full">このアカウントのリカバリーバックアップには、これ以上アルバムのキーを保存する空きがありません。</string>
+    <string name="error_escrow_generation_conflict">復元用バックアップが別のデバイスで変更されました。更新してもう一度お試しください。</string>
     <string name="error_escrow_identity_not_stored">このアカウントのリカバリーバックアップには ID キーが含まれていないため、このデバイスを同じアカウントとして復元できません。このアカウントのライブラリをまだ開けるデバイスでリカバリーを再設定し、新しいリカバリーシークレットで復元してください。</string>
     <string name="error_escrow_malformed">リカバリーバックアップを保存できませんでした。</string>
     <string name="error_escrow_not_stored">このアカウントにはリカバリーバックアップが保存されていません。</string>
+    <string name="error_escrow_proof_invalid">このデバイスが復元用バックアップを変更できることを証明できませんでした。</string>
     <string name="error_escrow_unavailable">Capsule はリカバリーバックアップにアクセスできませんでした。もう一度お試しください。</string>
     <string name="error_federation_album_not_found">そのアルバムが見つかりませんでした。</string>
     <string name="error_federation_audience_mismatch">このアクセス許可は別のアルバム向けです。</string>

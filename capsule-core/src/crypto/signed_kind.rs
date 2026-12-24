@@ -77,6 +77,24 @@ signed_kinds! {
         DeviceDirectory = "capsule/device-directory/v1",
         /// The proof that ends every session of an account, over the server's challenge.
         RevokeAll = "capsule/revoke-all/v1",
+        /// The registration of an address at a server, by the identity key the account is
+        /// anchored to.
+        Registration = "capsule/registration/v1",
+        /// The move of an account that holds nothing to the id of a library that began offline.
+        AccountId = "capsule/account-id/v1",
+        /// The replacement of an account's identity key, by its recovery key.
+        IdentityRotation = "capsule/identity-rotation/v1",
+        /// The replacement of an account's recovery key, by the one in force.
+        RecoveryKeyChange = "capsule/recovery-key-change/v1",
+        /// The end of an account, by its identity key.
+        AccountRevocation = "capsule/account-revocation/v1",
+        /// A store of the wrapped master key, or of one album's sealed keys.
+        EscrowWrite = "capsule/escrow-write/v1",
+        /// One step of a sponsorship, by the sponsor's identity key.
+        SponsorshipRecord = "capsule/sponsorship-record/v1",
+        /// A sponsored account's request to be released, by its new identity key and by the device
+        /// that asks.
+        ReleaseRequest = "capsule/release-request/v1",
         /// An album's roster of members.
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.

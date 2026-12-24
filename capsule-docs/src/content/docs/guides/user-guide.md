@@ -21,13 +21,15 @@ CLI reference ([](/reference/cli/)) lists them all.
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
    `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
    `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
-3. Sign in: `capsule auth register` or `capsule auth login`. For single sign-on, `capsule auth
+3. Create your account with `capsule auth register --library ./photos`, or sign in to one you have
+   with `capsule auth login`. An account belongs to the library it is registered for: the key that
+   proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
-4. Set up recovery **before importing anything**: `capsule auth escrow --library ./photos`, in a
-   terminal. This step also ties the library to your account, so `capsule push` needs it. A library
-   that already holds photos is refused, and can then never be pushed: you would import again into a
-   new one ([#1720](https://github.com/Capsulsaurus/Capsule/issues/1720)). Store the printed recovery secret offline. Without it
+4. Set up recovery: `capsule auth escrow --library ./photos`, in a
+   terminal. This step also ties the library to your account where step 3 has not, so `capsule push`
+   needs it. A library that already holds photos can be tied to an account that nothing uses yet, so
+   register one for it in step 3. Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
 
@@ -155,6 +157,16 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - No client can open what arrives yet
   ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 
+## Check who you share with
+
+The server tells you which key belongs to whom. To make sure it does not lie, compare the safety number:
+
+- `capsule contact show <user id> --library ./photos` shows the number that you and the other person have in
+  common. They see the same one when they run it with your id. It works for people you share an album with.
+- Have them read it to you, in person or on a call, and run
+  `capsule contact verify <user id> "<number>" --library ./photos`. From then on this library refuses any
+  other key of theirs until you compare again. Do it on each of your devices.
+
 ## Sync another machine
 
 - `capsule sync --library <path>` pulls the library's change feed from the server and verifies each
@@ -163,4 +175,30 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - `capsule sync forget <asset>` drops an entry that waits and that nothing can verify, such as one
   that claims to be from a version of Capsule that does not exist. What verified stays. Update
   Capsule and sync first: an entry from a real newer version is worth keeping.
-- `capsule auth recover` brings the account onto a new machine from the recovery secret.
+- `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
+  the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
+  compare them on the two screens before you confirm. Then `capsule sync` fills the new library.
+- `capsule device list` shows your devices, and `capsule device remove <id>` removes one you gave away or that broke.
+  It does not lock out somebody who took or copied a device: see `capsule auth rotate-keys` below.
+- `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.
+- `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
+  Without it the new secret works after 7 days, and the old one can stop it until then.
+- `capsule auth recovery-kit --library ./photos --out FILE` writes a copy of your recovery backup for you to
+  keep, and prints a short part to put on paper. Either brings your account back without the server, with
+  your recovery secret: `capsule auth recover --library ./new --kit FILE`. The paper does not hold your album
+  keys. Keep the kit and the secret in two places. Write a new kit when `capsule auth recovery` says so.
+- `capsule auth recovery --library ./photos --check` asks for your recovery secret and tells you whether it
+  still works. It does not send it anywhere. `capsule sync` says when it is time.
+- `capsule auth recovery` shows how recovery stands and whether a change is waiting.
+- `capsule auth recovery --library ./photos --restore` gives a server that lost your recovery backup, or the
+  whole account, what this library has a copy of. If the account itself is gone, register again first with the
+  same library.
+- `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
+  copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
+  they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives
+  every album new keys, and make new upload links in the place of old ones.
+- `capsule auth end-account --library ./photos` is for when a device was stolen and you no longer have your
+  recovery secret. Nothing can be added to the account afterwards, by anybody, and nothing takes that back.
+  You can still read, export and delete what it holds, but a photo you changed and did not push before
+  cannot be deleted. Register a new account, and tell the people you share
+  with its id yourself.

@@ -1578,6 +1578,7 @@ async fn revalidate(
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
+        owners_delete: false,
     };
     Ok((envelope, authority))
 }

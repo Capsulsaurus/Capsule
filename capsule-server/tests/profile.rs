@@ -644,3 +644,32 @@ async fn changing_the_password_of_a_deleted_account_is_404() {
         .json();
     assert_eq!(body["code"], "error.auth.profile_not_found");
 }
+
+/// The budget counts wrong passwords. A right one whose change the store cannot write costs
+/// nothing, however often its owner tries again.
+#[tokio::test]
+async fn a_change_the_store_cannot_write_is_not_a_wrong_password() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let next = "another-long-password";
+    fixture.accounts.set_password_writes_unavailable(true);
+    for _ in 0..8 {
+        change(
+            &fixture,
+            &bearer,
+            support::PASSWORD,
+            next,
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+    }
+    fixture.accounts.set_password_writes_unavailable(false);
+    change(
+        &fixture,
+        &bearer,
+        support::PASSWORD,
+        next,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}

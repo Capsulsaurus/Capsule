@@ -48,6 +48,7 @@ impl Fixture {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&ik);
@@ -411,6 +412,7 @@ fn accept_valid_create_from_p256_device() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);
@@ -554,6 +556,7 @@ fn pending_when_amk_within_range_but_not_local() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);

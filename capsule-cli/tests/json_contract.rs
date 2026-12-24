@@ -23,6 +23,8 @@
 //! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
 //! subcommand that lands joins this file the same way.
+//! The commands for recovery, devices, contacts and the end of an account are in
+//! `tests/recovery_and_devices_json.rs`, because they do nothing without a server.
 //! What needs a live server (a push or restore that reaches its assets) is the end-to-end
 //! suites' to cover.
 //!
@@ -1043,7 +1045,9 @@ fn auth_register_on_a_server_refusing_passwords_asks_for_nothing() {
             "register",
             "--email",
             "me@example.test",
-            "--password-stdin"
+            "--password-stdin",
+            "--library",
+            "unused"
         ],
         &server
     ));

@@ -49,6 +49,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::{LifecycleError, UploadBundle};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -65,7 +66,7 @@ use crate::push::{
     self, AssetPushReport, LaneBundle, LanePush, PUSH_BATCH_BUNDLES, PUSH_BYTE_BUDGET, PushError,
     PushedBlob, push_lanes,
 };
-use crate::recovery::{EscrowStored, RecoveryClient, RecoveryError};
+use crate::recovery::{EscrowStanding, EscrowStored, RecoveryClient, RecoveryError};
 use crate::rest::Nullable;
 use crate::staged::{TierSessionOutcome, run_under_path};
 use crate::sync::position::{Pulled, SyncPosition};
@@ -997,6 +998,39 @@ pub struct FfiEscrowStored {
     /// Whether this displaced an earlier escrow: `false` is a first enrollment (recovery set
     /// up), `true` a replacement (the previous recovery secret has stopped working).
     pub replaced: bool,
+    /// The generation stored.
+    pub generation: u64,
+    /// The seconds until it takes effect, when it does not at once. The earlier secret works
+    /// until then, and the person who has it can stop the change.
+    pub effective_in: Option<u64>,
+}
+
+/// How the account's escrow stands: what a device compares with what it last saw, and a change
+/// that waits.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiEscrowStanding {
+    /// The generation in force.
+    pub generation: u64,
+    /// The hash of the escrow in force, lowercase hex.
+    pub digest: String,
+    /// When the server accepted it, RFC 3339.
+    pub stored_at: String,
+    /// Which key authorized it: `recovery`, `identity` or `none`.
+    pub signed_by: String,
+    /// The seconds until a waiting change takes effect, when there is one. Show it to the person.
+    pub change_effective_in: Option<u64>,
+}
+
+impl From<EscrowStanding> for FfiEscrowStanding {
+    fn from(standing: EscrowStanding) -> Self {
+        Self {
+            generation: standing.current.seen.generation,
+            digest: standing.current.seen.digest,
+            stored_at: standing.current.stored_at.to_string(),
+            signed_by: standing.current.signed_by,
+            change_effective_in: standing.pending.map(|(_, seconds)| seconds),
+        }
+    }
 }
 
 impl From<EscrowStored> for FfiEscrowStored {
@@ -1004,6 +1038,8 @@ impl From<EscrowStored> for FfiEscrowStored {
         Self {
             stored_at: stored.stored_at.to_string(),
             replaced: stored.replaced,
+            generation: stored.generation,
+            effective_in: stored.effective_in,
         }
     }
 }
@@ -1141,15 +1177,19 @@ impl FfiCapsuleClient {
 
     /// Create an account and return an authenticated session handle (the server
     /// issues tokens on registration).
-    /// An address and a password, and nothing else: the server takes nothing else.
-    /// A display name is a fact about a person, and the profile surface that would hold one is
+    ///
+    /// `workspace` is the library the account is for: its identity key signs the registration and
+    /// becomes the account's anchor. A display name is a fact about a person, and the profile surface that would hold one is
     /// owed rather than assumed.
     pub async fn register(
         &self,
         email: String,
         password: String,
+        workspace: Arc<FfiWorkspace>,
     ) -> Result<Arc<FfiSession>, FfiError> {
-        let session = self.auth.register(&email, &password).await?;
+        let server_id = self.auth.sign_in_options().await?.server_id;
+        let proof = workspace.with(|ws| Ok(ws.registration_proof(&server_id, &email)))?;
+        let session = self.auth.register(&email, &password, &proof).await?;
         Ok(self.session_handle(session))
     }
 }
@@ -1561,10 +1601,9 @@ impl FfiSession {
         api_base_url: String,
         blob: Vec<u8>,
     ) -> Result<FfiEscrowStored, FfiError> {
-        let blob =
-            capsule_core::cbor::from_slice(&blob).map_err(|e| FfiError::InvalidArgument {
-                detail: format!("escrow blob is not a canonical WrappedSecret: {e}"),
-            })?;
+        let blob = RootEscrow::from_bytes(&blob).map_err(|e| FfiError::InvalidArgument {
+            detail: format!("escrow blob is not a signed escrow: {e}"),
+        })?;
         let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
         let stored = self.admission.run(client.store_escrow(&blob)).await?;
         Ok(stored.into())
@@ -1580,11 +1619,19 @@ impl FfiSession {
     pub async fn escrow_get(&self, api_base_url: String) -> Result<Vec<u8>, FfiError> {
         let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
         let cache = self.admission.run(client.fetch_escrow()).await?;
-        capsule_core::cbor::to_canonical_vec(cache.blob()).map_err(|e| FfiError::Escrow {
-            // A local encode failure is ours, not the server's: no catalog code applies.
-            code: None,
-            detail: format!("encoding the fetched escrow blob failed: {e}"),
-        })
+        Ok(cache.escrow().to_bytes())
+    }
+
+    /// How this account's escrow stands (`GET /v1/auth/escrow/status`), or nothing when none is
+    /// stored. A device asks on every sync, and tells the person of a change it did not make and
+    /// of one that waits.
+    pub async fn escrow_standing(
+        &self,
+        api_base_url: String,
+    ) -> Result<Option<FfiEscrowStanding>, FfiError> {
+        let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
+        let standing = self.admission.run(client.standing()).await?;
+        Ok(standing.map(Into::into))
     }
 
     /// Publish this device's **signed device directory**, returning the `directory_version` the
@@ -1916,7 +1963,11 @@ impl FfiSession {
         let recovery = RecoveryClient::new(session.clone(), &crate::fetch::api_root(v1_root))?;
         let escrows = custody::escrow_album_keys(&recovery, |held| {
             workspace.with(|ws| {
-                ws.take_newer_epochs(held)?;
+                let blobs = held
+                    .iter()
+                    .map(|(album_id, escrowed)| (*album_id, escrowed.blob.clone()))
+                    .collect();
+                ws.take_newer_epochs(&blobs)?;
                 Ok(SealedEscrows::plan(ws, held)?)
             })
         })

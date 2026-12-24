@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "此服务器已使用过该图库的账户 ID，因此无法采用它。你的图库未作更改。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "此账户已在使用中，无法接管你图库的 ID。请为此图库创建新账户。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "目前使用的人太多，请稍后重试。",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "未能确认是您本人。未退出任何设备。",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "所有者已终止此账户。它无法再添加任何新内容。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "此设备列表由另一个账户密钥签名。",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "该账户尚未发布设备列表。",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "此设备没有你账户当前的恢复密钥。请同步后重试。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule 无法访问设备列表，请重试。",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "你的恢复备份已在另一台设备上更改。请刷新后重试。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "此账户的恢复备份不包含其身份密钥，因此无法将此设备恢复为同一账户。请在仍能打开此账户资料库的设备上重新设置恢复，然后使用新的恢复密钥进行恢复。",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "此账户未保存恢复备份。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "此设备无法证明它有权更改你的恢复备份。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule 无法访问恢复备份，请重试。",

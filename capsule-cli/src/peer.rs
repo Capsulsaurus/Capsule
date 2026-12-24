@@ -563,6 +563,10 @@ async fn pinned_trust(
         .fetch(workspace.user_id(), &user_ik)
         .await
         .map_err(RemoteError::from)?;
+    // The library's own floor may be higher: every other command raises that one.
+    workspace
+        .note_published_directory(&directory)
+        .map_err(RemoteError::from)?;
     let trust = PinnedTrust { user_ik, directory };
     versions.admit(trust.directory_version()).await?;
     tracing::debug!(

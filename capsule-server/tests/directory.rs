@@ -9,12 +9,14 @@ mod support;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::account_revocation::RevocationCore;
 use capsule_core::crypto::keys::{DeviceDirectory, DirectoryCore, HybridSigningKey};
 use capsule_server::album::{AlbumRecord, AlbumStore as _};
 use capsule_server::membership::{MemberRole, MembershipStore as _, RosterOutcome, RosterRecord};
 use capsule_server::store::{AlbumId, Clock as _, OwnerId, UserId};
 use kynos::http::StatusCode;
 use serde_json::Value;
+use support::owner_keys::Owner;
 use support::{Fixture, album, owner, user};
 use uuid::Uuid;
 
@@ -39,6 +41,7 @@ fn signed_by(ik: &HybridSigningKey, user: Uuid, version: u64) -> Vec<u8> {
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);
@@ -110,7 +113,8 @@ async fn a_published_directory_is_served_back_byte_for_byte() {
     );
 }
 
-/// Invariant 23: a version that does not strictly advance is refused and changes nothing.
+/// Invariant 23: a version that does not strictly advance is refused and changes nothing, and so is
+/// one that jumps.
 #[tokio::test]
 async fn a_non_advancing_version_is_refused_and_leaves_the_stored_document_alone() {
     let fixture = Fixture::working();
@@ -120,8 +124,9 @@ async fn a_non_advancing_version_is_refused_and_leaves_the_stored_document_alone
     publish(&fixture, &bearer, &ik, held.clone(), StatusCode::OK).await;
 
     // Equal is refused too. A republished version could carry a *different* device list under
-    // the same number, which is the rollback wearing the right version.
-    for version in [5_u64, 4, 1] {
+    // the same number, which is the rollback wearing the right version. One out of reach would
+    // leave the owner no next version to revoke a device with.
+    for version in [5_u64, 4, 1, 5 + (1 << 16) + 1, u64::MAX] {
         let problem: Value = publish(
             &fixture,
             &bearer,
@@ -471,6 +476,96 @@ async fn a_second_identity_key_cannot_take_over_an_anchored_account() {
     .await;
 }
 
+/// The one way the account's identity key moves: the recovery key in force signs the next one
+/// into its place. Everybody else signed in is signed out by it.
+#[tokio::test]
+async fn the_recovery_key_in_force_replaces_the_identity_key_and_ends_every_other_session() {
+    let fixture = Fixture::working();
+    let mut keys = Owner::seeded();
+    let recovery = keys.secret("the owner's");
+    let bearer = bearer(&fixture).await;
+    let thief = format!("Bearer {}", fixture.login().await.access_token);
+
+    // The account's recovery key, pinned by its first escrow and named by its directory.
+    let first = keys.directory(1, false, None, Vec::new());
+    publish(&fixture, &bearer, &keys.identity, first, StatusCode::OK).await;
+    let early = keys.directory(2, false, Some(&recovery), Vec::new());
+    let refused: Value = publish(
+        &fixture,
+        &bearer,
+        &keys.identity,
+        early.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.recovery_mismatch");
+    fixture
+        .client
+        .put("/v1/auth/escrow")
+        .header("authorization", &bearer)
+        .body("application/octet-stream", keys.root(1, 1, &recovery, None))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    publish(&fixture, &bearer, &keys.identity, early, StatusCode::OK).await;
+
+    // The thief has the identity key: it cannot drop the recovery key, nor rotate.
+    let dropped = keys.directory(3, false, None, Vec::new());
+    let refused: Value = publish(
+        &fixture,
+        &thief,
+        &keys.identity,
+        dropped,
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.recovery_mismatch");
+    let next = ik();
+    let forged = keys.rotation(&keys.secret("the thief's"), &next, 3);
+    let signed = keys.rotation(&recovery, &next, 3);
+    let old = std::mem::replace(&mut keys.identity, next);
+    let forged = keys.directory(3, false, Some(&recovery), vec![forged]);
+    let refused: Value = publish(
+        &fixture,
+        &thief,
+        &keys.identity,
+        forged,
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(refused["code"], "error.directory.identity_mismatch");
+
+    let rotated = keys.directory(3, false, Some(&recovery), vec![signed]);
+    publish(&fixture, &bearer, &keys.identity, rotated, StatusCode::OK).await;
+    let profile = async |bearer: &str, expect| {
+        fixture
+            .client
+            .get("/v1/auth/profile")
+            .header("authorization", bearer)
+            .send()
+            .await
+            .assert_status(expect);
+    };
+    profile(&bearer, StatusCode::OK).await;
+    profile(&thief, StatusCode::UNAUTHORIZED).await;
+
+    // The key it replaced publishes no more.
+    let current = std::mem::replace(&mut keys.identity, old);
+    let back = keys.directory(4, false, Some(&recovery), Vec::new());
+    publish(
+        &fixture,
+        &bearer,
+        &keys.identity,
+        back,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    drop(current);
+}
+
 /// A document that does not verify under the key it was published with is refused.
 #[tokio::test]
 async fn a_document_that_does_not_verify_under_its_declared_key_is_refused() {
@@ -711,4 +806,354 @@ async fn only_a_publish_that_reaches_the_store_is_ledgered() {
         2,
         "the stale offer is recorded as attempted; replaying it re-runs the version check"
     );
+}
+
+/// A registered account is anchored before it publishes: a stolen session cannot anchor another
+/// key by publishing first, nothing of the attempt is ledgered, and the registrant's own first
+/// publish still goes through.
+#[tokio::test]
+async fn a_registered_accounts_first_directory_is_under_the_key_it_registered() {
+    let fixture = Fixture::working();
+    let tokens: Value = fixture
+        .client
+        .post("/v1/auth/register")
+        .header("accept", "application/json")
+        .json(&support::registration(
+            "anchored@example.test",
+            "correct horse battery",
+        ))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    let profile: Value = fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .json();
+    let id = profile["user_id"].as_str().expect("an id");
+    let account = Uuid::parse_str(id).expect("a uuid");
+
+    let thief = ik();
+    let problem: Value = publish(
+        &fixture,
+        &bearer,
+        &thief,
+        signed_by(&thief, account, 1),
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(problem["code"], "error.directory.identity_mismatch");
+    let entries = fixture.verified_ledger(&OwnerId::new(id)).await;
+    assert!(entries.is_empty(), "the refused publish was ledgered");
+
+    let own = support::registration_key();
+    publish(
+        &fixture,
+        &bearer,
+        &own,
+        signed_by(&own, account, 1),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+/// Register `email`, and answer with its bearer and its id.
+async fn registered(fixture: &Fixture, email: &str) -> (String, Uuid) {
+    let tokens: Value = fixture
+        .client
+        .post("/v1/auth/register")
+        .header("accept", "application/json")
+        .json(&support::registration(email, "correct horse battery"))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    let id = account_of(fixture, &bearer).await;
+    (bearer, id)
+}
+
+async fn account_of(fixture: &Fixture, bearer: &str) -> Uuid {
+    let profile: Value = fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    Uuid::parse_str(profile["user_id"].as_str().expect("an id")).expect("a uuid")
+}
+
+async fn change_id(fixture: &Fixture, bearer: &str, body: &Value, expect: StatusCode) -> Value {
+    fixture
+        .client
+        .post("/v1/auth/account-id")
+        .header("accept", "application/json")
+        .header("authorization", bearer)
+        .json(body)
+        .send()
+        .await
+        .assert_status(expect)
+        .json()
+}
+
+/// An account that holds nothing takes its library's id once (#1720): the answer's tokens name
+/// the new id, the old ones are over, a directory for the new id publishes, and from then on the
+/// id stays.
+#[tokio::test]
+async fn an_account_that_holds_nothing_takes_its_librarys_id_once() {
+    let fixture = Fixture::working();
+    let (old_bearer, from) = registered(&fixture, "offline@example.test").await;
+    let library = Uuid::now_v7();
+    let body = support::account_id_change(from, library);
+    let tokens = change_id(&fixture, &old_bearer, &body, StatusCode::OK).await;
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    assert_eq!(account_of(&fixture, &bearer).await, library);
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &old_bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+
+    let own = support::registration_key();
+    publish(
+        &fixture,
+        &bearer,
+        &own,
+        signed_by(&own, library, 1),
+        StatusCode::OK,
+    )
+    .await;
+    let again = support::account_id_change(library, Uuid::now_v7());
+    let problem = change_id(&fixture, &bearer, &again, StatusCode::CONFLICT).await;
+    assert_eq!(problem["code"], "error.auth.account_in_use");
+}
+
+/// The id is proven by the key the account is anchored to, and neither a live account's id nor
+/// one somebody left is given to another.
+#[tokio::test]
+async fn an_id_is_not_taken_from_another_account_or_under_another_key() {
+    let fixture = Fixture::working();
+    let (bearer, from) = registered(&fixture, "first@example.test").await;
+    let library = Uuid::now_v7();
+    let thief = capsule_core::crypto::account_id::AccountIdProof::sign(
+        &ik(),
+        support::SERVER_ORIGIN,
+        from,
+        library,
+    );
+    let mut stolen = support::account_id_change(from, library);
+    stolen["identity_key"] = BASE64.encode(thief.identity_key.to_bytes()).into();
+    stolen["identity_proof"] = BASE64.encode(thief.signature.to_bytes()).into();
+    let problem = change_id(&fixture, &bearer, &stolen, StatusCode::FORBIDDEN).await;
+    assert_eq!(problem["code"], "error.directory.identity_mismatch");
+
+    let good = support::account_id_change(from, library);
+    change_id(&fixture, &bearer, &good, StatusCode::OK).await;
+    let (other, other_id) = registered(&fixture, "second@example.test").await;
+    for taken in [library, from] {
+        let body = support::account_id_change(other_id, taken);
+        let problem = change_id(&fixture, &other, &body, StatusCode::CONFLICT).await;
+        assert_eq!(problem["code"], "error.auth.account_id_used");
+    }
+}
+
+/// A session whose credential is old cannot move the account.
+#[tokio::test]
+async fn a_stale_session_does_not_change_an_account_id() {
+    let fixture = Fixture::working();
+    let (bearer, from) = registered(&fixture, "stale@example.test").await;
+    fixture.clock.advance(jiff::SignedDuration::from_mins(11));
+    let body = support::account_id_change(from, Uuid::now_v7());
+    let problem = change_id(&fixture, &bearer, &body, StatusCode::FORBIDDEN).await;
+    assert_eq!(problem["code"], "error.auth.credential_stale");
+}
+
+/// The certificate that ends `user`'s account, signed by `ik`, as the wire carries it.
+fn certificate(ik: &HybridSigningKey, user: Uuid) -> String {
+    let signed = RevocationCore {
+        user_id: user,
+        revoked_at: "2026-01-02T00:00:00Z".to_owned(),
+    }
+    .sign(ik);
+    BASE64.encode(capsule_core::cbor::to_canonical_vec(&signed).expect("a certificate encodes"))
+}
+
+/// End the caller's account with `certificate`, asserting the status.
+async fn end(fixture: &Fixture, bearer: &str, certificate: &str, expect: StatusCode) {
+    fixture
+        .client
+        .post("/v1/auth/account/revocation")
+        .header("authorization", bearer)
+        .json(&serde_json::json!({ "certificate": certificate }))
+        .send()
+        .await
+        .assert_status(expect);
+}
+
+/// The public record for `id`.
+async fn served(fixture: &Fixture, id: &str) -> kynos::test::TestResponse {
+    fixture
+        .client
+        .get(&format!("/.well-known/capsule/account-revocations/{id}"))
+        .send()
+        .await
+}
+
+/// An ended account publishes no more, anyone can fetch the proof, and an account in use reads the
+/// same as one that does not exist.
+#[tokio::test]
+async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
+    let fixture = Fixture::working();
+    let ik = ik();
+    let first = bearer(&fixture).await;
+    let other = bearer(&fixture).await;
+    publish(
+        &fixture,
+        &first,
+        &ik,
+        signed_by(&ik, account(), 1),
+        StatusCode::OK,
+    )
+    .await;
+
+    let in_use = served(&fixture, user().as_str()).await;
+    in_use.assert_status(StatusCode::NOT_FOUND);
+    let nobody = served(&fixture, &Uuid::from_u128(77).to_string()).await;
+    nobody.assert_status(StatusCode::NOT_FOUND);
+    let code = |response: &kynos::test::TestResponse| response.json::<Value>()["code"].clone();
+    assert_eq!(code(&in_use), code(&nobody));
+
+    let signed = certificate(&ik, account());
+    end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+    end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+    let record = served(&fixture, user().as_str()).await;
+    record.assert_status(StatusCode::OK);
+    assert_eq!(record.json::<Value>()["certificate"], signed.as_str());
+
+    let refused = publish(
+        &fixture,
+        &first,
+        &ik,
+        signed_by(&ik, account(), 2),
+        StatusCode::GONE,
+    )
+    .await;
+    assert_eq!(code(&refused), "error.directory.account_ended");
+    let entries = fixture.verified_ledger(&owner()).await;
+    assert_eq!(entries.len(), 1, "a rebuild finds no directory from after");
+    // Every other session ended with it.
+    fixture
+        .client
+        .get("/v1/auth/devices")
+        .header("authorization", &other)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// What the server's own authority says of an ended account's device: in force for nothing, and
+/// still known for the owner's delete.
+#[tokio::test]
+async fn an_ended_accounts_device_is_known_for_a_delete_only() {
+    use capsule_core::crypto::keys::DeviceEntry;
+    use capsule_server::upload::WriteAuthority as _;
+
+    let fixture = Fixture::working();
+    let ik = ik();
+    let first = bearer(&fixture).await;
+    let device = Uuid::from_u128(0xD1);
+    let core = DirectoryCore {
+        user_id: account(),
+        directory_version: 1,
+        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        devices: vec![DeviceEntry {
+            device_id: device,
+            dsk_public: HybridSigningKey::generate().verifying_key(),
+            dek_public: None,
+            added_at: "2026-01-01T00:00:00Z".to_owned(),
+            revoked_at: None,
+            unknown: Default::default(),
+        }],
+        recovery: None,
+        unknown: Default::default(),
+    };
+    let document = capsule_core::cbor::to_canonical_vec(&core.sign(&ik)).expect("encodes");
+    publish(&fixture, &first, &ik, document, StatusCode::OK).await;
+    let authority = capsule_server::album::authority::ProvisionedAuthority::new(
+        fixture.albums.clone(),
+        fixture.directories.clone(),
+        fixture.members.clone(),
+        fixture.clock.clone(),
+    );
+    for ended in [false, true] {
+        if ended {
+            let signed = certificate(&ik, account());
+            end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+        }
+        let caller = user();
+        let writes = authority.device_in_force(&caller, device).await;
+        assert_eq!(writes.expect("answers").is_some(), !ended);
+        for (named, known) in [(device, true), (Uuid::from_u128(0xD2), false)] {
+            let deletes = authority.device_for_owners_delete(&caller, named).await;
+            assert_eq!(deletes.expect("answers").is_some(), known);
+        }
+    }
+}
+
+/// A session alone ends nothing: the account's own identity key signs, for this account.
+#[tokio::test]
+async fn only_the_accounts_identity_key_ends_it() {
+    let fixture = Fixture::working();
+    let ik = ik();
+    let bearer = bearer(&fixture).await;
+    end(
+        &fixture,
+        &bearer,
+        &certificate(&ik, account()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    publish(
+        &fixture,
+        &bearer,
+        &ik,
+        signed_by(&ik, account(), 1),
+        StatusCode::OK,
+    )
+    .await;
+    let stranger = HybridSigningKey::generate();
+    for (certificate, status) in [
+        (certificate(&stranger, account()), StatusCode::FORBIDDEN),
+        (certificate(&ik, Uuid::from_u128(5)), StatusCode::FORBIDDEN),
+        (BASE64.encode(b"garbage"), StatusCode::BAD_REQUEST),
+        ("%%".to_owned(), StatusCode::BAD_REQUEST),
+    ] {
+        end(&fixture, &bearer, &certificate, status).await;
+    }
+    publish(
+        &fixture,
+        &bearer,
+        &ik,
+        signed_by(&ik, account(), 2),
+        StatusCode::OK,
+    )
+    .await;
 }

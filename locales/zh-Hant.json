@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "目前使用的人太多，請稍後再試。",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "無法確認是您本人，因此未登出任何裝置。",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "擁有者已終止此帳戶。它無法再新增任何內容。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "此裝置清單是由另一個帳號金鑰簽署的。",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "該帳戶尚未發布裝置清單。",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule 無法存取裝置清單，請重試。",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "你的復原備份已在另一部裝置上變更。請重新整理後再試一次。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "此帳號的復原備份不包含其身分金鑰，因此無法將此裝置復原為同一個帳號。請在仍能開啟此帳號圖庫的裝置上重新設定復原，然後使用新的復原密鑰進行復原。",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "此帳號沒有儲存任何復原備份。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "此裝置無法證明它有權變更你的復原備份。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule 無法存取復原備份，請再試一次。",

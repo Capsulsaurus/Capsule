@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule konnte diese Anfrage zur Album-Aktualisierung nicht lesen.</string>
     <string name="error_album_upgrade_not_found">Dieses Album gehört nicht dir oder existiert nicht.</string>
     <string name="error_album_upgrade_proposer">Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.</string>
+    <string name="error_auth_account_id_used">Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert.</string>
+    <string name="error_auth_account_in_use">Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek.</string>
     <string name="error_auth_at_capacity">Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.</string>
     <string name="error_auth_credential_stale">Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.</string>
     <string name="error_auth_current_password_invalid">Das ist nicht dein aktuelles Passwort.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Zu viele Versuche. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_auth_registration_at_capacity">Dieser Server verarbeitet gerade zu viele Registrierungen. Bitte versuche es in Kürze erneut.</string>
     <string name="error_auth_registration_invalid">Diese E-Mail-Adresse oder dieses Passwort kann nicht verwendet werden. Passwörter müssen mindestens 12 Zeichen lang sein.</string>
+    <string name="error_auth_registration_proof_invalid">Dieses Gerät konnte nicht nachweisen, dass es den Schlüssel des neuen Kontos besitzt. Prüfe die Serveradresse und versuche es erneut.</string>
     <string name="error_auth_revoke_proof_invalid">Deine Identität konnte nicht bestätigt werden. Es wurde nichts abgemeldet.</string>
     <string name="error_auth_revoke_proof_required">Bestätige mit deinem Kontoschlüssel, um dich von allen Geräten abzumelden.</string>
     <string name="error_auth_session_expired">Deine Sitzung ist beendet. Bitte melde dich erneut an.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule konnte diese Bilddatei nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_client_unclassified">Etwas ist schiefgelaufen.</string>
     <string name="error_client_unexpected">Bei Capsule ist ein unerwartetes Problem aufgetreten.</string>
+    <string name="error_directory_account_ended">Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.</string>
     <string name="error_directory_identity_mismatch">Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.</string>
     <string name="error_directory_malformed">Die Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_not_published">Dieses Konto hat noch keine Geräteliste veröffentlicht.</string>
+    <string name="error_directory_recovery_mismatch">Dieses Gerät hat nicht den aktuellen Wiederherstellungsschlüssel deines Kontos. Synchronisiere es und versuche es erneut.</string>
     <string name="error_directory_unavailable">Capsule konnte die Geräteliste nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_directory_unsupported_media_type">Diese Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_untrusted_signature">Die Geräteliste dieses Kontos ist nicht mit dem Kontoschlüssel signiert, dem dieses Gerät vertraut.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Zu viele Versuche, ein Gerät hinzuzufügen. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_enrollment_relay_malformed">Die Anfrage zum Hinzufügen eines Geräts konnte nicht gelesen werden.</string>
     <string name="error_escrow_album_keys_full">Im Wiederherstellungs-Backup dieses Kontos ist kein Platz für die Schlüssel eines weiteren Albums.</string>
+    <string name="error_escrow_generation_conflict">Deine Wiederherstellungssicherung wurde auf einem anderen Gerät geändert. Aktualisiere und versuche es erneut.</string>
     <string name="error_escrow_identity_not_stored">Das Wiederherstellungs-Backup dieses Kontos enthält nicht dessen Identitätsschlüssel, daher kann dieses Gerät nicht als dasselbe Konto wiederhergestellt werden. Richte die Wiederherstellung auf einem Gerät neu ein, auf dem sich die Mediathek dieses Kontos noch öffnen lässt, und stelle dann mit dem neuen Wiederherstellungsgeheimnis wieder her.</string>
     <string name="error_escrow_malformed">Das Wiederherstellungs-Backup konnte nicht gespeichert werden.</string>
     <string name="error_escrow_not_stored">Für dieses Konto ist kein Wiederherstellungs-Backup gespeichert.</string>
+    <string name="error_escrow_proof_invalid">Dieses Gerät konnte nicht nachweisen, dass es deine Wiederherstellungssicherung ändern darf.</string>
     <string name="error_escrow_unavailable">Capsule konnte das Wiederherstellungs-Backup nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_federation_album_not_found">Dieses Album wurde nicht gefunden.</string>
     <string name="error_federation_audience_mismatch">Diese Zugriffsberechtigung gilt für ein anderes Album.</string>

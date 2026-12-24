@@ -13,6 +13,7 @@
 //! [Backup and Recovery]: https://docs/design/backup-recovery/
 
 mod artifact;
+pub mod kit;
 
 pub use artifact::{
     BackupArtifact, BackupAsset, BackupDoc, BackupDocKind, BackupInput, CiphertextSource,

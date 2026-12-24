@@ -68,6 +68,18 @@ impl Workspace {
         Ok(due)
     }
 
+    /// Make every album due to rotate, because somebody who should not have its keys any more does.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::AlbumStore`] when the keystore cannot be written.
+    pub fn make_albums_due(&mut self) -> Result<()> {
+        for album in self.albums.values_mut() {
+            album.epoch_opened_at = Some(0);
+        }
+        self.persist_albums()
+    }
+
     /// Rotate the albums `due`, each closing its epoch over the creates this library holds and
     /// those `feed` names.
     ///

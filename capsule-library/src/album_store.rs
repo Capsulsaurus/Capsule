@@ -44,7 +44,11 @@ impl AlbumStoreFile for AlbumStore {
             return Ok(None);
         }
         let sealed = fs::read(&path).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
-        AlbumStore::open_sealed(&sealed, &account.master, account.device.device_id).map(Some)
+        account
+            .open_either(|master| {
+                AlbumStore::open_sealed(&sealed, master, account.device.device_id)
+            })
+            .map(Some)
     }
 
     #[tracing::instrument(skip_all, fields(root = %root.display(), albums = self.albums().len()))]

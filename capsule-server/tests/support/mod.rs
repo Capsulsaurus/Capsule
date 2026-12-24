@@ -61,8 +61,8 @@ use capsule_server::blob::{
 };
 use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
-    DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
-    PublishedDirectory,
+    DeviceDirectoryContext, DeviceDirectoryStore, EndOutcome, InMemoryDeviceDirectory,
+    PublishOutcome, PublishedDirectory, Succession,
 };
 use capsule_server::discovery::revocation::{
     PublishedRevocations, RevocationList, RevokeFuture, RevokedToken,
@@ -74,8 +74,8 @@ use capsule_server::drop::{
 };
 use capsule_server::enrollment::EnrollmentContext;
 use capsule_server::escrow::{
-    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, EscrowStore, InMemoryEscrow,
-    Replaced,
+    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowStore, InMemoryEscrow, RootRecord,
+    RootSlot, RootStored,
 };
 use capsule_server::federation::pull::JobKey;
 use capsule_server::federation::{
@@ -125,6 +125,7 @@ use capsule_server::store::{
 };
 
 pub(crate) mod idp;
+pub(crate) mod owner_keys;
 use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
@@ -212,6 +213,7 @@ pub(crate) fn signed_directory_by(ik: &HybridSigningKey, version: u64) -> Vec<u8
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);
@@ -239,6 +241,43 @@ pub(crate) fn identity_header(ik: &HybridSigningKey) -> String {
 /// receipt binds to the origin that signed it and a test asserting the two agree has to be
 /// asserting about one fact rather than two matching literals.
 pub(crate) const SERVER_ORIGIN: &str = "capsule.test";
+
+/// The identity key [`registration`] registers an account with.
+pub(crate) fn registration_key() -> HybridSigningKey {
+    HybridSigningKey::from_seed_bytes(&[5; 32], &[6; 32])
+}
+
+/// A registration body for `email`, proven by [`registration_key`] for this fixture's server.
+pub(crate) fn registration(email: &str, password: &str) -> serde_json::Value {
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        email.trim(),
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "email": email,
+        "password": password,
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
+
+/// The body that moves account `from` to the id `to`, signed by [`registration_key`].
+pub(crate) fn account_id_change(from: uuid::Uuid, to: uuid::Uuid) -> serde_json::Value {
+    let proof = capsule_core::crypto::account_id::AccountIdProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        from,
+        to,
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "account_id": to.to_string(),
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
 
 /// The account [`Fixture::working`] seeds.
 pub(crate) const EMAIL: &str = "somebody@example.test";
@@ -789,6 +828,7 @@ pub(crate) struct InMemoryAccounts {
     /// `(issuer, subject)` → the account a federated sign-in resolved to.
     federated: Mutex<BTreeMap<(String, String), UserId>>,
     unavailable: AtomicBool,
+    password_writes_unavailable: AtomicBool,
     forget_after_authentication: AtomicBool,
 }
 
@@ -797,6 +837,7 @@ struct Account {
     user_id: UserId,
     password: String,
     display_name: Option<String>,
+    identity_key: Option<Vec<u8>>,
     created_at: Timestamp,
 }
 
@@ -814,9 +855,16 @@ impl InMemoryAccounts {
                 user_id: user_id.clone(),
                 password: password.to_owned(),
                 display_name: None,
+                identity_key: None,
                 created_at: Timestamp::UNIX_EPOCH,
             },
         );
+    }
+
+    /// Make every password write fail, or stop, while a password is still checked.
+    pub(crate) fn set_password_writes_unavailable(&self, unavailable: bool) {
+        self.password_writes_unavailable
+            .store(unavailable, Ordering::SeqCst);
     }
 
     /// Arm the one interleaving a password change cannot rule out: the account is deleted
@@ -1058,6 +1106,7 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> capsule_server::auth::DirectoryFuture<'a, capsule_server::auth::Registration> {
         Box::pin(async move {
@@ -1078,12 +1127,70 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                     user_id: user.clone(),
                     password: password.to_owned(),
                     display_name: None,
+                    identity_key: Some(identity_key.to_vec()),
                     created_at: at,
                 },
             );
             Ok(capsule_server::auth::Registration::Created(user.clone()))
         })
     }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .values()
+                .find(|held| held.user_id == *user)
+                .and_then(|held| held.identity_key.clone()))
+        })
+    }
+}
+
+impl capsule_server::auth::RenameAccount for InMemoryAccounts {
+    fn rename(
+        &self,
+        from: &UserId,
+        to: &UserId,
+        identity_key: &[u8],
+    ) -> capsule_server::auth::AdoptOutcome {
+        use capsule_server::auth::AdoptOutcome;
+        let mut accounts = self.accounts();
+        if accounts.values().any(|held| held.user_id == *to) {
+            return AdoptOutcome::IdUsed;
+        }
+        let Some(account) = accounts.values_mut().find(|held| held.user_id == *from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        if account
+            .identity_key
+            .as_deref()
+            .is_some_and(|key| key != identity_key)
+        {
+            return AdoptOutcome::AnotherKey;
+        }
+        account.user_id = to.clone();
+        account.identity_key = Some(identity_key.to_vec());
+        AdoptOutcome::Adopted
+    }
+}
+
+/// The adapter that moves an account between ids, over a fixture's own stores.
+fn account_ids(
+    accounts: &Arc<InMemoryAccounts>,
+    sessions: &Arc<SwitchableSessions>,
+    totp: &Arc<InMemoryTotp>,
+    directories: &Arc<SwitchableDirectories>,
+    escrows: &Arc<SwitchableEscrow>,
+) -> Arc<capsule_server::auth::InMemoryAccountIds> {
+    Arc::new(capsule_server::auth::InMemoryAccountIds::new(
+        capsule_server::auth::InMemoryAccountStores {
+            accounts: accounts.clone(),
+            sessions: sessions.clone(),
+            totp: totp.clone(),
+            directories: directories.clone(),
+            escrows: escrows.clone(),
+        },
+    ))
 }
 
 impl AccountProfiles for InMemoryAccounts {
@@ -1139,7 +1246,9 @@ impl PasswordChange for InMemoryAccounts {
         _at: Timestamp,
     ) -> DirectoryFuture<'a, PasswordChanged> {
         Box::pin(async move {
-            if self.unavailable.load(Ordering::SeqCst) {
+            if self.unavailable.load(Ordering::SeqCst)
+                || self.password_writes_unavailable.load(Ordering::SeqCst)
+            {
                 return Err(DirectoryError::Unavailable {
                     detail: REFUSAL.to_owned(),
                 });
@@ -2296,32 +2405,28 @@ impl SwitchableEscrow {
 }
 
 impl EscrowStore for SwitchableEscrow {
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
+    fn store_root(
+        &self,
+        record: RootRecord,
+        after: Option<u64>,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.store(record)
+        self.inner.store_root(record, after, now, effective_at)
     }
 
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.fetch(user)
-    }
-
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.store_identity(record)
-    }
-
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.fetch_identity(user)
+        self.inner.fetch_root(user, now)
     }
 
     fn store_album_keys(&self, record: AlbumKeyRecord) -> StoreFuture<'_, AlbumKeysStored> {
@@ -3335,6 +3440,8 @@ pub(crate) struct TestAuthority {
     devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
+    /// Accounts their owner ended: no device in force, and the last directory still known.
+    ended: Mutex<std::collections::BTreeSet<String>>,
     unavailable: AtomicBool,
     /// Forget a device as soon as the next lookup of it has answered.
     forget_after_lookup: AtomicBool,
@@ -3445,7 +3552,22 @@ impl TestAuthority {
         );
     }
 
-    /// `user`'s directory in force, or `None` when no case gave them a device.
+    /// End `user`'s account, as its revocation certificate does.
+    pub(crate) fn end_account(&self, user: &UserId) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user.as_str().to_owned());
+    }
+
+    fn has_ended(&self, user: &UserId) -> bool {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(user.as_str())
+    }
+
+    /// `user`'s last directory, or `None` when no case gave them a device.
     fn directory(&self, user: &UserId) -> Option<capsule_core::crypto::keys::DeviceDirectory> {
         use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
 
@@ -3484,6 +3606,7 @@ impl TestAuthority {
             directory_version: 1,
             updated_at: "2026-01-01T00:00:00Z".to_owned(),
             devices,
+            recovery: None,
             unknown: Default::default(),
         };
         let signature = SIGNATURE.get_or_init(|| {
@@ -3529,10 +3652,10 @@ impl AuthorityFacts for TestAuthority {
         if self.is_down() {
             return SwitchableIndex::refuse();
         }
-        let device = DeviceInForce::judge(
-            self.directory(&authority.uploader).as_ref(),
-            authority.device,
-        );
+        let directory = self
+            .directory(&authority.uploader)
+            .filter(|_| authority.owners_delete || !self.has_ended(&authority.uploader));
+        let device = DeviceInForce::judge(directory.as_ref(), authority.device);
         let albums = self.albums();
         let shares = self.shares();
         let album = authority.album.as_str().to_owned();
@@ -3676,7 +3799,25 @@ impl WriteAuthority for TestAuthority {
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            Ok(self.directory(user))
+            Ok(self.directory(user).filter(|_| !self.has_ended(user)))
+        })
+    }
+
+    fn last_directory<'a>(
+        &'a self,
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
+        Box::pin(async move {
+            if self.is_down() {
+                return Err(AuthorityError::unavailable(REFUSAL));
+            }
+            let directory = self.directory(user);
+            if self.forget_after_lookup.swap(false, Ordering::SeqCst)
+                && let Some(entry) = directory.iter().flat_map(|held| &held.core.devices).next()
+            {
+                self.revoke_device(user, entry.device_id);
+            }
+            Ok(directory)
         })
     }
 }
@@ -4515,11 +4656,27 @@ impl SwitchableDirectories {
 }
 
 impl DeviceDirectoryStore for SwitchableDirectories {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.publish(record)
+        self.inner.publish(record, after)
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.revoke(user, identity_key, certificate)
     }
 
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>> {
@@ -5274,6 +5431,7 @@ impl Fixture {
                 sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(&accounts, &sessions, &totp, &directories, &escrows),
                 profiles: accounts.clone(),
                 passwords: accounts.clone(),
                 challenges: challenges.clone(),
@@ -5478,11 +5636,19 @@ impl Fixture {
             clock.clone(),
             UploadPolicy::default(),
         );
+        let sessions = Arc::new(SwitchableSessions::new(clock.clone()));
         let app = App::new(Modules {
             auth: AuthContext::new(AuthCollaborators {
-                sessions: Arc::new(SwitchableSessions::new(clock.clone())),
+                sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(
+                    &accounts,
+                    &sessions,
+                    &Arc::new(InMemoryTotp::new()),
+                    &Arc::new(SwitchableDirectories::new()),
+                    &Arc::new(SwitchableEscrow::new()),
+                ),
                 profiles: accounts.clone(),
                 passwords: accounts,
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
@@ -6363,6 +6529,7 @@ fn signed_directory_with_entry(
             revoked_at,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);

@@ -55,7 +55,9 @@
 //! | publish `400 error.directory.malformed` | kept, and now also covers a document signed for another account and one past the size ceiling |
 //! | publish `415 error.directory.unsupported_media_type` | **new, and it replaces a phantom.** Kynos's own `Binary` rejection declares `400`, `415` *and* a `422` a raw-bytes body cannot produce, and carries no `error.*` code; [`DirectoryBody`] delegates the enforcement and replaces only the rejection — see [`crate::body`] |
 //! | publish `409 error.directory.version_conflict` | kept — invariant 23's first clause, and the one status the whole surface exists for |
-//! | publish `403 error.directory.identity_mismatch` | **enforced here** — invariant 23's *second* clause, which nothing enforced on either side |
+//! | publish `403 error.directory.identity_mismatch` | invariant 23's *second* clause: another identity key than the account's, with no rotation the recovery key signed |
+//! | publish `410 error.directory.account_ended` | the owner ended the account ([`revoke_account`]) |
+//! | publish `403 error.directory.recovery_mismatch` | the document drops the account's recovery key or names one the server does not know |
 //! | fetch `200` (`application/cbor`, verbatim) | kept, and now names the identity key in `X-Capsule-Identity-Key` |
 //! | fetch `404` | kept, and now carries `error.directory.not_published`; also the answer to a caller who shares no album with the account |
 //! | `401` | kept, and now the framework's |
@@ -70,27 +72,35 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::account_revocation::AccountRevocation;
 use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
 use capsule_i18n::error_codes;
 use kynos::extract::body::binary::Binary;
 use kynos::http::media::MediaType;
 use kynos::prelude::*;
 use kynos::response::headers::WithHeaders;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
+use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::AlbumContext;
 use crate::attestation::AttestationContext;
-use crate::auth::AccessToken;
+use crate::auth::{AccessToken, AuthContext};
 use crate::body::{CodedMedia, OpaqueBody};
+use crate::directory::succession::{NotASuccessor, judge};
 use crate::directory::{
-    DeviceDirectoryContext, MalformedDirectory, PublishOutcome, PublishedDirectory,
+    DeviceDirectoryContext, EndOutcome, MalformedDirectory, PublishOutcome, PublishedDirectory,
+    Succession,
 };
+use crate::escrow::EscrowContext;
+use crate::escrow::authority::anchor_of;
 use crate::ledger::LedgerEvent;
 use crate::ledger::directory::DirectoryCopy;
 use crate::membership::MembershipContext;
 use crate::problem::RetryAfterHeader;
 use crate::routes::devices::SessionsTag;
-use crate::store::{OwnerId, StoreError, UserId};
+use crate::store::{OwnerId, SessionId, StoreError, UserId};
 
 /// `application/cbor` — the encoding the directory is *signed* in.
 ///
@@ -187,12 +197,32 @@ pub enum PublishRejection {
         code: crate::problem::Code,
     },
 
-    /// Invariant 23: the version does not strictly advance.
+    /// The document does not carry the account's recovery key, or carries one the server does not
+    /// know.
+    #[error("this directory does not carry the account's recovery key")]
+    #[problem(status = 403, title = "Recovery key mismatch")]
+    RecoveryMismatch {
+        /// The stable client-dispatch key.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The account's owner ended it. It takes no directory any more.
+    #[error("this account was ended by its owner")]
+    #[problem(status = 410, title = "Account ended")]
+    Ended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// Invariant 23: the version does not strictly advance, or it is further ahead than any number
+    /// of device changes explains.
     ///
     /// Carries both numbers. That is not a disclosure — the caller may fetch their own
     /// directory and read the stored version anyway — and it is the difference between a client
     /// that re-reads and republishes and one that retries the same losing document forever.
-    #[error("directory version {submitted} does not advance the stored version {stored}")]
+    #[error("directory version {submitted} does not follow the stored version {stored}")]
     #[problem(status = 409, title = "Directory version conflict")]
     VersionConflict {
         /// The version currently in force.
@@ -255,9 +285,16 @@ pub enum FetchRejection {
     operation_id = "publish_device_directory",
     tag = SessionsTag
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one thing the framework extracts"
+)]
 pub async fn publish_device_directory(
     Auth(credential): Auth<AccessToken>,
+    Inject(auth): Inject<AuthContext>,
     Inject(directories): Inject<DeviceDirectoryContext>,
+    Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
     Inject(attestation): Inject<AttestationContext>,
     Headers(headers): Headers<IdentityHeader>,
     body: DirectoryBody,
@@ -280,11 +317,25 @@ pub async fn publish_device_directory(
         }
     })?;
 
-    let directory_version = crate::directory::project_version(&document, &user, &identity_key)
-        .map_err(|error| {
+    let directory =
+        crate::directory::read_directory(&document, &user, &identity_key).map_err(|error| {
             tracing::info!(%user, %error, "a device directory publish was refused as malformed");
             PublishRejection::malformed(&error)
         })?;
+    let directory_version = directory.core.directory_version;
+
+    let after = succession(
+        &auth,
+        &directories,
+        &escrow,
+        &user,
+        &directory,
+        &identity_key,
+    )
+    .await?;
+    let rotated = after
+        .as_ref()
+        .is_some_and(|after| after.rotated_from.is_some());
 
     // The owner ledger, before the store commits (#753): a rebuild verifies each manifest
     // against the directory as it stood when the manifest was accepted, so a version the ledger
@@ -334,13 +385,17 @@ pub async fn publish_device_directory(
 
     let outcome = directories
         .store()
-        .publish(PublishedDirectory {
-            user_id: user.clone(),
-            directory_version,
-            document,
-            identity_key,
-            published_at: now,
-        })
+        .publish(
+            PublishedDirectory {
+                revoked: None,
+                user_id: user.clone(),
+                directory_version,
+                document,
+                identity_key,
+                published_at: now,
+            },
+            after,
+        )
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the device directory store could not publish");
@@ -349,6 +404,9 @@ pub async fn publish_device_directory(
 
     match outcome {
         PublishOutcome::Published { directory_version } => {
+            if rotated {
+                close_other_sessions(&auth, &activity, &user, &credential.session).await;
+            }
             Ok(Json(PublishDirectoryResponse { directory_version }))
         }
         PublishOutcome::Stale { stored } => {
@@ -362,6 +420,9 @@ pub async fn publish_device_directory(
                 code: error_codes::DIRECTORY_VERSION_CONFLICT.into(),
             })
         }
+        PublishOutcome::Revoked => Err(PublishRejection::Ended {
+            code: error_codes::DIRECTORY_ACCOUNT_ENDED.into(),
+        }),
         PublishOutcome::IdentityMismatch => {
             tracing::info!(
                 %user, directory_version, %document_hash,
@@ -371,6 +432,108 @@ pub async fn publish_device_directory(
                 code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
             })
         }
+    }
+}
+
+/// Judge the document against the directory in force, or a first one against the key the account
+/// registered.
+async fn succession(
+    auth: &AuthContext,
+    directories: &DeviceDirectoryContext,
+    escrow: &EscrowContext,
+    user: &UserId,
+    directory: &DeviceDirectory,
+    identity_key: &[u8],
+) -> Result<Option<Succession>, PublishRejection> {
+    let unread = |error: StoreError| {
+        tracing::error!(%error, %user, "what a device directory is judged against could not be read");
+        PublishRejection::unavailable()
+    };
+    let stored = directories.store().fetch(user).await.map_err(unread)?;
+    // Before the owner ledger hears of it: a rebuild takes its directories from there.
+    if stored
+        .as_ref()
+        .is_some_and(|stored| stored.revoked.is_some())
+    {
+        tracing::warn!(%user, "a device directory was refused: the account was ended");
+        return Err(PublishRejection::Ended {
+            code: error_codes::DIRECTORY_ACCOUNT_ENDED.into(),
+        });
+    }
+    if stored.is_none() {
+        let registered = auth
+            .registry()
+            .registered_key(user)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, %user, "the account's identity anchor could not be read");
+                PublishRejection::unavailable()
+            })?;
+        if registered.is_some_and(|registered| registered != identity_key) {
+            tracing::warn!(
+                %user,
+                "a first device directory was refused: it is not under the key the account registered"
+            );
+            return Err(PublishRejection::IdentityMismatch {
+                code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+            });
+        }
+    }
+    let in_force = escrow
+        .escrows()
+        .fetch_root(user, directories.clock().now())
+        .await
+        .map_err(unread)?
+        .and_then(|slot| anchor_of(&slot.current));
+    judge(stored.as_ref(), in_force.as_ref(), directory, identity_key).map_err(|refused| {
+        tracing::warn!(%user, version = directory.core.directory_version, %refused, "a device directory was refused");
+        match refused {
+            NotASuccessor::Recovery => PublishRejection::RecoveryMismatch {
+                code: error_codes::DIRECTORY_RECOVERY_MISMATCH.into(),
+            },
+            NotASuccessor::Identity => PublishRejection::IdentityMismatch {
+                code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+            },
+            NotASuccessor::TooFarAhead { stored } => PublishRejection::VersionConflict {
+                stored,
+                submitted: directory.core.directory_version,
+                code: error_codes::DIRECTORY_VERSION_CONFLICT.into(),
+            },
+        }
+    })
+}
+
+/// End every session but the one that replaced the identity key. Whoever made the owner do that may
+/// hold one. The rotation stands whether or not this succeeds.
+async fn close_other_sessions(
+    auth: &AuthContext,
+    activity: &ActivityContext,
+    user: &UserId,
+    current: &SessionId,
+) {
+    let held = match auth.sessions().sessions_for_user(user).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::error!(%error, %user, "the sessions of an account whose identity key was replaced could not be listed; they stay open");
+            return;
+        }
+    };
+    for session in held {
+        if session.session_id == *current {
+            continue;
+        }
+        if let Err(error) = auth.sessions().close_session(&session.session_id).await {
+            tracing::error!(%error, %user, session_id = %session.session_id, "a session outlives the identity key it was opened under");
+            continue;
+        }
+        activity
+            .record(
+                user,
+                ActivityKind::SessionRevoked,
+                Some(current),
+                Some(session.session_id.as_str()),
+            )
+            .await;
     }
 }
 
@@ -437,6 +600,128 @@ pub async fn fetch_device_directory(
             identity_key: BASE64.encode(&published.identity_key),
         },
     ))
+}
+
+/// The certificate that ends an account.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeAccountRequest {
+    /// The certificate, canonical CBOR signed by the account's identity key, base64.
+    pub certificate: String,
+}
+
+/// Why an account was not ended.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum RevokeAccountRejection {
+    /// The certificate cannot be read.
+    #[error("the body is not an account revocation certificate")]
+    #[problem(status = 400, title = "Malformed certificate")]
+    Malformed {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The certificate names another account, or the account's identity key did not sign it.
+    #[error("the account's identity key did not sign this certificate")]
+    #[problem(status = 403, title = "Identity anchor mismatch")]
+    IdentityMismatch {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The store could not answer.
+    #[error("the account could not be ended")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
+}
+
+/// End the caller's account for good.
+///
+/// The certificate is served to anyone who asks for this account at
+/// `/.well-known/capsule/account-revocations/{user_id}`. From here on the account publishes no
+/// device list, and no device of it uploads or changes a roster. Reading, exporting and deleting
+/// go on. Every other session ends. Sending it again is no error, and nothing takes it back.
+#[kynos::post(
+    "/v1/auth/account/revocation",
+    operation_id = "revoke_account",
+    tag = SessionsTag
+)]
+pub async fn revoke_account(
+    Auth(credential): Auth<AccessToken>,
+    Inject(auth): Inject<AuthContext>,
+    Inject(directories): Inject<DeviceDirectoryContext>,
+    Inject(activity): Inject<ActivityContext>,
+    Json(request): Json<RevokeAccountRequest>,
+) -> Result<NoContent, RevokeAccountRejection> {
+    let user = UserId::new(credential.user.as_str());
+    let malformed = || RevokeAccountRejection::Malformed {
+        code: error_codes::DIRECTORY_MALFORMED.into(),
+    };
+    let refused = || {
+        tracing::warn!(%user, "an account revocation was refused: the account's identity key did not sign it");
+        RevokeAccountRejection::IdentityMismatch {
+            code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+        }
+    };
+    let unavailable = |error: StoreError| {
+        tracing::error!(%error, %user, "an account could not be ended");
+        RevokeAccountRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
+            code: error_codes::DIRECTORY_UNAVAILABLE.into(),
+        }
+    };
+    let bytes = BASE64
+        .decode(request.certificate.trim())
+        .map_err(|_| malformed())?;
+    let certificate: AccountRevocation =
+        capsule_core::cbor::from_slice(&bytes).map_err(|_| malformed())?;
+    let published = directories
+        .store()
+        .fetch(&user)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(refused)?;
+    let signed = Uuid::parse_str(user.as_str())
+        .ok()
+        .zip(HybridVerifyingKey::from_bytes(&published.identity_key).ok())
+        .is_some_and(|(id, identity)| certificate.verify(id, &identity));
+    if !signed {
+        return Err(refused());
+    }
+    match directories
+        .store()
+        .revoke(&user, &published.identity_key, bytes)
+        .await
+        .map_err(unavailable)?
+    {
+        EndOutcome::IdentityMismatch => Err(refused()),
+        EndOutcome::Revoked => {
+            activity
+                .record(
+                    &user,
+                    ActivityKind::AccountRevoked,
+                    Some(&credential.session),
+                    None,
+                )
+                .await;
+            close_other_sessions(&auth, &activity, &user, &credential.session).await;
+            Ok(NoContent)
+        }
+        EndOutcome::AlreadyRevoked => {
+            // The run before may have stopped here.
+            close_other_sessions(&auth, &activity, &user, &credential.session).await;
+            Ok(NoContent)
+        }
+    }
 }
 
 impl PublishRejection {

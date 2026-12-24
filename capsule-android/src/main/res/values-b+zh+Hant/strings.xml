@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule 無法讀取該相簿升級請求。</string>
     <string name="error_album_upgrade_not_found">該相簿不屬於您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此帳號上的管理裝置才能升級相簿。</string>
+    <string name="error_auth_account_id_used">此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。</string>
+    <string name="error_auth_account_in_use">此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。</string>
     <string name="error_auth_at_capacity">目前使用的人太多，請稍後再試。</string>
     <string name="error_auth_credential_stale">請重新登入以確認是您本人，然後再試一次。</string>
     <string name="error_auth_current_password_invalid">這不是您目前的密碼。</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">嘗試次數過多。請稍候再試。</string>
     <string name="error_auth_registration_at_capacity">此伺服器目前處理的註冊請求過多，請稍後再試。</string>
     <string name="error_auth_registration_invalid">無法使用該電子郵件或密碼。密碼至少須有 12 個字元。</string>
+    <string name="error_auth_registration_proof_invalid">此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。</string>
     <string name="error_auth_revoke_proof_invalid">無法確認是您本人，因此未登出任何裝置。</string>
     <string name="error_auth_revoke_proof_required">請使用您的帳號金鑰確認，以登出所有裝置。</string>
     <string name="error_auth_session_expired">您的工作階段已結束，請重新登入。</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule 無法存取該相片檔案，請重試。</string>
     <string name="error_client_unclassified">發生錯誤。</string>
     <string name="error_client_unexpected">Capsule 遇到未預期的問題。</string>
+    <string name="error_directory_account_ended">擁有者已終止此帳戶。它無法再新增任何內容。</string>
     <string name="error_directory_identity_mismatch">此裝置清單是由另一個帳號金鑰簽署的。</string>
     <string name="error_directory_malformed">無法讀取裝置清單。</string>
     <string name="error_directory_not_published">該帳戶尚未發布裝置清單。</string>
+    <string name="error_directory_recovery_mismatch">此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。</string>
     <string name="error_directory_unavailable">Capsule 無法存取裝置清單，請重試。</string>
     <string name="error_directory_unsupported_media_type">無法讀取該裝置清單。</string>
     <string name="error_directory_untrusted_signature">此帳號的裝置清單並非由此裝置信任的帳號金鑰所簽署。</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">新增裝置的嘗試次數過多。請稍候再試。</string>
     <string name="error_enrollment_relay_malformed">無法讀取新增裝置的請求。</string>
     <string name="error_escrow_album_keys_full">此帳號的復原備份已沒有空間容納另一本相簿的金鑰。</string>
+    <string name="error_escrow_generation_conflict">你的復原備份已在另一部裝置上變更。請重新整理後再試一次。</string>
     <string name="error_escrow_identity_not_stored">此帳號的復原備份不包含其身分金鑰，因此無法將此裝置復原為同一個帳號。請在仍能開啟此帳號圖庫的裝置上重新設定復原，然後使用新的復原密鑰進行復原。</string>
     <string name="error_escrow_malformed">無法儲存復原備份。</string>
     <string name="error_escrow_not_stored">此帳號沒有儲存任何復原備份。</string>
+    <string name="error_escrow_proof_invalid">此裝置無法證明它有權變更你的復原備份。</string>
     <string name="error_escrow_unavailable">Capsule 無法存取復原備份，請再試一次。</string>
     <string name="error_federation_album_not_found">找不到該相簿。</string>
     <string name="error_federation_audience_mismatch">此存取授權是針對另一個相簿的。</string>

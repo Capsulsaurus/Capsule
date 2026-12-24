@@ -13,6 +13,8 @@
 
 mod support;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_server::activity::{ActivityKind, ActivityStore as _};
 use capsule_server::auth::{ACCESS_TOKEN_TTL, TokenKind};
 use capsule_server::counter::budgets;
@@ -1667,7 +1669,7 @@ async fn registering_creates_an_account_and_signs_it_in() {
     let pair: TokenResponse = post_json!(
         fixture.client,
         "/v1/auth/register",
-        json!({ "email": "new@example.test", "password": "correct horse battery staple" })
+        support::registration("new@example.test", "correct horse battery staple")
     )
     .assert_status(StatusCode::OK)
     .json();
@@ -1715,7 +1717,7 @@ async fn registering_creates_an_account_and_signs_it_in() {
 #[tokio::test]
 async fn a_taken_address_is_refused_and_writes_nothing() {
     let fixture = Fixture::working();
-    let body = json!({ "email": EMAIL, "password": "correct horse battery staple" });
+    let body = support::registration(EMAIL, "correct horse battery staple");
 
     let problem: serde_json::Value = post_json!(fixture.client, "/v1/auth/register", body)
         .assert_status(StatusCode::CONFLICT)
@@ -1744,11 +1746,11 @@ async fn a_password_under_the_floor_is_refused_before_anything_is_written() {
     for (name, body) in [
         (
             "a password under the floor",
-            json!({ "email": "short@example.test", "password": "elevenchar" }),
+            support::registration("short@example.test", "elevenchar"),
         ),
         (
             "an address that is not one",
-            json!({ "email": "  ", "password": "correct horse battery staple" }),
+            support::registration("  ", "correct horse battery staple"),
         ),
     ] {
         let problem: serde_json::Value = post_json!(fixture.client, "/v1/auth/register", body)
@@ -1765,7 +1767,7 @@ async fn a_password_under_the_floor_is_refused_before_anything_is_written() {
     post_json!(
         fixture.client,
         "/v1/auth/register",
-        json!({ "email": "short@example.test", "password": "correct horse battery staple" })
+        support::registration("short@example.test", "correct horse battery staple")
     )
     .assert_status(StatusCode::OK);
 
@@ -1780,11 +1782,90 @@ async fn registration_answers_500_when_the_registry_cannot_answer() {
     let problem: serde_json::Value = post_json!(
         fixture.client,
         "/v1/auth/register",
-        json!({ "email": "outage@example.test", "password": "correct horse battery staple" })
+        support::registration("outage@example.test", "correct horse battery staple")
     )
     .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&problem), "error.auth.unavailable");
+
+    fixture.client.assert_conformance();
+}
+
+/// The key is proven before the account exists: one that signed for another address, for another
+/// server, or not at all, creates nothing and leaves the address free.
+#[tokio::test]
+async fn a_registration_without_a_valid_proof_creates_nothing() {
+    use capsule_core::crypto::registration::RegistrationProof;
+    use capsule_server::auth::AccountDirectory as _;
+
+    let fixture = Fixture::working();
+    let email = "unproven@example.test";
+    let good = support::registration(email, "correct horse battery staple");
+    let key = support::registration_key();
+    let with = |field: &str, value: serde_json::Value| {
+        let mut body = good.clone();
+        body[field] = value;
+        body
+    };
+    let proof = |server: &str, address: &str| {
+        BASE64
+            .encode(
+                RegistrationProof::sign(&key, server, address)
+                    .signature
+                    .to_bytes(),
+            )
+            .into()
+    };
+    let other = capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[8; 32], &[9; 32]);
+    for (name, body) in [
+        (
+            "another server",
+            with("identity_proof", proof("other.example", email)),
+        ),
+        (
+            "another address",
+            with(
+                "identity_proof",
+                proof(support::SERVER_ORIGIN, "else@example.test"),
+            ),
+        ),
+        (
+            "another key",
+            with(
+                "identity_key",
+                BASE64.encode(other.verifying_key().to_bytes()).into(),
+            ),
+        ),
+        ("not base64", with("identity_proof", "!".into())),
+        ("not a key", with("identity_key", "AAAA".into())),
+    ] {
+        let problem: serde_json::Value = post_json!(fixture.client, "/v1/auth/register", body)
+            .assert_status(StatusCode::BAD_REQUEST)
+            .json();
+        assert_eq!(
+            code_of(&problem),
+            "error.auth.registration_proof_invalid",
+            "{name}"
+        );
+        let held = fixture
+            .accounts
+            .account_at(email)
+            .await
+            .expect("it answers");
+        assert_eq!(held, None, "{name}");
+    }
+
+    post_json!(fixture.client, "/v1/auth/register", good).assert_status(StatusCode::OK);
+    let user = fixture
+        .accounts
+        .account_at(email)
+        .await
+        .expect("it answers")
+        .expect("the address is held");
+    let anchored = capsule_server::auth::AccountRegistry::registered_key(&*fixture.accounts, &user)
+        .await
+        .expect("it answers");
+    assert_eq!(anchored, Some(key.verifying_key().to_bytes()));
 
     fixture.client.assert_conformance();
 }
@@ -1799,7 +1880,10 @@ async fn register_from(fixture: &Fixture, peer: &str, email: &str) -> kynos::tes
             peer.parse().expect("a test address"),
             40_000,
         ))
-        .json(&json!({ "email": email, "password": "correct horse battery staple" }))
+        .json(&support::registration(
+            email,
+            "correct horse battery staple",
+        ))
         .send()
         .await
 }
@@ -1909,7 +1993,7 @@ async fn a_full_registration_limiter_is_a_429_and_not_an_outage() {
 #[tokio::test]
 async fn an_oidc_only_server_refuses_registration_and_creates_nothing() {
     let fixture = Fixture::without_passwords();
-    let body = json!({ "email": "new@example.test", "password": "correct horse battery staple" });
+    let body = support::registration("new@example.test", "correct horse battery staple");
 
     let problem: serde_json::Value = post_json!(fixture.client, "/v1/auth/register", body)
         .assert_status(StatusCode::FORBIDDEN)
@@ -1968,7 +2052,7 @@ async fn an_oidc_only_server_refuses_before_the_account_directory_is_asked() {
     let problem: serde_json::Value = post_json!(
         fixture.client,
         "/v1/auth/register",
-        json!({ "email": "x", "password": "short" })
+        support::registration("x", "short")
     )
     .assert_status(StatusCode::FORBIDDEN)
     .json();

@@ -89,7 +89,7 @@ pub fn body_size() -> BodySize {
 /// | `verify_storage` | ≈ 216 KiB: 100 assets × 32 quoted 64-hex hashes | `verify::MAX_ASSETS_PER_REQUEST`, `MAX_BLOBS_PER_ASSET` |
 /// | `relay_enrollment_payload` | 64 KiB payload string plus a direction | `enrollment::MAX_RELAY_BYTES` |
 /// | `begin_album_upgrade` | 64 KiB raw CBOR intent | `routes::upgrade::MAX_INTENT_BYTES` |
-/// | `store_escrow`, `store_sealed_identity` | 64 KiB raw blob | `escrow::MAX_ESCROW_BYTES` |
+/// | `store_escrow` | 64 KiB raw blob | `escrow::MAX_ESCROW_BYTES` |
 /// | everything else | a few KiB at most: credentials, a code, a hybrid key or signature, a manifest envelope | the request type's fixed fields |
 ///
 /// 1 MiB is above the largest of them with room for the JSON a client wraps it in, so each
@@ -126,7 +126,7 @@ pub fn bounded_body_size() -> BodySize {
 /// Both answer `413`, and an operation cannot declare two producers of one status. So the cap is
 /// not mounted on the router at all (#478): every group carries exactly one — the federation
 /// group this one, the chunk-carrying and unbounded groups [`body_size`]'s backstop, and every
-/// other group [`bounded_body_size`] (#576) — the fifteen operations the protocol gate exempts
+/// other group [`bounded_body_size`] (#576) — the sixteen operations the protocol gate exempts
 /// included, in groups that hold nothing but the cap. `413` therefore
 /// stays declared on every operation, which `tests/conformance.rs` pins, and no route can be
 /// mounted outside a group without losing it, which `tests/limits.rs` pins.

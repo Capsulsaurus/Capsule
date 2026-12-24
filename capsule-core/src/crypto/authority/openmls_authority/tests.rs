@@ -57,6 +57,7 @@ fn list(set: &mut VerifiedDirectories, user_id: Uuid, entries: Vec<DeviceEntry>)
         directory_version: entries.len() as u64,
         updated_at: "2026-05-30T00:00:00Z".into(),
         devices: entries,
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);
@@ -240,6 +241,7 @@ fn directory_for(user: Uuid, device_id: Uuid, device: &HybridSigningKey) -> Devi
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik)
@@ -1512,6 +1514,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&HybridSigningKey::from_seed_bytes(&[7; 32], &[7; 32]));

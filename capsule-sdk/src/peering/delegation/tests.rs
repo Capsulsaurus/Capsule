@@ -105,6 +105,7 @@ impl Fixture {
             directory_version: version,
             updated_at: "2026-10-01T00:00:00Z".to_owned(),
             devices: entries,
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&self.ik)
