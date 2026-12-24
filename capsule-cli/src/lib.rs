@@ -77,6 +77,7 @@ pub mod utils;
 pub mod verify;
 
 /// The stable product id this CLI reports on every manifest it authors. Combined with
+pub mod stage_log;
 /// this crate's own semver and capsule-core's build-embedded commit, it composes the
 /// `client_version` grammar `capsule-cli/{semver}+{commit}[.dirty]`.
 pub const CLIENT_ID: &str = "capsule-cli";
@@ -545,6 +546,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                         library.to_string_lossy()
                     )
                     .green()
+            stage_log,
                 );
             }
 
@@ -564,6 +566,12 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
 
             // Phase 2: Plan
+            if let Some(path) = stage_log {
+                let log = stage_log::StageLog::create(&path)
+                    .map_err(|e| eyre!("Creating the stage log {} failed: {e}", path.display()))?;
+                ws.observe_import(Some(Arc::new(log)));
+            }
+
             let config = ImportConfig {
                 import_mode: if r#move {
                     ImportMode::Move
@@ -628,7 +636,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if push {
                     return push_workspace(
                         &mut ws,
-                        push_options(false, false, staged, PathArgs::default()),
+                        push_options(false, false, staged, PathArgs::default())?,
                         Vec::new(),
                         false,
                     )
@@ -696,7 +704,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             if push {
                 let pushed = push_workspace(
                     &mut ws,
-                    push_options(false, false, staged, PathArgs::default()),
+                    push_options(false, false, staged, PathArgs::default())?,
                     Vec::new(),
                     false,
                 )
@@ -734,7 +742,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             let mut ws = open_workspace(&library, passphrase_stdin)?;
             push_workspace(
                 &mut ws,
-                push_options(dry_run, force, staged, path),
+                push_options(dry_run, force, staged, path)?,
                 asset,
                 json,
             )
@@ -1198,7 +1206,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                let push = push_options(false, false, staged, PathArgs::default());
+                let push = push_options(false, false, staged, PathArgs::default())?;
                 let listen = match listen {
                     Some(address) => Some(
                         peer_listen(address, std::time::Duration::from_secs(listen_timeout))

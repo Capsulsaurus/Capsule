@@ -32,13 +32,16 @@ fn a_still_passed_by_its_head_alone_is_not_decoded() {
     };
     let prepare = |size: u64| {
         ws.prepare_still(
-            &StillSource {
-                plaintext: &bytes,
-                size,
-                ext: "jpg",
-                src: Path::new("big.jpg"),
-                exif: &exif,
-            },
+            decode_still(
+                &StillSource {
+                    plaintext: &bytes,
+                    size,
+                    ext: "jpg",
+                    src: Path::new("big.jpg"),
+                    exif: &exif,
+                },
+                asset_id,
+            ),
             asset_id,
             album,
             0,

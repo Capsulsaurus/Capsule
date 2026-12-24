@@ -59,7 +59,7 @@ fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
 
 /// A JPEG carrying an EXIF orientation tag, so the decode path has a transform to apply and
 /// the sidecar's dimensions have to disagree with the stored ones.
-pub(super) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8> {
+pub(in crate::lifecycle) fn jpeg(width: u32, height: u32, orientation: Option<u16>) -> Vec<u8> {
     let metadata = ImageMetadata {
         image: ImageInfo {
             orientation,

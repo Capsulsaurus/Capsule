@@ -11,6 +11,7 @@ pub(crate) mod importers;
 pub(crate) mod planner;
 pub(crate) mod progress;
 pub(crate) mod scanner;
+pub(crate) mod stages;
 pub(crate) mod streaming;
 
 pub use camera::{
@@ -31,6 +32,7 @@ pub use planner::{
 };
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
 pub use scanner::scan as scan_paths;
+pub use stages::{ImportStage, StageEvent, StageObserver};
 pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,

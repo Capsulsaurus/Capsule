@@ -87,6 +87,10 @@ pub(crate) enum Commands {
         /// command goes on from there
         #[arg(long, conflicts_with_all = ["push", "staged"])]
         stream: bool,
+        /// Write every stage of every imported file to this new file, one JSON object per line:
+        /// the asset, the stage, and microseconds since the run began. No file name is written
+        #[arg(long, value_name = "FILE")]
+        stage_log: Option<PathBuf>,
         /// Print the run as one JSON document on stdout: the totals, including how many
         /// originals arrived without derivatives and why, and each file's outcome. Not combined
         /// with `--push`; run `capsule push --json` for the push report

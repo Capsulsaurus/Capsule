@@ -93,7 +93,9 @@ E3. The local commit never deletes a source. Move mode releases one only as :rul
 
 E4. Execution reports progress for each candidate, with its outcome.
 
-E5 (planned #1485). Each stage of a file reports its own typed event: queued, processing, encrypting, uploading, done or failed (:rule[development/performance#M7]).
+E5. Each stage of a file reports its own typed event, named by asset: queued, processing, thumbnail ready, encrypting, signing, then done or failed (:rule[development/performance#M7]). Uploading is the transfer's to report, blob by blob.
+
+E6. While someone listens, a still that decodes is shown before its original is sealed: a thumbnail is written inside the library and announced. It is unsigned, is never uploaded, indexed or listed as a derivative, and is deleted when the import of the file ends, when the signed derivative stands in for it. What a crash leaves is swept at the next open.
 
 :::
 
@@ -150,6 +152,7 @@ O2. Recently modified files start first, then those in shallower directories, th
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
+- Stages: `capsule-library/src/lifecycle/import/stage_tests.rs::a_thumbnail_shows_before_the_original_is_committed_and_goes_with_the_commit`, `capsule-library/src/lifecycle/import/stage_tests.rs::a_failure_is_a_stage_and_nothing_is_made_for_nobody`, `capsule-cli/tests/import_round_trip.rs::a_stage_log_times_each_stage_and_names_no_file`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-e2e/tests/case_19_streaming_import.rs::e2e_case_19_a_streaming_import_keeps_no_local_original_and_loses_none`.
 - Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.
 - Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_from_its_zip_parts_without_extraction`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
@@ -157,4 +160,4 @@ O2. Recently modified files start first, then those in shallower directories, th
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).

@@ -102,6 +102,7 @@ pub use culling::{FfiCullFlag, FfiStackCullState, FfiStackMember};
 /// rather than a call.
 mod events;
 
+mod import_events;
 pub use events::{
     FfiRetryReason, FfiStampedTransferEvent, FfiTransferEvent, FfiTransferFeedItem,
     FfiTransferSubscription,
@@ -116,6 +117,7 @@ pub use notify::{
     FfiAlert, FfiAlertClass, FfiAlertSeverity, FfiClassDeadline, FfiNotifyInput, FfiQuotaAdvisory,
     evaluate_alerts, next_alert_deadline, pre_arm_deadlines,
 };
+pub use import_events::{FfiImportFeedItem, FfiImportStage, FfiImportSubscription};
 
 /// The path snapshot an app's OS listeners report, flattened, and what a finished push tells
 /// the adverse detector. Separated because it is the session's one input that is device state

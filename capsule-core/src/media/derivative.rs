@@ -441,6 +441,21 @@ pub fn generate_still_derivatives(
     Ok(out)
 }
 
+/// A thumbnail of `decoded` to show on this device until the signed derivatives exist: the
+/// thumbnail tier as AVIF, which every build encodes. Unsigned and unencrypted, so it is never
+/// stored as a derivative and never leaves the device.
+///
+/// # Errors
+///
+/// [`MediaError::Encode`] or [`MediaError::DecoderPanic`] when the encoder refuses the frame.
+pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaError> {
+    let (tier, format) = (DerivativeTier::Thumbnail, DerivativeFormat::Avif);
+    super::decode::guarded("provisional thumbnail", || {
+        let cap = tier.max_long_edge().unwrap_or(u32::MAX);
+        encode(&downscale_rgba8(&decoded.image, cap), format, tier)
+    })
+}
+
 /// Encode a tier-sized RGBA8 frame to `format`.
 ///
 /// **Every encode passes [`MetadataEmbedOptions::none`] and an empty [`ImageMetadata`]**, and

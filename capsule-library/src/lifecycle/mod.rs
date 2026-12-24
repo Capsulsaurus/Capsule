@@ -116,6 +116,7 @@ use crate::exif::ResolvedCapture;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
+use crate::import::StageObserver;
 #[derive(Debug, Error)]
 pub enum LifecycleError {
     /// Filesystem error.
@@ -629,6 +630,8 @@ fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
     let date = Timestamp::from_second(capture_utc)
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+    /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
+    stages: Option<Arc<dyn StageObserver>>,
         .date();
     root.join("media")
         .join(format!("{:04}", date.year()))

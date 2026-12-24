@@ -643,6 +643,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            stages: None,
         })
     }
 
@@ -841,6 +842,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            stages: None,
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.

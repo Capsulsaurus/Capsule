@@ -81,7 +81,7 @@ pub use self::decode::{
 };
 pub use self::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, SealedDerivative,
-    StillDerivatives, generate_still_derivatives,
+    StillDerivatives, generate_still_derivatives, provisional_thumbnail,
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};

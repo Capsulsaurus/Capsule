@@ -49,8 +49,8 @@ M5 (planned #1392). No client uploads a metric, and none carries an analytics or
 M6. The system allocator stays until a profile and a soak show another one winning. An arena or pool needs a hot path
 named by a profile.
 
-M7 (planned #1485). Import and transfer emit a timed event per stage, with no plaintext in it and no cost when nobody
-listens.
+M7. Import and transfer emit a timed event per stage, with no file name or content in it and no cost when nobody
+listens. An import's times are taken where the stage happens, a transfer's when the event is received.
 
 M8. The server hashes passwords and stored bytes on the blocking pool, not on an async worker. What a single request carries whole, a manifest or a metadata blob, is bounded in size and hashed in place.
 
@@ -66,6 +66,5 @@ enforces :rule[M8] today.
 - No baseline is recorded: [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).
 - No workspace crate has a benchmark, and the scale benchmark does not exist:
   [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
-- The local thumbnail waits for the whole commit: [#1486](https://github.com/Capsulsaurus/Capsule/issues/1486).
 - The Apple app still contains a telemetry uploader, against :rule[M5]:
   [#1392](https://github.com/Capsulsaurus/Capsule/issues/1392).
