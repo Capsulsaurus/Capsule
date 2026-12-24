@@ -1,20 +1,23 @@
-//! A rebuild as a property: whatever order the writes, crashes and refusals came in, the rebuilt
-//! row is the one the live index holds.
+//! A rebuild as a property: whatever order the writes, crashes and refusals came in, and whatever the
+//! index lost on the way, the rebuilt row is the one the live index holds.
 //!
-//! What a rebuild must equal, checked after every generated history:
+//! What a rebuild must equal, checked during and after every generated history:
 //!
-//! - its head is the live head, wherever the ledger decides that: once a later write has a recorded
-//!   position, or when nothing since the last one that has was left unanswered. Otherwise the head
-//!   is a write the ledger holds since then, and never a checkpoint judged stale;
-//! - under the live head, the state, the retention floor, the named blobs and the position are the
-//!   live row's, and everything the live row references is referenced;
-//! - under any head, every record of that head's chain that the store still has is referenced, and
-//!   nothing outside the chain is.
+//! - its head is the live head, wherever the ledger decides that: once a write signed since then has
+//!   an answer, or a lost row was announced again. Otherwise the head is a write the ledger holds,
+//!   and never a checkpoint judged stale;
+//! - under a head the ledger decides, the state, the retention floor, the named blobs and the
+//!   position are the live row's, and everything the live row references is referenced;
+//! - under any head, every record of its chain and of every write the index ever took is referenced
+//!   while the store has it, and nothing else is.
+//!
+//! `CAPSULE_MODEL_HISTORIES` and `CAPSULE_MODEL_STEPS` make the run longer than the committed one.
 
 use capsule_core::crypto::provenance::Checkpoint;
 
 use super::*;
-use crate::index::ServingHold;
+use crate::index::{Released, ServingHold};
+use crate::ledger::rebuild::{PURGE, PURGED};
 use crate::upload::checkpoint::judge;
 
 /// How many histories are generated, and the most steps in one.
@@ -48,9 +51,15 @@ impl Rng {
     }
 }
 
+/// How far the index had come at a backup, and how to put it back.
+type Backup = Box<dyn Fn(&InMemoryAssetIndex) + Send + Sync>;
+
 struct Model {
     server: Server,
     asset: Asset,
+    /// Another asset of the same owner, which takes numbers in between.
+    beside: Asset,
+    beside_head: Vec<u8>,
     rng: Rng,
     /// Every record signed so far, by its hash.
     signed: BTreeMap<Hash32, (Vec<u8>, ManifestCore)>,
@@ -59,7 +68,27 @@ struct Model {
     /// The heads the ledger leaves open, and whether it leaves more than the live one.
     open: BTreeSet<Hash32>,
     uncertain: bool,
+    /// Every record the index has had, before it lost any.
+    taken: BTreeSet<Hash32>,
+    /// Every number the ledger has recorded for the asset.
+    given: BTreeSet<u64>,
+    /// Every record that has an entry.
+    entered: BTreeSet<Hash32>,
     stale: BTreeSet<Hash32>,
+    /// Each with whether the row had been purged by then.
+    backups: Vec<(Backup, bool)>,
+    /// Whether the index lost something, and whether it purged.
+    disturbed: bool,
+    purged: bool,
+    /// Whether an older index came back from before a purge. The ledger cannot tell until a number
+    /// is given out again, and the row stays in the trash either way.
+    unpurged: bool,
+    /// Whether a row announced again at an edit of a trashed asset came back live, and whether an
+    /// index came back that had it in the trash. The ledger then says both of the same record.
+    revived: bool,
+    either: bool,
+    /// Whether the last purge has no answer in the ledger.
+    unconfirmed: bool,
     log: Vec<String>,
 }
 
@@ -67,23 +96,47 @@ impl Model {
     async fn new(seed: u64) -> Self {
         let server = Server::new();
         let asset = Asset::new("modelled");
+        let beside = Asset::new("beside");
         asset.hold(&server).await;
+        beside.hold(&server).await;
+        let backups: Vec<(Backup, bool)> = vec![(Box::new(server.index.backup()), false)];
+        let beside_head = beside.create();
+        announce_all(&server, std::slice::from_ref(&beside_head)).await;
         let mut model = Self {
             server,
             asset,
+            beside,
+            beside_head,
             rng: Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
             signed: BTreeMap::new(),
             chain: Vec::new(),
             open: BTreeSet::new(),
             uncertain: false,
+            taken: BTreeSet::new(),
+            given: BTreeSet::new(),
+            entered: BTreeSet::new(),
             stale: BTreeSet::new(),
+            backups,
+            disturbed: false,
+            purged: false,
+            unpurged: false,
+            revived: false,
+            either: false,
+            unconfirmed: false,
             log: vec![format!("seed {seed}")],
         };
         let create = model.sign(model.asset.core(Action::Create, None));
         model.chain.push(create);
         announce_all(&model.server, &[model.signed[&create].0.clone()]).await;
-        model.open.insert(create);
+        model.decided(create);
         model
+    }
+
+    /// The ledger decides that `head` is the live head.
+    fn decided(&mut self, head: Hash32) {
+        self.open = BTreeSet::from([head]);
+        self.uncertain = false;
+        self.taken.insert(head);
     }
 
     fn sign(&mut self, mut core: ManifestCore) -> Hash32 {
@@ -105,13 +158,26 @@ impl Model {
         row_of(&self.server.index, &self.asset).await
     }
 
-    /// An action on `prior`, with a metadata blob of its own when it is an edit.
-    async fn act(&mut self, prior: Hash32, action: Action) -> Hash32 {
+    /// What the owner signs after `prior`, whose original it is still about.
+    fn after(&self, prior: Hash32, action: Action) -> ManifestCore {
         let mut core = self.asset.core(action, Some(prior));
-        if action == Action::MetadataUpdate {
+        core.ciphertext_hash = self.core(prior).ciphertext_hash;
+        core
+    }
+
+    /// An action on `prior`, with a metadata blob of its own when it is an edit, and an original too
+    /// when it is a replace.
+    async fn act(&mut self, prior: Hash32, action: Action) -> Hash32 {
+        let mut core = self.after(prior, action);
+        if matches!(action, Action::MetadataUpdate | Action::Replace) {
             let metadata = format!("metadata {}", self.signed.len()).into_bytes();
             self.server.store(&metadata).await;
             core.metadata_blob_hash = Some(hash_bytes(&metadata));
+        }
+        if action == Action::Replace {
+            let original = format!("original {}", self.signed.len()).into_bytes();
+            self.server.store(&original).await;
+            core.ciphertext_hash = hash_bytes(&original);
         }
         self.sign(core)
     }
@@ -138,7 +204,11 @@ impl Model {
         let next = match (self.trashed(), self.rng.below(4)) {
             (true, 0) | (false, 0 | 1) => self.act(tip, Action::MetadataUpdate).await,
             (true, _) => self.act(tip, Action::TrashRestore).await,
-            (false, 2) => self.act(tip, Action::Delete).await,
+            (false, 2) => match self.rng.below(4) {
+                0 => self.act(tip, Action::Replace).await,
+                1 => self.act(tip, Action::DerivativeAdd).await,
+                _ => self.act(tip, Action::Delete).await,
+            },
             (false, _) if run.is_empty() => self.act(tip, Action::MetadataUpdate).await,
             (false, _) => {
                 let mut replaced = run;
@@ -148,7 +218,7 @@ impl Model {
                     let at = self.rng.pick(replaced.len() - 1);
                     replaced.remove(at);
                 }
-                let mut core = self.asset.core(Action::MetadataUpdate, Some(tip));
+                let mut core = self.after(tip, Action::MetadataUpdate);
                 core.checkpoint = Some(Checkpoint {
                     after: self.chain[kept],
                     replaced,
@@ -165,16 +235,13 @@ impl Model {
         next
     }
 
-    /// Take `hash` as the ops route does: the bytes, the ledger entry, the index, the position.
+    /// Take `hash` as the server does: the bytes, the ledger entry, the index, the position.
     async fn send(&mut self, hash: Hash32, fate: Fate) {
         let (record, core) = self.signed[&hash].clone();
+        if core.action == Action::Create {
+            return;
+        }
         let row = self.live().await;
-        let action = match core.action {
-            Action::Create => return,
-            Action::Delete => OpAction::Delete,
-            Action::TrashRestore => OpAction::TrashRestore,
-            _ => OpAction::MetadataUpdate,
-        };
         let held = row.chain().any(|held| *held == address(&record));
         let mut stale = false;
         let releases = match &core.checkpoint {
@@ -200,64 +267,71 @@ impl Model {
             releases.is_some()
         ));
         self.server.store(&record).await;
-        let linked = self.linked(&core);
-        if stale && linked {
+        if stale && self.linked(&core) {
             // The ops route ledgers no checkpoint it judged stale. One whose run is not linked is
             // ledgered here all the same, because a replay can tell that by itself.
             return;
         }
-        self.ledger(hash, action, None).await;
+        self.enter(hash).await;
         if stale || fate == Fate::BeforeIndex {
             if stale {
                 self.stale.insert(hash);
+                self.uncertain = true;
             } else {
-                self.open.insert(hash);
+                self.unanswered(hash).await;
             }
-            self.uncertain = true;
             return;
         }
-        let metadata = core
-            .metadata_blob_hash
-            .map(|metadata| OpBlob {
-                address: ContentAddress::parse(&metadata.to_hex()).expect("an address"),
-                size: 1,
-            })
-            .filter(|_| action == OpAction::MetadataUpdate);
-        let outcome = self
-            .server
-            .index
-            .apply_op(LifecycleOp {
-                asset_id: row.asset_id.clone(),
-                owner_id: row.owner_id.clone(),
-                album_id: row.album_id.clone(),
-                action,
-                manifest_hash: hash,
-                prior_provenance_hash: core.prior_provenance_hash,
-                amk_version: 0,
-                provenance: OpBlob {
-                    address: address(&record),
-                    size: record.len() as u64,
-                },
-                metadata,
-                original: None,
-                releases,
-                retention_until: core
-                    .retention_until
-                    .as_ref()
-                    .map(|until| until.parse().expect("an instant")),
-                at: at(),
-            })
-            .await
-            .expect("decided");
+        let outcome = self.apply(hash, releases).await;
+        self.settle(hash, &outcome, fate == Fate::Answered).await;
+    }
+
+    /// The index decides on `hash`.
+    async fn apply(&mut self, hash: Hash32, releases: Option<Released>) -> OpOutcome {
+        let (record, core) = &self.signed[&hash];
+        let row = self.live().await;
+        let action = action_of(core);
+        let blob = |hash: Hash32| OpBlob {
+            address: ContentAddress::parse(&hash.to_hex()).expect("an address"),
+            size: 1,
+        };
+        let moves_metadata = matches!(action, OpAction::MetadataUpdate | OpAction::Replace);
+        let op = LifecycleOp {
+            asset_id: row.asset_id.clone(),
+            owner_id: row.owner_id.clone(),
+            album_id: row.album_id.clone(),
+            action,
+            manifest_hash: hash,
+            prior_provenance_hash: core.prior_provenance_hash,
+            amk_version: 0,
+            provenance: OpBlob {
+                address: address(record),
+                size: record.len() as u64,
+            },
+            metadata: core.metadata_blob_hash.filter(|_| moves_metadata).map(blob),
+            original: (action == OpAction::Replace).then(|| blob(core.ciphertext_hash)),
+            releases,
+            retention_until: core
+                .retention_until
+                .as_ref()
+                .map(|until| until.parse().expect("an instant")),
+            at: at(),
+        };
+        let outcome = self.server.index.apply_op(op).await.expect("decided");
         self.log.push(format!(
             "  -> {}",
             match &outcome {
-                OpOutcome::Applied { .. } => "applied",
-                OpOutcome::Replayed { .. } => "replayed",
-                _ => "refused",
+                OpOutcome::Applied { sync_seq, .. } => format!("applied at {sync_seq}"),
+                OpOutcome::Replayed { sync_seq, .. } => format!("replayed at {sync_seq}"),
+                _ => "refused".to_owned(),
             }
         ));
-        let position = match &outcome {
+        outcome
+    }
+
+    /// Ledger what the index answered, when the server lives to, and note what that decides.
+    async fn settle(&mut self, hash: Hash32, outcome: &OpOutcome, lives: bool) {
+        let position = match outcome {
             OpOutcome::Applied { row, .. } => row.position(),
             OpOutcome::Replayed {
                 sync_seq,
@@ -267,35 +341,64 @@ impl Model {
                 album: *album_seq,
             }),
             _ => None,
+        };
+        let applied = matches!(outcome, OpOutcome::Applied { .. });
+        let known = self.taken.contains(&hash);
+        let tried = !self.entered.insert(hash);
+        if applied {
+            self.taken.insert(hash);
         }
-        .filter(|_| fate == Fate::Answered);
-        if position.is_some() {
-            self.ledger(hash, action, position).await;
+        let replaces = self.core(hash).action == Action::Replace;
+        if lives && (position.is_some() || replaces) {
+            self.answer(hash, position).await;
         }
-        if matches!(outcome, OpOutcome::Applied { .. }) {
-            if position.is_some() {
-                // The position does not say whether the index took it now or at an earlier try, so
-                // what was tried after it then stays possible.
-                let retried = self.open.contains(&hash);
-                let after: BTreeSet<Hash32> = self
-                    .open
-                    .iter()
-                    .copied()
-                    .filter(|tried| retried && self.chain_of(*tried).contains(&hash))
-                    .filter(|tried| *tried != hash)
-                    .collect();
-                self.uncertain = !after.is_empty();
-                self.open = after;
-            }
-            if !self.chain.contains(&hash) {
-                self.rebase(hash);
-            }
-        } else {
+        let again = lives && position.is_some_and(|it| !self.given.insert(it.owner));
+        if !lives || position.is_none() && !replaces {
+            self.unanswered(hash).await;
+        } else if applied && !known {
+            // An answer does not say whether the index took it now or when it was first tried, so
+            // what was tried after it then stays possible.
+            let after: BTreeSet<Hash32> = (self.open.iter().copied())
+                .filter(|open| tried && *open != hash && self.reach_of(*open).contains(&hash))
+                .collect();
+            // Neither does a number that the asset has had already say that a record which the head
+            // goes back to is not just sent again.
+            let before: BTreeSet<Hash32> = (self.open.iter().copied())
+                .filter(|open| again && *open != hash && self.reach_of(*open).contains(&hash))
+                .collect();
+            self.decided(hash);
+            self.uncertain = !after.is_empty() || !before.is_empty();
+            self.open.extend(after);
+            self.open.extend(before);
+        } else if applied {
+            // The index had this write, lost it and took it again. Where its number is the one it
+            // had, the ledger reads as if the answer to it had been asked for twice.
+            self.open.insert(hash);
             self.uncertain = true;
         }
-        // The index took one that leaves a record out, which it could not read then.
-        self.uncertain |= !linked && position.is_none();
-        self.open.insert(hash);
+        if lives && self.uncertain && matches!(outcome, OpOutcome::Replayed { .. }) {
+            // An index that came back holds this write, and the ledger does not say what after it.
+            self.open.insert(hash);
+        }
+        if applied && !self.chain.contains(&hash) {
+            self.rebase(hash);
+        }
+    }
+
+    /// `hash` has an entry that no answer follows, which says nothing of a record the row holds.
+    async fn unanswered(&mut self, hash: Hash32) {
+        self.entered.insert(hash);
+        let head = self.live().await.chain_head.expect("a head");
+        let held = !self.uncertain && self.open.contains(&head);
+        if !(held
+            && self
+                .open
+                .iter()
+                .any(|open| self.chain_of(*open).contains(&hash)))
+        {
+            self.open.insert(hash);
+            self.uncertain = true;
+        }
     }
 
     /// Whether every record of the run `core` stands for follows the one listed before it.
@@ -320,20 +423,204 @@ impl Model {
         self.chain = chain;
     }
 
-    async fn ledger(&self, hash: Hash32, action: OpAction, position: Option<FeedPosition>) {
-        let event = LedgerEvent::Lifecycle {
+    async fn ledger(&self, event: LedgerEvent) -> u64 {
+        let owner = OwnerId::new(alice().to_string());
+        let ledger = &self.server.ledger;
+        let entry = ledger.append(&owner, event, at(), self.server.signer.as_ref());
+        entry.await.expect("ledgered").core.seq
+    }
+
+    fn lifecycle(&self, hash: Hash32, position: Option<FeedPosition>) -> LedgerEvent {
+        LedgerEvent::Lifecycle {
             asset_id: self.asset.asset_id().as_str().to_owned(),
-            action: action.as_str().to_owned(),
+            action: action_of(self.core(hash)).as_str().to_owned(),
             manifest_hash: Some(hash),
             sync_seq: position.map(|position| position.owner),
             album_seq: position.map(|position| position.album),
+        }
+    }
+
+    /// Ledger `hash` before the index is asked: a replace as the uploads it is, each its own.
+    async fn enter(&self, hash: Hash32) {
+        let core = self.core(hash);
+        if core.action != Action::Replace {
+            self.ledger(self.lifecycle(hash, None)).await;
+            return;
+        }
+        let metadata = core.metadata_blob_hash.expect("a replace names metadata");
+        for (role, blob) in [
+            (BlobRole::Original, core.ciphertext_hash),
+            (BlobRole::Metadata, metadata),
+            (BlobRole::Provenance, hash),
+        ] {
+            self.ledger(LedgerEvent::Custody {
+                upload_id: blob.to_hex(),
+                asset_id: self.asset.asset_id().as_str().to_owned(),
+                blob_role: role.as_str().to_owned(),
+                content_hash: blob,
+                size: 1,
+                manifest_sha256: (role == BlobRole::Provenance).then_some(blob),
+                upload_user_id: alice().to_string(),
+                uploader_device: None,
+                received_at: at().to_string(),
+            })
+            .await;
+            if role != BlobRole::Provenance {
+                self.indexed(blob, None).await;
+            }
+        }
+    }
+
+    async fn indexed(&self, blob: Hash32, position: Option<FeedPosition>) {
+        self.ledger(LedgerEvent::Indexed {
+            upload_id: blob.to_hex(),
+            asset_id: self.asset.asset_id().as_str().to_owned(),
+            sync_seq: position.map(|position| position.owner),
+            album_seq: position.map(|position| position.album),
+            receipt: None,
+        })
+        .await;
+    }
+
+    /// Ledger the index's answer to `hash`. Only a replace has an entry for a refusal.
+    async fn answer(&self, hash: Hash32, position: Option<FeedPosition>) {
+        match (self.core(hash).action, position) {
+            (Action::Replace, None) => {
+                self.ledger(LedgerEvent::Refused {
+                    upload_id: hash.to_hex(),
+                    asset_id: self.asset.asset_id().as_str().to_owned(),
+                    reason: "refused".to_owned(),
+                })
+                .await;
+            }
+            (Action::Replace, _) => self.indexed(hash, position).await,
+            _ => {
+                self.ledger(self.lifecycle(hash, position)).await;
+            }
+        }
+    }
+
+    /// Two writes of this asset at once: `second` follows `first`, their entries and the answers to
+    /// them come in any order, and the index takes them in theirs.
+    async fn side_by_side(&mut self) {
+        let head = self.live().await.chain_head.expect("a head");
+        let (one, two) = match self.rng.below(3) {
+            0 => (Action::Delete, Action::TrashRestore),
+            1 => (Action::MetadataUpdate, Action::Delete),
+            _ => (Action::MetadataUpdate, Action::MetadataUpdate),
         };
-        let owner = OwnerId::new(alice().to_string());
-        let ledger = &self.server.ledger;
-        ledger
-            .append(&owner, event, at(), self.server.signer.as_ref())
+        let first = self.act(head, one).await;
+        let second = self.act(first, two).await;
+        for hash in [first, second] {
+            self.server.store(&self.signed[&hash].0).await;
+        }
+        let mut entered = [first, second];
+        let mut answered = [first, second];
+        if self.rng.below(2) == 0 {
+            entered.reverse();
+        }
+        if self.rng.below(2) == 0 {
+            answered.reverse();
+        }
+        self.log.push(format!(
+            "side by side {} {}",
+            short(entered[0]),
+            short(entered[1])
+        ));
+        for hash in entered {
+            self.enter(hash).await;
+        }
+        let outcomes = BTreeMap::from([
+            (first, self.apply(first, None).await),
+            (second, self.apply(second, None).await),
+        ]);
+        for hash in answered {
+            self.settle(hash, &outcomes[&hash], true).await;
+        }
+        if matches!(outcomes[&second], OpOutcome::Applied { .. }) {
+            self.decided(second);
+        }
+    }
+
+    /// The index loses the row, or all it took since a backup, and gets the row back from a client
+    /// where nothing else has it.
+    async fn lose(&mut self) {
+        self.disturbed = true;
+        let before = self.live().await.chain_head.expect("a head");
+        if self.rng.below(2) == 0 {
+            self.log.push("lose the row".to_owned());
+            self.server.index.lose(&self.asset.asset_id());
+        } else {
+            let at = self.rng.pick(self.backups.len());
+            self.log.push(format!("restore backup {at}"));
+            let (restore, purged) = &self.backups[at];
+            restore(&self.server.index);
+            self.either |= self.revived;
+            self.unpurged |= self.purged && !purged;
+            self.purged |= *purged;
+        }
+        self.open.insert(before);
+        self.uncertain = true;
+        let index = &self.server.index;
+        if index
+            .read(&self.asset.asset_id())
             .await
-            .expect("ledgered");
+            .expect("read")
+            .is_some()
+        {
+            return;
+        }
+        let at = self.rng.pick(self.chain.len());
+        for hash in [self.chain[at], self.chain[0]] {
+            for held in self.chain_of(hash) {
+                self.server.store(&self.signed[&held].0).await;
+            }
+            let answer = self.server.reannounce(alice(), &self.signed[&hash].0).await;
+            self.log
+                .push(format!("announce {} -> {answer:?}", short(hash)));
+            if matches!(answer, Answer::Restored { .. }) {
+                self.taken.extend(self.chain_of(hash));
+                self.decided(hash);
+                self.purged = false;
+                self.unpurged = false;
+                self.revived |=
+                    self.trashes(hash) && self.live().await.state == AssetState::Visible;
+                return;
+            }
+        }
+        panic!("a create is restored: {}", self.log.join("\n"));
+    }
+
+    /// The retention worker purges, and may stop before it confirms that.
+    async fn purge(&mut self, fate: Fate) {
+        self.log.push(format!("purge {fate:?}"));
+        let asset = self.asset.asset_id();
+        let event = |action: &str, sync_seq| LedgerEvent::Lifecycle {
+            asset_id: asset.as_str().to_owned(),
+            action: action.to_owned(),
+            manifest_hash: None,
+            sync_seq,
+            album_seq: None,
+        };
+        let entry = self.ledger(event(PURGE, None)).await;
+        if fate == Fate::BeforeIndex {
+            return;
+        }
+        let late = "2026-03-01T00:00:00Z".parse().expect("an instant");
+        let outcome = self
+            .server
+            .index
+            .purge(&asset, late)
+            .await
+            .expect("decided");
+        if matches!(outcome, crate::index::PurgeOutcome::Purged(_)) {
+            self.log.push("  -> purged".to_owned());
+            self.purged = true;
+            self.unconfirmed = fate != Fate::Answered;
+            if fate == Fate::Answered {
+                self.ledger(event(PURGED, Some(entry))).await;
+            }
+        }
     }
 
     async fn step(&mut self) {
@@ -342,7 +629,7 @@ impl Model {
             1 => Fate::BeforePosition,
             _ => Fate::Answered,
         };
-        match self.rng.below(12) {
+        match self.rng.below(18) {
             0..=3 => {
                 let next = self.extend().await;
                 self.send(next, fate).await;
@@ -368,13 +655,28 @@ impl Model {
             // Another device writes on the server's head.
             10 => {
                 let head = self.live().await.chain_head.expect("a head");
-                let action = if self.rng.below(2) == 0 {
-                    Action::MetadataUpdate
-                } else {
-                    Action::Delete
+                let action = match self.rng.below(5) {
+                    0 | 1 => Action::MetadataUpdate,
+                    2 => Action::Replace,
+                    _ => Action::Delete,
                 };
                 let rival = self.act(head, action).await;
                 self.send(rival, fate).await;
+            }
+            11 => self.side_by_side().await,
+            12 => self.lose().await,
+            13 => {
+                self.log.push(format!("backup {}", self.backups.len()));
+                let backup = Box::new(self.server.index.backup());
+                self.backups.push((backup, self.purged));
+            }
+            14 => self.purge(fate).await,
+            // Another asset of the owner moves on.
+            15 => {
+                let next = self.beside.after(&self.beside_head, Action::DerivativeAdd);
+                self.server.store(&next).await;
+                self.server.reannounce(alice(), &next).await;
+                self.beside_head = next;
             }
             _ if self.rng.below(3) == 0 => {
                 self.log.push("hold".to_owned());
@@ -419,9 +721,48 @@ impl Model {
         chain
     }
 
+    /// Whether `head`'s own chain leaves the asset in the trash.
+    fn trashes(&self, head: Hash32) -> bool {
+        let mut below = std::iter::successors(Some(head), |hash| self.core(*hash).kept_prior());
+        let moved = below.find_map(|hash| {
+            let core = self.core(hash);
+            match core.action {
+                Action::Delete => Some(true),
+                Action::Create | Action::TrashRestore => Some(false),
+                _ => core.checkpoint.as_ref().map(|_| false),
+            }
+        });
+        moved == Some(true)
+    }
+
+    /// Every record `head` leads to, those included that only a checkpoint's run leads to.
+    fn reach_of(&self, head: Hash32) -> BTreeSet<Hash32> {
+        let mut reach = BTreeSet::new();
+        let mut open = vec![head];
+        while let Some(hash) = open.pop() {
+            if reach.insert(hash) {
+                open.extend(self.core(hash).predecessors());
+            }
+        }
+        reach
+    }
+
     async fn check(&self) {
         let live = self.live().await;
-        let rebuilt = row_of(&*self.server.rebuilt().await, &self.asset).await;
+        let rebuilt = self.server.rebuilt().await;
+        let rebuilt = rebuilt.read(&self.asset.asset_id()).await.expect("read");
+        let Some(rebuilt) = rebuilt else {
+            // Only a purge lets go of the create, and nothing else says which album it was in. One
+            // that emptied a row which was trashed and restored again since left nothing to show.
+            let create = address(&self.signed[&self.chain[0]].0);
+            let stored = self.server.blobs.stat(&create).await.expect("stat");
+            assert!(
+                stored.is_none() || self.purged && !live.is_publishable(),
+                "no row: {}",
+                self.log.join("\n")
+            );
+            return;
+        };
         let history = || {
             format!(
                 "{}\nlive {live:#?}\nrebuilt {rebuilt:#?}",
@@ -441,29 +782,62 @@ impl Model {
             .map(|hash| ContentAddress::parse(&hash.to_hex()).expect("an address"))
             .collect();
         let referenced: BTreeSet<&ContentAddress> = rebuilt.chain().collect();
+        let mut swept = false;
         for address in &chain {
             let stored = self.server.blobs.stat(address).await.expect("stat");
+            swept |= stored.is_none();
+            // A purge ends the references of the chain; what the live row has is asked below.
             assert!(
-                stored.is_none() || referenced.contains(address),
+                self.purged || stored.is_none() || referenced.contains(address),
                 "{address} of the head's chain is collectable: {}",
                 history()
             );
         }
+        let mut held = chain;
+        for taken in &self.taken {
+            for hash in self.reach_of(*taken) {
+                let address = ContentAddress::parse(&hash.to_hex()).expect("an address");
+                held.insert(address);
+            }
+        }
         for address in referenced {
-            assert!(chain.contains(address), "{address} strays: {}", history());
+            assert!(held.contains(address), "{address} strays: {}", history());
         }
 
-        if rebuilt.chain_head == live.chain_head {
-            assert_eq!(
-                (rebuilt.state, rebuilt.retention_until, &rebuilt.named),
-                (live.state, live.retention_until, &live.named),
+        // An index that lost something may hold a record the head goes back to as it once was.
+        let same = rebuilt.chain_head == live.chain_head && !self.disturbed;
+        if !self.uncertain || same {
+            // A purge lets go of the records that said where the asset was. The ledger does not
+            // either when the purge has no answer, or when an index from before it came back. The
+            // asset is then rebuilt live.
+            let unsaid = swept && (self.unpurged || self.unconfirmed);
+            let unsaid = unsaid && live.state == AssetState::Tombstoned || self.either;
+            if unsaid && rebuilt.state != live.state {
+                return;
+            }
+            assert_eq!(rebuilt.state, live.state, "{}", history());
+            // The delete may be gone too, and its floor with it. The row still has one.
+            let floor = (rebuilt.retention_until, live.retention_until);
+            assert!(
+                floor.0 == floor.1 || self.purged && floor.0.is_some(),
                 "{}",
                 history()
             );
-            assert_eq!(roles(&rebuilt), roles(&live), "{}", history());
+            // After a purge the record that named the original may be gone from the store.
+            assert!(self.purged || rebuilt.named == live.named, "{}", history());
+            if self.unpurged && (swept || live.state == AssetState::Tombstoned) {
+                return;
+            }
+            let (kept, needed) = (roles(&rebuilt), roles(&live));
+            assert!(
+                kept == needed || (self.purged || self.disturbed) && kept.is_superset(&needed),
+                "{}",
+                history()
+            );
             for address in live.references() {
+                let stored = self.server.blobs.stat(address).await.expect("stat");
                 assert!(
-                    rebuilt.references().any(|held| held == address),
+                    stored.is_none() || rebuilt.references().any(|held| held == address),
                     "{address} is dropped: {}",
                     history()
                 );
@@ -479,10 +853,30 @@ fn short(hash: Hash32) -> String {
     hash.to_hex()[..8].to_owned()
 }
 
-async fn run(seed: u64) {
+/// The op a record is sent as.
+fn action_of(core: &ManifestCore) -> OpAction {
+    match core.action {
+        Action::Delete => OpAction::Delete,
+        Action::TrashRestore => OpAction::TrashRestore,
+        Action::DerivativeAdd | Action::DerivativeReplace => OpAction::Derivative,
+        Action::Replace => OpAction::Replace,
+        Action::Create | Action::MetadataUpdate => OpAction::MetadataUpdate,
+    }
+}
+
+/// The number `name` sets, or the committed one.
+fn setting(name: &str, committed: u64) -> u64 {
+    let set = std::env::var(name).ok();
+    set.map_or(committed, |set| set.parse().expect("a number"))
+}
+
+async fn run(seed: u64, steps: u64) {
     let mut model = Model::new(seed).await;
-    for _ in 0..=model.rng.below(STEPS) {
+    for _ in 0..=model.rng.below(steps) {
         model.step().await;
+        if model.rng.below(8) == 0 {
+            model.check().await;
+        }
     }
     model.check().await;
     // One more answered write, and the ledger decides everything before it.
@@ -495,8 +889,9 @@ async fn run(seed: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_equals_the_live_row_whatever_the_history() {
-    let histories: Vec<_> = (1..=HISTORIES)
-        .map(|seed| (seed, tokio::spawn(run(seed))))
+    let steps = setting("CAPSULE_MODEL_STEPS", STEPS);
+    let histories: Vec<_> = (1..=setting("CAPSULE_MODEL_HISTORIES", HISTORIES))
+        .map(|seed| (seed, tokio::spawn(run(seed, steps))))
         .collect();
     let mut failed = Vec::new();
     for (seed, history) in histories {

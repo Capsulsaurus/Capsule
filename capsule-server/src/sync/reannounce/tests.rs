@@ -30,6 +30,7 @@ use crate::upload::{
 };
 
 mod model;
+mod order;
 
 const ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e70";
 const OTHER_ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e71";

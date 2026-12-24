@@ -40,6 +40,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One lock rather than two maps with two locks, because the sequence counter and the row it
 /// stamps must move together — that is the entire point (see [`super`]).
 #[derive(Debug, Default)]
+#[cfg_attr(test, derive(Clone))]
 struct Inner {
     rows: BTreeMap<AssetId, AssetRow>,
     /// The sequence number each already-applied lifecycle manifest minted, by its content hash.
@@ -472,6 +473,22 @@ impl InMemoryAssetIndex {
             store: "asset-index",
             detail: "the write's authority was read and its write never run".to_owned(),
         })
+    }
+
+    /// Copy what the index holds now, as a database backup does, and answer what puts it back.
+    #[cfg(test)]
+    pub(crate) fn backup(&self) -> impl Fn(&Self) + Send + Sync + 'static {
+        let held = lock(&self.inner).clone();
+        move |index| *lock(&index.inner) = held.clone()
+    }
+
+    /// Lose the row of `asset`, as an index rebuilt without it has: nothing is remembered of any
+    /// write, and the numbers stay minted.
+    #[cfg(test)]
+    pub(crate) fn lose(&self, asset: &AssetId) {
+        let mut inner = lock(&self.inner);
+        inner.rows.remove(asset);
+        inner.applied.clear();
     }
 
     /// The receipt log this index appends to.

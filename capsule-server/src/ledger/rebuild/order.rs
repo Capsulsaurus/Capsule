@@ -1,0 +1,596 @@
+//! Which record of an asset the ledger makes its head, and what the row holds below it.
+//!
+//! The index numbers every write it takes, and the ledger records the number once the index has
+//! answered. So the numbers order the writes, and the highest is the head. They do not always rise
+//! along the ledger: writes that ran side by side are entered in any order, and an index that came
+//! back from an older backup gives its later numbers out again. An entry without an answer may be a
+//! write the index refused, and is followed only from the head that the answered ones decide.
+//!
+//! What the row holds is then read back from the head, along the record each one follows. Nothing
+//! here reads a store.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::provenance::{Action, Checkpoint, ManifestCore};
+use jiff::Timestamp;
+
+use crate::blob::ContentAddress;
+use crate::index::{AssetState, NamedBlobs};
+use crate::ledger::directory::Refusal;
+
+/// The index's answer to a write, as the ledger recorded it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Answer {
+    /// The ledger position of the entry that holds it.
+    pub(super) seq: u64,
+    /// The number the write was given, when the row was published.
+    pub(super) number: Option<u64>,
+}
+
+/// One ledger entry of a provenance record.
+#[derive(Debug, Clone)]
+pub(super) struct Entry {
+    /// Its position in the ledger.
+    pub(super) seq: u64,
+    pub(super) answer: Option<Answer>,
+    /// The upload that brought it, for a custody entry.
+    pub(super) upload: Option<String>,
+    /// The digest of the record, which is its address.
+    pub(super) key: Hash32,
+    pub(super) address: ContentAddress,
+    /// The chain-head hash, when the ledger recorded one.
+    pub(super) hash: Option<Hash32>,
+    /// What the record says, or `None` when the store has lost it, as it does after a purge. It
+    /// still has its place in the order.
+    pub(super) core: Option<ManifestCore>,
+    pub(super) size: u64,
+    /// The original and the metadata blob the row is pointed at, each when this entry moves it.
+    pub(super) names: NamedBlobs,
+    /// The state it leaves the asset in with its retention floor, when it moves that.
+    pub(super) state: Option<(AssetState, Option<Timestamp>)>,
+    /// A blob it names that the store does not hold.
+    pub(super) lacks: Option<ContentAddress>,
+    /// Whether it is no checkpoint, or one whose run is linked as it lists it.
+    pub(super) linked: bool,
+    /// Why its device signature is not vouched for.
+    pub(super) refusal: Option<Refusal>,
+    /// When the server took it, for a lifecycle write.
+    pub(super) at: Option<Timestamp>,
+}
+
+impl Entry {
+    fn action(&self) -> Option<Action> {
+        self.core.as_ref().map(|core| core.action)
+    }
+
+    fn checkpoint(&self) -> Option<&Checkpoint> {
+        self.core.as_ref()?.checkpoint.as_ref()
+    }
+
+    /// Whether the record says by itself where it leaves the asset.
+    fn sets_state(&self) -> bool {
+        let moves = [Action::Create, Action::Delete, Action::TrashRestore];
+        self.checkpoint().is_some() || self.action().is_some_and(|it| moves.contains(&it))
+    }
+
+    fn follows(&self, key: &Hash32) -> bool {
+        self.core.as_ref().is_some_and(|core| core.follows(key))
+    }
+}
+
+/// The entries of one asset, in ledger order.
+#[derive(Debug, Default)]
+pub(super) struct Entries {
+    held: Vec<Entry>,
+    /// The entries of each record.
+    of: BTreeMap<Hash32, Vec<usize>>,
+    /// What each upload brought. A re-announced row is one upload of many blobs.
+    uploads: BTreeMap<String, BTreeSet<Hash32>>,
+    /// Every number the asset is known to have had, by any role, with the entry of the answer.
+    numbers: Vec<Answer>,
+    /// The last retention purge the index confirmed.
+    pub(super) purge: Option<u64>,
+    /// The last one the index was asked for, confirmed or not, and when. The retention floor had
+    /// passed by then.
+    elapsed: Option<(u64, Option<Timestamp>)>,
+}
+
+/// Where the entries stand, as far as their records do not say it.
+#[derive(Debug, Default)]
+struct Places {
+    /// What an entry goes on from, when its own record is lost or names one the ledger lacks.
+    after: BTreeMap<usize, usize>,
+    /// The entries that made their record the head.
+    heads: BTreeSet<usize>,
+    /// Where the row came back after the index lost something.
+    back: Vec<u64>,
+}
+
+/// The row the entries decide.
+#[derive(Debug)]
+pub(super) struct Decided<'a> {
+    entries: &'a Entries,
+    /// The head and the entries it goes back through, newest first.
+    pub(super) below: Vec<&'a Entry>,
+    /// Every record the head goes back through or stands for, as far as the ledger says.
+    ancestry: BTreeSet<Hash32>,
+    /// The records the index is known to have taken.
+    taken: BTreeSet<Hash32>,
+    /// The ledger position the row goes back to: later than the first entry when the index lost the
+    /// row, or an older one came back.
+    pub(super) since: u64,
+    /// The position of the purge that emptied the row.
+    pub(super) purged: Option<u64>,
+    /// Whether the ledger lacks the answer to a write that the row went through.
+    pub(super) unanswered: bool,
+}
+
+impl Entries {
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    pub(super) fn push(&mut self, mut entry: Entry) {
+        // A row that was announced again is live at the last of the records it came with.
+        if let Some(before) = self.held.last_mut()
+            && entry.upload.is_some()
+            && before.upload == entry.upload
+            && before.key != entry.key
+        {
+            if !before.sets_state() {
+                before.state = None;
+            }
+            entry.state = entry.state.or(Some((AssetState::Visible, None)));
+        }
+        self.of.entry(entry.key).or_default().push(self.held.len());
+        self.held.push(entry);
+    }
+
+    /// Note a blob of any role that the upload `upload` brought.
+    pub(super) fn brought(&mut self, upload: &str, blob: Hash32) {
+        let blobs = self.uploads.entry(upload.to_owned()).or_default();
+        blobs.insert(blob);
+    }
+
+    /// Note a number the asset was given.
+    pub(super) fn numbered(&mut self, answer: Answer) {
+        self.numbers.push(answer);
+    }
+
+    /// Note a retention purge, and whether the index confirmed it.
+    pub(super) fn purge(&mut self, seq: u64, at: Option<Timestamp>, confirmed: bool) {
+        self.elapsed = Some((seq, at));
+        if confirmed {
+            self.purge = Some(seq);
+        }
+    }
+
+    /// The first record of the asset that the store still has.
+    pub(super) fn first(&self) -> Option<&ManifestCore> {
+        self.held.iter().find_map(|entry| entry.core.as_ref())
+    }
+
+    /// The record `key`, as the ledger's entries of it have it.
+    pub(super) fn record(&self, key: &Hash32) -> Option<&Entry> {
+        self.of.get(key).map(|of| &self.held[of[0]])
+    }
+
+    /// The row these entries decide, or `None` when none of them is of a create or a replace.
+    pub(super) fn decide(&self) -> Option<Decided<'_>> {
+        if self.held.iter().all(|entry| entry.upload.is_none()) {
+            return None;
+        }
+        let mut places = Places::default();
+        let mut answered: Vec<(Answer, usize)> = (self.held.iter().enumerate())
+            .filter_map(|(at, entry)| Some((entry.answer?, at)))
+            .collect();
+        answered.sort_by_key(|(answer, at)| (answer.seq, *at));
+        let mut head: Option<usize> = None;
+        // Where the row came back last, and the position it was surely not back at yet.
+        let (mut since, mut gone) = (0, 0);
+        for (_, at) in &answered {
+            let Some(before) = head else {
+                head = Some(*at);
+                places.heads.insert(*at);
+                continue;
+            };
+            if !self.outranks(*at, before, &places) {
+                continue;
+            }
+            let entry = &self.held[*at];
+            let number = |at: usize| self.held[at].answer.map(|answer| answer.number);
+            // A lost record that was never answered is only known from what goes on from it.
+            let down = self.back_from(*at, &places);
+            if let Some(lost) = down.last().copied().filter(|last| last != at)
+                && self.held[lost].core.is_none()
+                && !self.is_whole(&self.held[lost])
+                && !down.contains(&before)
+                && !self.back_from(before, &places).contains(&lost)
+            {
+                places.after.insert(lost, before);
+            }
+            let is_create = entry.action() == Some(Action::Create);
+            let with_before = entry.upload.is_some() && entry.upload == self.held[before].upload;
+            let announced = entry.core.is_none() && self.is_whole(entry) && !with_before;
+            let goes_on = !is_create && !announced;
+            // The row was not at `before`: it had been lost, or an older index came back.
+            let came_back = !goes_on
+                || number(*at) < number(before)
+                || entry.core.is_some() && !self.goes_back_to(*at, before, &places);
+            let is_open = goes_on && self.before(*at, &places).is_none();
+            if is_open {
+                places.after.insert(*at, before);
+            }
+            if came_back && (!is_open || entry.core.is_none()) {
+                // An older index came back after the head it lost was answered.
+                let last = self.held[before].answer.filter(|_| goes_on);
+                since = last.map_or(entry.seq, |last| entry.seq.max(last.seq + 1));
+                gone = last.map_or(since, |last| last.seq + 1);
+                places.back.push(since);
+            }
+            // Two writes side by side are entered in any order, so the later one can be entered first.
+            since = since.min(entry.seq.max(gone));
+            head = Some(*at);
+            places.heads.insert(*at);
+        }
+
+        let mut taken = head.map_or_else(BTreeSet::new, |head| self.ancestry(head, &places));
+        taken.extend(answered.iter().map(|(_, at)| self.held[*at].key));
+
+        let purge = self.purge.filter(|purge| *purge > since);
+        if let Some(purge) = purge {
+            head = self.purged_at(head, since, purge, &places);
+        }
+        let purged = purge.filter(|purge| {
+            let below = head.map_or_else(Vec::new, |head| self.back_from(head, &places));
+            let then = below.iter().position(|at| self.held[*at].seq < *purge);
+            then.is_some_and(|then| {
+                // The index restores no purged row, so one that was restored since came back older.
+                let next = below[..then]
+                    .iter()
+                    .rev()
+                    .find_map(|at| self.held[*at].state);
+                let revived = next.is_some_and(|(state, _)| state == AssetState::Visible);
+                let then = below[then];
+                !revived && self.was_trashed(then, &places)
+            })
+        });
+        let head = self.follow(head, since, purged.is_some(), &places)?;
+        // A row needs its head's record, but for the one that a purge has emptied.
+        let head = self.back_from(head, &places).into_iter().find(|at| {
+            let entry = &self.held[*at];
+            entry.core.is_some() || purged.is_some_and(|purge| entry.seq < purge)
+        })?;
+
+        let below: Vec<&Entry> = (self.back_from(head, &places).into_iter())
+            .map(|at| &self.held[at])
+            .collect();
+        let answered = |entry: &&Entry| {
+            let of = &self.of[&entry.key];
+            of.iter().any(|at| self.held[*at].answer.is_some())
+        };
+        Some(Decided {
+            entries: self,
+            unanswered: !below.iter().all(answered),
+            ancestry: self.ancestry(head, &places),
+            below,
+            taken,
+            since,
+            purged,
+        })
+    }
+
+    /// Whether `entry` is of a row that was announced again: only that brings many blobs at once.
+    fn is_whole(&self, entry: &Entry) -> bool {
+        let brought = entry.upload.as_ref().and_then(|it| self.uploads.get(it));
+        brought.is_some_and(|blobs| blobs.len() > 1)
+    }
+
+    /// Whether the answered entry `at` makes its record the head in place of `head`.
+    fn outranks(&self, at: usize, head: usize, places: &Places) -> bool {
+        let (entry, held) = (&self.held[at], &self.held[head]);
+        // A re-announced row, which the index had lost, or a record that names the head.
+        if self.is_whole(entry) || entry.follows(&held.key) {
+            return true;
+        }
+        let (Some(answer), Some(last)) = (entry.answer, held.answer) else {
+            return false;
+        };
+        let answered_before = |same: fn(&Answer, &Answer) -> bool| {
+            let of = self.of[&entry.key].iter();
+            of.filter_map(|at| self.held[*at].answer)
+                .any(|before| before.seq < answer.seq && same(&before, &answer))
+        };
+        // Where a record between them is lost, the head may go back to it unseen.
+        let unseen = || {
+            let below = self.back_from(head, places);
+            below.into_iter().any(|at| self.held[at].core.is_none())
+        };
+        // Whether this may be the answer to an earlier try, which had none of its own.
+        let tried_before = || {
+            let mut of = self.of[&entry.key].iter();
+            answer.number < last.number
+                && of.any(|of| {
+                    let tried = &self.held[*of];
+                    tried.answer.is_none_or(|it| it == answer) && tried.seq < last.seq
+                })
+        };
+        let is_retry = (answered_before(|a, b| a.number == b.number) || tried_before()) && unseen();
+        if is_retry {
+            return false;
+        }
+        if !self.ancestry(head, places).contains(&entry.key) {
+            // A lower number is an earlier write, unless it was sent after the head was answered.
+            // Then an older index came back and gave the number out again.
+            return answer.number >= last.number || entry.seq > last.seq;
+        }
+        // The row holds it already, so this answers a retry with a number the asset has had. A new
+        // number is given only to a write, which an older index took again.
+        let earlier = |known: &&Answer| known.seq < answer.seq;
+        let Some(number) = answer.number else {
+            return false;
+        };
+        let had = (self.numbers.iter().filter(earlier)).any(|known| known.number == Some(number));
+        !had && (Some(number) > last.number || answered_before(|_, _| true) && !tried_before())
+    }
+
+    /// The head before a purge the index confirmed: it was in the trash, so a delete that has no
+    /// answer was taken when nothing else put it there.
+    fn purged_at(
+        &self,
+        head: Option<usize>,
+        since: u64,
+        purge: u64,
+        places: &Places,
+    ) -> Option<usize> {
+        // What was written since the purge says nothing of the row it found.
+        let then = head.and_then(|head| self.head_at(head, purge, places));
+        if then != head || then.is_some_and(|then| self.was_trashed(then, places)) {
+            return head;
+        }
+        let tried = self.held.iter().enumerate().rev().find(|(at, entry)| {
+            entry.answer.is_none()
+                && (since..purge).contains(&entry.seq)
+                && self.is_trashed(*at, places)
+                && (entry.core.is_none()
+                    || head.is_none_or(|head| self.goes_back_to(*at, head, places)))
+        });
+        tried.map(|(at, _)| at).or(head)
+    }
+
+    /// Whether a purge can have found the row at `at`: in the trash, or at a record that is lost and so
+    /// cannot say otherwise.
+    fn was_trashed(&self, at: usize, places: &Places) -> bool {
+        self.held[at].core.is_none() || self.is_trashed(at, places)
+    }
+
+    /// Where the row that is now at `head` was at the ledger position `seq`.
+    fn head_at(&self, head: usize, seq: u64, places: &Places) -> Option<usize> {
+        let mut below = self.back_from(head, places).into_iter();
+        below.find(|at| self.held[*at].seq < seq)
+    }
+
+    /// Go on from `head` through the entries without an answer, as the index may have: each follows
+    /// the one before it, and none was tried before the head was.
+    fn follow(
+        &self,
+        head: Option<usize>,
+        since: u64,
+        purged: bool,
+        places: &Places,
+    ) -> Option<usize> {
+        let open = || {
+            let open = self.held.iter().enumerate();
+            open.filter(|(_, entry)| entry.answer.is_none() && entry.core.is_some())
+        };
+        let mut head = head.or_else(|| Some(open().find(|(_, it)| it.upload.is_some())?.0))?;
+        // The first time the head can have been taken, which is not before what it follows was, nor
+        // before any write with a lower number.
+        let first = |tried: u64, at: usize| {
+            let of = self.of[&self.held[at].key].iter().map(|at| &self.held[*at]);
+            // One with an answer was taken, even if what it follows was entered after it.
+            let mut taken =
+                of.filter(|of| of.seq >= tried || of.seq >= since && of.answer.is_some());
+            taken.next().map_or(tried, |of| of.seq.max(tried))
+        };
+        let number = |at: usize| self.held[at].answer.and_then(|answer| answer.number);
+        let lower = (0..self.held.len()).filter(|at| {
+            self.held[*at].seq >= since && number(*at).is_some() && number(*at) < number(head)
+        });
+        let least = lower.map(|at| first(since, at)).max().unwrap_or(since);
+        let below = self.back_from(head, places).into_iter().rev();
+        let tried = below.fold(least, first);
+        for (at, entry) in open().filter(|(_, entry)| entry.seq > tried) {
+            let held = &self.held[head];
+            let next = |entry: &Entry| {
+                let prior = entry.core.as_ref().and_then(|it| it.prior_provenance_hash);
+                prior == Some(held.key)
+            };
+            let revives = entry.checkpoint().is_some()
+                || matches!(entry.state, Some((AssetState::Visible, _)));
+            // A purge that the index confirmed refuses what would bring the asset back.
+            if entry.action() == Some(Action::Create) || purged && revives {
+                continue;
+            }
+            let follows = if entry.checkpoint().is_none() {
+                next(entry) || entry.upload.is_some() && entry.upload == held.upload
+            } else {
+                // A checkpoint is taken only when nothing else goes on from the head.
+                let else_next = |(_, other): (usize, &Entry)| {
+                    other.seq > entry.seq && other.checkpoint().is_none() && next(other)
+                };
+                // Its run cannot be read where the head's own record was let go of, and only a
+                // checkpoint or a purge lets go of one.
+                let linked = entry.linked || held.core.is_none();
+                linked && entry.follows(&held.key) && !open().any(else_next)
+            };
+            if follows && !self.goes_back_to(head, at, places) {
+                head = at;
+            }
+        }
+        Some(head)
+    }
+
+    /// The entry that `at` goes on from: the last one before its answer of the record it names.
+    fn before(&self, at: usize, places: &Places) -> Option<usize> {
+        let entry = &self.held[at];
+        let until = entry.answer.map_or(entry.seq, |answer| answer.seq);
+        let named = entry.core.as_ref().and_then(ManifestCore::kept_prior);
+        let named = named.and_then(|prior| {
+            let of = self.of.get(&prior)?.iter().rev().copied();
+            let of = of.filter(|at| self.held[*at].seq < until);
+            // The one that made it the head, of those since the row came back. A retry says nothing
+            // of its place.
+            let back = places.back.iter().rev().find(|back| **back < until);
+            let since = |at: &usize| back.is_none_or(|back| self.held[*at].seq >= *back);
+            let head = |at: &usize| places.heads.contains(at);
+            let known = |at: &usize| self.held[*at].core.is_some() || places.after.contains_key(at);
+            let newest = |mut of: Vec<usize>| {
+                of.sort_by_key(|at| (!head(at), !known(at)));
+                of.first().copied()
+            };
+            newest(of.clone().filter(since).collect()).or_else(|| newest(of.collect()))
+        });
+        named.or_else(|| places.after.get(&at).copied())
+    }
+
+    /// `from` and every entry it goes back through, newest first.
+    fn back_from(&self, from: usize, places: &Places) -> Vec<usize> {
+        let mut seen = BTreeSet::new();
+        std::iter::successors(Some(from), |at| self.before(*at, places))
+            .take_while(|at| seen.insert(*at))
+            .collect()
+    }
+
+    fn is_trashed(&self, at: usize, places: &Places) -> bool {
+        let below = self.back_from(at, places);
+        let state = below.into_iter().find_map(|at| self.held[at].state);
+        state.is_some_and(|(state, _)| state == AssetState::Tombstoned)
+    }
+
+    /// Every record that `from` goes back through or stands for, and itself.
+    fn ancestry(&self, from: usize, places: &Places) -> BTreeSet<Hash32> {
+        let mut ancestry = BTreeSet::new();
+        let mut open: Vec<Hash32> = (self.back_from(from, places).into_iter())
+            .map(|at| self.held[at].key)
+            .collect();
+        while let Some(key) = open.pop() {
+            if ancestry.insert(key)
+                && let Some(core) = self.record(&key).and_then(|it| it.core.as_ref())
+            {
+                open.extend(core.predecessors());
+            }
+        }
+        ancestry
+    }
+
+    fn goes_back_to(&self, from: usize, to: usize, places: &Places) -> bool {
+        let to = self.held[to].key;
+        self.held[from].follows(&to) || self.ancestry(from, places).contains(&to)
+    }
+}
+
+impl<'a> Decided<'a> {
+    pub(super) fn head(&self) -> &'a Entry {
+        self.below[0]
+    }
+
+    /// The newest record of the head's chain that the store has, or else the asset's first.
+    pub(super) fn core(&self) -> Option<&'a ManifestCore> {
+        let held = self.below.iter().find_map(|entry| entry.core.as_ref());
+        held.or_else(|| self.entries.first())
+    }
+
+    /// The state of the row, with its retention floor.
+    pub(super) fn state(&self) -> (AssetState, Option<Timestamp>) {
+        let set = self.below.iter().find(|entry| entry.state.is_some());
+        let (mut state, floor) =
+            (set.and_then(|entry| entry.state)).unwrap_or((AssetState::Visible, None));
+        // A purge the index confirmed found the asset in the trash, whatever is left to say so.
+        let is_purged = self.purged.is_some() && set.is_none_or(|entry| !self.keeps(entry.seq));
+        if is_purged {
+            state = AssetState::Tombstoned;
+        }
+        if state == AssetState::Visible {
+            return (state, None);
+        }
+        // The purge lets go of the delete's record, and the floor it set is gone with it. The row
+        // still needs one, or a late restore would be taken.
+        let first = set.filter(|entry| entry.core.is_none());
+        let first = first.and_then(|entry| self.entries.record(&entry.key));
+        let elapsed = (self.entries.elapsed)
+            .filter(|(purge, _)| is_purged || first.is_some_and(|entry| entry.seq < *purge));
+        (state, floor.or(elapsed.and_then(|(_, at)| at)))
+    }
+
+    /// The original and the metadata blob the row names.
+    pub(super) fn names(&self) -> NamedBlobs {
+        let named = |of: fn(&NamedBlobs) -> &Option<ContentAddress>| {
+            (self.below.iter()).find_map(|entry| of(&entry.names).clone())
+        };
+        NamedBlobs {
+            original: named(|names| &names.original),
+            metadata: named(|names| &names.metadata),
+        }
+    }
+
+    /// Whether the ledger holds an entry at `seq` that a purge has not emptied.
+    pub(super) fn keeps(&self, seq: u64) -> bool {
+        self.purged.is_none_or(|purge| seq > purge)
+    }
+
+    /// The records the row refers to in its own right, oldest first and the head last: each one the
+    /// index is known to have taken, whether or not the head goes back to it, and each one the head
+    /// does go back to.
+    pub(super) fn roots(&self) -> Vec<&'a Entry> {
+        let mut seen = BTreeSet::from([self.head().key]);
+        let mut roots: Vec<&Entry> = (self.entries.held.iter())
+            .filter(|entry| entry.core.is_some())
+            .filter(|entry| self.taken.contains(&entry.key) || self.ancestry.contains(&entry.key))
+            .filter(|entry| self.keeps(entry.seq))
+            .filter(|entry| seen.insert(entry.key))
+            .collect();
+        let of_head = &self.entries.of[&self.head().key];
+        if of_head
+            .iter()
+            .any(|at| self.keeps(self.entries.held[*at].seq))
+        {
+            roots.push(self.head());
+        }
+        roots
+    }
+
+    /// Whether a checkpoint that the index is known to have taken stands for the record `address`.
+    pub(super) fn released(&self, address: &ContentAddress) -> bool {
+        let stands = |key: &Hash32| {
+            let run = self.entries.record(key)?.checkpoint()?;
+            let mut replaced = run.replaced.iter();
+            Some(replaced.any(|hash| hash.to_hex() == address.as_str()))
+        };
+        self.taken.iter().any(|key| stands(key) == Some(true))
+    }
+
+    /// The records of the head's chain that no directory vouched for at any of their entries.
+    pub(super) fn refused(&self) -> Vec<(ContentAddress, Refusal)> {
+        let refused = |entry: &Entry| {
+            let of = &self.entries.of[&entry.key];
+            let vouched = of.iter().any(|at| self.entries.held[*at].refusal.is_none());
+            let refusal = entry.refusal.filter(|_| !vouched)?;
+            Some((entry.address.clone(), refusal))
+        };
+        (self.ancestry.iter())
+            .filter_map(|key| refused(self.entries.record(key)?))
+            .collect()
+    }
+
+    /// The highest of `numbers`, each beside the ledger position of its answer, that the row had
+    /// since it last came back.
+    pub(super) fn number(&self, numbers: &[(u64, u64)]) -> Option<u64> {
+        let since = numbers.iter().filter(|(seq, _)| *seq >= self.since);
+        since.map(|(_, number)| *number).max()
+    }
+}
+
+#[cfg(test)]
+mod tests;
