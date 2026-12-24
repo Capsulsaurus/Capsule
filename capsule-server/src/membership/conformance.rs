@@ -24,7 +24,8 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{
-    Listing, MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord,
+    Block, BlockOutcome, Listing, MAX_BLOCKS, MemberRole, Membership, MembershipStore, Revocation,
+    RosterOutcome, RosterRecord,
 };
 use crate::moderation::{ModerationAction, ModerationEvent, ModerationStore, Standing};
 use crate::store::{AlbumId, StoreError, UserId};
@@ -793,6 +794,122 @@ pub async fn a_suspended_owner_publishes_only_rosters_that_grant_nothing(
         "publish another owner's roster",
     );
     assert!(matches!(other, RosterOutcome::Applied(_)), "{other:?}");
+}
+
+// ===========================================================================================
+// Blocks
+// ===========================================================================================
+
+/// The album of `case` that [`a_block_closes_the_blockers_albums_until_it_is_lifted`] publishes to,
+/// and its owner. A store that reads the owner from the album's own row needs one first.
+pub(crate) fn blocked_albums() -> [(AlbumId, UserId); 3] {
+    [
+        (album("block"), user("block", "ada")),
+        (album("block-bobs"), user("block", "bob")),
+        (album("block-carols"), user("block", "carol")),
+    ]
+}
+
+/// A block shuts the account out of the blocker's albums at once, and only those, and lets neither
+/// give the other access. Lifting it restores what the rosters say.
+///
+/// Apart from [`run_all`] because it needs the owners' standing and their albums.
+pub async fn a_block_closes_the_blockers_albums_until_it_is_lifted(h: &dyn Harness) {
+    let [(adas, ada), (_, bob), (_, carol)] = blocked_albums();
+    let writer = MemberRole::Writer;
+    let publish = async |owner: &UserId, case: &str, version: u64, members: &[&UserId]| {
+        let members = members.iter().map(|user| ((*user).clone(), writer));
+        let roster = roster(case, version, version, "");
+        let outcome = h
+            .members()
+            .apply_roster_by(owner, roster, members.collect());
+        ok(outcome.await, "publish a roster")
+    };
+    let block = async |since: Timestamp| {
+        ok(
+            h.members().set_block(&ada, &bob, since).await,
+            "block an account",
+        )
+    };
+    for (owner, case, members) in [
+        (&ada, "block", [&bob, &carol]),
+        (&carol, "block-carols", [&bob, &ada]),
+    ] {
+        let first = publish(owner, case, 1, &members).await;
+        assert!(matches!(first, RosterOutcome::Applied(_)), "{first:?}");
+    }
+
+    let since = Timestamp::from_microsecond(1_700_000_000_000_001).expect("an instant");
+    let blocked = BlockOutcome::Blocked {
+        since,
+        albums: vec![adas.clone()],
+    };
+    assert_eq!(block(since).await, blocked);
+    let later = since + SignedDuration::from_secs(60);
+    assert_eq!(
+        block(later).await,
+        blocked,
+        "a second request moves nothing"
+    );
+    let listed = vec![Block {
+        user: bob.clone(),
+        since,
+    }];
+    assert_eq!(ok(h.members().blocks_of(&ada).await, "read"), listed);
+    assert_eq!(ok(h.members().blocks_of(&bob).await, "read"), vec![]);
+
+    let member = Membership::Member {
+        role: writer,
+        granted_epoch: 1,
+    };
+    let shut_out = Membership::Revoked(Revocation {
+        at_version: 1,
+        at_epoch: 1,
+    });
+    assert_eq!(membership(h, "block", &bob).await, shut_out);
+    assert_eq!(membership(h, "block", &carol).await, member);
+    assert_eq!(membership(h, "block-carols", &bob).await, member);
+    let live: Vec<bool> = ok(h.members().listings(&bob).await, "read listings")
+        .into_iter()
+        .map(|listing| listing.live)
+        .collect();
+    assert_eq!(live, [false, true]);
+
+    // Listing who is listed already gives nothing new. Neither may give the other access.
+    let same = publish(&ada, "block", 2, &[&bob, &carol]).await;
+    assert!(matches!(same, RosterOutcome::Applied(_)), "{same:?}");
+    let refused = publish(&bob, "block-bobs", 1, &[&carol, &ada]).await;
+    assert_eq!(refused, RosterOutcome::Blocked { user: ada.clone() });
+    let removed = publish(&ada, "block", 3, &[&carol]).await;
+    assert!(matches!(removed, RosterOutcome::Applied(_)), "{removed:?}");
+    let refused = publish(&ada, "block", 4, &[&carol, &bob]).await;
+    assert_eq!(refused, RosterOutcome::Blocked { user: bob.clone() });
+
+    assert!(ok(h.members().lift_block(&ada, &bob).await, "unblock"));
+    assert!(!ok(h.members().lift_block(&ada, &bob).await, "unblock"));
+    let again = publish(&ada, "block", 4, &[&carol, &bob]).await;
+    assert!(matches!(again, RosterOutcome::Applied(_)), "{again:?}");
+    let member = Membership::Member {
+        role: writer,
+        granted_epoch: 4,
+    };
+    assert_eq!(membership(h, "block", &bob).await, member);
+}
+
+/// One account's list has an end, and a full one still answers for who is on it.
+pub async fn an_accounts_blocks_are_bounded(h: &dyn Harness) {
+    let blocker = user("bounded", "blocker");
+    let since = Timestamp::UNIX_EPOCH;
+    let block = async |n: usize| {
+        let blocked = user("bounded", &format!("{n:05}"));
+        let outcome = h.members().set_block(&blocker, &blocked, since).await;
+        ok(outcome, "block an account")
+    };
+    for n in 0..MAX_BLOCKS {
+        assert_ne!(block(n).await, BlockOutcome::Full);
+    }
+    assert_eq!(block(MAX_BLOCKS).await, BlockOutcome::Full);
+    assert_ne!(block(0).await, BlockOutcome::Full);
 }
 
 // ===========================================================================================

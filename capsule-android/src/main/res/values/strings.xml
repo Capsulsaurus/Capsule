@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">You\'ve reached the limit of shared albums you can follow from other servers. Remove one to add another.</string>
     <string name="error_federation_unavailable">Capsule couldn\'t reach the federation records. Please try again.</string>
     <string name="error_moderation_account_suspended">Your account is suspended. You can\'t upload or share until it\'s reinstated.</string>
+    <string name="error_moderation_block_list_full">You already block as many people as this server allows. Unblock someone first.</string>
+    <string name="error_moderation_member_blocked">You can\'t share with this person because one of you has blocked the other.</string>
     <string name="error_moderation_report_at_capacity">This server is handling too many reports right now. Please wait and try again.</string>
     <string name="error_moderation_report_malformed">That report isn\'t valid.</string>
     <string name="error_moderation_report_rate_limited">Too many reports from this source. Please wait and try again.</string>

@@ -236,6 +236,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::upgrade::begin_album_upgrade,
                     routes::upgrade::abort_album_upgrade,
                     routes::roster::publish_album_roster,
+                    routes::moderation::block_account,
+                    routes::moderation::unblock_account,
                     routes::upload::cancel_upload,
                     routes::hand_off::register_hand_off,
                     routes::hand_off::start_hand_off,
@@ -366,6 +368,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::activity::list_activity,
                     routes::blob::get_blob_chunk_hashes,
                     routes::hand_off::read_hand_off,
+                    routes::moderation::list_blocks,
                 ]),
         )
         // The gated reads whose answers are compressed: the lists and the feed on the allowlist,

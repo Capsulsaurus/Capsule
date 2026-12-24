@@ -8219,6 +8219,14 @@
     "message": "Your account is suspended. You can't upload or share until it's reinstated.",
     "context": "HTTP 403 at POST /upload session creation: the account carries an admin/billing suspension flag. Distinct from quota and permission rejections so the client surfaces the right remediation. Suspension is an access-level action — the user's data is untouched and the block is reversible."
   },
+  "error.moderation.block_list_full": {
+    "message": "You already block as many people as this server allows. Unblock someone first.",
+    "context": "HTTP 409 on PUT /v1/moderation/blocks/{user_id}: the caller's own block list is at its fixed limit (10,000 accounts). Nothing was changed. Blocking somebody who is already on the list still succeeds."
+  },
+  "error.moderation.member_blocked": {
+    "message": "You can't share with this person because one of you has blocked the other.",
+    "context": "HTTP 403 on PUT /v1/albums/{album_id}/roster: the roster would give an album to an account its owner blocks, or that blocks the owner. The message does not say which. Nothing was changed; the rest of the roster can be published without that member. The refusal carries the member's id as user_id."
+  },
   "error.moderation.report_at_capacity": {
     "message": "This server is handling too many reports right now. Please wait and try again.",
     "context": "HTTP 429 on POST /v1/federation/reports: one of the report rate-limit stores (verified intake per reporting server, reports per reporting server, reports per reporting server and reported account, or the one-use report nonces) is holding as many distinct keys as it will hold, so this report could not be given a window of its own. Saturated by design rather than broken - distinct from error.moderation.report_rate_limited, which is this source's own report budget being spent, and from error.moderation.unavailable, which is a 500 meaning a store could not answer at all. Nothing is filed; it clears within the limiter window."

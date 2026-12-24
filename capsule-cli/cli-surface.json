@@ -4107,6 +4107,48 @@
       "name": "moderation",
       "subcommands": [
         {
+          "about": "Block an account: it can no longer see or add to your albums",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Block an account: it can no longer see or add to your albums\n\nNeither of you can add the other to an album while the block stands. It takes effect on the server at once. What they already downloaded stays with them, and somebody else's album that you are both in is not affected.",
+          "name": "block"
+        },
+        {
+          "about": "List the accounts you block",
+          "args": [
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "blocks"
+        },
+        {
           "about": "Show what the server's operator did to your account, and check that nothing is missing",
           "args": [
             {
@@ -4151,6 +4193,32 @@
           ],
           "long_about": "Show what the server's operator did to your account, and check that nothing is missing\n\nEvery entry is signed by the server. This library keeps the ones it has seen, so it can tell when one is changed or left out later. It also reports a photo the server stopped serving without saying why.",
           "name": "record"
+        },
+        {
+          "about": "Lift a block. The account is in your albums again if it still was when you blocked it",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "unblock"
         }
       ]
     },

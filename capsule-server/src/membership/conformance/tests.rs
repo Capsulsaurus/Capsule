@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use super::{
-    Harness, a_suspended_owner_publishes_only_rosters_that_grant_nothing, ok, roster, run_all,
-    suspend, user,
+    Harness, a_block_closes_the_blockers_albums_until_it_is_lifted,
+    a_suspended_owner_publishes_only_rosters_that_grant_nothing, ok, roster, run_all, suspend,
+    user,
 };
 use crate::membership::{InMemoryMembership, MemberRole, MembershipStore, RosterOutcome};
 use crate::moderation::{InMemoryModeration, ModerationStore as _, Standing, StandingFacts};
@@ -65,6 +66,16 @@ async fn the_in_memory_store_decides_an_owners_roster_on_their_standing() {
     };
     a_suspended_owner_publishes_only_rosters_that_grant_nothing(&harness, moderation.as_ref())
         .await;
+}
+
+#[tokio::test]
+async fn the_in_memory_store_keeps_a_block() {
+    let moderation = Arc::new(InMemoryModeration::new());
+    let harness = MemoryHarness {
+        members: InMemoryMembership::new().with_standing(moderation),
+    };
+    a_block_closes_the_blockers_albums_until_it_is_lifted(&harness).await;
+    super::an_accounts_blocks_are_bounded(&harness).await;
 }
 
 /// A store given no standing has nothing to decide an owner's roster on, so it refuses.

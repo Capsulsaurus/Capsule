@@ -152,6 +152,8 @@
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
 //! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
 //!   names both members and changes neither, and the run then changes both.
+//! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
+//!   `block`, `unblock` and `blocks` alike. What they do is `e2e_case_26`'s to cover.
 //! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
 //!   for push. What it reports is `e2e_case_25`'s to cover, over a real server.
 //! - `duplicates_json_lists_the_copies_and_what_keeping_one_did` — exit 0, one JSON document.
@@ -1408,6 +1410,24 @@ fn stack_json_changes_every_member_and_shows_it_first() {
     assert_eq!(listed(&scratch), 0);
     run_json(&scratch, &["stack", "restore", "--asset", &first]);
     assert_eq!(listed(&scratch), 1);
+}
+
+#[test]
+fn moderation_block_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    let somebody = "01937b7c-0000-7000-8000-0000000000b0";
+    let commands: [&[&str]; 3] = [
+        &["moderation", "block", somebody, "--json"],
+        &["moderation", "unblock", somebody, "--json"],
+        &["moderation", "blocks", "--json"],
+    ];
+    for command in commands {
+        let out = spawn(&scratch, command, "off");
+        assert!(!out.status.success(), "{command:?}");
+        assert!(out.stdout.is_empty(), "{command:?}");
+        let told = strip_ansi(&String::from_utf8_lossy(&out.stderr));
+        assert!(told.contains("not authenticated"), "{command:?}: {told}");
+    }
 }
 
 #[test]

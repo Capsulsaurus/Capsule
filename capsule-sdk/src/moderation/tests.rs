@@ -76,3 +76,22 @@ async fn an_entry_that_does_not_decode_is_a_fault_and_not_an_empty_record() {
         "{refused:?}"
     );
 }
+
+/// A refusal keeps its stable code, which is what tells a full list from an outage.
+#[tokio::test]
+async fn a_refused_block_carries_its_code() {
+    let id = Uuid::now_v7();
+    let body = format!(r#"{{"user_id":"{id}","since":"2026-12-24T00:00:00Z"}}"#);
+    let server = answering(200, body).await;
+    let blocked = client_for(&server).block(id).await.expect("it is blocked");
+    assert_eq!(blocked.user_id, id);
+
+    let body = r#"{"title":"Block list full","status":409,"detail":"full",
+        "code":"error.moderation.block_list_full"}"#;
+    let server = answering(409, body.to_owned()).await;
+    let refused = client_for(&server).block(id).await;
+    let Err(ModerationError::Status { status: 409, code }) = refused else {
+        panic!("a full list is refused: {refused:?}")
+    };
+    assert_eq!(code.as_deref(), Some("error.moderation.block_list_full"));
+}

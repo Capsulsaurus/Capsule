@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Vous avez atteint la limite d\'albums partagés d\'autres serveurs que vous pouvez suivre. Retirez-en un pour en ajouter un autre.</string>
     <string name="error_federation_unavailable">Capsule n\'a pas pu accéder aux données de fédération. Veuillez réessayer.</string>
     <string name="error_moderation_account_suspended">Votre compte est suspendu. Vous ne pouvez ni téléverser ni partager tant qu\'il n\'est pas rétabli.</string>
+    <string name="error_moderation_block_list_full">Vous bloquez déjà autant de personnes que ce serveur le permet. Débloquez d\'abord quelqu\'un.</string>
+    <string name="error_moderation_member_blocked">Vous ne pouvez pas partager avec cette personne, car l\'un de vous a bloqué l\'autre.</string>
     <string name="error_moderation_report_at_capacity">Ce serveur gère trop de signalements en ce moment. Veuillez patienter et réessayer.</string>
     <string name="error_moderation_report_malformed">Ce signalement n\'est pas valide.</string>
     <string name="error_moderation_report_rate_limited">Trop de signalements provenant de cette source. Veuillez patienter et réessayer.</string>

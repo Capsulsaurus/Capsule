@@ -190,6 +190,18 @@ pub enum RosterRejection {
         code: crate::problem::Code,
     },
 
+    /// The roster gives access to an account the owner blocks, or that blocks the owner.
+    #[error("a listed account and the album's owner do not share: one blocks the other")]
+    #[problem(status = 403, title = "Member blocked")]
+    MemberBlocked {
+        /// The account the roster has to leave out.
+        #[problem(extension)]
+        user_id: String,
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A collaborator could not answer.
     #[error("the roster could not be recorded")]
     #[problem(status = 503, title = "Service unavailable")]
@@ -306,6 +318,9 @@ fn decode(
 ///
 /// A suspended account is refused a roster that adds a member or raises a role,
 /// `403 error.moderation.account_suspended`; one that only removes members is admitted.
+///
+/// A roster that adds an account the owner blocks, or that blocks the owner, is refused,
+/// `403 error.moderation.member_blocked`.
 #[kynos::put(
     "/v1/albums/{album_id}/roster",
     operation_id = "publish_album_roster",
@@ -450,6 +465,13 @@ pub async fn publish_album_roster(
             tracing::info!(%user, %album, "a roster was refused: it grants access and the account is suspended");
             Err(RosterRejection::AccountSuspended {
                 code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            })
+        }
+        RosterOutcome::Blocked { user: member } => {
+            tracing::info!(%user, %album, %member, "a roster was refused: one of the two blocks the other");
+            Err(RosterRejection::MemberBlocked {
+                user_id: member.to_string(),
+                code: error_codes::MODERATION_MEMBER_BLOCKED.into(),
             })
         }
         RosterOutcome::EpochRegressed {

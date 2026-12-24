@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "このサーバーで許可されている人数の上限までブロックしています。先に誰かのブロックを解除してください。",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "どちらかが相手をブロックしているため、この人とは共有できません。",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "このサーバーは現在、多数の報告を処理しています。しばらくしてからもう一度お試しください。",
     "origin": "machine",

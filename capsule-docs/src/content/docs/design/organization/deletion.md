@@ -33,11 +33,11 @@ stateDiagram-v2
   Purged --> [*]
 ```
 
-| From    | Verb    | To      | Record                                                              | Refused when                                                             |
-| ------- | ------- | ------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| live    | delete  | trashed | a signed `delete` carrying its window                               | never; deleting a trashed asset again signs nothing and keeps its window |
-| trashed | restore | live    | a signed `trash-restore`                                            | it is the deadline or later                                              |
-| trashed | purge   | purged  | before the deadline, first a `delete` with a shorter window        | the asset is not in the trash                                            |
+| From    | Verb    | To      | Record                                                      | Refused when                                                             |
+| ------- | ------- | ------- | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
+| live    | delete  | trashed | a signed `delete` carrying its window                       | never; deleting a trashed asset again signs nothing and keeps its window |
+| trashed | restore | live    | a signed `trash-restore`                                    | it is the deadline or later                                              |
+| trashed | purge   | purged  | before the deadline, first a `delete` with a shorter window | the asset is not in the trash                                            |
 
 :::rules[States]{complete}
 

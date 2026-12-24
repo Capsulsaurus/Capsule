@@ -78,7 +78,7 @@ Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails
 | [](/reference/api/shares/)     | Issuing and revoking a share link, and the unauthenticated surface that serves one.                     | [](/design/share-links/)                                                                              |
 | [](/reference/api/drops/)      | Guest upload links, the unauthenticated drop surface, and the owner-side inbox and adoption.            | [](/design/web-upload/)                                                                               |
 | [](/reference/api/quota/)      | What the account has used, and what it is allowed.                                                      | [](/design/quota/)                                                                                    |
-| [](/reference/api/moderation/) | The account's own moderation record — every action taken against it, in order.                          | [](/design/moderation/)                                                                               |
+| [](/reference/api/moderation/) | The account's own moderation record, in order, and the accounts it blocks.                              | [](/design/moderation/)                                                                               |
 | [](/reference/api/federation/) | Server-to-server: refreshing a capability a peer holds, and receiving a moderation report from one.     | [](/design/federation/), [](/design/federation/pull/)                                                 |
 
 <!-- map:end -->

@@ -380,6 +380,12 @@ pub mod error_codes {
     /// `error.moderation.account_suspended`
     pub const MODERATION_ACCOUNT_SUSPENDED: &str = "error.moderation.account_suspended";
 
+    /// `error.moderation.block_list_full`
+    pub const MODERATION_BLOCK_LIST_FULL: &str = "error.moderation.block_list_full";
+
+    /// `error.moderation.member_blocked`
+    pub const MODERATION_MEMBER_BLOCKED: &str = "error.moderation.member_blocked";
+
     /// `error.moderation.report_at_capacity`
     pub const MODERATION_REPORT_AT_CAPACITY: &str = "error.moderation.report_at_capacity";
 

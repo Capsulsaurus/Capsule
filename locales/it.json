@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "Hai già bloccato il numero massimo di persone consentito da questo server. Sblocca prima qualcuno.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "Non puoi condividere con questa persona perché uno di voi ha bloccato l'altro.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "Al momento questo server sta gestendo troppe segnalazioni. Attendi e riprova.",
     "origin": "machine",

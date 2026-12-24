@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "Vous bloquez déjà autant de personnes que ce serveur le permet. Débloquez d'abord quelqu'un.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "Vous ne pouvez pas partager avec cette personne, car l'un de vous a bloqué l'autre.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "Ce serveur gère trop de signalements en ce moment. Veuillez patienter et réessayer.",
     "origin": "machine",

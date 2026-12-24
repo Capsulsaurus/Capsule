@@ -19,7 +19,9 @@ mod postgres_conformance {
         }
     }
 
-    use crate::membership::{MemberRole, Membership, RosterOutcome, RosterRecord};
+    use crate::membership::{
+        BlockOutcome, MAX_BLOCKS, MemberRole, Membership, RosterOutcome, RosterRecord,
+    };
     use crate::moderation::{ModerationStore as _, PostgresModeration};
     use crate::store::{AlbumId, UserId};
 
@@ -70,6 +72,46 @@ mod postgres_conformance {
             &moderation,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn the_postgres_store_keeps_a_block() {
+        let Some(database) = testing::start("the Postgres user blocks").await else {
+            return;
+        };
+        let (harness, _) = stores(&database);
+        let run = async |sql: &str, values: Vec<Value>| {
+            let statement = Statement::from_sql_and_values(DbBackend::Postgres, sql, values);
+            let done = database.connection().execute_raw(statement).await;
+            done.expect("the row is written");
+        };
+        for (album, owner) in conformance::blocked_albums() {
+            run(
+                "INSERT INTO albums (album_id, owner_id, protocol_version, created_at) \
+                 VALUES ($1, $2, '2026-01-01', 0)",
+                vec![
+                    Value::from(album.as_str().to_owned()),
+                    Value::from(owner.as_str().to_owned()),
+                ],
+            )
+            .await;
+        }
+        conformance::a_block_closes_the_blockers_albums_until_it_is_lifted(&harness).await;
+
+        run(
+            "INSERT INTO user_blocks (blocker, blocked, since) \
+             SELECT 'full', 'n' || n, 0 FROM generate_series(1, $1) AS n",
+            vec![Value::from(i64::try_from(MAX_BLOCKS).expect("a small cap"))],
+        )
+        .await;
+        let block = async |user: &str| {
+            let (full, user) = (UserId::new("full"), UserId::new(user));
+            let since = jiff::Timestamp::UNIX_EPOCH;
+            let outcome = harness.members.set_block(&full, &user, since).await;
+            outcome.expect("the store answers")
+        };
+        assert_eq!(block("one-more").await, BlockOutcome::Full);
+        assert_ne!(block("n1").await, BlockOutcome::Full);
     }
 
     /// A suspension that is committing when a roster arrives is waited for and refuses it, and

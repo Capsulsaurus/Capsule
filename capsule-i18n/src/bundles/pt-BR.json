@@ -2049,6 +2049,8 @@
   "error.federation.subscription_limit": "Você atingiu o limite de álbuns compartilhados de outros servidores que pode seguir. Remova um para adicionar outro.",
   "error.federation.unavailable": "O Capsule não conseguiu acessar os registros de federação. Tente novamente.",
   "error.moderation.account_suspended": "Sua conta está suspensa. Você não pode enviar nem compartilhar até que ela seja restabelecida.",
+  "error.moderation.block_list_full": "Você já bloqueou o máximo de pessoas que este servidor permite. Desbloqueie alguém primeiro.",
+  "error.moderation.member_blocked": "Você não pode compartilhar com esta pessoa porque um de vocês bloqueou o outro.",
   "error.moderation.report_at_capacity": "Este servidor está lidando com muitas denúncias no momento. Aguarde e tente novamente.",
   "error.moderation.report_malformed": "Essa denúncia não é válida.",
   "error.moderation.report_rate_limited": "Muitas denúncias desta fonte. Aguarde e tente novamente.",

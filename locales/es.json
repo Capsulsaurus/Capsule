@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "Ya bloqueas a todas las personas que permite este servidor. Desbloquea a alguien primero.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "No puedes compartir con esta persona porque uno de los dos ha bloqueado al otro.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "Este servidor está gestionando demasiados informes en este momento. Espera e inténtalo de nuevo.",
     "origin": "machine",

@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "यह सर्वर जितने लोगों को ब्लॉक करने देता है, आप उतने पहले ही ब्लॉक कर चुके हैं। पहले किसी को अनब्लॉक करें।",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "आप इस व्यक्ति के साथ साझा नहीं कर सकते क्योंकि आप में से एक ने दूसरे को ब्लॉक किया है।",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "यह सर्वर अभी बहुत अधिक रिपोर्ट संभाल रहा है। कृपया प्रतीक्षा करें और फिर से प्रयास करें।",
     "origin": "machine",

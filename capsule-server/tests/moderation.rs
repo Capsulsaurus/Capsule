@@ -462,3 +462,45 @@ async fn an_unreachable_moderation_store_issues_no_share_link() {
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 }
+
+/// The list is the caller's own, and a block answers the same for an account that does not exist.
+#[tokio::test]
+async fn a_block_is_listed_to_its_owner_alone_and_tells_nothing_of_the_account() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let nobody = "01937b7c-0000-7000-8000-0000000000b0";
+    let other = fixture.other_bearer(nobody).await;
+    let send = async |method: &str, path: &str, bearer: &str| {
+        let path = format!("/v1/moderation/blocks{path}");
+        let request = match method {
+            "PUT" => fixture.client.put(&path),
+            "DELETE" => fixture.client.delete(&path),
+            _ => fixture.client.get(&path),
+        };
+        let request = request
+            .header("authorization", bearer)
+            .header("accept", "application/json");
+        request.send().await
+    };
+    let path = format!("/{nobody}");
+    for _ in 0..2 {
+        let blocked = send("PUT", &path, &bearer).await;
+        blocked.assert_status(StatusCode::OK);
+    }
+    let listed: Value = send("GET", "", &bearer).await.json();
+    assert_eq!(listed["blocks"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["blocks"][0]["user_id"], nobody);
+    let theirs: Value = send("GET", "", &other).await.json();
+    assert_eq!(theirs["blocks"], serde_json::json!([]));
+
+    for _ in 0..2 {
+        let lifted = send("DELETE", &path, &bearer).await;
+        lifted.assert_status(StatusCode::NO_CONTENT);
+    }
+    let listed: Value = send("GET", "", &bearer).await.json();
+    assert_eq!(listed["blocks"], serde_json::json!([]));
+    let malformed = send("PUT", "/not-an-id", &bearer).await;
+    malformed.assert_status(StatusCode::BAD_REQUEST);
+    let malformed: Value = malformed.json();
+    assert_eq!(malformed["code"], "error.request.malformed");
+}

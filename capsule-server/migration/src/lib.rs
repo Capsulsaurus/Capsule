@@ -80,6 +80,7 @@
 //! - `000055` (#1697): `albums.retention_secs`, how long an album keeps a deleted photo by default.
 //! - `000056` (#1578): `assets.created_by`, the account that made each asset.
 //! - `000057` (#1456): the signed entry of each moderation action, and its number.
+//! - `000058` (#1457): the accounts a user blocks.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -239,6 +240,7 @@ migrations![
     m20260902_000055_album_retention,
     m20260902_000056_asset_creator,
     m20260902_000057_moderation_entries,
+    m20260902_000058_user_blocks,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

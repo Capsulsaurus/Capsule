@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Вы достигли предела общих альбомов с других серверов, на которые можно подписаться. Удалите один, чтобы добавить другой.</string>
     <string name="error_federation_unavailable">Capsule не удалось получить данные федерации. Повторите попытку.</string>
     <string name="error_moderation_account_suspended">Ваша учётная запись приостановлена. Вы не можете загружать или делиться, пока она не будет восстановлена.</string>
+    <string name="error_moderation_block_list_full">Вы уже заблокировали максимальное число людей, разрешённое этим сервером. Сначала разблокируйте кого-нибудь.</string>
+    <string name="error_moderation_member_blocked">Вы не можете делиться с этим человеком, потому что один из вас заблокировал другого.</string>
     <string name="error_moderation_report_at_capacity">Сейчас этот сервер обрабатывает слишком много жалоб. Подождите и повторите попытку.</string>
     <string name="error_moderation_report_malformed">Эта жалоба недействительна.</string>
     <string name="error_moderation_report_rate_limited">Слишком много жалоб из этого источника. Подождите и повторите попытку.</string>

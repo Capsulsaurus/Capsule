@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "Вы уже заблокировали максимальное число людей, разрешённое этим сервером. Сначала разблокируйте кого-нибудь.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "Вы не можете делиться с этим человеком, потому что один из вас заблокировал другого.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "Сейчас этот сервер обрабатывает слишком много жалоб. Подождите и повторите попытку.",
     "origin": "machine",

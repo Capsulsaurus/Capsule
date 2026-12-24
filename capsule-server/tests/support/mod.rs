@@ -97,8 +97,8 @@ use capsule_server::ledger::{
     OwnerLedger,
 };
 use capsule_server::membership::{
-    InMemoryMembership, Listing, MemberRole, Membership, MembershipContext, MembershipStore,
-    RosterOutcome, RosterRecord,
+    Block, BlockOutcome, InMemoryMembership, Listing, MemberRole, Membership, MembershipContext,
+    MembershipStore, RosterOutcome, RosterRecord,
 };
 use capsule_server::moderation::{
     FederatedReport, InMemoryModeration, ModerationContext, ModerationEvent, ModerationStore,
@@ -4446,6 +4446,32 @@ impl MembershipStore for SwitchableMembership {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.listings(user)
+    }
+
+    fn set_block<'a>(
+        &'a self,
+        blocker: &'a UserId,
+        blocked: &'a UserId,
+        since: Timestamp,
+    ) -> StoreFuture<'a, BlockOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_block(blocker, blocked, since)
+    }
+
+    fn lift_block<'a>(&'a self, blocker: &'a UserId, blocked: &'a UserId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.lift_block(blocker, blocked)
+    }
+
+    fn blocks_of<'a>(&'a self, blocker: &'a UserId) -> StoreFuture<'a, Vec<Block>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.blocks_of(blocker)
     }
 }
 

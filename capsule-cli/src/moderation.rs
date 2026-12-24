@@ -1,5 +1,5 @@
 //! `capsule moderation`: what the server's operator did to this account, checked against what this
-//! library saw before (SSoT: [Moderation](https://docs/design/moderation/)).
+//! library saw before, and the accounts this one blocks (SSoT: [Moderation](https://docs/design/moderation/)).
 
 use std::collections::BTreeSet;
 
@@ -8,18 +8,19 @@ use capsule_library::library::{
     keep_moderation_record, load_moderation_evidence, pin_attestation_keys,
 };
 use capsule_library::lifecycle::Workspace;
-use capsule_sdk::moderation::{ModerationClient, ServedRecord};
+use capsule_sdk::moderation::{Blocked, ModerationClient, ModerationError, ServedRecord};
 use capsule_sdk::push::custody::server_origin;
 use colored::*;
 use eyre::{Result, eyre};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::album::{open, print_json};
 use crate::cli::ModerationCommands;
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
 use crate::verify::{VerifyOptions, VerifySummary};
-use crate::{describe_remote_error, session_store};
+use crate::{describe_remote_error, printable, session_store};
 
 /// One thing the operator did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -161,6 +162,79 @@ fn judge(
     }
 }
 
+/// One account this one blocks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Block {
+    /// The account.
+    pub user_id: Uuid,
+    /// When it was first blocked, by the server's clock.
+    pub since: String,
+}
+
+impl From<Blocked> for Block {
+    fn from(Blocked { user_id, since }: Blocked) -> Self {
+        Self { user_id, since }
+    }
+}
+
+/// Run `call` as the signed-in account.
+async fn as_account<T, F: Future<Output = Result<T, ModerationError>>>(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    call: impl FnOnce(ModerationClient) -> F,
+) -> Result<T, RemoteError> {
+    let session = remote::resume_session(remote, store).await?;
+    let answer = call(ModerationClient::new(
+        session.clone(),
+        &remote.auth_endpoint,
+    ))
+    .await;
+    remote::checkpoint(store, &session).await;
+    Ok(answer?)
+}
+
+/// Block `user_id`.
+///
+/// # Errors
+///
+/// Any [`RemoteError`] of the call.
+pub async fn block(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    user_id: Uuid,
+) -> Result<Block, RemoteError> {
+    let call = |client: ModerationClient| async move { client.block(user_id).await };
+    Ok(as_account(remote, store, call).await?.into())
+}
+
+/// Lift the block on `user_id`, if there is one.
+///
+/// # Errors
+///
+/// Any [`RemoteError`] of the call.
+pub async fn unblock(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    user_id: Uuid,
+) -> Result<(), RemoteError> {
+    let call = |client: ModerationClient| async move { client.unblock(user_id).await };
+    as_account(remote, store, call).await
+}
+
+/// Everyone this account blocks.
+///
+/// # Errors
+///
+/// Any [`RemoteError`] of the call.
+pub async fn blocks(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+) -> Result<Vec<Block>, RemoteError> {
+    let call = |client: ModerationClient| async move { client.blocks().await };
+    let blocks = as_account(remote, store, call).await?;
+    Ok(blocks.into_iter().map(Block::from).collect())
+}
+
 /// Run a `capsule moderation` command.
 pub(crate) async fn run(command: ModerationCommands) -> Result<()> {
     match command {
@@ -187,11 +261,45 @@ pub(crate) async fn run(command: ModerationCommands) -> Result<()> {
             }
             Ok(())
         }
+        ModerationCommands::Block { args } => {
+            let block = block(&RemoteConfig::from_env(), &session_store()?, args.user_id)
+                .await
+                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+            if args.json {
+                return print_json(&block);
+            }
+            println!("Blocked {}.", block.user_id);
+            Ok(())
+        }
+        ModerationCommands::Unblock { args } => {
+            unblock(&RemoteConfig::from_env(), &session_store()?, args.user_id)
+                .await
+                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+            if args.json {
+                return print_json(&serde_json::json!({ "unblocked": args.user_id }));
+            }
+            println!("Unblocked {}.", args.user_id);
+            Ok(())
+        }
+        ModerationCommands::Blocks { json } => {
+            let blocks = blocks(&RemoteConfig::from_env(), &session_store()?)
+                .await
+                .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+            if json {
+                return print_json(&serde_json::json!({ "blocks": blocks }));
+            }
+            if blocks.is_empty() {
+                println!("You block nobody.");
+            }
+            for block in blocks {
+                println!("{}  since {}", block.user_id, printable(&block.since));
+            }
+            Ok(())
+        }
     }
 }
 
 fn show(report: &Report) {
-    let printable = crate::printable;
     if report.entries.is_empty() {
         println!("The operator has done nothing to this account.");
     }

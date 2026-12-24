@@ -90,6 +90,9 @@ CLI reference ([](/reference/cli/)) lists them all.
 - `capsule stack hide --asset <id>` hides a photo and every file stacked with it, such as the RAW of a JPEG or the
   rest of a burst. `unhide`, `trash` and `restore` do the same for a whole stack. `--dry-run` lists the files first,
   and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it.
+- `capsule moderation block <user-id>` shuts somebody out of the albums you own, at once, and keeps either of you from
+  adding the other to one. `unblock` lifts it, and `blocks` lists whom you block. What they already downloaded stays
+  with them, and an album somebody else owns is theirs to change.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,

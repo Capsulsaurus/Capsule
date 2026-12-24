@@ -171393,6 +171393,170 @@
         }
       }
     },
+    "error.moderation.block_list_full": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنت تحظر بالفعل أكبر عدد من الأشخاص يسمح به هذا الخادم. ألغِ حظر شخص ما أولاً."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie blockieren bereits so viele Personen, wie dieser Server erlaubt. Heben Sie zuerst eine Blockierung auf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You already block as many people as this server allows. Unblock someone first."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya bloqueas a todas las personas que permite este servidor. Desbloquea a alguien primero."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous bloquez déjà autant de personnes que ce serveur le permet. Débloquez d'abord quelqu'un."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह सर्वर जितने लोगों को ब्लॉक करने देता है, आप उतने पहले ही ब्लॉक कर चुके हैं। पहले किसी को अनब्लॉक करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hai già bloccato il numero massimo di persone consentito da questo server. Sblocca prima qualcuno."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーで許可されている人数の上限までブロックしています。先に誰かのブロックを解除してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 서버에서 허용하는 최대 인원을 이미 차단했습니다. 먼저 다른 사람의 차단을 해제하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você já bloqueou o máximo de pessoas que este servidor permite. Desbloqueie alguém primeiro."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы уже заблокировали максимальное число людей, разрешённое этим сервером. Сначала разблокируйте кого-нибудь."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您屏蔽的人数已达到此服务器允许的上限。请先取消屏蔽某个人。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您封鎖的人數已達到此伺服器允許的上限。請先解除封鎖某個人。"
+          }
+        }
+      }
+    },
+    "error.moderation.member_blocked": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكنك المشاركة مع هذا الشخص لأن أحدكما حظر الآخر."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie können mit dieser Person nichts teilen, weil einer von Ihnen den anderen blockiert hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can't share with this person because one of you has blocked the other."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No puedes compartir con esta persona porque uno de los dos ha bloqueado al otro."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous ne pouvez pas partager avec cette personne, car l'un de vous a bloqué l'autre."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आप इस व्यक्ति के साथ साझा नहीं कर सकते क्योंकि आप में से एक ने दूसरे को ब्लॉक किया है।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non puoi condividere con questa persona perché uno di voi ha bloccato l'altro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どちらかが相手をブロックしているため、この人とは共有できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "둘 중 한 명이 상대방을 차단했기 때문에 이 사람과 공유할 수 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você não pode compartilhar com esta pessoa porque um de vocês bloqueou o outro."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы не можете делиться с этим человеком, потому что один из вас заблокировал другого."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您无法与此人分享，因为你们其中一方屏蔽了另一方。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您無法與此人分享，因為你們其中一方封鎖了另一方。"
+          }
+        }
+      }
+    },
     "error.moderation.report_at_capacity": {
       "localizations": {
         "ar": {
