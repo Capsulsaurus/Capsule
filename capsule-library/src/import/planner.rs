@@ -10,6 +10,7 @@ use capsule_core::import::upload::{
 };
 
 use crate::db::DatabaseDriver;
+use crate::import::progress::ImportOutcome;
 use crate::library::{LibraryError, available_bytes};
 
 /// Configuration for an import run.
@@ -44,15 +45,91 @@ impl Default for ImportConfig {
     }
 }
 
-/// Decision for a single candidate.
+/// A member file whose bytes the library already holds, and the asset that holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldMember {
+    /// The source file.
+    pub path: PathBuf,
+    /// The asset whose signed original has these bytes.
+    pub existing_uuid: String,
+}
+
+/// Decision for a single candidate, over every one of its members (pipeline P2 and P3).
 #[derive(Debug, Clone)]
 pub enum ImportDecision {
+    /// Import every member.
     Import,
-    SkipDuplicate { existing_uuid: String },
+    /// Some members are already held: import the others, and stack them with the held ones.
+    ImportMissing { held: Vec<HeldMember> },
+    /// Every member is already held.
+    SkipDuplicate { held: Vec<HeldMember> },
+    /// The primary file could not be read.
     SkipError(String),
 }
 
-/// What the plan decided, counted. There is no "unsupported" bucket, by design: a file is
+impl ImportDecision {
+    /// Whether any file of the candidate will be imported.
+    #[must_use]
+    pub fn imports(&self) -> bool {
+        matches!(self, Self::Import | Self::ImportMissing { .. })
+    }
+
+    /// The members the library already holds.
+    #[must_use]
+    pub fn held(&self) -> &[HeldMember] {
+        match self {
+            Self::ImportMissing { held } | Self::SkipDuplicate { held } => held,
+            Self::Import | Self::SkipError(_) => &[],
+        }
+    }
+
+    /// Whether `path` is a member the library already holds.
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
+        self.held().iter().any(|h| h.path == path)
+    }
+
+    /// What this decision settles without importing anything: a duplicate for each held member,
+    /// and an error for each file of a candidate whose primary could not be read.
+    #[must_use]
+    pub fn settled_outcomes(&self, candidate: &ImportCandidate) -> Vec<(PathBuf, ImportOutcome)> {
+        match self {
+            Self::Import => Vec::new(),
+            Self::ImportMissing { held } | Self::SkipDuplicate { held } => held
+                .iter()
+                .map(|h| {
+                    (
+                        h.path.clone(),
+                        ImportOutcome::DuplicateSkipped {
+                            existing_uuid: h.existing_uuid.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            Self::SkipError(reason) => {
+                let primary = candidate.primary_path();
+                candidate
+                    .source_paths
+                    .iter()
+                    .map(|path| {
+                        let reason = if path == primary {
+                            reason.clone()
+                        } else {
+                            format!(
+                                "not imported: {}, the primary file of its stack, could not be \
+                                 read",
+                                primary.display()
+                            )
+                        };
+                        (path.clone(), ImportOutcome::CorruptUnreadable(reason))
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+/// What the plan decided, counted in candidates. There is no "unsupported" bucket, by design: a file is
 /// imported, already held, or could not be read. Neither its format nor whether this build has
 /// a codec for it can keep it out of the library (issue #695).
 #[derive(Debug, Default, Clone)]
@@ -61,7 +138,7 @@ pub struct PlanCounts {
     pub duplicates: usize,
     pub errors: usize,
     /// Total bytes the plan will bring into the library: the summed on-disk size of every
-    /// source file of every `Import` candidate (skips contribute nothing). This is the
+    /// source file the plan will import (skips and members already held contribute nothing). This is the
     /// `total_size` the confirmation UI shows and the free-space probe compares against to set
     /// [`ImportActionPlan::streaming_recommended`]. Missing/unreadable sizes count as zero — the
     /// same file already reports as a `SkipError`, so it is not double-charged as import bytes.
@@ -101,8 +178,8 @@ impl ImportActionPlan {
         let mut sizes: Vec<u64> = self
             .actions
             .iter()
-            .filter(|(_, d)| matches!(d, ImportDecision::Import))
-            .map(|(c, _)| candidate_size(c))
+            .filter(|(_, d)| d.imports())
+            .map(|(c, d)| import_size(c, d))
             .collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
         sizes
@@ -162,8 +239,7 @@ impl ImportActionPlan {
 
 /// Phase 2 — decide what to do with each candidate from the scan.
 ///
-/// SHA-256-hashes the primary member of each candidate and checks the DB for
-/// duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
+/// SHA-256-hashes every member of each candidate and checks the DB for duplicates. Returns an `ImportActionPlan` with per-candidate decisions.
 pub fn plan(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -180,10 +256,12 @@ pub fn plan(
     for candidate in &scan.candidates {
         let decision = decide(candidate, db, config)?;
         match &decision {
-            ImportDecision::Import => {
+            ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
                 counts.to_import += 1;
                 // total_size accumulates only what will actually be imported.
-                counts.total_size = counts.total_size.saturating_add(candidate_size(candidate));
+                counts.total_size = counts
+                    .total_size
+                    .saturating_add(import_size(candidate, &decision));
             }
             ImportDecision::SkipDuplicate { .. } => counts.duplicates += 1,
             ImportDecision::SkipError(_) => counts.errors += 1,
@@ -200,45 +278,72 @@ pub fn plan(
     })
 }
 
-/// The summed on-disk size of every source file in `candidate`. A file whose metadata cannot be
+/// The summed on-disk size of every file of `candidate` that `decision` imports. A file whose metadata cannot be
 /// read counts as zero — an unreadable file is already surfaced as a `SkipError`, so it never
 /// inflates the import byte total. Shared with the [streaming executor](crate::import::streaming),
 /// which names the largest candidate for the minimum-headroom error.
-pub(crate) fn candidate_size(candidate: &ImportCandidate) -> u64 {
+pub(crate) fn import_size(candidate: &ImportCandidate, decision: &ImportDecision) -> u64 {
     candidate
         .source_paths
         .iter()
+        .filter(|p| !decision.holds(p))
         .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
         .sum()
 }
 
+/// Decide one candidate by comparing every member's bytes with what the library holds, so a new
+/// file is never skipped because the file beside it is known.
+///
+/// A primary that cannot be read fails the candidate. Any other unreadable member counts as not
+/// held: the executor then reports that file's own failure and imports the rest.
 fn decide(
     candidate: &ImportCandidate,
     db: &DatabaseDriver,
     config: &ImportConfig,
 ) -> Result<ImportDecision, Box<dyn std::error::Error + Send + Sync>> {
-    // Hash the primary file (first member with Primary role, or source_paths[0])
     let primary_path = candidate.primary_path();
-
-    let hash = match hash_file(primary_path) {
-        Ok(h) => h,
-        Err(e) => {
-            return Ok(ImportDecision::SkipError(format!(
-                "failed to hash {}: {e}",
-                primary_path.display()
-            )));
+    let mut held = Vec::new();
+    for path in &candidate.source_paths {
+        match hash_file(path) {
+            Ok(hash) => {
+                if !config.force_reimport_duplicates
+                    && let Some(existing) = db.find_by_hash(&hash)?
+                {
+                    held.push(HeldMember {
+                        path: path.clone(),
+                        existing_uuid: existing.uuid,
+                    });
+                }
+            }
+            Err(e) if path == primary_path => {
+                return Ok(ImportDecision::SkipError(format!(
+                    "failed to hash {}: {e}",
+                    path.display()
+                )));
+            }
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "import plan: a stack member could not be hashed; its import will report it"
+                );
+            }
         }
-    };
-
-    if !config.force_reimport_duplicates
-        && let Some(existing) = db.find_by_hash(&hash)?
-    {
-        return Ok(ImportDecision::SkipDuplicate {
-            existing_uuid: existing.uuid,
-        });
     }
 
-    Ok(ImportDecision::Import)
+    Ok(if held.is_empty() {
+        ImportDecision::Import
+    } else if held.len() == candidate.source_paths.len() {
+        ImportDecision::SkipDuplicate { held }
+    } else {
+        tracing::debug!(
+            primary = %primary_path.display(),
+            members = candidate.source_paths.len(),
+            held = held.len(),
+            "import plan: the library holds part of this candidate"
+        );
+        ImportDecision::ImportMissing { held }
+    })
 }
 
 fn hash_file(path: &Path) -> Result<String, std::io::Error> {

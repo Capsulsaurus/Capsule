@@ -352,8 +352,9 @@ where
             break;
         }
         match decision {
-            ImportDecision::Import => {
-                match stream_candidate(workspace, album_id, candidate, &opts, &on_event)? {
+            ImportDecision::Import | ImportDecision::ImportMissing { .. } => {
+                match stream_candidate(workspace, album_id, candidate, decision, &opts, &on_event)?
+                {
                     CandidateFlow::Done(outs) => report.outcomes.extend(outs),
                     CandidateFlow::Halt(reason, outs) => {
                         report.outcomes.extend(outs);
@@ -366,11 +367,7 @@ where
                 }
             }
             ImportDecision::SkipDuplicate { .. } | ImportDecision::SkipError(_) => {
-                report.outcomes.push(StreamedOutcome {
-                    asset_id: None,
-                    source_path: candidate.primary_path().clone(),
-                    state: StreamedState::Skipped,
-                });
+                report.outcomes.extend(skipped(candidate, decision));
             }
         }
     }
@@ -382,6 +379,21 @@ where
         "streaming import: run complete"
     );
     Ok(report)
+}
+
+/// The planner's skips of one candidate, as window outcomes.
+fn skipped(
+    candidate: &ImportCandidate,
+    decision: &ImportDecision,
+) -> impl Iterator<Item = StreamedOutcome> {
+    decision
+        .settled_outcomes(candidate)
+        .into_iter()
+        .map(|(source_path, _)| StreamedOutcome {
+            asset_id: None,
+            source_path,
+            state: StreamedState::Skipped,
+        })
 }
 
 // ── Per-candidate window step ──────────────────────────────────────────────────
@@ -403,6 +415,7 @@ fn stream_candidate<U, V>(
     workspace: &mut Workspace,
     album_id: Uuid,
     candidate: &ImportCandidate,
+    decision: &ImportDecision,
     opts: &StreamingOptions<'_, U, V>,
     on_event: &impl Fn(StreamingEvent),
 ) -> Result<CandidateFlow, StreamingError>
@@ -418,12 +431,15 @@ where
         ..
     } = *opts;
     let move_source = matches!(config.import_mode, ImportMode::Move);
-    let stack = candidate.stack_type.map(|st| (Uuid::now_v7(), st));
+    let stack = crate::import::executor::new_stack(candidate, decision);
 
-    let mut outcomes = Vec::new();
+    let mut outcomes: Vec<StreamedOutcome> = skipped(candidate, decision).collect();
     let mut imported_members: Vec<(String, MemberRole)> = Vec::new();
 
     for (seq, (path, role)) in candidate.members.iter().enumerate() {
+        if decision.holds(path) {
+            continue;
+        }
         let is_primary = *role == MemberRole::Primary || seq == 0;
         let membership = crate::import::executor::stack_membership(stack, *role, is_primary, seq);
 
@@ -488,6 +504,14 @@ where
         )
         .map_err(|e| StreamingError::Db(e.to_string()))?;
     }
+    crate::import::executor::join_held_members(
+        workspace,
+        candidate,
+        decision,
+        album_id,
+        &imported_members,
+    )
+    .map_err(|e| StreamingError::Db(e.to_string()))?;
 
     Ok(CandidateFlow::Done(outcomes))
 }
@@ -552,11 +576,11 @@ fn release_after_verify<V: StorageVerifier>(
 fn largest_candidate(plan: &ImportActionPlan) -> (PathBuf, u64) {
     plan.actions
         .iter()
-        .filter(|(_, d)| matches!(d, ImportDecision::Import))
-        .map(|(c, _)| {
+        .filter(|(_, d)| d.imports())
+        .map(|(c, d)| {
             (
                 c.primary_path().clone(),
-                crate::import::planner::candidate_size(c),
+                crate::import::planner::import_size(c, d),
             )
         })
         .max_by_key(|(_, b)| *b)

@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use capsule_library::import::{
-    ImportActionPlan, ImportDecision, ImportExecutionSummary, ImportOutcome, PlanCounts,
+    ImportActionPlan, ImportExecutionSummary, ImportOutcome, PlanCounts,
 };
 use capsule_library::lifecycle::DerivativeStatus;
 use serde::Serialize;
@@ -194,21 +194,11 @@ pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
         .iter()
         .map(|(path, note)| (path.clone(), ImportOutcome::from(note)));
     let outcomes = noted
-        .chain(plan.actions.iter().filter_map(|(candidate, decision)| {
-            let path = candidate.primary_path().clone();
-            match decision {
-                ImportDecision::Import => None,
-                ImportDecision::SkipDuplicate { existing_uuid } => Some((
-                    path,
-                    ImportOutcome::DuplicateSkipped {
-                        existing_uuid: existing_uuid.clone(),
-                    },
-                )),
-                ImportDecision::SkipError(reason) => {
-                    Some((path, ImportOutcome::CorruptUnreadable(reason.clone())))
-                }
-            }
-        }))
+        .chain(
+            plan.actions
+                .iter()
+                .flat_map(|(candidate, decision)| decision.settled_outcomes(candidate)),
+        )
         .collect();
     ImportExecutionSummary { outcomes }
 }

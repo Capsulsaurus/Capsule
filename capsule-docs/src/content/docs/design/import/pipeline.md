@@ -67,9 +67,9 @@ S6 (planned #1298). An import can start by itself, when the platform reports new
 
 P1. The planner writes nothing. It turns scanned files into what will be imported, skipped and reported, with the total size, and it is deterministic over the files, the library and the configuration.
 
-P2. A candidate whose primary file is already in the library, by the SHA-256 of its bytes, is skipped as a duplicate.
+P2. A file already in the library, by the SHA-256 of its bytes, is skipped as a duplicate, and the report names the asset that holds it.
 
-P3 (planned #1624). Every member of a candidate is compared. Today a new JPEG beside a RAW the library already holds is skipped with it.
+P3. Every member of a candidate is compared, not only its primary file. The members the library does not hold are imported, and join the stack of the members it does, so a RAW copied later than its JPEG becomes the stack one import would have made. They stay outside it when the held member is in the trash or in another album.
 
 P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
 
@@ -149,7 +149,7 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 ## Validation
 
 - Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
-- Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
+- Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`.
 - Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`, `capsule-cli/tests/takeout_import.rs::a_sidecar_that_reaches_no_photo_is_named_in_the_json_report`.
 - Not tested: a full disk during execution, and streaming against a real server.

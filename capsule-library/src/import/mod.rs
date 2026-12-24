@@ -25,7 +25,7 @@ pub use importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
 };
-pub use planner::{ImportActionPlan, ImportConfig, ImportDecision, PlanCounts, plan};
+pub use planner::{HeldMember, ImportActionPlan, ImportConfig, ImportDecision, PlanCounts, plan};
 pub use progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
 pub use scanner::scan as scan_paths;
 pub use streaming::{
