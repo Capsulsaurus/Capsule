@@ -19,7 +19,7 @@ use capsule_core::crypto::provenance::{Action, AssetManifest, Checkpoint};
 use capsule_core::crypto::verify_asset::verify_device_signature;
 
 use super::UploadContext;
-use crate::blob::ContentAddress;
+use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetRow, AssetState, Released};
 use crate::ledger::manifest;
 use crate::store::{AssetId, UserId};
@@ -101,13 +101,8 @@ pub async fn judge(
     for hash in &checkpoint.replaced {
         let address = address_of(hash)?;
         let record = read(upload, &row.asset_id, &address).await?;
-        if let Some(record) = &record {
-            if !record.core.is_replaceable() {
-                return Ok(Verdict::Refused("it names a record that is kept"));
-            }
-            if record.core.prior_provenance_hash != Some(before) {
-                return Ok(Verdict::Stale);
-            }
+        if let Some(fault) = record.as_ref().and_then(|record| misplaced(record, before)) {
+            return Ok(fault);
         }
         before = *hash;
         run.push(Replaced {
@@ -124,6 +119,21 @@ pub async fn judge(
         }
         kept => kept.is_some() && held.contains(&after),
     };
+    let mut missed = Vec::new();
+    for record in &run {
+        // Claimed, because a row under a hold is about to name it.
+        if !record.held
+            && record.manifest.is_some()
+            && upload
+                .blobs()
+                .claim(&record.address)
+                .await
+                .map_err(|error| Unavailable(format!("claim a replaced manifest: {error}")))?
+                .is_some()
+        {
+            missed.push(record.address.clone());
+        }
+    }
     let create = match row.chain().next() {
         Some(first) => read(upload, &row.asset_id, first).await?,
         None => None,
@@ -154,7 +164,44 @@ pub async fn judge(
     Ok(Verdict::Releases(Released {
         onto: head,
         records: released.into_iter().map(|record| record.address).collect(),
+        missed,
     }))
+}
+
+/// What is wrong with `record` where a run lists it after the record `before`.
+fn misplaced(record: &AssetManifest, before: Hash32) -> Option<Verdict> {
+    if !record.core.is_replaceable() {
+        Some(Verdict::Refused("it names a record that is kept"))
+    } else if record.core.prior_provenance_hash != Some(before) {
+        Some(Verdict::Stale)
+    } else {
+        None
+    }
+}
+
+/// Whether the run of `checkpoint` is linked as it lists it, as far as `blobs` has its records:
+/// the part of [`judge`] that needs no row, for a replay that has to tell whether the index can
+/// have taken it.
+///
+/// # Errors
+///
+/// [`BlobError`] when the blob store could not answer.
+pub(crate) async fn is_linked(
+    blobs: &dyn BlobStore,
+    asset: &AssetId,
+    checkpoint: &Checkpoint,
+) -> Result<bool, BlobError> {
+    let mut before = checkpoint.after;
+    for hash in &checkpoint.replaced {
+        if let Ok(address) = ContentAddress::parse(&hash.to_hex())
+            && let Some(record) = record_at(blobs, asset, &address).await?
+            && misplaced(&record, before).is_some()
+        {
+            return Ok(false);
+        }
+        before = *hash;
+    }
+    Ok(true)
 }
 
 /// Whether the asset is in the trash after the whole run, as far as that can be known.
@@ -204,10 +251,19 @@ async fn read(
     asset: &AssetId,
     address: &ContentAddress,
 ) -> Result<Option<AssetManifest>, Unavailable> {
-    let read = manifest::read(upload.blobs(), address)
+    record_at(upload.blobs(), asset, address)
         .await
-        .map_err(|error| Unavailable(format!("read a held manifest: {error}")))?;
-    Ok(read
+        .map_err(|error| Unavailable(format!("read a held manifest: {error}")))
+}
+
+/// [`read`], from the store alone.
+pub(crate) async fn record_at(
+    blobs: &dyn BlobStore,
+    asset: &AssetId,
+    address: &ContentAddress,
+) -> Result<Option<AssetManifest>, BlobError> {
+    Ok(manifest::read(blobs, address)
+        .await?
         .and_then(Result::ok)
         .filter(|manifest| manifest.core.file_id.to_string() == asset.as_str()))
 }

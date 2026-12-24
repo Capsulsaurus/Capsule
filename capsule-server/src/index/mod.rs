@@ -786,6 +786,9 @@ pub struct Released {
     pub onto: Hash32,
     /// The records it releases. One that could not be judged is not among them.
     pub records: Vec<ContentAddress>,
+    /// The records of its run that the store has and the row, being behind, does not name, oldest
+    /// first. A row under a hold takes them up.
+    pub missed: Vec<ContentAddress>,
 }
 
 /// Invariant 17: whether `op` extends the chain `row` holds. It names the head as its prior, or, a
@@ -805,7 +808,8 @@ pub fn extends_chain(row: &AssetRow, op: &LifecycleOp) -> bool {
 ///
 /// The asset is live after it: a row at a delete the checkpoint replaced was behind the restore.
 /// What it releases leaves the chain, and the adapters hand what no row references any more to the
-/// collector. An asset under a hold keeps all of it: a hold deletes nothing.
+/// collector. An asset under a hold keeps all of it, and takes up the records of the run that it had
+/// not reached, which nothing else would refer to: a hold deletes nothing.
 pub(crate) fn release(row: &mut AssetRow, op: &LifecycleOp) {
     let Some(released) = &op.releases else { return };
     if row.state == AssetState::Tombstoned {
@@ -814,6 +818,11 @@ pub(crate) fn release(row: &mut AssetRow, op: &LifecycleOp) {
         tracing::info!(asset = %row.asset_id, "a checkpoint past a delete and its restore brought the asset back");
     }
     if row.hold.is_some() {
+        for missed in &released.missed {
+            if !row.superseded.contains(missed) {
+                row.superseded.push(missed.clone());
+            }
+        }
         tracing::info!(asset = %row.asset_id, "a checkpoint of a held asset releases nothing");
         return;
     }

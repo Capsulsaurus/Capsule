@@ -66,11 +66,20 @@
 //! ([Server Filesystem § Sync Epoch and Client Re-Announce]).
 //!
 //! An op with no recorded position is re-checked against invariant 17 only (it must chain onto
-//! the head the replay has reached). Invariant 18 is album-wide and is not re-run.
+//! a head the row can have had). Invariant 18 is album-wide and is not re-run.
+//!
+//! # What the rebuilt row equals
+//!
+//! The row the live index holds after the writes it accepted, and never fewer records than the
+//! chain of its head needs. The ledger does not always say which writes those were, because an
+//! entry precedes the index's answer. A write with a recorded position decides it for everything
+//! before it. After the last such write the first op that chains is taken, and the
+//! owner moves epoch, so a client that knows better says so.
 //!
 //! [Server Filesystem § Rebuild]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#rebuild
 //! [Server Filesystem § Sync Epoch and Client Re-Announce]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#sync-epoch-and-client-re-announce
 
+mod lineage;
 pub mod sizes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,6 +90,7 @@ use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore};
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
 
+use self::lineage::{Lineage, Record, Taken};
 use super::directory::{DirectoryFault, DirectoryHistory, Position, Refusal};
 use super::manifest::{self, ManifestFault};
 use super::replay::{self, Custody, LedgerKeys, PurgeProof, Resolution};
@@ -93,6 +103,7 @@ use crate::index::{
 };
 use crate::quota::{PulledDrift, QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
+use crate::upload::checkpoint;
 
 /// Why a rebuild could not finish.
 ///
@@ -390,34 +401,25 @@ async fn directory_history(
 /// One asset's facts, accumulated over its ledger entries in ledger order.
 #[derive(Debug, Default)]
 struct Accumulated {
+    /// The blobs of every role but provenance. The row holds those its head names.
     blobs: BTreeMap<(BlobRole, String), BlobRef>,
     /// The account each address's storage is attributed to, from its latest custody entry.
     uploaders: BTreeMap<ContentAddress, UserId>,
-    superseded: Vec<ContentAddress>,
-    /// The records a checkpoint stands for: a repeat of one is not applied again.
-    replaced: BTreeSet<ContentAddress>,
-    /// What the chain head names, as the live row carries it.
-    named: NamedBlobs,
+    /// The provenance records, and which of them the row went through.
+    lineage: Lineage,
     /// The manifest the asset was created under: its album, protocol pin and suite are the
     /// row's for life.
     first: Option<ManifestCore>,
-    /// The chain head: the provenance blob's address, the chain-head hash, and its manifest.
-    head: Option<(ContentAddress, Option<Hash32>, ManifestCore)>,
-    /// A lifecycle op's state change, when one applied.
-    state: Option<AssetState>,
-    /// A lifecycle op's retention floor, when one applied.
-    retention_until: Option<Option<Timestamp>>,
-    /// Addresses the replay named that the store does not hold. Reported when the replay ends,
-    /// unless a purge retired the reference first.
+    /// Addresses the replay named that the store does not hold, beside those the lineage names.
+    /// Reported when the replay ends, unless a purge retired the reference first.
     dangling: Vec<ContentAddress>,
     /// Whether a retention purge ended the asset's references.
     purged: bool,
-    /// Whether a replayed manifest failed its device check: the asset is not restored.
-    unverified: bool,
     proven: Vec<u64>,
     /// The album positions recorded beside them. Zero is none: a replay of an op applied before
     /// albums had positions.
     proven_album: Vec<u64>,
+    /// Whether a custody entry has no answer from the index.
     unresolved: bool,
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
@@ -430,15 +432,15 @@ impl Accumulated {
         self.proven_album.extend(album_seq.filter(|seq| *seq > 0));
     }
 
-    /// Take the names `core` carries, as the index does when its manifest is applied.
-    fn renamed(&mut self, core: &ManifestCore) {
-        let address = |hash: Hash32| ContentAddress::parse(&hash.to_hex()).ok();
-        if matches!(core.action, Action::Create | Action::Replace) {
-            self.named.original = address(core.ciphertext_hash);
-        }
-        if let Some(metadata) = core.metadata_blob_hash {
-            self.named.metadata = address(metadata);
-        }
+    /// What the store lacks of what the row names, but for the records the index let go of.
+    fn missing(&self) -> Vec<ContentAddress> {
+        let chain = self.lineage.chain();
+        self.dangling
+            .iter()
+            .chain(chain.iter().flat_map(|step| &step.dangling))
+            .filter(|address| !self.lineage.released(address))
+            .cloned()
+            .collect()
     }
 }
 
@@ -576,11 +578,17 @@ async fn rebuild_owner(
         };
         report.dangling.extend(
             facts
-                .dangling
-                .iter()
-                .map(|address| (asset.clone(), address.clone())),
+                .missing()
+                .into_iter()
+                .map(|address| (asset.clone(), address)),
         );
-        if facts.unverified {
+        let refused = facts.lineage.refused();
+        if !refused.is_empty() {
+            for (address, refusal) in refused {
+                report
+                    .unverified_manifests
+                    .push((asset.clone(), address, refusal));
+            }
             // Not restored, and never compared: the ledger cannot vouch for the row. Where the
             // index lacks it, the owner moves epoch so the clients holding the manifest
             // re-announce it, and the server verifies it against the live directory.
@@ -589,7 +597,8 @@ async fn rebuild_owner(
             }
             continue;
         }
-        let Some(row) = assemble(owner, &asset, &facts) else {
+        let superseded = superseded(context, &asset, &facts.lineage, named).await?;
+        let Some(row) = assemble(owner, &asset, &facts, superseded) else {
             if facts.purged {
                 report.purged.push(asset);
             } else {
@@ -597,7 +606,10 @@ async fn rebuild_owner(
             }
             continue;
         };
-        if facts.unresolved || row.position().is_none() {
+        if facts.unresolved
+            || facts.lineage.head().is_some_and(|head| head.unresolved)
+            || row.position().is_none()
+        {
             // The ledger cannot prove where this write sits in the owner's sequence, so the
             // owner moves epoch and no reader resumes against the old numbering.
             report.unprovable.push(asset.clone());
@@ -729,24 +741,16 @@ struct Signed<'a> {
 }
 
 impl Replay<'_> {
-    /// Check `signed`'s device signature against the directory in force at its position,
-    /// recording a refusal against `asset`.
-    ///
-    /// `true` when it verified. A refusal marks the asset, which is then not restored.
-    fn device_check(
-        &self,
-        asset: &AssetId,
-        signed: &Signed<'_>,
-        facts: &mut Accumulated,
-        report: &mut OwnerReport,
-    ) -> bool {
+    /// Why the directory in force at `signed`'s position does not vouch for its device signature,
+    /// or `None` when it does. An asset with such a record in its chain is not restored.
+    fn device_check(&self, asset: &AssetId, signed: &Signed<'_>) -> Option<Refusal> {
         let at = Position {
             owner: self.owner,
             seq: signed.ledger_seq,
             recorded_at: signed.recorded_at.parse::<Timestamp>().ok(),
         };
         match self.directories.verify(signed.manifest, at) {
-            Ok(()) => true,
+            Ok(()) => None,
             Err(refusal) => {
                 tracing::warn!(
                     owner = %self.owner,
@@ -754,13 +758,9 @@ impl Replay<'_> {
                     address = %signed.address,
                     ledger_seq = signed.ledger_seq,
                     %refusal,
-                    "a replayed manifest's device signature is not vouched for; its asset is not restored"
+                    "a replayed manifest's device signature is not vouched for"
                 );
-                report
-                    .unverified_manifests
-                    .push((asset.clone(), signed.address.clone(), refusal));
-                facts.unverified = true;
-                false
+                Some(refusal)
             }
         }
     }
@@ -830,25 +830,44 @@ async fn accumulate(
                     ledger_seq: record.ledger_seq,
                     recorded_at: &record.received_at,
                 };
-                if !replay.device_check(asset, &signed, facts, report) {
-                    return Ok(());
-                }
-                supersede(facts, &address);
-                facts.renamed(&parsed.core);
-                facts.first.get_or_insert_with(|| parsed.core.clone());
-                facts.head = Some((address.clone(), record.manifest_sha256, parsed.core));
-                stand_for_replaced(facts, proven);
+                let refusal = replay.device_check(asset, &signed);
+                let core = parsed.core;
+                // A replace the index did not answer for is one it took only if it chains. The
+                // entries of a re-announced row go from its create on again, whatever the replay
+                // has reached.
+                let parent = match (core.action, record.manifest_sha256) {
+                    (Action::Replace, Some(hash)) if facts.lineage.head().is_some() => {
+                        let parent = facts.lineage.parent(&core, &hash, proven);
+                        if parent.is_none() {
+                            tracing::debug!(%asset, %address, "an unanswered replace does not chain");
+                            return Ok(());
+                        }
+                        parent
+                    }
+                    _ => facts.lineage.reached(),
+                };
+                let original = matches!(core.action, Action::Create | Action::Replace)
+                    .then_some(core.ciphertext_hash);
+                let taken = Record {
+                    names: NamedBlobs {
+                        original: original.and_then(address_of),
+                        metadata: core.metadata_blob_hash.and_then(address_of),
+                    },
+                    size: record.size,
+                    refusal,
+                    ..record_of(address, record.manifest_sha256, &core)
+                };
+                facts.first.get_or_insert(core);
+                let index_took = if proven { Taken::Yes } else { Taken::Unknown };
+                facts.lineage.take(parent, taken, index_took);
             }
         }
+        return Ok(());
     }
 
-    // The provenance role holds one address: a later custody entry for it is a replace, which
-    // re-points it. Every original and metadata blob custody was taken of is kept until the row
-    // is assembled, where the one the chain head names is the one it holds: a blob no manifest
-    // names was refused live, and a replace's member whose manifest never landed was not applied.
-    if role == BlobRole::Provenance {
-        facts.blobs.retain(|(held, _), _| *held != role);
-    }
+    // Every original and metadata blob custody was taken of is kept until the row is assembled,
+    // where the one the chain head names is the one it holds: a blob no manifest names was refused
+    // live, and a replace's member whose manifest never landed was not applied.
     facts.blobs.insert(
         (role, address.as_str().to_owned()),
         BlobRef {
@@ -860,78 +879,97 @@ async fn accumulate(
     Ok(())
 }
 
-/// Move the current head into the superseded chain when `address` replaces it.
-///
-/// The rule [`crate::index`] applies on a re-point: a superseded manifest stays referenced, so
-/// the chain the scrub walks and the takedown rebuttal rests on survive a rebuild.
-fn supersede(facts: &mut Accumulated, address: &ContentAddress) {
-    if let Some((previous, _, _)) = &facts.head
-        && previous != address
-        && !facts.superseded.contains(previous)
-    {
-        facts.superseded.push(previous.clone());
+/// The address of the blob `hash` names.
+fn address_of(hash: Hash32) -> Option<ContentAddress> {
+    ContentAddress::parse(&hash.to_hex()).ok()
+}
+
+/// What the record at `address` carrying `core` does by itself: a checkpoint leaves the asset live,
+/// whether or not the records it stands for are still here. The caller adds what its entry says.
+fn record_of(address: ContentAddress, hash: Option<Hash32>, core: &ManifestCore) -> Record {
+    Record {
+        address,
+        hash,
+        size: 0,
+        amk_version: u64::from(core.amk_version.0),
+        names: NamedBlobs::default(),
+        state: core
+            .checkpoint
+            .is_some()
+            .then_some((AssetState::Visible, None)),
+        checkpoint: core.checkpoint.clone(),
+        dangling: Vec::new(),
+        refusal: None,
+        at: None,
     }
 }
 
-/// Take what the head says of the records before it, when it is a checkpoint: they are replaced,
-/// and the asset was not in the trash after them, whether or not their manifests are still here.
+/// The records before the head that the rebuilt row references, oldest first.
 ///
-/// Nothing is released. The ops route ledgers a checkpoint before the index may refuse it, and the
-/// ledger holds no holds, so a replay cannot prove that the live row let go of a record. Every one
-/// the store still has stays in the chain. One it has not is a loss to report unless `proven` says
-/// that the index took the checkpoint, which is what lets the collector have it.
-fn stand_for_replaced(facts: &mut Accumulated, proven: bool) {
-    let Some((_, _, core)) = &facts.head else {
-        return;
-    };
-    let Some(checkpoint) = &core.checkpoint else {
-        return;
-    };
-    let replaced = checkpoint
-        .replaced
-        .iter()
-        .filter_map(|hash| ContentAddress::parse(&hash.to_hex()).ok());
-    facts.replaced.extend(replaced);
-    if proven {
-        let replaced = &facts.replaced;
-        facts.dangling.retain(|missing| !replaced.contains(missing));
+/// Those of the head's chain, and before each checkpoint every record of its run that the store
+/// still has. Nothing is released: the ledger holds no holds, and the entry of a checkpoint does not
+/// prove that the live row let go of a record.
+async fn superseded(
+    context: &RebuildContext,
+    asset: &AssetId,
+    lineage: &Lineage,
+    named: &mut BTreeSet<ContentAddress>,
+) -> Result<Vec<ContentAddress>, RebuildError> {
+    let mut held: Vec<ContentAddress> = Vec::new();
+    let mut seen: BTreeSet<ContentAddress> = BTreeSet::new();
+    for step in lineage.chain() {
+        if let Some(checkpoint) = &step.checkpoint {
+            let run: Vec<ContentAddress> = checkpoint
+                .replaced
+                .iter()
+                .copied()
+                .filter_map(address_of)
+                .collect();
+            let replaced: BTreeSet<&ContentAddress> = run.iter().collect();
+            held.retain(|address| !replaced.contains(address));
+            for address in run {
+                let blobs = context.blobs.as_ref();
+                if seen.contains(&address)
+                    || checkpoint::record_at(blobs, asset, &address)
+                        .await?
+                        .is_some()
+                {
+                    named.insert(address.clone());
+                    seen.insert(address.clone());
+                    held.push(address);
+                }
+            }
+        }
+        if seen.insert(step.address.clone()) {
+            held.push(step.address.clone());
+        }
     }
-    facts.state = Some(AssetState::Visible);
-    facts.retention_until = Some(None);
+    if let Some(head) = lineage.head() {
+        held.retain(|address| *address != head.address);
+    }
+    Ok(held)
 }
 
-/// Point a singular `role` at `address`, as a lifecycle op does, at the size the store holds it
-/// at (#1128).
+/// The size the store holds a lifecycle op's blob at, or `None` when it lacks it (#1128).
 ///
 /// A lifecycle op's ledger entry carries no size, so the store is the replay's witness: the op
-/// stored these bytes before it was applied, and their length is what the index recorded. A
-/// blob the store does not hold is still pointed at — the row the index held did — at size `0`,
-/// and the caller reports it as dangling rather than dropping the reference.
-async fn repoint(
+/// stored these bytes before it was applied, and their length is what the index recorded. A blob
+/// the store does not hold is still pointed at, as the row the index held did, at size `0`, and is
+/// reported as dangling rather than dropped.
+async fn size_of(
     context: &RebuildContext,
-    facts: &mut Accumulated,
-    role: BlobRole,
     address: &ContentAddress,
-) -> Result<bool, RebuildError> {
-    let stat = context.blobs.stat(address).await?;
-    facts.blobs.retain(|(held, _), _| *held != role);
-    facts.blobs.insert(
-        (role, address.as_str().to_owned()),
-        BlobRef {
-            role,
-            address: address.clone(),
-            size: stat.as_ref().map_or(0, |stat| stat.size),
-        },
-    );
-    Ok(stat.is_some())
+) -> Result<Option<u64>, RebuildError> {
+    Ok(context.blobs.stat(address).await?.map(|stat| stat.size))
 }
 
 /// Fold one lifecycle op into its asset's facts.
 ///
-/// An op whose position was recorded is applied as the index applied it. An op with no recorded
-/// position was refused by the index, or the process stopped before the second entry: the
-/// replay re-runs invariant 17 (the manifest must chain onto the head the replay has reached),
-/// applies it when it passes, and cannot prove its number. Invariant 18 is album-wide and is not
+/// An op whose position was recorded is applied as the index applied it, onto the record it says it
+/// follows. An op with no recorded position was refused by the index, or the process stopped before
+/// the second entry: the replay re-runs invariant 17 (the manifest must chain onto a head the row
+/// can have had, and a checkpoint's run must be linked as it lists it), applies it when it passes,
+/// and cannot prove its number ([`Lineage`]). Invariant 18 is album-wide and is not
 /// re-run; an op it refused and that still chains is replayed, and the epoch moves for it. Of
 /// the retention window only the purge is re-run: a restore after a confirmed purge was refused
 /// ([`crate::index::restore_refusal`]) and is not replayed.
@@ -960,9 +998,8 @@ async fn apply_lifecycle(
             tracing::debug!(%asset, ledger_seq = op.ledger_seq, "an unconfirmed purge keeps the asset's references");
             return Ok(());
         }
-        if facts.state == Some(AssetState::Tombstoned) || facts.head.is_none() {
+        if facts.lineage.purge() {
             facts.blobs.clear();
-            facts.superseded.clear();
             facts.dangling.clear();
             facts.purged = true;
         }
@@ -977,17 +1014,16 @@ async fn apply_lifecycle(
     named.insert(address.clone());
     // An op on an asset whose create the replay never reached is one the index answered
     // `NotFound`: there is no row for it to change.
-    let Some((head_address, head_hash, _)) = &facts.head else {
+    if facts.lineage.head().is_none() {
         return Ok(());
-    };
+    }
     // The same op twice — a client retry the index answered as a replay — applies once.
-    if *head_address == address || facts.replaced.contains(&address) {
+    if facts.lineage.repeats(&manifest_hash, op.sync_seq.is_some()) {
         if let Some(seq) = op.sync_seq {
             facts.prove(seq, op.album_seq);
         }
         return Ok(());
     }
-    let head_hash = *head_hash;
     let parsed = match manifest::read(context.blobs.as_ref(), &address).await? {
         None => {
             facts.dangling.push(address);
@@ -1007,13 +1043,26 @@ async fn apply_lifecycle(
         report.foreign_manifests.push((asset.clone(), address));
         return Ok(());
     }
+    let core = parsed.core.clone();
+    let parent = facts
+        .lineage
+        .parent(&core, &manifest_hash, op.sync_seq.is_some());
+    let mut index_took = Taken::Yes;
     if let Some(seq) = op.sync_seq {
         facts.prove(seq, op.album_seq);
     } else {
-        let chains = head_hash.is_some_and(|head| parsed.core.follows(&head));
-        if !chains {
+        index_took = Taken::Unknown;
+        if parent.is_none() {
             tracing::debug!(%asset, action = %op.action, "an unrecorded op does not chain; the index refused it");
             return Ok(());
+        }
+        // The ops route ledgers no checkpoint that leaves out a record its run links to, so one is
+        // not followed on its own word. The record may have reached the store since, though.
+        if let Some(run) = &core.checkpoint
+            && !checkpoint::is_linked(context.blobs.as_ref(), asset, run).await?
+        {
+            tracing::debug!(%asset, "an unrecorded checkpoint leaves out a record its run links to");
+            index_took = Taken::Unlikely;
         }
         // A restore after a confirmed purge is one the index refused (#871): replaying it would
         // revive a tombstone whose references are gone. Only the purge is re-run, not the
@@ -1023,60 +1072,61 @@ async fn apply_lifecycle(
         // A refused restore with no purge behind it is replayed as invariant 18's refusals
         // are: the bytes are still held, and the epoch moves for it.
         // A checkpoint brings a tombstone back as a restore does, and is refused by the same purge.
-        let restores =
-            op.action == OpAction::TrashRestore.as_str() || parsed.core.checkpoint.is_some();
+        let restores = op.action == OpAction::TrashRestore.as_str() || core.checkpoint.is_some();
         if restores && facts.purged {
             tracing::debug!(%asset, "an unrecorded restore follows a confirmed purge; the index refused it");
             return Ok(());
         }
-        facts.unresolved = true;
     }
     // After the chain check: an unrecorded op that does not chain was refused by the index,
     // and says nothing about the asset.
-    let signed = Signed {
-        address: &address,
-        manifest: &parsed,
-        ledger_seq: op.ledger_seq,
-        recorded_at: &op.recorded_at,
-    };
-    if !replay.device_check(asset, &signed, facts, report) {
-        return Ok(());
-    }
+    let refusal = replay.device_check(
+        asset,
+        &Signed {
+            address: &address,
+            manifest: &parsed,
+            ledger_seq: op.ledger_seq,
+            recorded_at: &op.recorded_at,
+        },
+    );
 
-    supersede(facts, &address);
+    let mut taken = Record {
+        refusal,
+        at: op.recorded_at.parse::<Timestamp>().ok(),
+        ..record_of(address, Some(manifest_hash), &core)
+    };
     // Read as a manifest above, so the store holds it; a blob gone between the two reads is
     // dangling all the same.
-    if !repoint(context, facts, BlobRole::Provenance, &address).await? {
-        facts.dangling.push(address.clone());
-    }
-    if let Ok(at) = op.recorded_at.parse::<Timestamp>() {
-        facts.updated_at = Some(at);
+    match size_of(context, &taken.address).await? {
+        Some(size) => taken.size = size,
+        None => taken.dangling.push(taken.address.clone()),
     }
     if op.action == OpAction::MetadataUpdate.as_str()
-        && let Some(metadata) = parsed.core.metadata_blob_hash
-        && let Ok(metadata) = ContentAddress::parse(&metadata.to_hex())
+        && let Some(metadata) = core.metadata_blob_hash.and_then(address_of)
     {
         named.insert(metadata.clone());
-        facts.renamed(&parsed.core);
-        if !repoint(context, facts, BlobRole::Metadata, &metadata).await? {
-            facts.dangling.push(metadata);
+        let size = size_of(context, &metadata).await?;
+        if size.is_none() {
+            taken.dangling.push(metadata.clone());
         }
+        facts.blobs.insert(
+            (BlobRole::Metadata, metadata.as_str().to_owned()),
+            BlobRef {
+                role: BlobRole::Metadata,
+                address: metadata.clone(),
+                size: size.unwrap_or(0),
+            },
+        );
+        taken.names.metadata = Some(metadata);
     }
     if op.action == OpAction::Delete.as_str() {
-        facts.state = Some(AssetState::Tombstoned);
-        facts.retention_until = Some(
-            parsed
-                .core
-                .retention_until
-                .as_deref()
-                .and_then(|at| at.parse::<Timestamp>().ok()),
-        );
+        let until = core.retention_until.as_deref();
+        let until = until.and_then(|at| at.parse::<Timestamp>().ok());
+        taken.state = Some((AssetState::Tombstoned, until));
     } else if op.action == OpAction::TrashRestore.as_str() {
-        facts.state = Some(AssetState::Visible);
-        facts.retention_until = Some(None);
+        taken.state = Some((AssetState::Visible, None));
     }
-    facts.head = Some((address, Some(manifest_hash), parsed.core));
-    stand_for_replaced(facts, op.sync_seq.is_some());
+    facts.lineage.take(parent, taken, index_took);
     Ok(())
 }
 
@@ -1118,35 +1168,51 @@ async fn quarantine(
 
 /// The row an asset's accumulated facts imply, or `None` when its index tier never landed and
 /// it is not a tombstone.
-fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<AssetRow> {
-    let (_, chain_head, core) = facts.head.as_ref()?;
-    let first = facts.first.as_ref().unwrap_or(core);
-    let blobs: Vec<BlobRef> = facts
+fn assemble(
+    owner: &OwnerId,
+    asset: &AssetId,
+    facts: &Accumulated,
+    superseded: Vec<ContentAddress>,
+) -> Option<AssetRow> {
+    let head = facts.lineage.head()?;
+    let first = facts.first.as_ref()?;
+    let provenance = facts.lineage.chain().last().map(|step| BlobRef {
+        role: BlobRole::Provenance,
+        address: step.address.clone(),
+        size: step.size,
+    });
+    let mut blobs: Vec<BlobRef> = facts
         .blobs
         .values()
-        .filter(|blob| facts.named.admit(blob.role, &blob.address))
+        .filter(|blob| head.names.admit(blob.role, &blob.address))
         .cloned()
+        .chain(provenance)
         .collect();
+    blobs.sort();
+    let (state, retention_until) = head.state.unwrap_or((AssetState::Visible, None));
     let row = AssetRow {
         asset_id: asset.clone(),
         owner_id: owner.clone(),
         album_id: AlbumId::new(first.album_id.to_string()),
         protocol_version: first.protocol_version.clone(),
         crypto_suite_id: first.crypto_suite_id,
-        state: facts.state.unwrap_or(AssetState::Visible),
+        state,
         blobs,
         first_seq: facts.proven.iter().copied().min(),
         sync_seq: facts.proven.iter().copied().max(),
         album_first_seq: facts.proven_album.iter().copied().min(),
         album_seq: facts.proven_album.iter().copied().max(),
-        chain_head: *chain_head,
-        amk_version: u64::from(core.amk_version.0),
-        named: Some(facts.named.clone()),
-        superseded: facts.superseded.clone(),
+        chain_head: head.hash,
+        amk_version: head.amk_version,
+        named: Some(head.names.clone()),
+        superseded,
         hold: None,
-        retention_until: facts.retention_until.flatten(),
+        retention_until,
         created_at: facts.created_at.unwrap_or(Timestamp::UNIX_EPOCH),
-        updated_at: facts.updated_at.unwrap_or(Timestamp::UNIX_EPOCH),
+        updated_at: facts
+            .updated_at
+            .max(head.at)
+            .unwrap_or(Timestamp::UNIX_EPOCH),
     };
     // A purged tombstone holds no blobs and is still a row: the deletion has to reach a client
     // that has not synced since.

@@ -2093,6 +2093,7 @@ async fn edited(index: &dyn AssetIndex, case: &str, edits: u8) -> (AssetId, Life
     checkpoint.releases = Some(Released {
         onto: row.chain_head.expect("a head"),
         records: row.chain().skip(1).cloned().collect(),
+        missed: Vec::new(),
     });
     (asset, checkpoint)
 }
@@ -2111,6 +2112,7 @@ pub async fn a_checkpoint_releases_the_records_it_was_judged_against(index: &dyn
     stale.releases = Some(Released {
         onto: hash_bytes(b"checkpoint-3"),
         records: released.records.clone(),
+        missed: Vec::new(),
     });
     assert_eq!(
         ok(index.apply_op(stale).await, "a stale checkpoint"),
@@ -2192,8 +2194,11 @@ pub async fn a_checkpoint_brings_back_an_asset_that_is_not_purged(index: &dyn As
 
 /// A hold deletes nothing, so a checkpoint of a held asset is taken and every record stays.
 pub async fn a_checkpoint_releases_nothing_of_a_held_asset(index: &dyn AssetIndex) {
-    let (asset, checkpoint) = edited(index, "checkpoint-hold", 2).await;
-    let held = checkpoint.releases.clone().expect("it releases").records;
+    let (asset, mut checkpoint) = edited(index, "checkpoint-hold", 2).await;
+    let releases = checkpoint.releases.as_mut().expect("it releases");
+    // One the row had not reached: the hold keeps that too.
+    releases.missed = vec![sized("checkpoint-hold-missed").address];
+    let held = [releases.records.clone(), releases.missed.clone()].concat();
     ok(
         index.set_hold(&asset, Some(ServingHold::LegalHold)).await,
         "hold",
@@ -2203,6 +2208,8 @@ pub async fn a_checkpoint_releases_nothing_of_a_held_asset(index: &dyn AssetInde
         panic!("the checkpoint applies");
     };
     assert_eq!(row.superseded[1..], held);
+    let stored = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(stored.superseded, row.superseded);
 }
 
 /// A superseded manifest is a **provenance reference** of the asset that moved past it (#1188),

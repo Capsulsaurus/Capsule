@@ -1364,7 +1364,8 @@ async fn a_checkpoint_releases_records_only_on_the_owners_signature() {
     let problem = apply(&fixture, &bearer, &body, StatusCode::CONFLICT).await;
     assert_eq!(problem["code"], "error.upload.stale_revival");
     assert_eq!(chain_of(&fixture).await, held);
-    assert!(ledger_kinds(&fixture).await.len() <= ledgered + 1);
+    let after = ledger_kinds(&fixture).await.len();
+    assert_eq!(after, ledgered, "a rebuild never sees one judged stale");
 
     let (body, checkpoint) =
         signed_update(&fixture, Some(&second), Some(&whole), support::device_key);

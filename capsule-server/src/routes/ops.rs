@@ -501,22 +501,25 @@ pub async fn apply_op(
     }
 
     // The owner ledger, before the index is touched (#753): an op the ledger cannot record is
-    // refused, so no lifecycle change exists that a rebuild from the blob root would miss.
+    // refused, so no lifecycle change exists that a rebuild from the blob root would miss. A
+    // checkpoint judged stale changes nothing, so it is not in there for a rebuild to weigh again.
     let op_action = wire_action(action);
-    attestation
-        .append_to_ledger(
-            &owner,
-            lifecycle_event(&asset_id, op_action, manifest_hash, None),
-            now,
-        )
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                %error, %owner, asset = %asset_id,
-                "the owner ledger could not record a lifecycle write; nothing was applied"
-            );
-            OpRejection::unavailable()
-        })?;
+    if releases.as_ref().is_none_or(|it| it.onto != manifest_hash) {
+        attestation
+            .append_to_ledger(
+                &owner,
+                lifecycle_event(&asset_id, op_action, manifest_hash, None),
+                now,
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    %error, %owner, asset = %asset_id,
+                    "the owner ledger could not record a lifecycle write; nothing was applied"
+                );
+                OpRejection::unavailable()
+            })?;
+    }
 
     // Invariant 15: what this handler read is decided again in the transaction that writes.
     let authority = WritePrecondition {
@@ -686,6 +689,7 @@ async fn releases(
         Verdict::Stale => Ok(Some(Released {
             onto: hash_bytes(bytes),
             records: Vec::new(),
+            missed: Vec::new(),
         })),
         Verdict::Refused(reason) => {
             tracing::info!(%caller, %asset, reason, "a checkpoint was refused");

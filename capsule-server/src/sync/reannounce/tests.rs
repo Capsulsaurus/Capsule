@@ -29,6 +29,8 @@ use crate::upload::{
     AuthorityError, AuthorityFuture, DeviceInForce, UploadPolicy, WriteAuthority, WriteRole,
 };
 
+mod model;
+
 const ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e70";
 const OTHER_ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e71";
 const PIN: &str = "2026-01-01";
@@ -1491,13 +1493,15 @@ async fn a_checkpoint_is_judged_against_the_records_held() {
 /// answered: an op with no recorded position.
 async fn ledger_unanswered(server: &Server, asset: &Asset, record: &[u8]) {
     server.store(record).await;
+    let signed = manifest::parse_valid(record).expect("a record").core.action;
+    let action = op_token(signed).unwrap_or(OpAction::MetadataUpdate.as_str());
     server
         .ledger
         .append(
             &OwnerId::new(alice().to_string()),
             LedgerEvent::Lifecycle {
                 asset_id: asset.asset_id().as_str().to_owned(),
-                action: OpAction::MetadataUpdate.as_str().to_owned(),
+                action: action.to_owned(),
                 manifest_hash: Some(hash_bytes(record)),
                 sync_seq: None,
                 album_seq: None,
@@ -1552,7 +1556,7 @@ async fn checkpoint_op(server: &Server, row: &AssetRow, record: &[u8]) -> Lifecy
 
 /// The ops route ledgers a checkpoint before the index can refuse it. One the index refused has
 /// released nothing, so a rebuild keeps every record it names, and the owner's next checkpoint is
-/// still taken on the rebuilt row.
+/// still taken on the rebuilt row. The refused one is in no chain, so nothing refers to it.
 #[tokio::test]
 async fn a_rebuild_keeps_the_records_of_a_checkpoint_the_index_never_took() {
     let server = Server::new();
@@ -1581,8 +1585,7 @@ async fn a_rebuild_keeps_the_records_of_a_checkpoint_the_index_never_took() {
     let outcome = index.apply_op(op).await.expect("decided");
     assert!(matches!(outcome, OpOutcome::Applied { .. }), "{outcome:?}");
     let row = row_of(&index, &asset).await;
-    // The refused checkpoint is not in the later one's list, so it is kept.
-    assert_eq!(row.superseded, [address(&chain[0]), address(&refused)]);
+    assert_eq!(row.superseded, [address(&chain[0])]);
 }
 
 /// A checkpoint nothing answered for is replayed when it stands for the head reached, and a rebuild
@@ -1605,6 +1608,94 @@ async fn an_unrecorded_checkpoint_is_replayed_and_releases_nothing() {
         [address(&chain[0]), address(&chain[1])],
         "what it stands for is kept"
     );
+}
+
+/// A checkpoint nothing answered for says nothing about what the index took after it. Another device
+/// brings the row through the rest of the run, so the rebuilt row holds that and not the checkpoint.
+#[tokio::test]
+async fn the_rest_of_a_run_outlives_an_unanswered_checkpoint() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-then-its-run");
+    asset.hold(&server).await;
+    let (mut chain, checkpoint) = checkpointed(&asset, 3);
+    announce_all(&server, &chain[..2]).await;
+    ledger_unanswered(&server, &asset, &checkpoint).await;
+    let mut next = asset.core(Action::MetadataUpdate, chain.last().map(|r| hash_bytes(r)));
+    next.timestamp = "2026-01-01T00:01:00Z".to_owned();
+    chain.push(asset.record(next));
+    announce_all(&server, &chain[2..]).await;
+
+    let live = row_of(&server.index, &asset).await;
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.chain_head, Some(hash_bytes(&chain[4])));
+    assert_eq!(rebuilt.superseded, live.superseded);
+}
+
+/// The same with a delete as the late record: the asset is in the trash, as it is live.
+#[tokio::test]
+async fn a_late_delete_outlives_an_unanswered_checkpoint() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-then-its-delete");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = moved(
+        &asset,
+        &[Action::MetadataUpdate, Action::Delete, Action::TrashRestore],
+    );
+    announce_all(&server, &chain[..2]).await;
+    ledger_unanswered(&server, &asset, &checkpoint).await;
+    announce_all(&server, &chain[2..3]).await;
+
+    let live = row_of(&server.index, &asset).await;
+    assert_eq!(live.state, AssetState::Tombstoned);
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.chain_head, live.chain_head);
+    assert_eq!(rebuilt.state, AssetState::Tombstoned);
+    assert_eq!(rebuilt.retention_until, live.retention_until);
+    assert_eq!(rebuilt.superseded, live.superseded);
+}
+
+/// A checkpoint that leaves out a record its run links to was judged stale. A replay that finds it
+/// in a ledger neither follows it nor takes the asset out of the trash for it.
+#[tokio::test]
+async fn a_replay_never_follows_a_checkpoint_that_leaves_a_record_out() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-gap");
+    asset.hold(&server).await;
+    let (chain, _) = moved(&asset, &[Action::MetadataUpdate, Action::Delete]);
+    announce_all(&server, &chain).await;
+    let mut gap = checkpoint_core(&asset, &chain);
+    let replaced = &mut gap.checkpoint.as_mut().expect("a checkpoint").replaced;
+    replaced.remove(0);
+    ledger_unanswered(&server, &asset, &asset.record(gap)).await;
+
+    let live = row_of(&server.index, &asset).await;
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.chain_head, live.chain_head);
+    assert_eq!(rebuilt.state, AssetState::Tombstoned);
+}
+
+/// A held row that is behind keeps the later records of the run too, which only the store had, and
+/// so does a rebuild.
+#[tokio::test]
+async fn a_hold_keeps_the_records_the_row_had_not_reached() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-held-behind");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = checkpointed(&asset, 3);
+    announce_all(&server, &chain[..2]).await;
+    for record in &chain[2..] {
+        server.store(record).await;
+    }
+    let hold = Some(crate::index::ServingHold::LegalHold);
+    let held = server.index.set_hold(&asset.asset_id(), hold).await;
+    held.expect("held");
+    announce_all(&server, &[checkpoint]).await;
+
+    let live = row_of(&server.index, &asset).await;
+    let whole: Vec<ContentAddress> = chain.iter().map(|record| address(record)).collect();
+    assert_eq!(live.superseded, whole);
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.superseded, whole);
 }
 
 /// The ledger holds no holds, so a rebuild cannot tell that one kept a released record. It keeps
