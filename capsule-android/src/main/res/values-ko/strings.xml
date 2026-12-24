@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">소스 코드</string>
     <string name="nav_storage_usage">2TB 중 15GB 사용</string>
     <string name="nav_trash">휴지통</string>
+    <string name="network_ask_not_now">나중에</string>
+    <string name="network_ask_title_data_saver">데이터 절약 모드에서 업로드할까요?</string>
+    <string name="network_ask_title_metered">모바일 데이터로 업로드할까요?</string>
+    <string name="network_ask_upload">업로드</string>
     <string name="no_data_available">표시할 데이터가 없습니다</string>
     <string name="notification_channel_description">동기화 지연이나 복구 확인 시기 등 확인이 필요한 보관함 관련 알림입니다.</string>
     <string name="notification_channel_name">보관함 알림</string>
@@ -2347,6 +2351,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">파일 %d개 업로드</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">파일 %1$d개, 약 %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">검토를 기다리는 게스트 드롭이 %d개 있습니다.</item>

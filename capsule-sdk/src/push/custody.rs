@@ -26,6 +26,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use super::bundle_blobs;
+use crate::net::admission::{RequestClass, as_class};
 use crate::recovery::{RecoveryClient, RecoveryError};
 use crate::verify::{AssetQuery, StorageVerifyClient, VerifyError};
 
@@ -229,8 +230,7 @@ pub async fn held_blobs(
                 .collect(),
         })
         .collect();
-    let held: HashSet<String> = verify
-        .verify(&queries, false)
+    let held: HashSet<String> = as_class(RequestClass::Index, verify.verify(&queries, false))
         .await?
         .iter()
         .flat_map(|verdict| &verdict.blobs)

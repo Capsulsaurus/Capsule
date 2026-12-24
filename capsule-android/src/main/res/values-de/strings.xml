@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">Quellcode</string>
     <string name="nav_storage_usage">15 GB von 2 TB belegt</string>
     <string name="nav_trash">Papierkorb</string>
+    <string name="network_ask_not_now">Nicht jetzt</string>
+    <string name="network_ask_title_data_saver">Trotz Datensparmodus hochladen?</string>
+    <string name="network_ask_title_metered">Über mobile Daten hochladen?</string>
+    <string name="network_ask_upload">Hochladen</string>
     <string name="no_data_available">Keine Daten verfügbar</string>
     <string name="notification_channel_description">Erinnerungen zu deiner Mediathek, die deine Aufmerksamkeit erfordern, etwa eine Synchronisierung, die in Verzug geraten ist, oder eine fällige Wiederherstellungsprüfung.</string>
     <string name="notification_channel_name">Mediathek-Hinweise</string>
@@ -2365,6 +2369,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">%d Datei hochladen</item>
         <item quantity="other">%d Dateien hochladen</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d Datei, etwa %2$s.</item>
+        <item quantity="other">%1$d Dateien, etwa %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d Gast-Upload wartet auf deine Prüfung.</item>

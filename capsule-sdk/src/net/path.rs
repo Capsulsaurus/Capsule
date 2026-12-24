@@ -120,8 +120,8 @@ pub struct PathSample {
 }
 
 impl PathSample {
-    /// The desktop default: a reachable, unmetered path of unknown interface, on external
-    /// power, cool, in the foreground.
+    /// What a desktop shell or the command line may report without a signal from the system: a
+    /// reachable, unmetered path of unknown interface, on external power, cool, in the foreground.
     #[must_use]
     pub const fn desktop() -> Self {
         Self {
@@ -132,6 +132,16 @@ impl PathSample {
             thermal: ThermalState::Nominal,
             execution: Execution::Foreground,
         }
+    }
+
+    /// What a session assumes before its shell has reported anything: a reachable path that may
+    /// cost money. A shell that forgets to report then loses bulk transfer, and the user's data
+    /// is not spent.
+    #[must_use]
+    pub const fn unreported() -> Self {
+        let mut sample = Self::desktop();
+        sample.cost = PathCost::Metered;
+        sample
     }
 
     /// The desktop default on a path whose cost and reachability are `class`'s: the bridge

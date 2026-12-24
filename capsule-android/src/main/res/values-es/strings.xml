@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">Código fuente</string>
     <string name="nav_storage_usage">15 GB usados de 2 TB</string>
     <string name="nav_trash">Papelera</string>
+    <string name="network_ask_not_now">Ahora no</string>
+    <string name="network_ask_title_data_saver">¿Subir con el ahorro de datos activado?</string>
+    <string name="network_ask_title_metered">¿Subir con datos móviles?</string>
+    <string name="network_ask_upload">Subir</string>
     <string name="no_data_available">No hay datos disponibles</string>
     <string name="notification_channel_description">Recordatorios sobre tu biblioteca que requieren tu atención, como una sincronización retrasada o una comprobación de recuperación pendiente.</string>
     <string name="notification_channel_name">Alertas de la biblioteca</string>
@@ -2383,6 +2387,11 @@
         <item quantity="one">Subir %d archivo</item>
         <item quantity="many">Subir %d de archivos</item>
         <item quantity="other">Subir %d archivos</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d archivo, unos %2$s.</item>
+        <item quantity="many">%1$d de archivos, unos %2$s.</item>
+        <item quantity="other">%1$d archivos, unos %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d entrega de invitado está esperando tu revisión.</item>

@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">सोर्स कोड</string>
     <string name="nav_storage_usage">2 TB में से 15 GB उपयोग किया गया</string>
     <string name="nav_trash">ट्रैश</string>
+    <string name="network_ask_not_now">अभी नहीं</string>
+    <string name="network_ask_title_data_saver">डेटा सेवर चालू होने पर भी अपलोड करें?</string>
+    <string name="network_ask_title_metered">मोबाइल डेटा से अपलोड करें?</string>
+    <string name="network_ask_upload">अपलोड करें</string>
     <string name="no_data_available">कोई डेटा उपलब्ध नहीं</string>
     <string name="notification_channel_description">आपकी लाइब्रेरी से जुड़े ऐसे रिमाइंडर जिन पर आपका ध्यान चाहिए, जैसे पीछे छूट गया सिंक या बकाया रिकवरी जाँच।</string>
     <string name="notification_channel_name">लाइब्रेरी अलर्ट</string>
@@ -2365,6 +2369,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">%d फ़ाइल अपलोड करें</item>
         <item quantity="other">%d फ़ाइलें अपलोड करें</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d फ़ाइल, लगभग %2$s।</item>
+        <item quantity="other">%1$d फ़ाइलें, लगभग %2$s।</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d गेस्ट ड्रॉप आपकी समीक्षा की प्रतीक्षा कर रहा है।</item>

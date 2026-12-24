@@ -59,7 +59,9 @@ CLI reference ([](/reference/cli/)) lists them all.
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
-  all of them, photos in the trash included. A backup needs every original in the library, so run it
+  all of them, photos in the trash included. On a connection that costs money (`--metered`) or saves data
+  (`--data-saver`) it asks first, or refuses in a script without `--spend-data`. `capsule network policy` shows
+  what may be sent on such a connection, and `capsule network set` changes it. A backup needs every original in the library, so run it
   first.
 
 ## Organize

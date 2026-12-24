@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">Código-fonte</string>
     <string name="nav_storage_usage">15 GB usados de 2 TB</string>
     <string name="nav_trash">Lixeira</string>
+    <string name="network_ask_not_now">Agora não</string>
+    <string name="network_ask_title_data_saver">Enviar com a economia de dados ativada?</string>
+    <string name="network_ask_title_metered">Enviar usando dados móveis?</string>
+    <string name="network_ask_upload">Enviar</string>
     <string name="no_data_available">Nenhum dado disponível</string>
     <string name="notification_channel_description">Lembretes sobre sua biblioteca que precisam da sua atenção, como uma sincronização atrasada ou uma verificação de recuperação pendente.</string>
     <string name="notification_channel_name">Alertas da biblioteca</string>
@@ -2383,6 +2387,11 @@
         <item quantity="one">Enviar %d arquivo</item>
         <item quantity="many">Enviar %d de arquivos</item>
         <item quantity="other">Enviar %d arquivos</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d arquivo, cerca de %2$s.</item>
+        <item quantity="many">%1$d de arquivos, cerca de %2$s.</item>
+        <item quantity="other">%1$d arquivos, cerca de %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d envio de convidado está aguardando sua revisão.</item>

@@ -10949,6 +10949,31 @@
     "origin": "machine",
     "source": "c560122ac4706dcb"
   },
+  "network.ask.not_now": {
+    "message": "나중에",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "데이터 절약 모드에서 업로드할까요?",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "모바일 데이터로 업로드할까요?",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "업로드",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, other {파일 #개, 약 {size}.}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
+  },
   "no_data_available": {
     "message": "표시할 데이터가 없습니다",
     "origin": "machine",

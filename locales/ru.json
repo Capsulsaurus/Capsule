@@ -10949,6 +10949,31 @@
     "origin": "machine",
     "source": "c560122ac4706dcb"
   },
+  "network.ask.not_now": {
+    "message": "Не сейчас",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "Загрузить при включённой экономии трафика?",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "Загрузить через мобильный интернет?",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "Загрузить",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, one {# файл, около {size}.} few {# файла, около {size}.} many {# файлов, около {size}.} other {# файла, около {size}.}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
+  },
   "no_data_available": {
     "message": "Нет доступных данных",
     "origin": "machine",

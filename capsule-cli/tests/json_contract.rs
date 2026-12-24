@@ -1522,6 +1522,30 @@ const MINTED: &[&str] = &[
     "id",
 ];
 
+/// The info page of `capsule show --json` as `section: field state` lines: its values repeat the
+/// document's own, minted ones included, and their encoding is the core's tests' to cover.
+fn outline_info(document: &mut Value) {
+    let Some(sections) = document.pointer("/info/sections").and_then(Value::as_array) else {
+        return;
+    };
+    let word = |value: &Value| value.as_str().expect("a name").to_owned();
+    let lines: Vec<String> = sections
+        .iter()
+        .flat_map(|section| {
+            let rows = section["rows"].as_array().expect("rows");
+            rows.iter().map(move |row| {
+                format!(
+                    "{}: {} {}",
+                    word(&section["id"]),
+                    word(&row["field"]),
+                    word(&row["state"])
+                )
+            })
+        })
+        .collect();
+    document["info"] = lines.into();
+}
+
 /// `run`, with stdout parsed as one JSON document and its [`MINTED`] values redacted.
 fn run_document(scratch: &Scratch, args: &[&str]) -> String {
     let out = run(scratch, args);
@@ -1532,6 +1556,7 @@ fn run_document(scratch: &Scratch, args: &[&str]) -> String {
         .split_once("\n--- stderr ---")
         .expect("a stderr section");
     let mut document: Value = serde_json::from_str(stdout).expect("one JSON document on stdout");
+    outline_info(&mut document);
     redact_keys(&mut document, MINTED);
     format!(
         "{head}--- stdout ---\n{}\n--- stderr ---{stderr}",
@@ -1585,30 +1610,6 @@ fn show_json_of_an_unknown_asset_prints_nothing_on_stdout() {
             path(&scratch.library()),
             "--passphrase-stdin",
             "--json",
-/// The info page of `capsule show --json` as `section: field state` lines: its values repeat the
-/// document's own, minted ones included, and their encoding is the core's tests' to cover.
-fn outline_info(document: &mut Value) {
-    let Some(sections) = document.pointer("/info/sections").and_then(Value::as_array) else {
-        return;
-    };
-    let word = |value: &Value| value.as_str().expect("a name").to_owned();
-    let lines: Vec<String> = sections
-        .iter()
-        .flat_map(|section| {
-            let rows = section["rows"].as_array().expect("rows");
-            rows.iter().map(move |row| {
-                format!(
-                    "{}: {} {}",
-                    word(&section["id"]),
-                    word(&row["field"]),
-                    word(&row["state"])
-                )
-            })
-        })
-        .collect();
-    document["info"] = lines.into();
-}
-
         ],
     ));
 }
@@ -1619,7 +1620,6 @@ fn places_names_json_names_every_place_and_show_prints_one() {
     let scratch = Scratch::new();
     library(&scratch, 1);
     let asset = only_asset(&scratch);
-    outline_info(&mut document);
     let library = scratch.library();
     let on = ["--library", path(&library), "--passphrase-stdin"];
     let args = |head: &[&'static str], tail: &[&'static str]| -> Vec<String> {

@@ -29,7 +29,7 @@ A1. Feed pages, metadata and the index tier run on any usable connection, metere
 
 A2. Bulk uploads, original downloads and streaming import run by themselves only on an unmetered connection.
 
-A3 (planned #1458). The per-class admission policy owns these defaults and the user's overrides, including consent to spend metered data ([](/design/networking/#admission-and-priority)).
+A3. The per-class admission policy owns these defaults and the user's overrides, including consent to spend metered data ([](/design/networking/#admission-and-priority)).
 
 A4 (planned #1298). Auto sync is offered only where the platform reports what it needs, such as metered detection. When a check fires the client reconciles everything pending while the criteria hold, and re-evaluates if they change mid-transfer.
 
@@ -85,4 +85,4 @@ N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the 
 
 ## Gaps
 
-Background transfer [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), admission and consent [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), alert adapters [#913](https://github.com/Capsulsaurus/Capsule/issues/913).
+Background transfer [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), alert adapters [#913](https://github.com/Capsulsaurus/Capsule/issues/913).

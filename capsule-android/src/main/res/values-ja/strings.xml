@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">ソースコード</string>
     <string name="nav_storage_usage">2 TB 中 15 GB を使用</string>
     <string name="nav_trash">ゴミ箱</string>
+    <string name="network_ask_not_now">今はしない</string>
+    <string name="network_ask_title_data_saver">データセーバーがオンのままアップロードしますか？</string>
+    <string name="network_ask_title_metered">モバイルデータ通信でアップロードしますか？</string>
+    <string name="network_ask_upload">アップロード</string>
     <string name="no_data_available">データがありません</string>
     <string name="notification_channel_description">同期の遅れや、リカバリー確認の期限など、対応が必要なライブラリに関するリマインダー。</string>
     <string name="notification_channel_name">ライブラリの通知</string>
@@ -2347,6 +2351,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">%d 件のファイルをアップロード</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 個のファイル、約 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">%d 件のゲストドロップが確認を待っています。</item>

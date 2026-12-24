@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">الشيفرة المصدرية</string>
     <string name="nav_storage_usage">مُستخدم 15 GB من 2 TB</string>
     <string name="nav_trash">سلة المهملات</string>
+    <string name="network_ask_not_now">ليس الآن</string>
+    <string name="network_ask_title_data_saver">هل تريد الرفع مع تفعيل توفير البيانات؟</string>
+    <string name="network_ask_title_metered">هل تريد الرفع عبر بيانات الجوّال؟</string>
+    <string name="network_ask_upload">رفع</string>
     <string name="no_data_available">لا تتوفر بيانات</string>
     <string name="notification_channel_description">تذكيرات بشأن مكتبتك تحتاج إلى انتباهك، مثل مزامنة متأخرة أو فحص استرداد حان موعده.</string>
     <string name="notification_channel_name">تنبيهات المكتبة</string>
@@ -2437,6 +2441,14 @@
         <item quantity="few">رفع %d ملفات</item>
         <item quantity="many">رفع %d ملفًا</item>
         <item quantity="other">رفع %d ملف</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="zero">%1$d ملف، حوالي %2$s.</item>
+        <item quantity="one">ملف واحد، حوالي %2$s.</item>
+        <item quantity="two">ملفان، حوالي %2$s.</item>
+        <item quantity="few">%1$d ملفات، حوالي %2$s.</item>
+        <item quantity="many">%1$d ملفًا، حوالي %2$s.</item>
+        <item quantity="other">%1$d ملف، حوالي %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="zero">%d إسقاط من الضيوف بانتظار مراجعتك.</item>

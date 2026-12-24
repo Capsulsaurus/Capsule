@@ -8779,6 +8779,26 @@
     "message": "Trash",
     "context": "Navigation/heading for the Trash library."
   },
+  "network.ask.not_now": {
+    "message": "Not now",
+    "context": "Dialog button: closes the question and uploads nothing for now."
+  },
+  "network.ask.title_data_saver": {
+    "message": "Upload with the data saver on?",
+    "context": "Dialog title, asked before an upload the user started when the device or browser has its data saver (low data mode) switched on. A question."
+  },
+  "network.ask.title_metered": {
+    "message": "Upload over mobile data?",
+    "context": "Dialog title, asked before an upload the user started when the connection is mobile data and may be billed by volume. A question."
+  },
+  "network.ask.upload": {
+    "message": "Upload",
+    "context": "Dialog button: a verb. Starts the upload although the connection costs data."
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, one {# file, about {size}.} other {# files, about {size}.}}",
+    "context": "Dialog body under \"Upload over mobile data?\": how much would be sent. {count} is the number of files; {size} is an already formatted size such as \"42 MB\"."
+  },
   "no_data_available": {
     "message": "No data available",
     "context": "Empty-state message when a view has nothing to show."

@@ -10949,6 +10949,31 @@
     "origin": "machine",
     "source": "c560122ac4706dcb"
   },
+  "network.ask.not_now": {
+    "message": "今はしない",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "データセーバーがオンのままアップロードしますか？",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "モバイルデータ通信でアップロードしますか？",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "アップロード",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, other {# 個のファイル、約 {size}。}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
+  },
   "no_data_available": {
     "message": "データがありません",
     "origin": "machine",

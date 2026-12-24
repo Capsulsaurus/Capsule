@@ -261,6 +261,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: CacheCommands,
     },
+    /// Show or change what may use a metered or data-saving connection
+    Network {
+        #[command(subcommand)]
+        command: NetworkCommands,
+    },
     /// Repair a local library in place, one signed correction per affected asset
     Repair {
         #[command(subcommand)]
@@ -723,6 +728,12 @@ pub(crate) enum CacheCommands {
         /// ended up
         #[arg(long)]
         json: bool,
+        /// Fetch over a metered or data-saving connection without being asked. Without it a
+        /// terminal asks, and a run with no terminal fetches nothing and says so
+        #[arg(long)]
+        spend_data: bool,
+        #[command(flatten)]
+        path: PathArgs,
     },
     /// Show the cache budget for the current connection class, or change the base budget
     /// every class scales from (2 GiB unless set)

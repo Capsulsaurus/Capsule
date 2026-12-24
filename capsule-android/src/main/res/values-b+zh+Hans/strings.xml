@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">源代码</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">废纸篓</string>
+    <string name="network_ask_not_now">暂不</string>
+    <string name="network_ask_title_data_saver">在流量节省模式下上传？</string>
+    <string name="network_ask_title_metered">使用移动数据上传？</string>
+    <string name="network_ask_upload">上传</string>
     <string name="no_data_available">暂无数据</string>
     <string name="notification_channel_description">关于您资料库中需要留意事项的提醒，例如同步已落后或需要进行恢复检查。</string>
     <string name="notification_channel_name">资料库提醒</string>
@@ -2347,6 +2351,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">上传 %d 个文件</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 个文件，约 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">有 %d 个访客投放等待您审核。</item>

@@ -289,17 +289,17 @@ R13. Every reader checks that the sidecar's `provenance_chain_hash` equals the s
 
 ### The network path is never reported
 
-**Medium.** No app calls the SDK's path setter, and a session starts unmetered. Phones upload in bulk over cellular.
+**Medium.** No app calls the SDK's path setter. A session starts metered, so a phone sends no preview or original by itself, on Wi-Fi either. Before that it started unmetered, and phones uploaded in bulk over cellular.
 
 **Why the checks miss it.** Desktop and CLI tests have an honest path. **What would show it:** a smoke test per platform.
 
 :::rules[Mitigation]{complete}
 
-R14 (planned #1379). An unreported path is treated as metered, and each shell feeds the OS listeners.
+R14. An unreported path is treated as metered.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/networking/).
+**Status.** Mitigated for cost; the apps' reports are not built ([#1799](https://github.com/Capsulsaurus/Capsule/issues/1799)). **Owner:** [](/design/networking/).
 
 ### Decompression bombs and hostile sizes
 

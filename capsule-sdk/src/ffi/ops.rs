@@ -335,7 +335,7 @@ impl FfiSession {
             tracing::info!(asset_id = %core.file_id, "ffi: the feed does not list the asset; the op is held");
             return Ok(FfiLifecycleOpOutcome::NotIndexed);
         }
-        send(&client, &decoded, &record).await
+        self.admission.run(send(&client, &decoded, &record)).await
     }
 
     /// Deliver a purged asset's `delete` to its album's ops surface: every record of the chain
@@ -581,7 +581,7 @@ impl FfiSession {
         tracing::info!(%asset, chain = chain_name, records = stretch.len(), "ffi: delivering an asset's records to the album's ops surface");
         let mut outcome = FfiLifecycleOpOutcome::NotIndexed;
         for (record, bytes) in &stretch {
-            outcome = send(&client, record, bytes).await?;
+            outcome = self.admission.run(send(&client, record, bytes)).await?;
             if !matches!(outcome, FfiLifecycleOpOutcome::Applied { .. }) {
                 tracing::warn!(%asset, chain = chain_name, ?outcome, "ffi: the delivery stopped; the workspace still holds the records");
                 return Ok(outcome);

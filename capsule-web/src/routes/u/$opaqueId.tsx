@@ -20,6 +20,10 @@ import {
 import type React from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
+import {
+    SpendDataDialog,
+    type SpendRequest,
+} from '@/components/spend-data-dialog';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -30,6 +34,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { dataCost } from '@/lib/connection';
 import { parseDropFragment } from '@/lib/drop-fragment';
 import { PassphraseProver, sealAsset } from '@/lib/drop-seal';
 import {
@@ -107,6 +112,7 @@ function DropForm({
     const [passphrase, setPassphrase] = useState('');
     const [passphraseWrong, setPassphraseWrong] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [asking, setAsking] = useState<SpendRequest | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     // Kept between files and retries: deriving is slow, and it learns the server's clock.
     const proverRef = useRef<{
@@ -218,6 +224,21 @@ function DropForm({
         }
         setBusy(false);
     }, [files, passphrase, protectedLink, uploadOne]);
+
+    /** Upload at once, or ask first on a connection that costs something. */
+    const startUpload = () => {
+        const cost = dataCost();
+        if (cost === null) {
+            void uploadAll();
+            return;
+        }
+        const waiting = files.filter((f) => f.status.kind !== 'done');
+        setAsking({
+            cost,
+            count: waiting.length,
+            bytes: waiting.reduce((sum, f) => sum + f.file.size, 0),
+        });
+    };
 
     if (allDone) {
         return (
@@ -336,7 +357,7 @@ function DropForm({
                                     (protectedLink && !passphrase) ||
                                     allDone
                                 }
-                                onClick={() => void uploadAll()}
+                                onClick={startUpload}
                             >
                                 {busy ? (
                                     <FormattedMessage id="drop.upload.busy" />
@@ -356,6 +377,13 @@ function DropForm({
                     </p>
                 </CardContent>
             </Card>
+            <SpendDataDialog
+                request={asking}
+                onAnswer={(send) => {
+                    setAsking(null);
+                    if (send) void uploadAll();
+                }}
+            />
         </Shell>
     );
 }

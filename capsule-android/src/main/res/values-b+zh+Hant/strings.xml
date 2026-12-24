@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">原始碼</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">垃圾桶</string>
+    <string name="network_ask_not_now">暫不</string>
+    <string name="network_ask_title_data_saver">在數據節省模式下上傳？</string>
+    <string name="network_ask_title_metered">使用行動數據上傳？</string>
+    <string name="network_ask_upload">上傳</string>
     <string name="no_data_available">沒有可用資料</string>
     <string name="notification_channel_description">需要您留意的圖庫提醒，例如同步進度落後或復原檢查到期。</string>
     <string name="notification_channel_name">圖庫提醒</string>
@@ -2347,6 +2351,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">上傳 %d 個檔案</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 個檔案，約 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">有 %d 筆訪客投放正在等待您審閱。</item>

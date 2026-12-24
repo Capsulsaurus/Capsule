@@ -60,6 +60,7 @@ mod upload;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
@@ -114,10 +115,10 @@ pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
+use crate::import::StageObserver;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
-use crate::import::StageObserver;
 #[derive(Debug, Error)]
 pub enum LifecycleError {
     /// Filesystem error.
@@ -617,6 +618,8 @@ pub struct Workspace {
     /// [`open`](Self::open), from every kept chain whose head is a `delete` with no sidecar
     /// beside it, so a reopen or rebuild reproduces it from the provenance file alone.
     purged: BTreeMap<Uuid, ProvenanceChain>,
+    /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
+    stages: Option<Arc<dyn StageObserver>>,
 }
 
 fn now_rfc3339() -> String {
@@ -631,8 +634,6 @@ fn media_dir(root: &Path, capture_utc: i64) -> PathBuf {
     let date = Timestamp::from_second(capture_utc)
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-    /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
-    stages: Option<Arc<dyn StageObserver>>,
         .date();
     root.join("media")
         .join(format!("{:04}", date.year()))

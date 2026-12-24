@@ -8,6 +8,7 @@
 //! spawning the binary.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capitalize::Capitalize;
 use capsule_core::crypto::primitives::DeviceTier;
@@ -55,12 +56,12 @@ pub mod i18n;
 pub mod import_report;
 pub mod import_run;
 pub mod import_stream;
+pub mod info;
 pub mod integrity;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
 pub mod place;
-pub mod info;
 pub mod places;
 pub mod reannounce;
 pub mod remote;
@@ -70,6 +71,7 @@ mod server_keys;
 pub mod session;
 pub mod share;
 pub mod show;
+pub mod stage_log;
 pub mod status;
 pub mod syncstore;
 pub mod syncverify;
@@ -78,7 +80,6 @@ pub mod utils;
 pub mod verify;
 
 /// The stable product id this CLI reports on every manifest it authors. Combined with
-pub mod stage_log;
 /// this crate's own semver and capsule-core's build-embedded commit, it composes the
 /// `client_version` grammar `capsule-cli/{semver}+{commit}[.dirty]`.
 pub const CLIENT_ID: &str = "capsule-cli";
@@ -240,7 +241,7 @@ async fn import_streaming(
         plan,
         config,
         source,
-        options: push_options(false, false, false, PathArgs::default()),
+        options: push_options(false, false, false, PathArgs::default())?,
     };
     let report = import_stream::stream_import(&remote, &store, ws, run, |event| match event {
         StreamingEvent::Released { asset_id } if !json => {
@@ -407,12 +408,18 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 passphrase_stdin,
                 json,
+                spend_data,
+                path,
             } => {
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                cache_fetch(&ws, &assets, json).await?;
+                report_path(path)?;
+                cache_fetch(&ws, &assets, spend_data, json).await?;
             }
             CacheCommands::Budget { set, reset, json } => cache_budget(set, reset, json)?,
         },
+
+        // ── Network ───────────────────────────────────────────────────────
+        Commands::Network { command } => network_command(command)?,
 
         // ── Library ───────────────────────────────────────────────────────
         Commands::Library { command } => match command {
@@ -533,6 +540,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             push,
             staged,
             stream,
+            stage_log,
             json,
         } => {
             // With `--json` stdout carries exactly one document, the report, so every progress
@@ -547,11 +555,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                         library.to_string_lossy()
                     )
                     .green()
-            stage_log,
                 );
             }
 
             let mut ws = open_workspace(&library, passphrase_stdin)?;
+
+            if let Some(path) = stage_log {
+                let log = stage_log::StageLog::create(&path)
+                    .map_err(|e| eyre!("Creating the stage log {} failed: {e}", path.display()))?;
+                ws.observe_import(Some(Arc::new(log)));
+            }
 
             // Phase 1: Scan (plain tree) or extract (third-party export).
             if human {
@@ -567,12 +580,6 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
 
             // Phase 2: Plan
-            if let Some(path) = stage_log {
-                let log = stage_log::StageLog::create(&path)
-                    .map_err(|e| eyre!("Creating the stage log {} failed: {e}", path.display()))?;
-                ws.observe_import(Some(Arc::new(log)));
-            }
-
             let config = ImportConfig {
                 import_mode: if r#move {
                     ImportMode::Move
@@ -2679,7 +2686,7 @@ fn restore_options(scope: restore::RestoreScope, out: PathBuf) -> restore::Resto
     restore::RestoreOptions {
         scope,
         out,
-        connection: cache::transfer_plan(&DesktopConnectionClass::new()).class,
+        connection: cache::transfer_plan(Admission::process().path()).class,
         range_window: restore::RESTORE_RANGE_WINDOW,
     }
 }
@@ -2745,7 +2752,7 @@ fn print_cache_plan(plan: &cache::PlanReport) {
 fn cache_sweep_library(library: &Path, json: bool) -> Result<()> {
     let base = base_cache_budget()?;
     let lib = open_library_or_err(library)?;
-    let report = cache::sweep(DesktopConnectionClass::new(), base, |budget| {
+    let report = cache::sweep(Arc::clone(Admission::process().path()), base, |budget| {
         capsule_library::library::cache_sweep(&lib.db, &lib.root, budget)
     })
     .map_err(|e| eyre!("Cache sweep failed: {e}"))?;
@@ -2777,7 +2784,10 @@ fn cache_budget(set: Option<u64>, reset: bool, json: bool) -> Result<()> {
             .set_base_budget(set)
             .map_err(|e| eyre!("Failed to write the cache budget setting: {e}"))?;
     }
-    let plan = cache::current_plan(DesktopConnectionClass::new(), base_cache_budget()?);
+    let plan = cache::current_plan(
+        Arc::clone(Admission::process().path()),
+        base_cache_budget()?,
+    );
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
@@ -3095,7 +3105,12 @@ async fn fetch_originals(
 /// `capsule cache fetch`: bring absent originals back, and fail while one asked for is absent.
 /// A run that cannot reach the server prints nothing on stdout; one with nothing to fetch asks
 /// it nothing.
-async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -> Result<()> {
+async fn cache_fetch(
+    workspace: &Workspace,
+    assets: &[uuid::Uuid],
+    spend_data: bool,
+    json: bool,
+) -> Result<()> {
     let mut report = cache::FetchReport::plan(workspace, assets);
     let wanted = report.wanted();
     if !wanted.is_empty() {

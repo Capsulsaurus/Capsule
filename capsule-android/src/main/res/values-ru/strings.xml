@@ -2172,6 +2172,10 @@
     <string name="nav_source_code">Исходный код</string>
     <string name="nav_storage_usage">Использовано 15 ГБ из 2 ТБ</string>
     <string name="nav_trash">Корзина</string>
+    <string name="network_ask_not_now">Не сейчас</string>
+    <string name="network_ask_title_data_saver">Загрузить при включённой экономии трафика?</string>
+    <string name="network_ask_title_metered">Загрузить через мобильный интернет?</string>
+    <string name="network_ask_upload">Загрузить</string>
     <string name="no_data_available">Нет доступных данных</string>
     <string name="notification_channel_description">Напоминания о медиатеке, требующие вашего внимания, например отстающая синхронизация или запланированная проверка восстановления.</string>
     <string name="notification_channel_name">Оповещения медиатеки</string>
@@ -2401,6 +2405,12 @@
         <item quantity="few">Загрузить %d файла</item>
         <item quantity="many">Загрузить %d файлов</item>
         <item quantity="other">Загрузить %d файла</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d файл, около %2$s.</item>
+        <item quantity="few">%1$d файла, около %2$s.</item>
+        <item quantity="many">%1$d файлов, около %2$s.</item>
+        <item quantity="other">%1$d файла, около %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d гостевая загрузка ожидает вашей проверки.</item>

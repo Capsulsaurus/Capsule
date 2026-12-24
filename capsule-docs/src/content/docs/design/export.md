@@ -181,7 +181,7 @@ R7. Memory is bounded by one chunk, one decode and one part's directory, whateve
 
 R8. Progress is one set of typed events for every client: planned, entry started, bytes written (at most ten a second), entry finished with its outcome, part finished with its digest, and finished.
 
-R9 (planned #1458). Fetches run as user-requested originals, so a metered path asks first ([](/design/networking-admission/)).
+R9. Fetches run as user-requested originals, so a metered path asks first ([](/design/networking-admission/)).
 
 R10. Cancelling stops at the next entry boundary for an archive, at once for a folder, and the job stays resumable.
 
