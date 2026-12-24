@@ -45,13 +45,20 @@ const USED: &str = "SELECT \
         OR EXISTS (SELECT 1 FROM owner_ledger_heads WHERE owner_id = $1))) AS answer";
 
 /// What an account that holds nothing still keeps, and takes with it: its history, its known
-/// devices, and what an operator decided about it.
-const FOLLOWS: [&str; 5] = [
+/// devices, what an operator decided about it, and who blocks whom.
+///
+/// A signed moderation entry names the old id, so it is no evidence in the new account's record:
+/// the event follows without it, and the record numbers its entries from 1 again.
+const FOLLOWS: [&str; 7] = [
     "UPDATE device_cohorts SET user_id = $2 WHERE user_id = $1",
     "UPDATE activity_events SET user_id = $2 WHERE user_id = $1",
     "UPDATE quota_usage SET user_id = $2 WHERE user_id = $1",
     "UPDATE moderation_standing SET user_id = $2 WHERE user_id = $1",
-    "UPDATE moderation_events SET user_id = $2 WHERE user_id = $1",
+    "UPDATE moderation_events SET user_id = $2, account_seq = NULL, entry = NULL \
+      WHERE user_id = $1",
+    "UPDATE user_blocks SET blocker = $2 WHERE blocker = $1",
+    "UPDATE user_blocks b SET blocked = $2 WHERE blocked = $1 AND NOT EXISTS \
+      (SELECT 1 FROM user_blocks o WHERE o.blocker = b.blocker AND o.blocked = $2)",
 ];
 
 /// What was opened under the old id and ends with it.

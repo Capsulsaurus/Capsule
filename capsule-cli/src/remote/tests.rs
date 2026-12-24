@@ -1224,7 +1224,7 @@ impl LaneMock {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             return json(
                 200,
-                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true }),
+                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true, "retention_secs": 2_592_000 }),
             );
         }
         if line == "POST /v1/upload" {
@@ -1885,7 +1885,7 @@ fn request(action: TrashAction, asset: Uuid) -> TrashRequest {
     TrashRequest {
         action,
         assets: vec![asset],
-        retain_days: 30,
+        retain_days: Some(30),
     }
 }
 
@@ -1926,8 +1926,14 @@ fn a_trash_delete_signs_one_delete_and_resends_it_on_a_rerun() {
     let before = chain_len(&ws, &asset);
     let now = jiff::Timestamp::now();
 
-    let first = prepare_trash_op(&mut ws, &asset, &request(TrashAction::Delete, asset), now)
-        .expect("prepared");
+    let first = prepare_trash_op(
+        &mut ws,
+        &asset,
+        &request(TrashAction::Delete, asset),
+        None,
+        now,
+    )
+    .expect("prepared");
     assert_eq!(head_action(&ws, &asset), Action::Delete);
     assert_eq!(chain_len(&ws, &asset), before + 1);
     let first_op = head_op(&ws, &asset);
@@ -1940,8 +1946,14 @@ fn a_trash_delete_signs_one_delete_and_resends_it_on_a_rerun() {
         sent.manifest_envelope.retention_until.into_option()
     );
 
-    let again = prepare_trash_op(&mut ws, &asset, &request(TrashAction::Delete, asset), now)
-        .expect("prepared");
+    let again = prepare_trash_op(
+        &mut ws,
+        &asset,
+        &request(TrashAction::Delete, asset),
+        None,
+        now,
+    )
+    .expect("prepared");
     assert_eq!(chain_len(&ws, &asset), before + 1, "no second delete");
     assert_eq!(again.retention_until, first.retention_until);
     assert_eq!(head_op(&ws, &asset), first_op, "the same head is resent");
@@ -1958,6 +1970,7 @@ fn a_trash_restore_signs_a_restore_onto_the_delete() {
         &mut ws,
         &asset,
         &request(TrashAction::TrashRestore, asset),
+        None,
         jiff::Timestamp::now(),
     )
     .expect("prepared");
@@ -1979,11 +1992,11 @@ fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
     let restore = request(TrashAction::TrashRestore, asset);
 
     let unknown = Uuid::now_v7();
-    let failure = prepare_trash_op(&mut ws, &unknown, &restore, now).expect_err("unknown");
+    let failure = prepare_trash_op(&mut ws, &unknown, &restore, None, now).expect_err("unknown");
     assert_eq!(failure.kind, "not_found");
 
     let before = chain_len(&ws, &asset);
-    let failure = prepare_trash_op(&mut ws, &asset, &restore, now).expect_err("not trashed");
+    let failure = prepare_trash_op(&mut ws, &asset, &restore, None, now).expect_err("not trashed");
     assert_eq!(failure.kind, "not_in_trash");
     assert!(failure.permanent);
     assert_eq!(chain_len(&ws, &asset), before, "nothing signed");
@@ -1991,7 +2004,7 @@ fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
     ws.soft_delete(&asset, 1).expect("deleted");
     let before = chain_len(&ws, &asset);
     let later = now + jiff::SignedDuration::from_hours(49);
-    let failure = prepare_trash_op(&mut ws, &asset, &restore, later).expect_err("too late");
+    let failure = prepare_trash_op(&mut ws, &asset, &restore, None, later).expect_err("too late");
     assert_eq!(failure.kind, "retention_elapsed");
     assert_eq!(
         failure.code.as_deref(),
@@ -2004,6 +2017,26 @@ fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
     );
     assert!(failure.retention_until.is_some());
     assert_eq!(chain_len(&ws, &asset), before, "nothing signed");
+
+    // The server received the delete later than it was signed, so its window is still open.
+    let feed = capsule_sdk::sync::FeedEntry {
+        album_id: Vec::new(),
+        sync_seq: 2,
+        protocol_version: String::new(),
+        kind: capsule_sdk::sync::ChangeKind::Deleted,
+        asset_id: asset.to_string().into_bytes(),
+        manifest_cbor: Vec::new(),
+        metadata_blob: Vec::new(),
+        blobs: capsule_sdk::sync::BlobManifest::default(),
+        derivative_manifests: Vec::new(),
+        original_held: true,
+        purged: false,
+        retention_secs: Some(60),
+        changed_at: later.to_string(),
+    };
+    let chains = held::ServerChains::from_feed(&[feed]);
+    prepare_trash_op(&mut ws, &asset, &restore, Some(&chains), later).expect("in time");
+    assert_eq!(chain_len(&ws, &asset), before + 1);
 }
 
 /// Every `METHOD path` a mock answered, in order, but the feed pulls.
@@ -2643,19 +2676,17 @@ async fn a_restore_after_a_held_delete_sends_the_delete_then_the_restore() {
     assert_eq!(posted_ops(&seen), 2, "the held delete, then the restore");
 }
 
-/// **A restore of a held delete is never sent too late.** The server's feed is past the
-/// delete's window, so sending the pair would have the server apply the delete, refuse the
-/// restore and purge an asset restored in time. Nothing is sent, the asset is reported held
-/// with the closed window, and the library keeps both records.
+/// **A restore of a held delete that asks for no time is never sent.** Sending the pair would have
+/// the server apply the delete, refuse the restore and purge the asset. Nothing is sent, the asset
+/// is reported held with the closed window, and the library keeps both records.
 #[tokio::test]
-async fn a_restore_of_a_held_delete_past_its_window_is_withheld() {
+async fn a_restore_of_a_held_delete_with_no_window_is_withheld() {
     let scratch = Scratch::new();
     let (mut ws, asset) = trash_library(&scratch);
-    let mut at_create = listed(&ws, &asset, 0);
-    at_create["changed_at"] = serde_json::json!("2999-01-01T00:00:00Z");
-    ws.soft_delete(&asset, 1).expect("deleted");
+    let at_create = listed(&ws, &asset, 0);
+    ws.soft_delete(&asset, 0).expect("deleted");
     let until = trashed_until(ws.asset(&asset).expect("held"));
-    ws.restore(&asset).expect("restored in time");
+    ws.restore_judged(&asset).expect("restored");
     let before = chain_len(&ws, &asset);
     let (remote, session, seen) =
         ops_mock(200, applied_body(asset, "trash-restore"), vec![at_create]).await;

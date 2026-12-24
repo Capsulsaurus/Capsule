@@ -469,13 +469,13 @@ const SERVER: &[Row<4>] = &[
         ],
     },
     Row {
-        object: "Moderation record",
-        kinds: &[],
+        object: "Moderation entry",
+        kinds: &[SignedKind::ModerationEntry],
         cells: &[
-            "Server",
-            "",
-            "",
-            "Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)",
+            "Server attestation key, hybrid",
+            "The entry: account, number, the entry before it, action, assets, reason and time",
+            "Client, against the entries it kept",
+            "Built",
         ],
     },
     Row {

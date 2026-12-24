@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">لقد بلغت الحد الأقصى للألبومات المشتركة التي يمكنك متابعتها من خوادم أخرى. أزل ألبومًا لإضافة آخر.</string>
     <string name="error_federation_unavailable">تعذّر على Capsule الوصول إلى سجلات الاتحاد. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_moderation_account_suspended">حسابك موقوف. لا يمكنك الرفع أو المشاركة حتى تتم إعادته.</string>
+    <string name="error_moderation_block_list_full">أنت تحظر بالفعل أكبر عدد من الأشخاص يسمح به هذا الخادم. ألغِ حظر شخص ما أولاً.</string>
+    <string name="error_moderation_member_blocked">لا يمكنك المشاركة مع هذا الشخص لأن أحدكما حظر الآخر.</string>
     <string name="error_moderation_report_at_capacity">يتعامل هذا الخادم مع عدد كبير جدًا من البلاغات حاليًا. يُرجى الانتظار ثم المحاولة مرة أخرى.</string>
     <string name="error_moderation_report_malformed">هذا البلاغ غير صالح.</string>
     <string name="error_moderation_report_rate_limited">بلاغات كثيرة جدًا من هذا المصدر. يُرجى الانتظار ثم المحاولة مرة أخرى.</string>

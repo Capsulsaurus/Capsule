@@ -1384,6 +1384,7 @@ async fn reserve_adopted(fixture: &Fixture, owner_id: OwnerId) {
     let reserved = fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner_id.as_str()),
             asset_id: AssetId::new(ADOPTED),
             owner_id,
             album_id: album(),

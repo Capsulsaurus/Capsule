@@ -5,16 +5,24 @@
 //! the crate boundary is [`command_tree`], the description artifact behind
 //! `/reference/cli/`.
 
+pub(crate) mod album;
 pub(crate) mod commands;
+pub(crate) mod duplicates;
 pub(crate) mod export;
+pub(crate) mod moderation;
+pub(crate) mod stack;
 
 use std::sync::LazyLock;
 
+pub(crate) use album::*;
 use capsule_core::client_build::{BUILD_COMMIT, BUILD_DIRTY_SUFFIX};
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
+pub(crate) use duplicates::*;
 pub(crate) use export::*;
+pub(crate) use moderation::*;
 use serde_json::{Map, Value};
+pub(crate) use stack::*;
 
 /// Every field name the command-tree document uses, named once.
 ///

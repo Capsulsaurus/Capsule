@@ -29,12 +29,6 @@ use uuid::Uuid;
 
 use crate::cli::CullFlagArg;
 
-/// The retention window a reject sweep stamps when none is given, in days. Matches the design's
-/// default trash retention ([Organization — Recycling]).
-///
-/// [Organization — Recycling]: https://docs/design/organization/#recycling
-pub const DEFAULT_RETAIN_DAYS: i64 = 30;
-
 /// One `capsule cull` invocation, independent of the argument parser so the loop is drivable
 /// (and testable) without a `clap` round trip.
 #[derive(Debug, Clone, Default)]
@@ -49,8 +43,8 @@ pub struct CullRequest {
     pub filter: Option<CullFlag>,
     /// Run the reject sweep after flagging.
     pub sweep: bool,
-    /// Retention window the sweep's soft delete stamps.
-    pub retain_days: i64,
+    /// Retention window the sweep's soft delete stamps, or `None` for each album's own.
+    pub retain_days: Option<i64>,
 }
 
 /// What one invocation did: the flags written, the filtered view as it stood **before** any
@@ -140,7 +134,7 @@ pub fn apply(ws: &mut Workspace, request: &CullRequest) -> Result<CullSummary, C
             .map_err(|e| CullError::Lifecycle(e.to_string()))?;
         tracing::info!(
             swept = summary.swept.len(),
-            retain_days = request.retain_days,
+            retain_days = ?request.retain_days,
             "cull: reject sweep complete"
         );
     }
@@ -210,13 +204,14 @@ pub fn render(request: &CullRequest, summary: &CullSummary) {
         if summary.swept.is_empty() {
             println!("{}", "No rejected assets to sweep.".yellow());
         } else {
-            let (count, retain_days) = (summary.swept.len(), request.retain_days);
+            let count = summary.swept.len();
+            let window = request.retain_days.map_or_else(
+                || "for as long as their album keeps deleted photos".to_owned(),
+                |days| format!("for {days} day(s)"),
+            );
             println!(
                 "{}",
-                format!(
-                    "Swept {count} rejected asset(s) to trash; recoverable for {retain_days} day(s)."
-                )
-                .green()
+                format!("Swept {count} rejected asset(s) to trash; recoverable {window}.").green()
             );
         }
     }

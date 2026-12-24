@@ -319,6 +319,16 @@ const FORMATS: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Moderation entry",
+        declared: "{MODERATION_ENTRY_VERSION}",
+        constants: &[(
+            "MODERATION_ENTRY_VERSION",
+            "capsule-core/src/crypto/moderation_record.rs",
+        )],
+        bump: "Non-additive change",
+        class: "R",
+    },
+    Row {
         scheme: "Attestation-key succession",
         declared: "{ATTESTATION_SUCCESSION_VERSION}",
         constants: &[(
@@ -450,6 +460,16 @@ const STORAGE: &[Row] = &[
         constants: &[(
             "PIN_FILE_VERSION",
             "capsule-library/src/library/key_pins.rs",
+        )],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
+        scheme: "Kept moderation entries",
+        declared: "{FILE_VERSION}",
+        constants: &[(
+            "FILE_VERSION",
+            "capsule-library/src/library/moderation_evidence.rs",
         )],
         bump: "Encoding change",
         class: "R",

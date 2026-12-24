@@ -32,6 +32,7 @@ fn custody(upload: &str, asset: &AssetId) -> LedgerEvent {
         upload_user_id: "scrub-owner".to_owned(),
         uploader_device: None,
         received_at: "2026-01-01T00:00:00Z".to_owned(),
+        reannounced: false,
     }
 }
 
@@ -120,6 +121,7 @@ async fn a_broken_ledger_is_reported_and_nothing_after_the_break_is_trusted() {
     let ledger = Arc::new(InMemoryLedger::new());
     append(&ledger, &signer, custody("u1", &first)).await;
     let forged = LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: first.as_str().to_owned(),
         action: crate::gc::PURGE_ACTION.to_owned(),
         manifest_hash: None,

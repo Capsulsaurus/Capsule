@@ -209,7 +209,7 @@ async fn a_body_past_the_transport_limit_reaches_the_sdk_as_a_coded_413() {
             device.session.clone(),
             server.albums_base(),
         ));
-    ensure_album(&albums, device.workspace.default_album_id())
+    ensure_album(&albums, device.workspace.default_album_id(), 0)
         .await
         .expect("the session survives the refusal");
 }

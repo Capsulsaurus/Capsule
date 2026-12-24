@@ -70,6 +70,7 @@ impl Rig {
             let row = pending(&format!("{CASE}-{name}"), 0);
             albums
                 .provision(AlbumRecord {
+                    retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                     album_id: row.album_id,
                     owner_id: row.owner_id,
                     protocol_version: row.protocol_version,

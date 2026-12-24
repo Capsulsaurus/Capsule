@@ -37,9 +37,12 @@ mod album;
 mod authors;
 mod backup;
 mod commit;
+mod default_album;
 mod derivatives;
 mod drops;
+mod duplicates;
 mod enrollment;
+mod entries;
 mod groups;
 mod import;
 mod info;
@@ -103,11 +106,13 @@ pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
+pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
     enrollment_safety_code,
 };
+pub use self::entries::{AddedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
@@ -116,7 +121,8 @@ pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
-    FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
+    BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
+    PurgeOutcome, TrashEntry, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
@@ -178,6 +184,15 @@ pub enum LifecycleError {
         /// How many there are.
         creates: usize,
     },
+    /// A change to several photos at once touches more than it may without the number being
+    /// confirmed. Nothing was written.
+    #[error("{changes} photos would change, more than {cap}")]
+    BulkOverCap {
+        /// How many would change.
+        changes: usize,
+        /// How many may, unconfirmed.
+        cap: usize,
+    },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.
@@ -198,6 +213,22 @@ pub enum LifecycleError {
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
+    /// An album was to keep deleted photos for a time no album may. No album was made.
+    #[error("an album keeps deleted photos for 30 to 36500 days, not {0}")]
+    AlbumRetention(u32),
+    /// What was to be removed as a duplicate is none of the photo to keep: another file, or an
+    /// entry over the same stored original. Nothing was written.
+    #[error("asset {asset_id} is not a duplicate of {of}")]
+    NotADuplicate {
+        /// The asset that was to be removed.
+        asset_id: Uuid,
+        /// The asset that was to be kept.
+        of: Uuid,
+    },
+    /// The asset is in the trash, and what was asked for takes one that is not. Nothing was
+    /// written.
+    #[error("asset {0} is in the trash")]
+    InTrash(Uuid),
     /// A peer copy named an asset this workspace purged: its tombstone refuses every copy, so
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]

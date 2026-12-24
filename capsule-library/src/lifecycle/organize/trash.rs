@@ -16,11 +16,14 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
-use jiff::Timestamp;
+use capsule_core::sidecar::link;
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use super::super::entries::went_to;
 use super::super::newer::newer_files;
 use super::super::open::{original_extension, read_chain};
+use super::super::provenance::Deletion;
 use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
@@ -29,6 +32,10 @@ use crate::library::paths::{
     transcode_live_path,
 };
 use crate::utils::paths::{sync_dir, write_durable};
+
+/// How long a delete keeps an asset when the caller asks for nothing else, in an album that was
+/// not made to keep its deleted photos for longer.
+pub const DEFAULT_RETENTION_DAYS: i64 = 30;
 
 /// One asset in the trash, as its latest signed `delete` record describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +49,8 @@ pub struct TrashEntry {
     /// window, which never expires and never refuses a restore, because a guessed deadline
     /// could only ever lose data.
     pub retention_until: Option<Timestamp>,
+    /// Whether the asset is here because its photo was moved to another album.
+    pub departed: bool,
 }
 
 impl TrashEntry {
@@ -74,6 +83,10 @@ pub struct FeedDrain {
     /// changed after it, so an asset whose `delete` an earlier sync indexed would be missing,
     /// judged held, and never expire.
     pub server_heads: BTreeMap<Uuid, Option<Hash32>>,
+    /// When the server purges each asset in its trash, on its clock. It counts a window from when it
+    /// received the delete, so the date the record signs is not the deadline. An asset with none
+    /// here never expires. It covers as much of the feed as [`Self::server_heads`].
+    pub deadlines: BTreeMap<Uuid, Timestamp>,
 }
 
 impl FeedDrain {
@@ -122,6 +135,15 @@ pub struct PurgeOutcome {
     pub removed_files: usize,
 }
 
+/// The signed window of a delete now that keeps the asset for `window`.
+pub(super) fn until_in(window: SignedDuration) -> String {
+    // A window no date can hold ends at the last date.
+    let now = Timestamp::now();
+    now.checked_add(window)
+        .unwrap_or(Timestamp::MAX)
+        .to_string()
+}
+
 /// The trash entry `asset` is in, or `None` when its chain's lifecycle state is not deleted.
 fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
     if !asset_is_deleted(asset) {
@@ -148,6 +170,7 @@ fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
         asset_id: asset.asset_id,
         deleted_at: core.timestamp.parse().unwrap_or(Timestamp::UNIX_EPOCH),
         retention_until,
+        departed: core.departed.is_some(),
     })
 }
 
@@ -267,14 +290,74 @@ impl Workspace {
         }
     }
 
-    /// Soft-delete: emit a `delete` record carrying a signed retention window.
-    pub fn soft_delete(&mut self, asset_id: &Uuid, retain_days: i64) -> Result<()> {
-        // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h — the
-        // correct semantic for a UTC retention window.
-        let until = (Timestamp::now()
-            + jiff::SignedDuration::from_hours(retain_days.saturating_mul(24)))
-        .to_string();
-        self.append_lifecycle(asset_id, Action::Delete, Some(until), |_, _| {})
+    /// How long a delete of `asset_id` keeps it: `retain_days`, or what its album keeps deleted
+    /// photos for.
+    pub(super) fn retention_window(
+        &self,
+        asset_id: &Uuid,
+        retain_days: Option<i64>,
+    ) -> SignedDuration {
+        if let Some(days) = retain_days {
+            // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h, the correct
+            // semantic for a UTC retention window.
+            return SignedDuration::from_secs(days.saturating_mul(24 * 60 * 60));
+        }
+        let album = self.assets.get(asset_id).map(|asset| asset.album_id);
+        let secs = album.map_or(0, |album| self.album_retention_secs(&album));
+        SignedDuration::from_secs(i64::try_from(secs).unwrap_or(i64::MAX))
+    }
+
+    /// `retain_days`, or as many as the album of `asset_id` was made to keep deleted photos when
+    /// those are more: the window of an app that always asks for the same one.
+    #[must_use]
+    pub fn at_least_the_albums(&self, asset_id: &Uuid, retain_days: i64) -> i64 {
+        let days = self.retention_window(asset_id, None).as_hours() / 24;
+        if days > DEFAULT_RETENTION_DAYS {
+            days.max(retain_days)
+        } else {
+            retain_days
+        }
+    }
+
+    /// Soft-delete: emit a `delete` record carrying a signed retention window of `retain_days`, or
+    /// `None` for the one its album was made with.
+    pub fn soft_delete(
+        &mut self,
+        asset_id: &Uuid,
+        retain_days: impl Into<Option<i64>>,
+    ) -> Result<()> {
+        let window = self.retention_window(asset_id, retain_days.into());
+        self.append_lifecycle(
+            asset_id,
+            Action::Delete,
+            Some(Deletion {
+                until: until_in(window),
+                departed: None,
+            }),
+            |_, _| {},
+        )
+    }
+
+    /// `asset_id` once it is signed that it left its album: the `delete` that ends a move
+    /// ([`move_to_album`](Self::move_to_album)), not written yet. It names `entry`, the one made from
+    /// it, by their link. It keeps the ordinary window, so the album's
+    /// other members, and the server until the photo's entry elsewhere is uploaded, keep the bytes
+    /// as they would after any delete.
+    pub(in crate::lifecycle) fn departed(
+        &mut self,
+        asset_id: &Uuid,
+        entry: &Uuid,
+    ) -> Result<AssetState> {
+        let window = self.retention_window(asset_id, None);
+        self.next_state(
+            asset_id,
+            Action::Delete,
+            Some(Deletion {
+                until: until_in(window),
+                departed: Some(link(asset_id, entry)),
+            }),
+            |_, _| {},
+        )
     }
 
     /// Restore a soft-deleted asset by this device's clock; see [`restore_at`](Self::restore_at).
@@ -282,7 +365,9 @@ impl Workspace {
         self.restore_at(asset_id, Timestamp::now())
     }
 
-    /// Restore a soft-deleted asset: emit a `trash-restore` record, judged at `now`.
+    /// Restore a soft-deleted asset: emit a `trash-restore` record, judged at `now` by the window its
+    /// own record signs. The server's may close later, because it starts when the delete reaches
+    /// the server; a caller that has asked it uses [`restore_judged`](Self::restore_judged).
     ///
     /// # Errors
     ///
@@ -300,14 +385,44 @@ impl Workspace {
                 retention_until: until,
             });
         }
+        self.restore_judged(asset_id)
+    }
+
+    /// Restore a soft-deleted asset whose window the caller has already judged by the server's
+    /// deadline.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] for an unknown asset and [`LifecycleError::NotInTrash`] for one
+    /// that is not in the trash. A refusal signs nothing.
+    pub fn restore_judged(&mut self, asset_id: &Uuid) -> Result<()> {
+        self.require_trashed(asset_id)?;
         self.append_lifecycle(asset_id, Action::TrashRestore, None, |_, _| {})?;
-        tracing::info!("trash: restored");
+        tracing::info!(%asset_id, "trash: restored");
         Ok(())
     }
 
     /// The trash entry `asset_id` is in, or `None` when it is unknown or not in the trash.
     pub fn trash_entry(&self, asset_id: &Uuid) -> Option<TrashEntry> {
         self.assets.get(asset_id).and_then(entry_of)
+    }
+
+    /// The trash as a user is shown it: [`trash`](Self::trash) without the assets a move left
+    /// behind, for as long as the photo has another entry. Once it has none, what was left behind
+    /// is all there is to restore. One that was edited since, whose edit has yet to reach the
+    /// entry the photo went to because that one is not here, is shown too.
+    #[must_use]
+    pub fn trash_listing(&self) -> Vec<TrashEntry> {
+        let mut entries = self.trash();
+        entries.retain(|entry| {
+            !entry.departed
+                || self.holds_a_waiting_edit(&entry.asset_id)
+                || self.photo_entries(&entry.asset_id).iter().all(|other| {
+                    self.trash_entry(&other.asset_id)
+                        .is_some_and(|other| other.departed)
+                })
+        });
+        entries
     }
 
     /// Every asset in the trash, most recently deleted first (ties by id, for determinism).
@@ -333,8 +448,9 @@ impl Workspace {
             .collect()
     }
 
-    /// The retention sweep's input after a sync: [`expired_trash`](Self::expired_trash) judged
-    /// at the instant [`FeedDrain::judged_at`] gives, less every held delete. Nothing at all
+    /// The retention sweep's input after a sync: the entries past the deadline the server gave
+    /// ([`FeedDrain::deadlines`]) at the instant [`FeedDrain::judged_at`] gives, less every held
+    /// delete. Nothing at all
     /// when no sync drained the feed to its head (`drain` is `None`) or the drain saw no
     /// entry, which leaves no reading of the server's clock to judge by.
     ///
@@ -356,8 +472,13 @@ impl Workspace {
         };
         let mut held = 0usize;
         let expired: Vec<TrashEntry> = self
-            .expired_trash(now)
+            .trash()
             .into_iter()
+            .filter(|entry| !self.newer.contains(&entry.asset_id))
+            .filter(|entry| {
+                let deadline = drain.deadlines.get(&entry.asset_id);
+                deadline.is_some_and(|deadline| now >= *deadline)
+            })
             .filter(|entry| {
                 let indexed = self.assets.get(&entry.asset_id).is_some_and(|asset| {
                     drain.indexes_delete_of(&entry.asset_id, asset.chain.records())
@@ -432,7 +553,15 @@ impl Workspace {
         let reissue = if entry.is_expired_at(now) {
             None
         } else {
-            self.append_lifecycle(asset_id, Action::Delete, Some(now.to_string()), |_, _| {})?;
+            self.append_lifecycle(
+                asset_id,
+                Action::Delete,
+                Some(Deletion {
+                    until: now.to_string(),
+                    departed: went_to(&self.assets[asset_id]),
+                }),
+                |_, _| {},
+            )?;
             tracing::info!(previous = ?entry.retention_until, "trash: early purge; signed a shorter-retention delete");
             self.assets[asset_id].chain.records().last().cloned()
         };

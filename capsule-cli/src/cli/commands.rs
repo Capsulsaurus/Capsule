@@ -46,6 +46,26 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Make albums and put photos in them
+    Album {
+        #[command(subcommand)]
+        command: super::AlbumCommands,
+    },
+    /// Find photos that are stored more than once, and keep one of each
+    Duplicates {
+        #[command(subcommand)]
+        command: super::DuplicatesCommands,
+    },
+    /// Hide, trash or restore photos, each with everything stacked with it
+    Stack {
+        #[command(subcommand)]
+        command: super::StackCommands,
+    },
+    /// See what the server's operator did to your account
+    Moderation {
+        #[command(subcommand)]
+        command: super::ModerationCommands,
+    },
     /// Make sure that the people you share with are who they seem to be
     Contact {
         #[command(subcommand)]
@@ -71,7 +91,7 @@ pub(crate) enum Commands {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
-        /// The album the files go into (default: Imports)
+        /// The album the files go into. Without it, the one `capsule album default` shows
         #[arg(long, value_name = "ALBUM_ID")]
         album: Option<Uuid>,
         /// Move files: delete each source once the server holds it, which needs `--push` or
@@ -229,9 +249,10 @@ pub(crate) enum Commands {
         /// retention — swept assets stay restorable until the window elapses.
         #[arg(long)]
         sweep: bool,
-        /// Retention window, in days, the sweep's soft delete stamps
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// Retention window, in days, the sweep's soft delete stamps. Without it, each album's
+        /// own: 30 days, or what the album was made with
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
         /// Print the run as one JSON document on stdout: how many flags were written, the assets
         /// under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`
         #[arg(long)]
@@ -312,11 +333,6 @@ pub(crate) enum Commands {
     Label {
         #[command(subcommand)]
         command: LabelCommands,
-    },
-    /// Create an album. `capsule library list --view albums` lists them
-    Album {
-        #[command(subcommand)]
-        command: AlbumCommands,
     },
     /// Mark or delete a circle or rectangle region on an asset
     Region {
@@ -530,9 +546,10 @@ pub(crate) enum TrashCommands {
         asset: Vec<Uuid>,
         /// Retention window, in days, a fresh delete signs. An asset already in the trash
         /// (for example by `capsule cull --sweep`) is resent with the window it was deleted
-        /// with; `--json` reports that window as `retention_until`.
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// with; `--json` reports that window as `retention_until`. Without it, the album's own:
+        /// 30 days, or what the album was made with.
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
@@ -1486,26 +1503,6 @@ pub(crate) enum EditCommands {
 }
 
 #[derive(Subcommand, Debug)]
-pub(crate) enum AlbumCommands {
-    /// Create an album in a library. `capsule push` takes it to the server with its first photo
-    Create {
-        /// What to call it
-        #[arg(value_name = "NAME")]
-        name: String,
-        /// Path to the Capsule library
-        #[arg(long, value_name = "PATH")]
-        library: PathBuf,
-        /// Read the library passphrase from stdin instead of prompting, so the command
-        /// works in scripts and CI where there is no terminal.
-        #[arg(long)]
-        passphrase_stdin: bool,
-        /// Print the new album's id and name as one JSON document on stdout
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
 pub(crate) enum FederationCommands {
     /// Subscribe to an album on another server, so this account's server pulls it. The
     /// capability token from the share invite is read from stdin as one line, never from the
@@ -1667,7 +1664,7 @@ pub(crate) enum DropCommands {
         /// Path to the Capsule library to add them to
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
-        /// The album they go into (default: Imports)
+        /// The album they go into. Without it, the one `capsule album default` shows
         #[arg(long, value_name = "ALBUM_ID")]
         album: Option<Uuid>,
         /// Read the library passphrase from stdin instead of prompting, so the command

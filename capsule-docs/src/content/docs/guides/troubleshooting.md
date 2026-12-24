@@ -109,7 +109,7 @@ then restart the server and run `capsule-server scrub`. Clients send the interru
 
 `capsule-server doctor` runs every cheap check, changes nothing, and prints for each finding whether
 it heals by itself, who has to act, and the command to run. Its codes are explained in the
-[failure matrix](/design/server/storage/failure-matrix/). Add `--deep` to read stored bytes back too.
+[](/design/server/storage/failure-matrix/). Add `--deep` to read stored bytes back too.
 
 ### The index and the blob store disagree
 

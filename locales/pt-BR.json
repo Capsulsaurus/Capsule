@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "Você já bloqueou o máximo de pessoas que este servidor permite. Desbloqueie alguém primeiro.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "Você não pode compartilhar com esta pessoa porque um de vocês bloqueou o outro.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "Este servidor está lidando com muitas denúncias no momento. Aguarde e tente novamente.",
     "origin": "machine",

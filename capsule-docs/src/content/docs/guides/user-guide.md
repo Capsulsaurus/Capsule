@@ -93,6 +93,26 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   `capsule library list --library ./photos --view albums` lists the albums you have.
 - `capsule edit caption "Low tide" --asset <id> --library ./photos` sets a caption, `--clear` in place
   of the text takes it away, and `capsule edit rating 4 --asset <id>` gives 0 to 5 stars.
+- **Albums** can share photos: `capsule album add --album <id> --asset <id>` puts one in a second album.
+  The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
+  per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
+  of the album it was in. If the other album already has that photo from elsewhere, its caption, labels and rating
+  there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
+- `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
+  30 days. It cannot be changed later.
+- `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
+  keeps one in every album the copies were in. The others go to the trash. It names each copy whose caption, place or
+  regions were not taken because the kept photo says something else: write down what you still want of it before the
+  trash is emptied.
+- `capsule moderation record` shows what the server's operator did to your account, such as a suspension or a photo
+  they stopped serving, and why if they said. Your library keeps each signed entry, so the command also tells you
+  when an entry is later missing or changed, and when a photo is not served and no entry says why.
+- `capsule stack hide --asset <id>` hides a photo and every file stacked with it, such as the RAW of a JPEG or the
+  rest of a burst. `unhide`, `trash` and `restore` do the same for a whole stack. `--dry-run` lists the files first,
+  and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it.
+- `capsule moderation block <user-id>` shuts somebody out of the albums you own, at once, and keeps either of you from
+  adding the other to one. `unblock` lifts it, and `blocks` lists whom you block. What they already downloaded stays
+  with them, and an album somebody else owns is theirs to change.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
@@ -135,11 +155,15 @@ walk are in the library; once they are gone, so is that context.
   library on this machine and ask no server.
 - `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
 - `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
-  retention window (`--retain-days`) before they are purged.
+  retention window before they are purged: `--retain-days`, or without it as long as their album
+  keeps deleted photos.
 - `capsule trash delete --asset <id>` moves an asset to the trash on the server as well as in the
   library. An asset already in the trash, for example after `capsule cull --sweep`, keeps the
   retention window it was trashed with: `--retain-days` applies only to a fresh delete, and
   `--json` reports the window sent as `retention_until`.
+- The window starts when the server receives the delete, so a photo deleted offline still has all of
+  it. In an album someone shared with you, another member's photo stays recoverable for at least as
+  long as the album keeps deleted photos, whatever `--retain-days` says.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.

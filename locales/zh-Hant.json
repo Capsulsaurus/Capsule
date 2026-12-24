@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "您封鎖的人數已達到此伺服器允許的上限。請先解除封鎖某個人。",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "您無法與此人分享，因為你們其中一方封鎖了另一方。",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "此伺服器目前處理的檢舉過多，請稍候再試。",
     "origin": "machine",

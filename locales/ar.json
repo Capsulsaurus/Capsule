@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "أنت تحظر بالفعل أكبر عدد من الأشخاص يسمح به هذا الخادم. ألغِ حظر شخص ما أولاً.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "لا يمكنك المشاركة مع هذا الشخص لأن أحدكما حظر الآخر.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "يتعامل هذا الخادم مع عدد كبير جدًا من البلاغات حاليًا. يُرجى الانتظار ثم المحاولة مرة أخرى.",
     "origin": "machine",

@@ -99,7 +99,7 @@ K2. Backup and recovery use stored keys. Losing MLS state loses no data.
 
 K3. Each album has one server-side key escrow, sealed under the master key.
 
-K4. A file key is derived from an AMK, or it is carried wrapped under one. Wrapped is only for bytes no member authored: an adopted drop ([](/design/web-upload/)). The signed `key_mode` says which, and it has no effect on authorization.
+K4. A file key is derived from an AMK, or it is carried wrapped under one. Wrapped is only for bytes that are already sealed: an adopted drop ([](/design/web-upload/)), and an original another album of the same owner holds ([](/design/organization/#several-albums)). The signed `key_mode` says which, and it has no effect on authorization.
 
 K5. Every key is generated on a client from the operating system's generator.
 

@@ -2049,6 +2049,8 @@
   "error.federation.subscription_limit": "[Ýöû'ṽé ŕéåçĥéð ţĥé ļîɱîţ öƒ šĥåŕéð åļƀûɱš ýöû çåñ ƒöļļöŵ ƒŕöɱ öţĥéŕ šéŕṽéŕš. Ŕéɱöṽé öñé ţö åðð åñöţĥéŕ. one two three four five six seven eight]",
   "error.federation.unavailable": "[Çåþšûļé çöûļðñ'ţ ŕéåçĥ ţĥé ƒéðéŕåţîöñ ŕéçöŕðš. Þļéåšé ţŕý åĝåîñ. one two three four five]",
   "error.moderation.account_suspended": "[Ýöûŕ åççöûñţ îš šûšþéñðéð. Ýöû çåñ'ţ ûþļöåð öŕ šĥåŕé ûñţîļ îţ'š ŕéîñšţåţéð. one two three four five six]",
+  "error.moderation.block_list_full": "[Ýöû åļŕéåðý ƀļöçķ åš ɱåñý þéöþļé åš ţĥîš šéŕṽéŕ åļļöŵš. Ûñƀļöçķ šöɱéöñé ƒîŕšţ. one two three four five six]",
+  "error.moderation.member_blocked": "[Ýöû çåñ'ţ šĥåŕé ŵîţĥ ţĥîš þéŕšöñ ƀéçåûšé öñé öƒ ýöû ĥåš ƀļöçķéð ţĥé öţĥéŕ. one two three four five six]",
   "error.moderation.report_at_capacity": "[Ţĥîš šéŕṽéŕ îš ĥåñðļîñĝ ţöö ɱåñý ŕéþöŕţš ŕîĝĥţ ñöŵ. Þļéåšé ŵåîţ åñð ţŕý åĝåîñ. one two three four five six]",
   "error.moderation.report_malformed": "[Ţĥåţ ŕéþöŕţ îšñ'ţ ṽåļîð. one two three]",
   "error.moderation.report_rate_limited": "[Ţöö ɱåñý ŕéþöŕţš ƒŕöɱ ţĥîš šöûŕçé. Þļéåšé ŵåîţ åñð ţŕý åĝåîñ. one two three four five]",

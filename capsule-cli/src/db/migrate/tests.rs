@@ -15,6 +15,7 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "ca7d549aa6770971ea8e2dc8cc84f1d4cdd9d85c6154e5e2afb61804f1d5d049",
     "654ddc54c5e30c5d574f35518de795884f0574870e3d840e2cc1e310dfbd6b39",
     "c6952ee7231c6d354532d8561fce145eac32221cf7d7dbfdaf444117fbd456aa",
+    "3d49fcc62cc42e52818d6f575066449c27a10b69e637efad5922442b02c159a6",
 ];
 
 fn render(step: &Step) -> String {

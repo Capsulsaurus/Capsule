@@ -63,6 +63,7 @@ status: 0
     "location: direction not-recorded",
     "location: datum-uncertain not-recorded",
     "organization: album known",
+    "organization: other-albums not-set",
     "organization: labels known",
     "organization: ai-tags not-recorded",
     "organization: rating not-set",

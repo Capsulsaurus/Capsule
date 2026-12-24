@@ -127,7 +127,7 @@ use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{AnchoredLedger, FilesystemLedger};
 use crate::membership::{MembershipContext, MembershipStore, PostgresMembership};
 use crate::moderation::postgres::PostgresModeration;
-use crate::moderation::{ModerationContext, ModerationStore};
+use crate::moderation::{ModerationAdministration, ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
 use crate::scrub::position::postgres::PostgresScrubPositions;
@@ -271,8 +271,9 @@ pub struct Maintenance {
     /// The operator's acts on the peer list (`peer pin`, `peer block`, `peer unblock`,
     /// `peer show`), over the peer and capability stores the server reads (#476).
     pub peers: PeerAdministration,
-    /// The moderation store, for the operator's report queue (`moderation reports`, #476).
-    pub moderation: Arc<dyn ModerationStore>,
+    /// The operator's moderation acts (`moderation …`), over the stores the server reads. An
+    /// applied one is signed, so it needs `ATTESTATION_KEY_SEED`; reading and dry runs do not.
+    pub moderation: ModerationAdministration,
     /// The operator's acts on accounts (`account …`), over the accounts the server signs in.
     pub accounts: AccountAdministration,
 }
@@ -835,6 +836,7 @@ impl Stores {
         // A rebuild restores nothing past a break in a ledger, so what looks like an orphan then
         // may be a healthy blob.
         .with_ledger(self.ledger.clone(), keys.clone());
+        let act_signer = purge_signer.as_ref().map(AttestationContext::shared_signer);
         if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
@@ -867,14 +869,20 @@ impl Stores {
                 keys,
                 self.clock.clone(),
             )
-            .with_receipts(self.receipts.clone()),
+            .with_receipts(self.receipts.clone())
+            .with_moderation(self.moderation.clone()),
             quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),
                 self.capabilities.clone(),
                 self.clock.clone(),
             ),
-            moderation: self.moderation.clone(),
+            moderation: ModerationAdministration::new(
+                self.moderation.clone(),
+                self.index.clone(),
+                act_signer,
+                self.clock.clone(),
+            ),
         }
     }
 }
@@ -1018,11 +1026,14 @@ impl Base {
         let pulled = Arc::new(
             InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), self.pulled_budget),
         );
+        let index: Arc<dyn AssetIndex> = Arc::new(
+            InMemoryAssetIndex::with_receipts(receipts.clone())
+                .with_authority(Arc::new(facts.clone())),
+        );
+        facts.moderation.hold_in(&index);
         Stores {
             receipts: receipts.clone(),
-            index: Arc::new(
-                InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
-            ),
+            index,
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
             positions: Arc::new(InMemoryScrubPositions::default()),

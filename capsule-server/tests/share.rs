@@ -54,6 +54,7 @@ async fn original_of(fixture: &Fixture, asset: &str, bytes: &[u8]) -> ContentAdd
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(support::owner().as_str()),
             asset_id: asset_id.clone(),
             owner_id: support::owner(),
             album_id: support::album(),

@@ -2049,6 +2049,8 @@
   "error.federation.subscription_limit": "\u200f\u202eYou've reached the limit of shared albums you can follow from other servers. Remove one to add another.\u202c\u200f",
   "error.federation.unavailable": "\u200f\u202eCapsule couldn't reach the federation records. Please try again.\u202c\u200f",
   "error.moderation.account_suspended": "\u200f\u202eYour account is suspended. You can't upload or share until it's reinstated.\u202c\u200f",
+  "error.moderation.block_list_full": "\u200f\u202eYou already block as many people as this server allows. Unblock someone first.\u202c\u200f",
+  "error.moderation.member_blocked": "\u200f\u202eYou can't share with this person because one of you has blocked the other.\u202c\u200f",
   "error.moderation.report_at_capacity": "\u200f\u202eThis server is handling too many reports right now. Please wait and try again.\u202c\u200f",
   "error.moderation.report_malformed": "\u200f\u202eThat report isn't valid.\u202c\u200f",
   "error.moderation.report_rate_limited": "\u200f\u202eToo many reports from this source. Please wait and try again.\u202c\u200f",

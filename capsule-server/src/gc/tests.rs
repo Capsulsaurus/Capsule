@@ -216,6 +216,7 @@ impl Harness {
         let reserved = self
             .index
             .reserve(PendingAsset {
+                created_by: crate::store::UserId::new(OwnerId::new("gc-owner").as_str()),
                 asset_id: id.clone(),
                 owner_id: OwnerId::new("gc-owner"),
                 album_id: AlbumId::new("gc-album"),
@@ -262,6 +263,7 @@ impl Harness {
         let outcome = self
             .index
             .apply_op(LifecycleOp {
+                terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("gc-owner")),
                 asset_id: AssetId::new(asset),
                 owner_id: OwnerId::new("gc-owner"),
                 album_id: AlbumId::new("gc-album"),
@@ -636,6 +638,7 @@ async fn a_restore_clears_the_retention_floor() {
         .chain_head;
     h.index
         .apply_op(LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("gc-owner")),
             asset_id: id.clone(),
             owner_id: OwnerId::new("gc-owner"),
             album_id: AlbumId::new("gc-album"),
@@ -1171,6 +1174,7 @@ async fn a_restore_between_listing_and_purge_keeps_its_bytes() {
     let id = AssetId::new("raced");
     let before = h.index.read(&id).await.expect("read").expect("row");
     let restore = LifecycleOp {
+        terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("gc-owner")),
         asset_id: id.clone(),
         owner_id: OwnerId::new("gc-owner"),
         album_id: AlbumId::new("gc-album"),
@@ -1241,6 +1245,7 @@ async fn a_restore_after_the_window_is_refused_and_the_purge_proceeds() {
     let outcome = h
         .index
         .apply_op(LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("gc-owner")),
             asset_id: id.clone(),
             owner_id: OwnerId::new("gc-owner"),
             album_id: AlbumId::new("gc-album"),
@@ -1533,6 +1538,7 @@ fn purged_event(asset: &str, purge_seq: u64) -> LedgerEvent {
 
 fn purge_entry(asset: &str, action: &str, sync_seq: Option<u64>) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.to_owned(),
         action: action.to_owned(),
         manifest_hash: None,
@@ -1631,6 +1637,7 @@ async fn the_owners_chain_verifies_after_a_delete_followed_by_a_purge() {
         .append_to_ledger(
             &OwnerId::new("gc-owner"),
             LedgerEvent::Lifecycle {
+                terms: None,
                 asset_id: "chained".to_owned(),
                 action: OpAction::Delete.as_str().to_owned(),
                 manifest_hash: Some(Hash32([1; 32])),

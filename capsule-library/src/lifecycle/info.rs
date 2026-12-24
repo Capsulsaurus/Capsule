@@ -21,6 +21,15 @@ impl Workspace {
                     .albums
                     .get(&asset.album_id)
                     .map(|album| album.name.clone()),
+                other_albums: self
+                    .photo_albums(asset_id)
+                    .into_iter()
+                    .filter(|album| *album != asset.album_id)
+                    .map(|album| {
+                        self.album_name(&album)
+                            .map_or_else(|| album.to_string(), str::to_owned)
+                    })
+                    .collect(),
                 place,
                 original_here: self.has_original(asset_id),
                 in_trash: self.is_trashed(asset_id),

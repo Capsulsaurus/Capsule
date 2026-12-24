@@ -117,10 +117,9 @@ pub(crate) fn execute_batched(
     cancel: &CancellationToken,
     batch_size: usize,
 ) -> Result<ImportExecutionSummary, ExecError> {
-    // The library is the only authority on the derived de facto album (rule 3), so bind it
-    // here and run the *same* resolution the planner ran — one policy, never two. The plan's
+    // The library knows the owner's albums (rules 2 and 3), so bind them here and run the *same* resolution the planner ran — one policy, never two. The plan's
     // recorded `album` is the explainability trail; this is the authoritative destination.
-    let resolved = resolve_default_album(&config.album.with_derived(workspace.default_album_id()))
+    let resolved = resolve_default_album(&workspace.default_albums(&config.album))
         .map_err(|e| format!("cannot resolve a destination album: {e}"))?;
     tracing::info!(
         album_id = %resolved.album_id,

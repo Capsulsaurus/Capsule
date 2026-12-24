@@ -234,9 +234,12 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 // The library's own bounded writes: albums, upgrades, rosters, verification.
                 .mount(kynos::routes![
                     routes::albums::provision_album,
+                    routes::albums::set_default_album,
                     routes::upgrade::begin_album_upgrade,
                     routes::upgrade::abort_album_upgrade,
                     routes::roster::publish_album_roster,
+                    routes::moderation::block_account,
+                    routes::moderation::unblock_account,
                     routes::upload::cancel_upload,
                     routes::hand_off::register_hand_off,
                     routes::hand_off::start_hand_off,
@@ -352,6 +355,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::upgrade::album_upgrade_phase,
                     routes::quota::get_quota,
                     routes::moderation::moderation_record,
+                    routes::albums::get_default_album,
                     routes::upload::head_upload,
                     routes::receipts::get_upload_receipt,
                     routes::blob::get_blob,
@@ -367,6 +371,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::activity::list_activity,
                     routes::blob::get_blob_chunk_hashes,
                     routes::hand_off::read_hand_off,
+                    routes::moderation::list_blocks,
                 ]),
         )
         // The gated reads whose answers are compressed: the lists and the feed on the allowlist,

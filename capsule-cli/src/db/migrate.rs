@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -288,6 +288,19 @@ const STEP_5_TO_6: Step = Step {
     ddl: &[Ddl::Always(SYNC_COMPLETED)],
 };
 
+/// The deadline of a held delete, as `synced_assets.retention_until` stores it. The server counts it
+/// from its receipt of the delete, so the record an entry keeps does not say it. Null for an entry
+/// held by an earlier build, which stays in the trash until the server says it purged it.
+const HELD_DEADLINE: &str = "ALTER TABLE synced_held ADD COLUMN retention_until BIGINT;";
+
+/// v6 → v7: a held delete keeps its deadline.
+const STEP_6_TO_7: Step = Step {
+    from: 6,
+    to: 7,
+    name: "v6_to_v7_held_deadline",
+    ddl: &[Ddl::Always(HELD_DEADLINE)],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_0_TO_1,
@@ -296,6 +309,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_3_TO_4,
     STEP_4_TO_5,
     STEP_5_TO_6,
+    STEP_6_TO_7,
 ];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that

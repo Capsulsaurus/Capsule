@@ -160,6 +160,7 @@ pub use self::anchored::AnchoredLedger;
 pub use self::fs::FilesystemLedger;
 pub use self::memory::InMemoryLedger;
 use crate::attestation::ReceiptSigner;
+use crate::index::DeleteTerms;
 use crate::store::OwnerId;
 
 /// The schema version every entry this server writes carries.
@@ -281,6 +282,11 @@ pub enum LedgerEvent {
         uploader_device: Option<String>,
         /// The server's own clock at the commit, as the receipt will carry it.
         received_at: String,
+        /// Whether a client re-announced the record rather than uploaded the blob. The server then
+        /// read who made the asset in bytes it never judged, so a rebuild takes nobody's word for
+        /// it ([`crate::sync::reannounce`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reannounced: bool,
     },
 
     /// The index recorded a custody event: the sequence number it minted and the receipt it
@@ -344,6 +350,11 @@ pub enum LedgerEvent {
         /// The asset's `album_seq` after the action, minted with `sync_seq` (#1498).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         album_seq: Option<u64>,
+        /// On a `delete`, what its retention window was judged with (#1578): a rebuild counts the
+        /// window from the instant of this entry, as the index counted it. An entry without them
+        /// was judged by the deadline its record signs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terms: Option<DeleteTerms>,
     },
 
     /// A receipt the ledger lacked, appended from the database's copy

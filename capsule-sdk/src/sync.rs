@@ -181,6 +181,11 @@ pub struct FeedEntry {
     /// The positive evidence of a purge. An empty [`Self::manifest_cbor`] is not: the server
     /// also serves none when it cannot produce the blob.
     pub purged: bool,
+    /// For a delete in the trash, how long after [`Self::changed_at`] the server still takes a
+    /// `trash-restore`, in seconds. It counts the window from when it received the delete, so this
+    /// and not the record's `retention_until` is the deadline ([`Self::trash_deadline`]). `None`
+    /// for one that never closes.
+    pub retention_secs: Option<u64>,
     /// When the change happened, RFC 3339, on the server's clock.
     pub changed_at: String,
 }
@@ -202,6 +207,22 @@ pub enum OriginalAvailability {
 }
 
 impl FeedEntry {
+    /// When the server purges this asset, on the server's clock, for a delete in the trash whose
+    /// window closes. `None` leaves it in the trash: a guessed deadline could only lose data.
+    #[must_use]
+    pub fn trash_deadline(&self) -> Option<jiff::Timestamp> {
+        let secs = i64::try_from(self.retention_secs?).unwrap_or(i64::MAX);
+        let received = match self.changed_at.parse::<jiff::Timestamp>() {
+            Ok(received) => received,
+            Err(error) => {
+                tracing::warn!(changed_at = %self.changed_at, %error, "sync: a delete's changed_at cannot be read; its window never closes");
+                return None;
+            }
+        };
+        let window = jiff::SignedDuration::from_secs(secs);
+        Some(received.checked_add(window).unwrap_or(jiff::Timestamp::MAX))
+    }
+
     /// The derived [`OriginalAvailability`] badge state for this asset — a pure
     /// projection of [`original_held`](Self::original_held), so the "awaiting-original"
     /// badge is never a stored second source of truth (staged uploads).
@@ -958,6 +979,10 @@ fn decode_entry(entry: rest::types::SyncEntry) -> Result<FeedEntry, SyncError> {
         // Optional on the wire: a server that predates the signal sends no key, and that is no
         // purge. A signal on anything but a tombstone is not one either.
         purged: kind == ChangeKind::Deleted && entry.purged.unwrap_or(false),
+        retention_secs: entry
+            .retention_secs
+            .into_option()
+            .filter(|_| kind == ChangeKind::Deleted),
         changed_at: entry.changed_at,
     })
 }
@@ -1125,15 +1150,17 @@ pub fn history_sources(
     Ok(sources)
 }
 
-/// Whether the retention window of the `delete` that is `head_record` (a feed entry's
-/// `manifest_cbor`) had closed at `at`: `at` is at or after the `retention_until` signed into
-/// it, the instant from which the server refuses a `trash-restore` and stops serving the asset's
-/// records and bytes to its readers.
+/// Whether the `delete` that is `head_record` (a feed entry's `manifest_cbor`) left nothing to adopt
+/// when the server received it, `at` (the entry's `changed_at`): the window it asks for was over
+/// at once, as a purge's is.
+///
+/// The server counts the window from its receipt of the delete, not from the date in the record, so
+/// a record that is old when it arrives still has the whole of its window.
 ///
 /// A device that first sees an asset at an album page's tombstone reads this before it fetches
-/// the asset's history: a closed window means the fetch is refused, and there is nothing left to
-/// adopt or restore. A record that is not a `delete`, or a `delete` whose `retention_until` is
-/// absent or unreadable, has no closed window (`false`), as the trash judges one: a guessed
+/// the asset's history: once the window is over the fetch is refused, and there is nothing left to
+/// adopt or restore. A record that is not a `delete`, or a `delete` that asks for no window or an
+/// unreadable one, has no closed window (`false`), as the trash judges one: a guessed
 /// deadline could only ever lose data.
 ///
 /// # Errors
@@ -1152,19 +1179,10 @@ pub fn retention_closed(head_record: &[u8], at: jiff::Timestamp) -> Result<bool,
         tracing::trace!(action = ?core.action, "sync-retention: not a delete; no window");
         return Ok(false);
     }
-    let Some(until) = core.retention_until.as_deref() else {
-        tracing::debug!(asset_id = %core.file_id, "sync-retention: the delete signs no retention_until; the window is open");
-        return Ok(false);
-    };
-    let until = match until.parse::<jiff::Timestamp>() {
-        Ok(until) => until,
-        Err(error) => {
-            tracing::warn!(asset_id = %core.file_id, retention_until = %until, %error, "sync-retention: unreadable retention_until; treating the window as open");
-            return Ok(false);
-        }
-    };
-    let closed = at >= until;
-    tracing::debug!(asset_id = %core.file_id, %until, closed, "sync-retention: the delete's window judged");
+    let closed = core
+        .retention_window()
+        .is_some_and(|window| window.is_zero());
+    tracing::debug!(asset_id = %core.file_id, retention_until = ?core.retention_until, closed, "sync-retention: judged a delete's window from its receipt");
     Ok(closed)
 }
 

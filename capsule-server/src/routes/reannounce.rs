@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
+use crate::moderation::ModerationContext;
 use crate::problem::RetryAfterHeader;
 use crate::quota::QuotaContext;
 use crate::routes::sync::SyncTag;
@@ -148,6 +149,7 @@ pub async fn reannounce_manifests(
     Inject(upload): Inject<UploadContext>,
     Inject(attestation): Inject<AttestationContext>,
     Inject(quota): Inject<QuotaContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Json(request): Json<ReannounceRequest>,
 ) -> Result<Json<ReannounceResponse>, ReannounceRejection> {
     let manifests = parse(&request)?;
@@ -156,6 +158,7 @@ pub async fn reannounce_manifests(
         upload: &upload,
         attestation: &attestation,
         quotas: quota.quotas(),
+        moderation: moderation.store(),
     };
 
     let mut results = Vec::with_capacity(manifests.len());

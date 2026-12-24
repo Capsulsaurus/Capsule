@@ -96,6 +96,8 @@ pub enum FfiInfoField {
     DatumUncertain,
     /// The album.
     Album,
+    /// The other albums the same photo is in.
+    OtherAlbums,
     /// The user's labels.
     Labels,
     /// The labels a model suggested.
@@ -155,6 +157,7 @@ impl From<InfoField> for FfiInfoField {
             InfoField::Direction => Self::Direction,
             InfoField::DatumUncertain => Self::DatumUncertain,
             InfoField::Album => Self::Album,
+            InfoField::OtherAlbums => Self::OtherAlbums,
             InfoField::Labels => Self::Labels,
             InfoField::AiTags => Self::AiTags,
             InfoField::Rating => Self::Rating,

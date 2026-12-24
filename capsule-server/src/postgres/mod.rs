@@ -274,6 +274,26 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000054_job_runs",
         checksum: "39e12ceafd28fb94411d26f36bed363d9ab7d8884defcff332faba400ba67c80",
     },
+    ExpectedMigration {
+        name: "m20260902_000055_owner_default_albums",
+        checksum: "418c37346783fce995d42f21607a216cfa3ce83d2f55f55370fa8c81a811e046",
+    },
+    ExpectedMigration {
+        name: "m20260902_000056_album_retention",
+        checksum: "3c38a798658d3430a4234a00ffd0b00839a851e93432011484ab9128af158282",
+    },
+    ExpectedMigration {
+        name: "m20260902_000057_asset_creator",
+        checksum: "42476dea6c79d4ea4e7f30e3cfada988bb600d50e72480def7d961512e058ff4",
+    },
+    ExpectedMigration {
+        name: "m20260902_000058_moderation_entries",
+        checksum: "d8b1b34c6d58314dea1ec3467670bf4fc07f7b5ceb985aae5734817b00dd6be1",
+    },
+    ExpectedMigration {
+        name: "m20260902_000059_user_blocks",
+        checksum: "c7db4b14d03eaea2232bae57034160aec389fe490a85f20c16488f5904f38e40",
+    },
 ];
 
 /// The command an operator runs to apply them.

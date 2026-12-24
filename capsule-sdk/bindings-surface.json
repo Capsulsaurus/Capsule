@@ -430,14 +430,14 @@
               "kind": "func",
               "name": "deliverLifecycleAtHash",
               "signature": "func deliverLifecycleAtHash(apiBaseUrl: String, workspace: FfiWorkspace, assetId: String, serverHeadHash: Data?, latestChangedAt: String?) async throws -> FfiLifecycleOpOutcome",
-              "doc": "Deliver the held lifecycle records of an asset `workspace` still holds, live or in the\ntrash: every record of its chain after the head the server holds, in chain order, each\nonce the one before it was applied. That is a `delete` or `trash-restore` signed while\nthe server had not indexed the asset, or whose send failed, together with any it chains\nonto that the server never saw. The rule is the CLI's and a purge's\n([`plan_delivery`]).\n\n`server_head_hash` is the feed's evidence for the asset, as\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash) takes it: `None`, an asset the\nfeed does not list, sends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`].\n\n`latest_changed_at` is the latest `changed_at` (RFC 3339) the caller's feed drain saw,\non the server's clock, or `None` when it saw none. It floors this device's clock\n([`judging_clock`]), and a stretch in which a `trash-restore` undoes a `delete` whose\nwindow had closed by that clock is withheld and answers\n[`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and\nrefuse the restore.\n\nEverything is read from the workspace's chain, so a delivery that failed or was held is\nretried by calling this again, also after the workspace was reopened. The workspace lock\nis held only while the chain is read, never across the network, and every record of\nthe stretch is judged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a\nforeign one before any is sent. A server level with the chain is sent its head alone,\nwhich it answers as a replay; a caller that compares the listed head with\n[`FfiWorkspace::provenance_head`] first sends nothing for it. The answer is the last\nrecord's `Applied`, or the first record that was not applied, whose `Failed` stops the\nstretch.\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace does not hold (a purged one goes through\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash)); [`FfiError::InvalidArgument`]\nfor a malformed `asset_id` or `api_base_url`, a `server_head_hash` that is neither empty\nnor 32 bytes, or a `latest_changed_at` that is not an RFC 3339 timestamp, before\nanything is sent; [`FfiError::Workspace`] for a chain whose records do not verify under\nthe workspace's device directory; [`FfiError::Auth`] for a refused session.",
+              "doc": "Deliver the held lifecycle records of an asset `workspace` still holds, live or in the\ntrash: every record of its chain after the head the server holds, in chain order, each\nonce the one before it was applied. That is a `delete` or `trash-restore` signed while\nthe server had not indexed the asset, or whose send failed, together with any it chains\nonto that the server never saw. The rule is the CLI's and a purge's\n([`plan_delivery`]).\n\n`server_head_hash` is the feed's evidence for the asset, as\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash) takes it: `None`, an asset the\nfeed does not list, sends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`].\n\n`latest_changed_at` is the latest `changed_at` (RFC 3339) the caller's feed drain saw,\non the server's clock, or `None` when it saw none. It is logged and decides nothing: a held\n`delete`'s window starts when the server receives it, so a `trash-restore` sent after it is\nin time. Only one that undoes a `delete` which asks for no window is withheld and answers\n[`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and\nrefuse the restore.\n\nEverything is read from the workspace's chain, so a delivery that failed or was held is\nretried by calling this again, also after the workspace was reopened. The workspace lock\nis held only while the chain is read, never across the network, and every record of\nthe stretch is judged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a\nforeign one before any is sent. A server level with the chain is sent its head alone,\nwhich it answers as a replay; a caller that compares the listed head with\n[`FfiWorkspace::provenance_head`] first sends nothing for it. The answer is the last\nrecord's `Applied`, or the first record that was not applied, whose `Failed` stops the\nstretch.\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace does not hold (a purged one goes through\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash)); [`FfiError::InvalidArgument`]\nfor a malformed `asset_id` or `api_base_url`, a `server_head_hash` that is neither empty\nnor 32 bytes, or a `latest_changed_at` that is not an RFC 3339 timestamp, before\nanything is sent; [`FfiError::Workspace`] for a chain whose records do not verify under\nthe workspace's device directory; [`FfiError::Auth`] for a refused session.",
               "members": []
             },
             {
               "kind": "func",
               "name": "deliverPurge",
               "signature": "func deliverPurge(apiBaseUrl: String, workspace: FfiWorkspace, assetId: String, serverHead: Data?) async throws -> FfiLifecycleOpOutcome",
-              "doc": "Deliver a purged asset's `delete` to its album's ops surface: every record of the chain\nthe purge kept after the head the server holds, in chain order, each once the one\nbefore it was applied. After an early purge that is the shorter-retention re-issue\n([`FfiPurgeOutcome::reissue_record`](super::FfiPurgeOutcome::reissue_record)) together\nwith any `delete` it chains onto that the server never saw.\n\nEverything is read from the workspace's kept chain, so a delivery that failed or was\nheld is retried by calling this again, also after the workspace was reopened\n([`FfiWorkspace::purged_asset_ids`] lists what to walk). The workspace lock is held only\nwhile the chain is read, never across the network. Every record of the stretch is\njudged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a foreign one before\nany is sent, so a kept chain whose records no longer verify sends nothing.\n\n`server_head` is as [`apply_lifecycle_op`](Self::apply_lifecycle_op) takes it: `None`\nsends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`]. The answer is the last\nrecord's `Applied` — the purge reached the server — or the first record that was not\napplied, whose `Failed` stops the stretch.\n\nThe held rules are a live asset's\n([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)), judged by this\ndevice's clock: a kept chain whose stretch holds a `trash-restore` undoing a `delete` the server never saw, whose window has\nclosed, is withheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace has not purged; [`FfiError::InvalidArgument`] for a malformed\n`asset_id` or `api_base_url`; [`FfiError::Workspace`] for a kept chain whose records do\nnot verify under the workspace's device directory; [`FfiError::Auth`] for a refused\nsession.",
+              "doc": "Deliver a purged asset's `delete` to its album's ops surface: every record of the chain\nthe purge kept after the head the server holds, in chain order, each once the one\nbefore it was applied. After an early purge that is the shorter-retention re-issue\n([`FfiPurgeOutcome::reissue_record`](super::FfiPurgeOutcome::reissue_record)) together\nwith any `delete` it chains onto that the server never saw.\n\nEverything is read from the workspace's kept chain, so a delivery that failed or was\nheld is retried by calling this again, also after the workspace was reopened\n([`FfiWorkspace::purged_asset_ids`] lists what to walk). The workspace lock is held only\nwhile the chain is read, never across the network. Every record of the stretch is\njudged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a foreign one before\nany is sent, so a kept chain whose records no longer verify sends nothing.\n\n`server_head` is as [`apply_lifecycle_op`](Self::apply_lifecycle_op) takes it: `None`\nsends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`]. The answer is the last\nrecord's `Applied` — the purge reached the server — or the first record that was not\napplied, whose `Failed` stops the stretch.\n\nThe held rules are a live asset's\n([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)): a kept chain whose stretch\nholds a `trash-restore` undoing a `delete` the server never saw, which asks for no window, is\nwithheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace has not purged; [`FfiError::InvalidArgument`] for a malformed\n`asset_id` or `api_base_url`; [`FfiError::Workspace`] for a kept chain whose records do\nnot verify under the workspace's device directory; [`FfiError::Auth`] for a refused\nsession.",
               "members": []
             },
             {
@@ -530,7 +530,7 @@
               "kind": "func",
               "name": "rejectSweep",
               "signature": "func rejectSweep(retainDays: UInt32) throws -> [String]",
-              "doc": "The reject sweep: move every rejected, not-yet-trashed asset to the trash with a\nretention window of `retain_days` days, and return the swept ids, sorted. Each is a\nsigned `delete`, restorable from the trash until its window closes. A refusal partway\nis [`FfiError::Trash`]; the assets swept before it stay in the trash, and a retried\nsweep moves the rest.",
+              "doc": "The reject sweep: move every rejected, not-yet-trashed asset to the trash with a\nretention window of `retain_days` days, or as many as an asset's album was made to keep\ndeleted photos when those are more, and return the swept ids, sorted. Each is a\nsigned `delete`, restorable from the trash until its window closes. A refusal partway\nis [`FfiError::Trash`]; the assets swept before it stay in the trash, and a retried\nsweep moves the rest.",
               "members": []
             },
             {
@@ -656,7 +656,7 @@
               "kind": "func",
               "name": "deleteAsset",
               "signature": "func deleteAsset(assetId: String, retainDays: UInt32) throws -> FfiTrashEntry",
-              "doc": "Move an asset to the trash: sign a `delete` whose retention window is `retain_days` days\nfrom now, and return its trash entry. An asset already in the trash keeps the window it\nwas deleted with and signs nothing, so a retried delete never extends it.",
+              "doc": "Move an asset to the trash: sign a `delete` whose retention window is `retain_days` days\nfrom now, or as many as its album was made to keep deleted photos when those are more, and\nreturn its trash entry. An asset already in the trash keeps the window it\nwas deleted with and signs nothing, so a retried delete never extends it.",
               "members": []
             },
             {
@@ -691,7 +691,7 @@
               "kind": "func",
               "name": "expiredTrash",
               "signature": "func expiredTrash(drain: FfiFeedDrain?) throws -> [FfiTrashEntry]",
-              "doc": "The trash entries whose signed retention window has closed: the retention sweep's\ninput, each one ready for [`purge_asset`](Self::purge_asset).\n\nA deadline is judged only after a sync drained the feed to its head, so a restore on a\nlater page lands first: pass that drain as `drain`, its `server_heads` covering the whole\nfeed as [`FfiFeedDrain::server_heads`] requires. The deadline is judged by the\ndrain's latest server `changed_at` alone, never by this device's clock, and an asset\nwhose `delete` the server has not indexed (a held delete) never expires. With no drain\n(`None`: the sync failed, or this device has no server), or a drain that saw no entry,\nnothing has expired, and the trash keeps every asset until the user empties it.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a `latest_changed_at` that is not RFC 3339.",
+              "doc": "The trash entries whose retention window has closed on the server: the retention sweep's\ninput, each one ready for [`purge_asset`](Self::purge_asset).\n\nA deadline is judged only after a sync drained the feed to its head, so a restore on a\nlater page lands first: pass that drain as `drain`, its `server_heads` covering the whole\nfeed as [`FfiFeedDrain::server_heads`] requires. A deadline is the one the server\ngave ([`FfiFeedDrain::deadlines`]), judged by the drain's latest server `changed_at` alone, never by this device's clock, and an asset\nwhose `delete` the server has not indexed (a held delete) never expires. With no drain\n(`None`: the sync failed, or this device has no server), or a drain that saw no entry,\nnothing has expired, and the trash keeps every asset until the user empties it.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a `latest_changed_at` or a deadline that is not RFC 3339.",
               "members": []
             },
             {
@@ -803,7 +803,7 @@
               "kind": "func",
               "name": "trash",
               "signature": "func trash() throws -> [FfiTrashEntry]",
-              "doc": "Every asset in the trash with its signed retention window, most recently deleted first.\n\nThis is the retention data, not the Recently Deleted *view*: a surface that shows the\ntrash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`\ndoes.",
+              "doc": "Every asset in the trash with its signed retention window, most recently deleted first. An\nasset whose photo was moved to another album is not among them while the photo is there.\n\nThis is the retention data, not the Recently Deleted *view*: a surface that shows the\ntrash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`\ndoes.",
               "members": []
             },
             {
@@ -1452,6 +1452,13 @@
               "signature": "public var serverHeads: [String: Data]",
               "doc": "Every asset the server's feed lists, keyed by its id as the feed names it, with the\n`manifest_cbor` of its latest entry (empty for an entry that carries no record). An\nasset whose latest `delete` is not that head or before it is a held delete, which\nnever expires. Ids that are not UUIDs name no asset of this workspace and are ignored.\n\nThe map must cover the whole feed: a drain from the feed's start (no cursor), or the\nheads this app kept, entry by entry, across every cursored drain since one. A drain\nresumed from a cursor lists only the assets that changed after it, so passing it alone\nleaves out every asset whose `delete` an earlier sync indexed: each is judged held and\nnever expires, and the trash grows until the user empties it. That loses nothing, but\nthe sweep stops working.",
               "members": []
+            },
+            {
+              "kind": "field",
+              "name": "deadlines",
+              "signature": "public var deadlines: [String: String]",
+              "doc": "When the server purges each asset in its trash (RFC 3339, on its clock), keyed as\n`server_heads` is and covering as much: an entry's `changed_at` and its `retention_secs`\nafter it. The server counts the window from when it received the delete, so a deadline is\nread here and never from the record. An asset with none here does not expire.",
+              "members": []
             }
           ]
         },
@@ -1529,6 +1536,13 @@
               "name": "changedAt",
               "signature": "public var changedAt: String",
               "doc": "When the change happened, RFC 3339, on the server's clock.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "retentionSecs",
+              "signature": "public var retentionSecs: UInt64?",
+              "doc": "For a delete in the trash, how long after `changed_at` the server still takes a restore, in\nseconds: the window counted from when it received the delete. The deadline a retention sweep\nreads ([`FfiFeedDrain::deadlines`]). `None` for one that never closes.",
               "members": []
             }
           ]
@@ -3469,6 +3483,13 @@
             },
             {
               "kind": "case",
+              "name": "otherAlbums",
+              "signature": "case otherAlbums",
+              "doc": "The other albums the same photo is in.",
+              "members": []
+            },
+            {
+              "kind": "case",
               "name": "labels",
               "signature": "case labels",
               "doc": "The user's labels.",
@@ -3862,7 +3883,7 @@
               "kind": "case",
               "name": "restoreTooLate",
               "signature": "case restoreTooLate",
-              "doc": "Nothing was sent: a `trash-restore` in the stretch undoes a `delete` the server has not\nseen, and that delete's window closed at `retention_until`. Sent, the server would apply\nthe delete, refuse the restore and purge an asset the user restored in time. Withheld\nfor good: the server keeps the asset live at the head it holds, the workspace keeps\nevery record, and nothing after the pair can be sent either, since the chain is\nhash-linked. A later delivery judges it the same way, so it never needs retrying.",
+              "doc": "Nothing was sent: a `trash-restore` in the stretch undoes a `delete` the server has not\nseen, and that delete asks for no window at all. Sent, the server would apply\nthe delete, refuse the restore and purge an asset the user restored. Withheld\nfor good: the server keeps the asset live at the head it holds, the workspace keeps\nevery record, and nothing after the pair can be sent either, since the chain is\nhash-linked. A later delivery judges it the same way, so it never needs retrying.",
               "members": []
             },
             {
@@ -4792,7 +4813,7 @@
           "kind": "func",
           "name": "syncedRetentionClosed",
           "signature": "public func syncedRetentionClosed(manifestCbor: Data, changedAt: String) throws -> Bool",
-          "doc": "**Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed\nentry's own): `manifest_cbor` is a `delete` record and `changed_at` is at or after the\n`retention_until` signed into it.\n\nA device that first sees an asset at an album page's tombstone reads this before it calls\n[`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the\nasset's records and bytes to its readers, so there is nothing left to adopt, and passing the\nentry loses nothing. A record that is not a `delete`, or a `delete` whose window is absent or\nunreadable, answers `false`.\n\nPure and offline.\n\n# Errors\n\n[`FfiError::InvalidArgument`] when `changed_at` is not an RFC 3339 instant;\n[`FfiError::Sync`] when `manifest_cbor` does not decode.",
+          "doc": "**Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed\nentry's own): `manifest_cbor` is a `delete` record that asks for no time after the server\nreceived it. The server counts the window from then, not from the date in the record.\n\nA device that first sees an asset at an album page's tombstone reads this before it calls\n[`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the\nasset's records and bytes to its readers, so there is nothing left to adopt, and passing the\nentry loses nothing. A record that is not a `delete`, or a `delete` whose window is absent or\nunreadable, answers `false`.\n\nPure and offline.\n\n# Errors\n\n[`FfiError::InvalidArgument`] when `changed_at` is not an RFC 3339 instant;\n[`FfiError::Sync`] when `manifest_cbor` does not decode.",
           "members": []
         },
         {
@@ -5500,14 +5521,14 @@
               "kind": "fun",
               "name": "deliverLifecycleAtHash",
               "signature": "suspend fun deliverLifecycleAtHash(apiBaseUrl: kotlin.String, workspace: FfiWorkspace, assetId: kotlin.String, serverHeadHash: kotlin.ByteArray?, latestChangedAt: kotlin.String?): FfiLifecycleOpOutcome",
-              "doc": "Deliver the held lifecycle records of an asset `workspace` still holds, live or in the\ntrash: every record of its chain after the head the server holds, in chain order, each\nonce the one before it was applied. That is a `delete` or `trash-restore` signed while\nthe server had not indexed the asset, or whose send failed, together with any it chains\nonto that the server never saw. The rule is the CLI's and a purge's\n([`plan_delivery`]).\n\n`server_head_hash` is the feed's evidence for the asset, as\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash) takes it: `None`, an asset the\nfeed does not list, sends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`].\n\n`latest_changed_at` is the latest `changed_at` (RFC 3339) the caller's feed drain saw,\non the server's clock, or `None` when it saw none. It floors this device's clock\n([`judging_clock`]), and a stretch in which a `trash-restore` undoes a `delete` whose\nwindow had closed by that clock is withheld and answers\n[`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and\nrefuse the restore.\n\nEverything is read from the workspace's chain, so a delivery that failed or was held is\nretried by calling this again, also after the workspace was reopened. The workspace lock\nis held only while the chain is read, never across the network, and every record of\nthe stretch is judged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a\nforeign one before any is sent. A server level with the chain is sent its head alone,\nwhich it answers as a replay; a caller that compares the listed head with\n[`FfiWorkspace::provenance_head`] first sends nothing for it. The answer is the last\nrecord's `Applied`, or the first record that was not applied, whose `Failed` stops the\nstretch.\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace does not hold (a purged one goes through\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash)); [`FfiError::InvalidArgument`]\nfor a malformed `asset_id` or `api_base_url`, a `server_head_hash` that is neither empty\nnor 32 bytes, or a `latest_changed_at` that is not an RFC 3339 timestamp, before\nanything is sent; [`FfiError::Workspace`] for a chain whose records do not verify under\nthe workspace's device directory; [`FfiError::Auth`] for a refused session.",
+              "doc": "Deliver the held lifecycle records of an asset `workspace` still holds, live or in the\ntrash: every record of its chain after the head the server holds, in chain order, each\nonce the one before it was applied. That is a `delete` or `trash-restore` signed while\nthe server had not indexed the asset, or whose send failed, together with any it chains\nonto that the server never saw. The rule is the CLI's and a purge's\n([`plan_delivery`]).\n\n`server_head_hash` is the feed's evidence for the asset, as\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash) takes it: `None`, an asset the\nfeed does not list, sends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`].\n\n`latest_changed_at` is the latest `changed_at` (RFC 3339) the caller's feed drain saw,\non the server's clock, or `None` when it saw none. It is logged and decides nothing: a held\n`delete`'s window starts when the server receives it, so a `trash-restore` sent after it is\nin time. Only one that undoes a `delete` which asks for no window is withheld and answers\n[`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and\nrefuse the restore.\n\nEverything is read from the workspace's chain, so a delivery that failed or was held is\nretried by calling this again, also after the workspace was reopened. The workspace lock\nis held only while the chain is read, never across the network, and every record of\nthe stretch is judged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a\nforeign one before any is sent. A server level with the chain is sent its head alone,\nwhich it answers as a replay; a caller that compares the listed head with\n[`FfiWorkspace::provenance_head`] first sends nothing for it. The answer is the last\nrecord's `Applied`, or the first record that was not applied, whose `Failed` stops the\nstretch.\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace does not hold (a purged one goes through\n[`deliver_purge_at_hash`](Self::deliver_purge_at_hash)); [`FfiError::InvalidArgument`]\nfor a malformed `asset_id` or `api_base_url`, a `server_head_hash` that is neither empty\nnor 32 bytes, or a `latest_changed_at` that is not an RFC 3339 timestamp, before\nanything is sent; [`FfiError::Workspace`] for a chain whose records do not verify under\nthe workspace's device directory; [`FfiError::Auth`] for a refused session.",
               "members": []
             },
             {
               "kind": "fun",
               "name": "deliverPurge",
               "signature": "suspend fun deliverPurge(apiBaseUrl: kotlin.String, workspace: FfiWorkspace, assetId: kotlin.String, serverHead: kotlin.ByteArray?): FfiLifecycleOpOutcome",
-              "doc": "Deliver a purged asset's `delete` to its album's ops surface: every record of the chain\nthe purge kept after the head the server holds, in chain order, each once the one\nbefore it was applied. After an early purge that is the shorter-retention re-issue\n([`FfiPurgeOutcome::reissue_record`](super::FfiPurgeOutcome::reissue_record)) together\nwith any `delete` it chains onto that the server never saw.\n\nEverything is read from the workspace's kept chain, so a delivery that failed or was\nheld is retried by calling this again, also after the workspace was reopened\n([`FfiWorkspace::purged_asset_ids`] lists what to walk). The workspace lock is held only\nwhile the chain is read, never across the network. Every record of the stretch is\njudged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a foreign one before\nany is sent, so a kept chain whose records no longer verify sends nothing.\n\n`server_head` is as [`apply_lifecycle_op`](Self::apply_lifecycle_op) takes it: `None`\nsends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`]. The answer is the last\nrecord's `Applied` — the purge reached the server — or the first record that was not\napplied, whose `Failed` stops the stretch.\n\nThe held rules are a live asset's\n([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)), judged by this\ndevice's clock: a kept chain whose stretch holds a `trash-restore` undoing a `delete` the server never saw, whose window has\nclosed, is withheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace has not purged; [`FfiError::InvalidArgument`] for a malformed\n`asset_id` or `api_base_url`; [`FfiError::Workspace`] for a kept chain whose records do\nnot verify under the workspace's device directory; [`FfiError::Auth`] for a refused\nsession.",
+              "doc": "Deliver a purged asset's `delete` to its album's ops surface: every record of the chain\nthe purge kept after the head the server holds, in chain order, each once the one\nbefore it was applied. After an early purge that is the shorter-retention re-issue\n([`FfiPurgeOutcome::reissue_record`](super::FfiPurgeOutcome::reissue_record)) together\nwith any `delete` it chains onto that the server never saw.\n\nEverything is read from the workspace's kept chain, so a delivery that failed or was\nheld is retried by calling this again, also after the workspace was reopened\n([`FfiWorkspace::purged_asset_ids`] lists what to walk). The workspace lock is held only\nwhile the chain is read, never across the network. Every record of the stretch is\njudged as [`apply_lifecycle_op`](Self::apply_lifecycle_op) judges a foreign one before\nany is sent, so a kept chain whose records no longer verify sends nothing.\n\n`server_head` is as [`apply_lifecycle_op`](Self::apply_lifecycle_op) takes it: `None`\nsends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`]. The answer is the last\nrecord's `Applied` — the purge reached the server — or the first record that was not\napplied, whose `Failed` stops the stretch.\n\nThe held rules are a live asset's\n([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)): a kept chain whose stretch\nholds a `trash-restore` undoing a `delete` the server never saw, which asks for no window, is\nwithheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].\n\n# Errors\n\n[`FfiError::Trash`] with [`FfiTrashRefusal::NotFound`](super::FfiTrashRefusal::NotFound)\nfor an asset this workspace has not purged; [`FfiError::InvalidArgument`] for a malformed\n`asset_id` or `api_base_url`; [`FfiError::Workspace`] for a kept chain whose records do\nnot verify under the workspace's device directory; [`FfiError::Auth`] for a refused\nsession.",
               "members": []
             },
             {
@@ -5600,7 +5621,7 @@
               "kind": "fun",
               "name": "rejectSweep",
               "signature": "fun rejectSweep(retainDays: kotlin.UInt): List<kotlin.String>",
-              "doc": "The reject sweep: move every rejected, not-yet-trashed asset to the trash with a\nretention window of `retain_days` days, and return the swept ids, sorted. Each is a\nsigned `delete`, restorable from the trash until its window closes. A refusal partway\nis [`FfiError::Trash`]; the assets swept before it stay in the trash, and a retried\nsweep moves the rest.",
+              "doc": "The reject sweep: move every rejected, not-yet-trashed asset to the trash with a\nretention window of `retain_days` days, or as many as an asset's album was made to keep\ndeleted photos when those are more, and return the swept ids, sorted. Each is a\nsigned `delete`, restorable from the trash until its window closes. A refusal partway\nis [`FfiError::Trash`]; the assets swept before it stay in the trash, and a retried\nsweep moves the rest.",
               "members": []
             },
             {
@@ -5726,7 +5747,7 @@
               "kind": "fun",
               "name": "deleteAsset",
               "signature": "fun deleteAsset(assetId: kotlin.String, retainDays: kotlin.UInt): FfiTrashEntry",
-              "doc": "Move an asset to the trash: sign a `delete` whose retention window is `retain_days` days\nfrom now, and return its trash entry. An asset already in the trash keeps the window it\nwas deleted with and signs nothing, so a retried delete never extends it.",
+              "doc": "Move an asset to the trash: sign a `delete` whose retention window is `retain_days` days\nfrom now, or as many as its album was made to keep deleted photos when those are more, and\nreturn its trash entry. An asset already in the trash keeps the window it\nwas deleted with and signs nothing, so a retried delete never extends it.",
               "members": []
             },
             {
@@ -5761,7 +5782,7 @@
               "kind": "fun",
               "name": "expiredTrash",
               "signature": "fun expiredTrash(drain: FfiFeedDrain?): List<FfiTrashEntry>",
-              "doc": "The trash entries whose signed retention window has closed: the retention sweep's\ninput, each one ready for [`purge_asset`](Self::purge_asset).\n\nA deadline is judged only after a sync drained the feed to its head, so a restore on a\nlater page lands first: pass that drain as `drain`, its `server_heads` covering the whole\nfeed as [`FfiFeedDrain::server_heads`] requires. The deadline is judged by the\ndrain's latest server `changed_at` alone, never by this device's clock, and an asset\nwhose `delete` the server has not indexed (a held delete) never expires. With no drain\n(`None`: the sync failed, or this device has no server), or a drain that saw no entry,\nnothing has expired, and the trash keeps every asset until the user empties it.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a `latest_changed_at` that is not RFC 3339.",
+              "doc": "The trash entries whose retention window has closed on the server: the retention sweep's\ninput, each one ready for [`purge_asset`](Self::purge_asset).\n\nA deadline is judged only after a sync drained the feed to its head, so a restore on a\nlater page lands first: pass that drain as `drain`, its `server_heads` covering the whole\nfeed as [`FfiFeedDrain::server_heads`] requires. A deadline is the one the server\ngave ([`FfiFeedDrain::deadlines`]), judged by the drain's latest server `changed_at` alone, never by this device's clock, and an asset\nwhose `delete` the server has not indexed (a held delete) never expires. With no drain\n(`None`: the sync failed, or this device has no server), or a drain that saw no entry,\nnothing has expired, and the trash keeps every asset until the user empties it.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a `latest_changed_at` or a deadline that is not RFC 3339.",
               "members": []
             },
             {
@@ -5873,7 +5894,7 @@
               "kind": "fun",
               "name": "trash",
               "signature": "fun trash(): List<FfiTrashEntry>",
-              "doc": "Every asset in the trash with its signed retention window, most recently deleted first.\n\nThis is the retention data, not the Recently Deleted *view*: a surface that shows the\ntrash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`\ndoes.",
+              "doc": "Every asset in the trash with its signed retention window, most recently deleted first. An\nasset whose photo was moved to another album is not among them while the photo is there.\n\nThis is the retention data, not the Recently Deleted *view*: a surface that shows the\ntrash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`\ndoes.",
               "members": []
             },
             {
@@ -6522,6 +6543,13 @@
               "signature": "var serverHeads: Map<kotlin.String, kotlin.ByteArray>",
               "doc": "Every asset the server's feed lists, keyed by its id as the feed names it, with the\n`manifest_cbor` of its latest entry (empty for an entry that carries no record). An\nasset whose latest `delete` is not that head or before it is a held delete, which\nnever expires. Ids that are not UUIDs name no asset of this workspace and are ignored.\n\nThe map must cover the whole feed: a drain from the feed's start (no cursor), or the\nheads this app kept, entry by entry, across every cursored drain since one. A drain\nresumed from a cursor lists only the assets that changed after it, so passing it alone\nleaves out every asset whose `delete` an earlier sync indexed: each is judged held and\nnever expires, and the trash grows until the user empties it. That loses nothing, but\nthe sweep stops working.",
               "members": []
+            },
+            {
+              "kind": "field",
+              "name": "deadlines",
+              "signature": "var deadlines: Map<kotlin.String, kotlin.String> = mapOf()",
+              "doc": "When the server purges each asset in its trash (RFC 3339, on its clock), keyed as\n`server_heads` is and covering as much: an entry's `changed_at` and its `retention_secs`\nafter it. The server counts the window from when it received the delete, so a deadline is\nread here and never from the record. An asset with none here does not expire.",
+              "members": []
             }
           ]
         },
@@ -6599,6 +6627,13 @@
               "name": "changedAt",
               "signature": "var changedAt: kotlin.String",
               "doc": "When the change happened, RFC 3339, on the server's clock.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "retentionSecs",
+              "signature": "var retentionSecs: kotlin.ULong? = null",
+              "doc": "For a delete in the trash, how long after `changed_at` the server still takes a restore, in\nseconds: the window counted from when it received the delete. The deadline a retention sweep\nreads ([`FfiFeedDrain::deadlines`]). `None` for one that never closes.",
               "members": []
             }
           ]
@@ -8539,6 +8574,13 @@
             },
             {
               "kind": "entry",
+              "name": "OTHER_ALBUMS",
+              "signature": "OTHER_ALBUMS,",
+              "doc": "The other albums the same photo is in.",
+              "members": []
+            },
+            {
+              "kind": "entry",
               "name": "LABELS",
               "signature": "LABELS,",
               "doc": "The user's labels.",
@@ -8932,7 +8974,7 @@
               "kind": "variant",
               "name": "RestoreTooLate",
               "signature": "data class RestoreTooLate",
-              "doc": "Nothing was sent: a `trash-restore` in the stretch undoes a `delete` the server has not\nseen, and that delete's window closed at `retention_until`. Sent, the server would apply\nthe delete, refuse the restore and purge an asset the user restored in time. Withheld\nfor good: the server keeps the asset live at the head it holds, the workspace keeps\nevery record, and nothing after the pair can be sent either, since the chain is\nhash-linked. A later delivery judges it the same way, so it never needs retrying.",
+              "doc": "Nothing was sent: a `trash-restore` in the stretch undoes a `delete` the server has not\nseen, and that delete asks for no window at all. Sent, the server would apply\nthe delete, refuse the restore and purge an asset the user restored. Withheld\nfor good: the server keeps the asset live at the head it holds, the workspace keeps\nevery record, and nothing after the pair can be sent either, since the chain is\nhash-linked. A later delivery judges it the same way, so it never needs retrying.",
               "members": []
             },
             {
@@ -9862,7 +9904,7 @@
           "kind": "fun",
           "name": "syncedRetentionClosed",
           "signature": "@Throws(FfiException::class) fun syncedRetentionClosed(manifestCbor: kotlin.ByteArray, changedAt: kotlin.String): kotlin.Boolean",
-          "doc": "**Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed\nentry's own): `manifest_cbor` is a `delete` record and `changed_at` is at or after the\n`retention_until` signed into it.\n\nA device that first sees an asset at an album page's tombstone reads this before it calls\n[`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the\nasset's records and bytes to its readers, so there is nothing left to adopt, and passing the\nentry loses nothing. A record that is not a `delete`, or a `delete` whose window is absent or\nunreadable, answers `false`.\n\nPure and offline.\n\n# Errors\n\n[`FfiError::InvalidArgument`] when `changed_at` is not an RFC 3339 instant;\n[`FfiError::Sync`] when `manifest_cbor` does not decode.",
+          "doc": "**Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed\nentry's own): `manifest_cbor` is a `delete` record that asks for no time after the server\nreceived it. The server counts the window from then, not from the date in the record.\n\nA device that first sees an asset at an album page's tombstone reads this before it calls\n[`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the\nasset's records and bytes to its readers, so there is nothing left to adopt, and passing the\nentry loses nothing. A record that is not a `delete`, or a `delete` whose window is absent or\nunreadable, answers `false`.\n\nPure and offline.\n\n# Errors\n\n[`FfiError::InvalidArgument`] when `changed_at` is not an RFC 3339 instant;\n[`FfiError::Sync`] when `manifest_cbor` does not decode.",
           "members": []
         },
         {

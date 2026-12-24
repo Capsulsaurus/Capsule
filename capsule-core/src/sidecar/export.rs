@@ -211,6 +211,10 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
         stripped = true;
     }
     if !privacy.retain_superseded {
+        if out.copied_from.take().is_some() {
+            tracing::debug!("export: the entry it was made from stripped");
+            stripped = true;
+        }
         let removed = clear_every_history(&mut out);
         if removed > 0 {
             tracing::debug!(removed, "export: superseded register values stripped");

@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">他のサーバーからフォローできる共有アルバムの上限に達しました。別のアルバムを追加するには、いずれかを削除してください。</string>
     <string name="error_federation_unavailable">Capsule は連合の記録にアクセスできませんでした。もう一度お試しください。</string>
     <string name="error_moderation_account_suspended">アカウントが停止されています。復元されるまで、アップロードや共有はできません。</string>
+    <string name="error_moderation_block_list_full">このサーバーで許可されている人数の上限までブロックしています。先に誰かのブロックを解除してください。</string>
+    <string name="error_moderation_member_blocked">どちらかが相手をブロックしているため、この人とは共有できません。</string>
     <string name="error_moderation_report_at_capacity">このサーバーは現在、多数の報告を処理しています。しばらくしてからもう一度お試しください。</string>
     <string name="error_moderation_report_malformed">その報告は無効です。</string>
     <string name="error_moderation_report_rate_limited">この提供元からの報告が多すぎます。しばらくしてからもう一度お試しください。</string>

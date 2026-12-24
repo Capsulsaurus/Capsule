@@ -833,6 +833,7 @@ pub(super) async fn ledger_custody(
         upload_user_id: draft.uploaded_by_user.clone(),
         uploader_device: draft.uploaded_by_device.clone(),
         received_at: draft.received_at.clone(),
+        reannounced: false,
     };
     let entry = attestation
         .append_to_ledger(owner, event, context.clock().now())
@@ -1192,6 +1193,8 @@ async fn apply_replace(
                 metadata: Some(metadata),
                 original: Some(original),
                 retention_until: None,
+                // A replace ends no window, so the album's is not asked for.
+                terms: crate::index::DeleteTerms::by_owner(&record.owner_id),
                 at: context.clock().now(),
             },
             custody,

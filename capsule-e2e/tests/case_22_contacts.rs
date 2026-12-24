@@ -179,7 +179,7 @@ async fn e2e_case_22_an_ended_account_is_ended_for_contacts_and_for_the_server()
     let delete = TrashRequest {
         action: TrashAction::Delete,
         assets: vec![trashed],
-        retain_days: 30,
+        retain_days: Some(30),
     };
     let deleted = remote::trash(&remote, &alice.store, &mut alice.device.workspace, &delete)
         .await

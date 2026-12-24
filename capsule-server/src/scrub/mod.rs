@@ -624,8 +624,9 @@ async fn rows_resolve_to_blobs(
 /// # What is compared, and what is not
 ///
 /// Every fact the index mirrors and can therefore drift from: the asset and album the manifest
-/// names, the suite and protocol it was written under, the epoch, the retention floor, and the
-/// addresses the manifest commits to for the blobs the index points at. `client_version` and
+/// names, the suite and protocol it was written under, the epoch, and the
+/// addresses the manifest commits to for the blobs the index points at. The retention deadline is
+/// counted from the receipt, so it is compared by a dry-run rebuild, which has the ledger. `client_version` and
 /// `plaintext_size` are *in* the manifest and mirrored **nowhere**, so there is nothing to
 /// compare them against — the maintenance doc lists them and this says plainly that it does not
 /// check them rather than pretending to.
@@ -813,11 +814,8 @@ fn compare(
         row.amk_version.to_string(),
         core.amk_version.0.to_string(),
     );
-    mismatch(
-        "retention_until",
-        row.retention_until.map_or_default(|at| at.to_string()),
-        core.retention_until.clone().unwrap_or_default(),
-    );
+    // Not the retention deadline: it is counted from the receipt, which the manifest does not hold.
+    // The ledger does, and a dry-run rebuild compares the two.
 
     // The addresses the manifest commits to, against the ones the index points at. Only where
     // the manifest carries them: the presence-by-action rule is core's, and an absent optional

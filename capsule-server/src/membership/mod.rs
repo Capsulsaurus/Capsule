@@ -246,6 +246,12 @@ pub enum RosterOutcome {
         /// How many live members the roster omits.
         removed: u64,
     },
+    /// The roster gives access to an account the owner blocked, or that blocked the owner. Nothing
+    /// was written.
+    Blocked {
+        /// The first such account it lists.
+        user: UserId,
+    },
     /// The owner is suspended and the roster gives an account access it does not hold. Nothing
     /// was written.
     Suspended,
@@ -299,9 +305,56 @@ pub trait MembershipStore: fmt::Debug + Send + Sync {
     /// The roster the server holds for `album`, if any.
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>>;
 
+    /// Block `blocked` for `blocker`, from `since`.
+    ///
+    /// Until it is lifted, [`membership`](Self::membership) answers [`Membership::Revoked`] for
+    /// `blocked` in every album `blocker` owns, [`listings`](Self::listings) calls none of those
+    /// live, and [`apply_roster_by`](Self::apply_roster_by) refuses a roster of either that gives
+    /// the other access. The rosters are left as they are, so lifting the block restores what they
+    /// say. No write judged on the old answer commits after this one.
+    fn set_block<'a>(
+        &'a self,
+        blocker: &'a UserId,
+        blocked: &'a UserId,
+        since: Timestamp,
+    ) -> StoreFuture<'a, BlockOutcome>;
+
+    /// Lift the block. `false` when there was none.
+    fn lift_block<'a>(&'a self, blocker: &'a UserId, blocked: &'a UserId) -> StoreFuture<'a, bool>;
+
+    /// Everyone `blocker` blocks, by account id.
+    fn blocks_of<'a>(&'a self, blocker: &'a UserId) -> StoreFuture<'a, Vec<Block>>;
+
     /// Every album a roster has ever listed `user` on, in album order. An album `user` owns is
     /// not one: the owner is never a member here.
     fn listings<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<Listing>>;
+}
+
+/// The most accounts one account may block, so the list stays one a server can hold and a client
+/// can read at once.
+pub const MAX_BLOCKS: usize = 10_000;
+
+/// One account a user blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// The blocked account.
+    pub user: UserId,
+    /// When it was first blocked.
+    pub since: Timestamp,
+}
+
+/// What asking for a block came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockOutcome {
+    /// The account is blocked.
+    Blocked {
+        /// When it was first blocked: a second request does not move it.
+        since: Timestamp,
+        /// The blocker's albums whose roster lists the account, in album order.
+        albums: Vec<AlbumId>,
+    },
+    /// The user already blocks [`MAX_BLOCKS`] accounts. Nothing was written.
+    Full,
 }
 
 /// One album a roster lists, or once listed, an account on.
@@ -309,7 +362,7 @@ pub trait MembershipStore: fmt::Debug + Send + Sync {
 pub struct Listing {
     /// The album.
     pub album: AlbumId,
-    /// Whether the current roster still lists the account.
+    /// Whether the current roster still lists the account, and its owner does not block it.
     pub live: bool,
 }
 

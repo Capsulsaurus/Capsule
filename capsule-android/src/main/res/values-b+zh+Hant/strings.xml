@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">你追蹤的其他伺服器共享相簿已達上限。請移除一個後再新增。</string>
     <string name="error_federation_unavailable">Capsule 無法存取聯邦記錄，請再試一次。</string>
     <string name="error_moderation_account_suspended">您的帳戶已被停用。在恢復之前，您無法上傳或分享。</string>
+    <string name="error_moderation_block_list_full">您封鎖的人數已達到此伺服器允許的上限。請先解除封鎖某個人。</string>
+    <string name="error_moderation_member_blocked">您無法與此人分享，因為你們其中一方封鎖了另一方。</string>
     <string name="error_moderation_report_at_capacity">此伺服器目前處理的檢舉過多，請稍候再試。</string>
     <string name="error_moderation_report_malformed">該檢舉無效。</string>
     <string name="error_moderation_report_rate_limited">來自此來源的檢舉過多。請稍候再試。</string>

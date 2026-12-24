@@ -185,7 +185,7 @@ thiserror = { workspace = true }
 # crate). Default features off: 2.x defaults to `clap` for its own `tzf` binary, which would
 # otherwise reach the FFI and wasm builds.
 tzf-rs = { version = "2.3", default-features = false, features = ["bundled"] }
-uuid = { workspace = true, features = ["v4", "v7", "serde"] }
+uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
 sha2 = { workspace = true }
 hex = { workspace = true }
 

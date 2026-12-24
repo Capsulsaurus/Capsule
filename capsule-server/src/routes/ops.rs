@@ -119,7 +119,7 @@ use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::index::authority::{AuthorityFault, WritePrecondition};
-use crate::index::{FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
+use crate::index::{DeleteTerms, FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
 use crate::ledger::LedgerEvent;
 use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, AssetId, OwnerId};
@@ -235,7 +235,7 @@ pub enum OpRejection {
         code: crate::problem::Code,
     },
 
-    /// A `trash-restore` arrived at or after the asset's signed retention floor, judged by the
+    /// A `trash-restore` arrived at or after the asset's retention deadline, judged by the
     /// server's clock: the window in which the trash recovers an asset has closed.
     ///
     /// Permanent for this asset — no rebase or retry reopens the window — and fail-safe: nothing
@@ -360,6 +360,7 @@ pub async fn apply_op(
         owner_id: owner,
         role,
         protocol_pin,
+        retention_secs,
         ..
     } = upload
         .authority()
@@ -479,7 +480,13 @@ pub async fn apply_op(
     // ledgered: a malformed one is the client's `400`, and refusing it after the ledger append
     // would leave an entry for an op that never reached the index's checks.
     let prior_provenance_hash = prior_hash(&request.manifest_envelope)?;
-    let retention_until = retention_floor(&request.manifest_envelope)?;
+    let retention_until = retention_window(&request.manifest_envelope)?
+        .map(|asked| crate::store::deadline(now, asked));
+    note_a_clock_ahead(&request.manifest_envelope, now);
+    let terms = DeleteTerms {
+        by: Some(caller.clone()),
+        album_retention_secs: retention_secs,
+    };
 
     // The bundle's bytes land before the op is applied, and the ordering is deliberate.
     //
@@ -506,7 +513,7 @@ pub async fn apply_op(
     attestation
         .append_to_ledger(
             &owner,
-            lifecycle_event(&asset_id, op_action, manifest_hash, None),
+            lifecycle_event(&asset_id, op_action, manifest_hash, None, &terms),
             now,
         )
         .await
@@ -549,6 +556,7 @@ pub async fn apply_op(
                 size: bytes.len() as u64,
             }),
         retention_until,
+        terms: terms.clone(),
         at: now,
     };
     let outcome = upload
@@ -575,16 +583,8 @@ pub async fn apply_op(
         _ => None,
     };
     if let Some(position) = position {
-        ledger_committed(
-            &attestation,
-            &owner,
-            &asset_id,
-            op_action,
-            manifest_hash,
-            position,
-            now,
-        )
-        .await;
+        let event = lifecycle_event(&asset_id, op_action, manifest_hash, Some(position), &terms);
+        ledger_committed(&attestation, &owner, event, now).await;
     }
 
     let asset_id = request.manifest_envelope.file_id.clone();
@@ -655,6 +655,7 @@ fn lifecycle_event(
     action: OpAction,
     manifest_hash: Hash32,
     position: Option<FeedPosition>,
+    terms: &DeleteTerms,
 ) -> LedgerEvent {
     LedgerEvent::Lifecycle {
         asset_id: asset_id.as_str().to_owned(),
@@ -662,6 +663,7 @@ fn lifecycle_event(
         manifest_hash: Some(manifest_hash),
         sync_seq: position.map(|position| position.owner),
         album_seq: position.map(|position| position.album),
+        terms: (action == OpAction::Delete).then(|| terms.clone()),
     }
 }
 
@@ -674,16 +676,15 @@ fn lifecycle_event(
 async fn ledger_committed(
     attestation: &AttestationContext,
     owner: &OwnerId,
-    asset_id: &AssetId,
-    action: OpAction,
-    manifest_hash: Hash32,
-    position: FeedPosition,
+    event: LedgerEvent,
     now: jiff::Timestamp,
 ) {
-    let event = lifecycle_event(asset_id, action, manifest_hash, Some(position));
-    if let Err(error) = attestation.append_to_ledger(owner, event, now).await {
+    if let Err(error) = attestation
+        .append_to_ledger(owner, event.clone(), now)
+        .await
+    {
         tracing::error!(
-            %error, %owner, asset = %asset_id, sync_seq = position.owner,
+            %error, %owner, ?event,
             "the owner ledger could not record a lifecycle write that committed; \
              a rebuild will not be able to prove this owner's sequence"
         );
@@ -709,22 +710,40 @@ fn parse_address(hex: &str) -> Result<ContentAddress, OpRejection> {
     })
 }
 
-/// The retention floor the manifest signed, parsed.
+/// The retention window the manifest asks for: from its own timestamp to its `retention_until`.
 ///
-/// Read from the *envelope*, never from a server policy — that is what stops a hostile server
-/// accelerating a purge and a buggy one retaining past the window the user chose. An
-/// unparseable value is a refusal rather than an absence: absent means "no floor and never
-/// purge", so silently turning a malformed instant into `None` would be the safe-looking
-/// mistake that hides a client bug forever.
-fn retention_floor(envelope: &ManifestEnvelope) -> Result<Option<jiff::Timestamp>, OpRejection> {
-    match &envelope.retention_until {
-        None => Ok(None),
-        Some(text) => text.parse().map(Some).map_err(|error| {
+/// Read from the *envelope*, never from a server policy, so no configuration shortens it. An
+/// unparseable value is a refusal rather than an absence: absent means "never purge", so silently
+/// turning a malformed instant into `None` would be the safe-looking mistake that hides a client
+/// bug forever.
+fn retention_window(
+    envelope: &ManifestEnvelope,
+) -> Result<Option<jiff::SignedDuration>, OpRejection> {
+    let Some(until) = &envelope.retention_until else {
+        return Ok(None);
+    };
+    capsule_core::crypto::provenance::retention_window(&envelope.timestamp, until)
+        .map(Some)
+        .map_err(|error| {
             OpRejection::invalid(
                 error_codes::UPLOAD_ENVELOPE_MISMATCH,
                 &format!("retention_until is not an RFC 3339 instant: {error}"),
             )
-        }),
+        })
+}
+
+/// Say so when the client's clock is ahead of this server's. It changes nothing: a retention window
+/// is counted from the receipt.
+fn note_a_clock_ahead(envelope: &ManifestEnvelope, now: jiff::Timestamp) {
+    if let Ok(signed) = envelope.timestamp.parse::<jiff::Timestamp>()
+        && signed > now
+    {
+        tracing::debug!(
+            asset = %envelope.file_id,
+            %signed,
+            %now,
+            "a lifecycle record is dated ahead of this server's clock; the receipt decides"
+        );
     }
 }
 

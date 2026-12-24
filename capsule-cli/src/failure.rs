@@ -19,6 +19,7 @@ use capsule_sdk::drop_guest::GuestError;
 use capsule_sdk::drop_links::DropLinkError;
 use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::fetch::FetchError;
+use capsule_sdk::moderation::ModerationError;
 use capsule_sdk::peering::PeeringError;
 use capsule_sdk::peering::delegation::DelegationError;
 use capsule_sdk::peering::registration::RegistrationError;
@@ -323,11 +324,14 @@ impl Classify for RemoteError {
             Self::Recovery(error) => error.classify(),
             Self::Directory(error) => error.classify(),
             Self::Enrollment(error) => error.classify(),
+            Self::Album(error) => error.classify(),
+            Self::Moderation(error) => error.classify(),
             Self::NotAuthenticated => plain(Kind::NotAuthenticated),
             Self::AttestationKeyPin(_) => plain(Kind::Integrity),
             Self::Profile(_) | Self::Activity(_) => plain(Kind::Unreachable),
             Self::ServerOrigin { .. } => plain(Kind::Usage),
             Self::Session(_)
+            | Self::ModerationEvidence(_)
             | Self::SyncStore(_)
             | Self::EmptySession
             | Self::WrongRecoverySecret
@@ -509,6 +513,16 @@ impl Classify for AlbumError {
             Self::UpgradeRequired(_) => Kind::Refused,
         };
         (kind, owned(self.error_code()))
+    }
+}
+
+impl Classify for ModerationError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::Auth(error) => error.classify(),
+            Self::Codec(_) => (Kind::Integrity, None),
+            Self::Status { status, code } => (Kind::of_status(*status), code.clone()),
+        }
     }
 }
 

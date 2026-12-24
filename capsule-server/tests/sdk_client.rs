@@ -75,6 +75,7 @@ async fn publish(fixture: &Fixture, asset: &str) -> Vec<u8> {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -1222,7 +1223,7 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
         live.clone(),
         format!("{base_url}/v1/albums"),
     ));
-    ensure_album(&albums, album_id)
+    ensure_album(&albums, album_id, 0)
         .await
         .expect("the album provisions");
 
@@ -1432,6 +1433,7 @@ async fn e2e_case_4_a_peer_pulls_a_shared_album_through_the_sdk_over_a_socket() 
     fixture
         .albums
         .provision(AlbumRecord {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             album_id: album(),
             owner_id: owner(),
             protocol_version: PROTOCOL_VERSION.to_owned(),

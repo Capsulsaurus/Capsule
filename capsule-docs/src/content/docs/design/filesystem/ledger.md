@@ -158,6 +158,10 @@ R10. Every receipt a ledger holds, except one :rule[R11] leaves out, is filed ag
 
 R11. A receipt from an entry no signature covers is filed only if its own signature verifies, when the host holds the attestation key. One that fails, names another owner or has a version this server does not know is reported and left out, and the pass goes on with the rest.
 
+R13. A restored row comes back under the hold its owner's moderation record still shows, and the report names it. The record is in the database and not in the ledger, so a rebuild without its backup restores a photo that was taken down as served, and the operator places the hold again. A row the index already serves although the record holds it is reported as a fault and not written.
+
+R14. A rebuilt deadline is never before the live one. A `delete` ledgered again because nothing says the first try was applied counts its window from the later one. An op that nothing says was applied is undone when the next recorded op chains onto the head before it, and that one is judged with the deadline that ran there. Where two such ops compete and nothing settles it, the later end holds.
+
 R7. Quota attribution is recomputed. References need nothing: they are a query over the restored rows.
 
 R8. Orphans, entries naming missing blobs and purged tombstones are reported. A structurally invalid manifest is quarantined with its reason unless a row references it, and a record from a newer client is left in place.
@@ -178,15 +182,17 @@ E2. A cursor from an older epoch is refused `error.sync.cursor_stale`. The clien
 
 E3. After an epoch change a client that holds a library re-announces the signed manifests it holds whose assets the feed omits or lists behind its own head. Manifests only, no bytes.
 
-E4. The server verifies a re-announced manifest with the write authority an upload's envelope passes, except the clock-drift check: the caller signed it, may write to its album, and its device is listed and unrevoked in the directory version in force now. It can restore only what its owner's devices signed.
+E4. The server verifies a re-announced manifest with the write authority an upload's envelope passes, except the clock-drift check: the caller signed it, may write to its album, and its device is listed and unrevoked in the directory version in force now. It can restore only what its owner's devices signed. Every other record of the chain is only bytes the store holds, so the account it names is not taken for its signer (:rule[design/authorization#D4]).
 
 E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally. A blob filed only under other owners or albums is answered the same way, and so is a predecessor's address that holds anything but a manifest of this asset, because a manifest can name an address its signer never held.
 
-E6. A held deletion is re-announced like any other head and restores a tombstone under the retention floor it signed. It is never refused for bytes nobody needs any more.
+E6. A held deletion is re-announced like any other head and restores a tombstone. Its window starts at the re-announcement, since the time the lost server received it is gone, which can only keep the photo longer. It is never refused for bytes nobody needs any more. Every delete and restore of the chain counts, also one before the newest metadata: a photo that was edited in the trash comes back in the trash.
 
 E7. A row behind the announced head is advanced record by record. A row whose head the chain does not contain is left alone, and a stretch holding a `replace` is answered as missing, because a replace is an upload. Derivatives are not restored; the next push re-attaches them.
 
 E8. A restore appends the ledger entries a finalization would, so a later rebuild keeps the row.
+
+E9. A re-announced row comes back held as :rule[R13] says of a rebuilt one.
 
 :::
 
@@ -197,7 +203,8 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 - Anchor: `capsule-server/src/ledger/anchored/tests.rs::a_ledger_behind_or_against_its_anchor_takes_no_appends_until_reanchored`, `capsule-server/src/ledger/rebuild/tests.rs::an_anchor_mismatch_is_not_reanchored`.
 - Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`, `capsule-server/src/ledger/rebuild/tests.rs::a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed`.
 - Purges: `capsule-server/src/ledger/rebuild/tests.rs::a_confirmation_never_confirms_a_concurrent_pass_s_refused_purge`.
-- Re-announce: `capsule-server/src/sync/reannounce/tests.rs::write_authority_is_decided_as_an_upload_decides_it`, `capsule-server/src/sync/reannounce/tests.rs::a_held_delete_restores_its_row_as_a_tombstone`, `capsule-server/src/sync/reannounce/tests.rs::what_the_store_holds_at_a_named_predecessor_is_not_told`.
+- Re-announce: `capsule-server/src/sync/reannounce/tests.rs::write_authority_is_decided_as_an_upload_decides_it`, `capsule-server/src/sync/reannounce/tests.rs::a_held_delete_restores_its_row_as_a_tombstone`, `capsule-server/src/sync/reannounce/tests.rs::an_update_over_a_delete_restores_a_tombstone`, `capsule-server/src/sync/reannounce/tests.rs::what_the_store_holds_at_a_named_predecessor_is_not_told`, `capsule-server/src/sync/reannounce/tests.rs::a_forged_delete_under_another_writers_head_purges_nobodys_photo_early`, `capsule-server/src/sync/reannounce/tests.rs::a_writer_who_claims_a_lost_photo_does_not_become_its_creator`.
+- Holds and deadlines: :rule[R13], :rule[R14] and :rule[E9]: `capsule-server/src/ledger/rebuild/tests.rs::a_photo_that_was_taken_down_is_rebuilt_held`, `capsule-server/src/ledger/rebuild/tests.rs::a_retried_delete_is_never_due_earlier_than_the_index_has_it`, `capsule-server/src/ledger/rebuild/tests.rs::an_op_that_was_never_applied_moves_no_deadline`, `capsule-server/src/sync/reannounce/tests.rs::a_photo_that_was_taken_down_comes_back_held`.
 - Clients: `capsule-sdk/src/sync/position/tests.rs::a_higher_epoch_resyncs_from_the_start_to_the_end_of_the_feed`, `capsule-sdk/src/ffi/tests/sync.rs::ffi_reannounce_sends_what_the_feed_does_not_list`, `capsule-cli/src/remote/tests.rs::a_resync_does_not_take_back_a_held_delete`.
 - Not tested: a failing flush on append, and the whole path from a lost disk to a resynced client.
 

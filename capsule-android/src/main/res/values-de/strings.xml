@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Du hast die maximale Anzahl geteilter Alben von anderen Servern erreicht, denen du folgen kannst. Entferne eines, um ein weiteres hinzuzufügen.</string>
     <string name="error_federation_unavailable">Capsule konnte die Föderationsdaten nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_moderation_account_suspended">Ihr Konto ist gesperrt. Sie können nichts hochladen oder teilen, bis es wiederhergestellt ist.</string>
+    <string name="error_moderation_block_list_full">Sie blockieren bereits so viele Personen, wie dieser Server erlaubt. Heben Sie zuerst eine Blockierung auf.</string>
+    <string name="error_moderation_member_blocked">Sie können mit dieser Person nichts teilen, weil einer von Ihnen den anderen blockiert hat.</string>
     <string name="error_moderation_report_at_capacity">Dieser Server verarbeitet gerade zu viele Meldungen. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_moderation_report_malformed">Diese Meldung ist ungültig.</string>
     <string name="error_moderation_report_rate_limited">Zu viele Meldungen von dieser Quelle. Bitte warten Sie und versuchen Sie es erneut.</string>

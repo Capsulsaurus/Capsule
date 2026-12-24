@@ -77,6 +77,11 @@
 //!   again.
 //! - `000053` (#1481): `upload_hand_offs`, which device uploads another's bundle and until when.
 //! - `000054` (#1384): `job_runs`, when each scheduled job last succeeded.
+//! - `000055` (#1620): `owner_default_albums`, the album each owner pointed their imports at.
+//! - `000056` (#1697): `albums.retention_secs`, how long an album keeps a deleted photo by default.
+//! - `000057` (#1578): `assets.created_by`, the account that made each asset.
+//! - `000058` (#1456): the signed entry of each moderation action, and its number.
+//! - `000059` (#1457): the accounts a user blocks.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -233,6 +238,11 @@ migrations![
     m20260902_000052_released_account_ids,
     m20260902_000053_upload_hand_offs,
     m20260902_000054_job_runs,
+    m20260902_000055_owner_default_albums,
+    m20260902_000056_album_retention,
+    m20260902_000057_asset_creator,
+    m20260902_000058_moderation_entries,
+    m20260902_000059_user_blocks,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

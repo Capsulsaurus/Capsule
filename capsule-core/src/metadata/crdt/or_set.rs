@@ -140,6 +140,16 @@ impl<T: Ord + Clone> OrSet<T> {
         self.adds.contains_key(add_id)
     }
 
+    /// Every tombstoned add id.
+    pub fn removed(&self) -> impl Iterator<Item = &AddId> {
+        self.removes.iter()
+    }
+
+    /// Whether `add_id` is tombstoned.
+    pub fn is_removed(&self, add_id: &AddId) -> bool {
+        self.removes.contains(add_id)
+    }
+
     /// The highest `add_id.counter` this set has ever observed from `device`, or `None` if it
     /// has observed none.
     ///

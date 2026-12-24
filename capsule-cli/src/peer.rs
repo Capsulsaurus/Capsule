@@ -2182,7 +2182,7 @@ fn sealed_head(
 /// sent is re-derived from the library chain against `chains`, the server's heads off one fresh
 /// drain ([`remote::deliver_chain`], [`remote::held::plan`]), exactly as `capsule trash` and
 /// `capsule push` deliver it. So a stretch another command already delivered is not sent
-/// again, and a restore that undoes a held delete whose window has closed is never sent. One
+/// again, and a restore that undoes a held delete that asks for no window is never sent. One
 /// line per asset:
 ///
 /// - **the server already holds the chain's head** — `sent`, and dropped: another delivery
@@ -2207,7 +2207,6 @@ async fn send_deletes(
     session: &Session,
     workspace: &Workspace,
     chains: Result<&remote::held::ServerChains, &str>,
-    now: jiff::Timestamp,
     outbox: Vec<PendingDelete>,
 ) -> (Vec<PendingDelete>, Vec<DeleteView>) {
     let mut assets: Vec<Uuid> = Vec::new();
@@ -2265,7 +2264,7 @@ async fn send_deletes(
             ));
             continue;
         }
-        match remote::deliver_chain(remote, session, workspace, &asset_id, chains, now).await {
+        match remote::deliver_chain(remote, session, workspace, &asset_id, chains).await {
             remote::Delivered::Applied(applied) => {
                 tracing::info!(%asset_id, action = %applied.action, sync_seq = applied.sync_seq, replayed = applied.replayed, "peer status: held stretch sent after custody");
                 views.push(view(Some(applied.action), "sent", None, None));
@@ -2490,7 +2489,6 @@ async fn status_with(
         &session,
         workspace,
         chains.as_ref().map_err(String::as_str),
-        jiff::Timestamp::now(),
         outbox,
     )
     .await;

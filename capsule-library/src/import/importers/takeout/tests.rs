@@ -828,6 +828,8 @@ proptest::proptest! {
             .zip(chosen)
             .filter_map(|(file, (kept, part))| kept.then_some((file, part)))
             .unzip();
+        // Takeout writes no part without a file, and an archive that is empty is reported.
+        proptest::prop_assume!((0..3).all(|part| part_of.contains(&part)));
         let tmp = TempDir::new().unwrap();
         let layouts = layouts(tmp.path(), &files, &part_of);
         let expected = plan_of(&layouts[0]);

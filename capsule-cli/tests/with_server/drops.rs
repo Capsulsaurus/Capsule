@@ -99,12 +99,20 @@ async fn files_sent_through_a_link_are_listed_adopted_and_rejected() {
         assert_members(&rejected["drops"][0], &["drop_id", "rejected", "error"]);
         assert_eq!(rejected["drops"][0]["rejected"], true, "{rejected}");
 
+        // It goes where the owner sends new photos.
+        let make = with_library(&["album", "create", "Guests"], root);
+        let made = machine.document(&make, PASS, &["album_id", "name", "keep_deleted_days"]);
+        let guests = made["album_id"].as_str().expect("an album");
+        let choose = with_library(&["album", "default", "--set", guests], root);
+        let chosen = machine.document(&choose, PASS, &["album_id", "name", "chosen"]);
+        assert_eq!(chosen["album_id"], guests);
         let adopt = with_library(&["drop", "adopt", wanted], root);
         let adopted = machine.document(&adopt, PASS, &["drops"]);
         let adopted = &adopted["drops"][0];
         let fields = ["drop_id", "asset_id", "album_id", "published", "error"];
         assert_members(adopted, &fields);
         assert_eq!(adopted["published"], true, "{adopted}");
+        assert_eq!(adopted["album_id"], guests);
         let asset = adopted["asset_id"].as_str().expect("an asset");
 
         let left = machine.document(&list, PASS, &["drops"]);
@@ -259,14 +267,16 @@ async fn an_adoption_cut_short_at_any_step_ends_as_one_asset() {
             );
             assets.push(asset);
 
-            let list = with_library(&["library", "list"], root);
+            // The timeline shows the one photo that every round sends once. An album lists each asset.
+            let list = with_library(&["library", "list", "--view", "albums"], root);
             let out = machine.run(&list, PASS);
             let shown: Value = serde_json::from_slice(&out.stdout).expect("the library");
-            let mut listed: Vec<_> = shown["assets"]
+            let mut listed: Vec<_> = shown["albums"]
                 .as_array()
-                .expect("assets")
+                .expect("albums")
                 .iter()
-                .map(|asset| asset["asset_id"].as_str().expect("an id").to_owned())
+                .flat_map(|album| album["assets"].as_array().expect("assets"))
+                .map(|asset| asset.as_str().expect("an id").to_owned())
                 .collect();
             listed.sort();
             assets.sort();

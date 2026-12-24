@@ -151,6 +151,14 @@ pub enum Folders {
     AlbumDay,
 }
 
+impl Folders {
+    /// Whether each album has a folder of its own.
+    #[must_use]
+    pub fn by_album(self) -> bool {
+        matches!(self, Self::Album | Self::AlbumMonth | Self::AlbumDay)
+    }
+}
+
 /// The metadata files written beside each photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Sidecars {

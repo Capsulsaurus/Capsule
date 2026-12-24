@@ -34,6 +34,7 @@ use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
+use capsule_sdk::moderation::ModerationError;
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::net::path::TransferPlan;
 use capsule_sdk::push::custody::{
@@ -43,7 +44,7 @@ use capsule_sdk::push::{self, PushError};
 use capsule_sdk::recovery::{
     EscrowStanding, EscrowStored, MintedSecret, RecoveryClient, RecoveryError,
 };
-use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
+use capsule_sdk::staged::{HeldBlobs, StagedScheduler, TierSessionOutcome};
 use capsule_sdk::sync::{
     Continuity, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState, continuity,
     descends,
@@ -228,6 +229,15 @@ pub enum RemoteError {
     /// The account profile could not be read, so the account's server id is unknown.
     #[error("the account profile could not be read: {0}")]
     Profile(String),
+    /// A call about the account's albums failed.
+    #[error(transparent)]
+    Album(#[from] capsule_sdk::albums::AlbumError),
+    /// The account's moderation record, or a change to who it blocks, could not be had.
+    #[error(transparent)]
+    Moderation(#[from] ModerationError),
+    /// The moderation entries this library keeps could not be read or written.
+    #[error(transparent)]
+    ModerationEvidence(#[from] capsule_library::library::ModerationEvidenceError),
     /// The account activity log could not be read (`capsule auth activity`).
     #[error("the account activity log could not be read: {0}")]
     Activity(String),
@@ -288,7 +298,8 @@ impl RemoteError {
             Self::Auth(error) => error.error_code(),
             Self::Sync(error) => error.error_code(),
             Self::Push(error) => error.error_code(),
-            Self::AttestationKeys(VerifyError::Status { code, .. }) => code.as_deref(),
+            Self::AttestationKeys(VerifyError::Status { code, .. })
+            | Self::Moderation(ModerationError::Status { code, .. }) => code.as_deref(),
             Self::Recovery(error) => error.error_code(),
             Self::Directory(error) => error.error_code(),
             Self::Enrollment(error) => error.error_code(),
@@ -1773,6 +1784,7 @@ pub async fn sync(
             .ok();
         if !dry_run {
             take_newer_epochs(remote, session.clone(), library).await;
+            crate::album::take_default(remote, session.clone(), library).await;
         }
     }
     let outcome = sync_with(
@@ -2420,21 +2432,7 @@ pub async fn held_blobs(
     page_size: u32,
 ) -> Result<HashSet<String>, RemoteError> {
     let entries = drain_feed(remote, session, page_size).await?;
-    Ok(blobs_held(&entries))
-}
-
-/// The blob content addresses a drain's `entries` say the server durably holds.
-fn blobs_held(entries: &[FeedEntry]) -> HashSet<String> {
-    let mut held = HashSet::new();
-    for entry in entries {
-        held.extend(held_from_feed(entry));
-    }
-    tracing::info!(
-        entries = entries.len(),
-        blobs = held.len(),
-        "push: server truth read off the sync feed"
-    );
-    held
+    Ok(HeldBlobs::from_feed(&entries).everything())
 }
 
 /// Send the lifecycle records of each of `assets` the server does not hold yet, now that
@@ -2458,15 +2456,7 @@ async fn deliver_held_records(
             continue;
         }
         let trashed = workspace.is_trashed(asset_id);
-        let delivered = deliver_chain(
-            remote,
-            session,
-            workspace,
-            asset_id,
-            chains,
-            jiff::Timestamp::now(),
-        )
-        .await;
+        let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
         let outcome = TrashOutcome {
             retention_until: trashed.then(|| trashed_until(asset)).flatten(),
             ..trash_outcome(*asset_id, delivered, trashed_until(asset))
@@ -2549,15 +2539,7 @@ async fn deliver_purged_records(
             continue;
         }
         let until = latest_delete_until(records);
-        let delivered = deliver_chain(
-            remote,
-            session,
-            workspace,
-            asset_id,
-            chains,
-            jiff::Timestamp::now(),
-        )
-        .await;
+        let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
         let outcome = TrashOutcome {
             retention_until: until.clone(),
             ..trash_outcome(*asset_id, delivered, until)
@@ -3003,10 +2985,15 @@ async fn push_in_windows(
     // Server truth first — the whole resume story. `--force` deliberately reads nothing.
     let (held, indexed) = if options.force {
         tracing::info!("push: --force, re-driving every blob regardless of server truth");
-        (HashSet::new(), HashSet::new())
+        (HeldBlobs::default(), HashSet::new())
     } else {
         let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
-        let held = blobs_held(&entries);
+        let held = HeldBlobs::from_feed(&entries);
+        tracing::info!(
+            entries = entries.len(),
+            blobs = held.everything().len(),
+            "push: server truth read off the sync feed"
+        );
         let chains = held::ServerChains::from_feed(&entries);
         if !options.dry_run {
             summary.held_records =
@@ -3147,10 +3134,10 @@ async fn escrow_album_keys(
 }
 
 /// A dry run's plan for one asset: what would be sent, from server truth, with nothing sent.
-fn plan_asset<H: std::hash::BuildHasher>(
+fn plan_asset(
     workspace: &Workspace,
     scheduler: &StagedScheduler,
-    held: &HashSet<String, H>,
+    held: &HeldBlobs,
     indexed: &HashSet<Uuid>,
     force: bool,
     asset_id: Uuid,
@@ -3159,7 +3146,7 @@ fn plan_asset<H: std::hash::BuildHasher>(
     match create_bundle(workspace, indexed, asset_id) {
         Ok(None) => outcome.status = AssetPushStatus::Indexed,
         Ok(Some(bundle)) => {
-            let planned = push::plan(scheduler, &bundle, held, force);
+            let planned = push::plan(scheduler, &bundle, held.of(&asset_id), force);
             outcome.uploaded = planned.blobs.len();
             outcome.already_held = planned.already_held;
             outcome.deferred = planned.deferred;
@@ -3181,11 +3168,11 @@ fn plan_asset<H: std::hash::BuildHasher>(
 
 /// The assets of `asset_ids` whose create the server already holds: its feed lists the asset
 /// and holds the original that create pins. Nothing of such a create is left to upload.
-fn creates_on_server<H: std::hash::BuildHasher>(
+fn creates_on_server(
     workspace: &Workspace,
     asset_ids: &[Uuid],
     chains: &held::ServerChains,
-    held: &HashSet<String, H>,
+    held: &HeldBlobs,
 ) -> HashSet<Uuid> {
     let indexed: HashSet<Uuid> = asset_ids
         .iter()
@@ -3193,7 +3180,8 @@ fn creates_on_server<H: std::hash::BuildHasher>(
         .filter(|asset_id| {
             workspace.asset(asset_id).is_some_and(|asset| {
                 asset.chain.records().first().is_some_and(|create| {
-                    held.contains(&create.manifest.core.ciphertext_hash.to_hex())
+                    let original = create.manifest.core.ciphertext_hash.to_hex();
+                    held.of(asset_id).contains(&original)
                 })
             })
         })
@@ -3271,7 +3259,7 @@ struct AssetPusher<'a> {
     events: TransferEvents,
     attestation_keys: Vec<HybridVerifyingKey>,
     scheduler: StagedScheduler,
-    held: HashSet<String>,
+    held: HeldBlobs,
     /// Assets whose create the server already holds ([`creates_on_server`]).
     indexed: HashSet<Uuid>,
     force: bool,
@@ -3421,9 +3409,10 @@ impl AssetPusher<'_> {
         // Invariant 6 needs the album to exist and be writable before the first session
         // opens; a dry run deliberately reaches nothing, so it never provisions either.
         if !self.provisioned.contains(&bundle.album_id) {
-            let album = push::ensure_album(&self.albums, bundle.album_id)
-                .await
-                .map_err(PushError::Album)?;
+            let album =
+                push::ensure_album(&self.albums, bundle.album_id, bundle.album_retention_secs)
+                    .await
+                    .map_err(PushError::Album)?;
             self.provisioned.insert(bundle.album_id);
             summary.provisioned_albums += 1;
             if album.created {
@@ -3498,7 +3487,7 @@ impl AssetPusher<'_> {
             .filter_map(|&at| slots[at].bundle.as_ref())
             .map(|bundle| push::LaneBundle {
                 bundle,
-                held: &self.held,
+                held: self.held.of(&bundle.asset_id),
             })
             .collect();
         let lanes = [push::LanePush {
@@ -3987,10 +3976,10 @@ pub struct TrashRequest {
     pub action: TrashAction,
     /// The assets, in the order given; repeats are dropped.
     pub assets: Vec<Uuid>,
-    /// The retention window, in days, a fresh delete signs. Unused by a restore, and by an
+    /// The retention window, in days, a fresh delete signs, or `None` for the album's. Unused by a restore, and by an
     /// asset whose latest record already is a delete: that record is resent with its own
     /// window, which the outcome's `retention_until` reports.
-    pub retain_days: i64,
+    pub retain_days: Option<i64>,
 }
 
 /// Where one asset ended up after a `capsule trash` run.
@@ -4011,9 +4000,9 @@ pub enum TrashStatus {
 pub struct TrashHold {
     /// `not_indexed` (the server has not indexed the asset's create, so it may see no lifecycle
     /// record of it yet) or `restore_too_late` (the restore undoes a delete the server has not
-    /// seen and whose window has closed; withheld for good, the server keeps the asset live).
+    /// seen and which asks for no window; withheld for good, the server keeps the asset live).
     pub reason: HoldReason,
-    /// For `restore_too_late`, the closed window (RFC 3339) of the delete the restore undoes.
+    /// For `restore_too_late`, the signed window (RFC 3339) of the delete the restore undoes.
     pub retention_until: Option<String>,
 }
 
@@ -4035,9 +4024,9 @@ pub struct TrashFailure {
     /// is not retried; a `retention_elapsed` one is final for the asset, which stays in the
     /// trash on the server until the purge removes it.
     pub permanent: bool,
-    /// On a `retention_elapsed` failure, the signed retention floor the restore came too late
-    /// for (RFC 3339): the one the delete it would undo carries, which is the one the server
-    /// judges.
+    /// On a `retention_elapsed` failure, the `retention_until` the delete it would undo signs
+    /// (RFC 3339). The server counts the window from its receipt of that delete, so its own
+    /// deadline may be later.
     pub retention_until: Option<String>,
 }
 
@@ -4118,9 +4107,10 @@ impl TrashSummary {
 /// [`Held`](TrashStatus::Held) (`not_indexed`), its record kept in the library and sent by a
 /// later `capsule trash` or `capsule push` that finds the create indexed, whichever device
 /// uploaded it. A listed asset is sent every record after the head the server holds, in chain
-/// order, so a delete held earlier reaches the server before the restore that undoes it; where
-/// the server already holds the head, the head is resent and answered as a replay. A restore
-/// that undoes a held delete whose window has closed is withheld for good (`restore_too_late`).
+/// order, so a delete held earlier reaches the server before the restore that undoes it, and its
+/// window starts then; where the server already holds the head, the head is resent and answered as a
+/// replay. A restore that undoes a held delete which asks for no window is withheld for good
+/// (`restore_too_late`).
 ///
 /// **A delete redacts the asset's in-flight upload first** ([`push::redact_asset`]): every open
 /// upload session the server lists for it is cancelled before the `delete` op is sent, and a
@@ -4128,8 +4118,8 @@ impl TrashSummary {
 /// the create it completes. `capsule push` then skips the trashed asset, so no pending tier of
 /// it is ever opened; a restore returns it to Live and so to the next push.
 ///
-/// A restore whose signed retention floor has passed by this device's clock is refused before
-/// anything is signed (`retention_elapsed`), so the library never holds a restore it knows the
+/// A restore of an asset whose window has closed on the server, by the deadline the feed gave, is
+/// refused before anything is signed (`retention_elapsed`), so the library never holds a restore it knows the
 /// server will refuse. The server's clock is the one that decides, so a restore this device
 /// still thought was in time can be refused the same way; the library then keeps its signed
 /// restore (nothing is lost, and the original stays in the library), while the server keeps the
@@ -4179,7 +4169,13 @@ async fn trash_with(
     let chains = server_chains(remote, session.clone()).await;
     for asset_id in assets {
         let now = jiff::Timestamp::now();
-        let outcome = match prepare_trash_op(workspace, &asset_id, request, now) {
+        let outcome = match prepare_trash_op(
+            workspace,
+            &asset_id,
+            request,
+            chains.as_ref().ok(),
+            now,
+        ) {
             Err(failure) => failed_trash(asset_id, failure),
             Ok(prepared) => {
                 // The window a delete actually carries: the sent record's, which a resend
@@ -4196,7 +4192,7 @@ async fn trash_with(
                 };
                 let delivered = match &chains {
                     Ok(chains) => {
-                        deliver_chain(remote, &session, workspace, &asset_id, chains, now).await
+                        deliver_chain(remote, &session, workspace, &asset_id, chains).await
                     }
                     Err(message) => Delivered::Failed(OpFailure {
                         kind: "unavailable",
@@ -4324,14 +4320,13 @@ pub(crate) enum Delivered {
 /// the re-issue an early purge appended are sent from the tombstone. A library holding neither
 /// is a failure that is not [`permanent`](OpFailure::permanent): nothing shows the records
 /// cannot be delivered by a later run.
-#[instrument(skip(remote, session, workspace, chains, now))]
+#[instrument(skip(remote, session, workspace, chains))]
 pub(crate) async fn deliver_chain(
     remote: &RemoteConfig,
     session: &Session,
     workspace: &Workspace,
     asset_id: &Uuid,
     chains: &held::ServerChains,
-    now: jiff::Timestamp,
 ) -> Delivered {
     let library_failure = |message: String| {
         Delivered::Failed(OpFailure {
@@ -4356,7 +4351,7 @@ pub(crate) async fn deliver_chain(
         });
     };
     let records = chain.records;
-    let stretch = match held::plan(records, chains.head(asset_id), chains.judging_clock(now)) {
+    let stretch = match held::plan(records, chains.head(asset_id)) {
         held::Delivery::Held {
             reason,
             retention_until,
@@ -4420,12 +4415,13 @@ struct PreparedTrashOp {
 }
 
 /// Sign `request.action` for `asset_id` in the library, unless its chain head already is such
-/// a record. `now` is this device's clock, against which a restore's retention floor is checked
-/// before anything is signed. What of the chain is then sent is [`deliver_chain`]'s to decide.
+/// a record. A restore the server refuses by now, as `chains` has it, is refused before anything is
+/// signed; without the feed, the date the delete signs decides. What of the chain is then sent is [`deliver_chain`]'s to decide.
 fn prepare_trash_op(
     workspace: &mut Workspace,
     asset_id: &Uuid,
     request: &TrashRequest,
+    chains: Option<&held::ServerChains>,
     now: jiff::Timestamp,
 ) -> Result<PreparedTrashOp, TrashFailure> {
     use capsule_core::crypto::provenance::Action;
@@ -4463,10 +4459,13 @@ fn prepare_trash_op(
                         format!("asset {asset_id} is not in the trash"),
                     ));
                 }
-                let elapsed = retention_until
-                    .as_deref()
-                    .and_then(|until| until.parse::<jiff::Timestamp>().ok())
-                    .is_some_and(|until| now >= until);
+                let elapsed = match chains {
+                    Some(chains) => chains.past_restore(asset_id, now),
+                    // Without the server's word, the date the delete signs.
+                    None => workspace
+                        .trash_entry(asset_id)
+                        .is_some_and(|entry| entry.is_expired_at(now)),
+                };
                 if elapsed {
                     let until = retention_until.unwrap_or_default();
                     tracing::warn!(%asset_id, retention_until = %until, "trash: the retention window has closed; nothing signed or sent");
@@ -4474,14 +4473,14 @@ fn prepare_trash_op(
                         kind: "retention_elapsed",
                         code: Some(capsule_i18n::error_codes::UPLOAD_RETENTION_ELAPSED.to_owned()),
                         message: format!(
-                            "asset {asset_id}'s retention window closed at {until}, so it can no \
-                             longer be restored"
+                            "asset {asset_id}'s retention window has closed on the server, so it can \
+                             no longer be restored"
                         ),
                         permanent: true,
                         retention_until: Some(until),
                     });
                 }
-                workspace.restore(asset_id)
+                workspace.restore_judged(asset_id)
             }
         };
         signed.map_err(|error| local("library", error.to_string()))?;

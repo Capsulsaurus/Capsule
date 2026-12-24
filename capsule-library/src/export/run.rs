@@ -510,10 +510,12 @@ impl Run<'_, '_> {
             head: asset.chain.head().map(|head| head.to_string()),
             stripped,
         };
-        let album = self.workspace.album_name(&asset.album_id);
         let bytes = match entry.role {
             Role::Xmp => document::xmp(&copy, options.location),
-            Role::Json => document::json(&copy, album, options.location),
+            Role::Json => {
+                let albums = self.workspace.exported_albums(&asset.asset_id, options);
+                document::json(&copy, albums, options.location)
+            }
             Role::Original | Role::Rendition => {
                 let (ext, signed) = (asset.ext.clone(), *asset.sidecar.hash.as_bytes());
                 let found = self

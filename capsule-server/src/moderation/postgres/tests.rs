@@ -19,6 +19,8 @@ fn every_action_round_trips_through_its_column() {
 /// The suite, against a real Postgres.
 mod postgres_conformance {
     use super::super::PostgresModeration;
+    use crate::index::AssetIndex;
+    use crate::index::postgres::PostgresAssetIndex;
     use crate::moderation::ModerationStore;
     use crate::moderation::conformance::{self, Harness};
     use crate::postgres::testing;
@@ -27,11 +29,16 @@ mod postgres_conformance {
     #[derive(Debug)]
     struct PostgresHarness {
         moderation: PostgresModeration,
+        index: PostgresAssetIndex,
     }
 
     impl Harness for PostgresHarness {
         fn moderation(&self) -> &dyn ModerationStore {
             &self.moderation
+        }
+
+        fn index(&self) -> &dyn AssetIndex {
+            &self.index
         }
     }
 
@@ -42,6 +49,7 @@ mod postgres_conformance {
         };
         let harness = PostgresHarness {
             moderation: PostgresModeration::new(database.connection().clone()),
+            index: PostgresAssetIndex::new(database.connection().clone()),
         };
         conformance::run_all(&harness).await;
     }

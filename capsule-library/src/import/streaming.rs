@@ -301,10 +301,10 @@ where
     // confirmation. Surfaces before any file is imported (staged uploads).
     crate::import::ensure_streaming_compatible(config.upload_policy, true)?;
 
-    // Same single resolution the executor runs: bind the library's derived de facto album
-    // (rule 3), then apply the order (SSoT: organization § The Default Album).
+    // Same single resolution the executor runs: bind the owner's albums the library
+    // knows (rules 2 and 3), then apply the order (SSoT: organization § The Default Album).
     let resolved = capsule_core::import::default_album::resolve_default_album(
-        &config.album.with_derived(workspace.default_album_id()),
+        &workspace.default_albums(&config.album),
     )
     .map_err(|e| StreamingError::Import(format!("cannot resolve a destination album: {e}")))?;
     tracing::info!(

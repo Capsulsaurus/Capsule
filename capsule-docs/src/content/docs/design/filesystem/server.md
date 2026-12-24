@@ -151,7 +151,7 @@ P1. No plaintext capture date, dimension, EXIF field, tag or file name reaches t
 
 P2. Every content address is stored as 32 raw bytes, and the database checks the length.
 
-P3 (planned #1620). The owner record carries the default album's id beside the sealed identity ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
+P3. The owner record carries the id of the album the owner pointed their imports at ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
 
 :::
 
@@ -179,7 +179,7 @@ GC5. A write that is about to name an address deletes the address's mark first, 
 
 GC6. A mismatch is never resolved by deletion. An unreferenced blob is an orphan for the collector; a row naming a missing blob is a loud error, reported and left.
 
-GC7. A purge happens only when the retention floor the owner signed into the `delete` has passed. A delete that signed none is never purged. The server cannot accelerate it by configuration. A takedown hold does not delay it either: the owner asked for the deletion. A hold that preserves bytes for a legal duty is a separate thing and is not built ([#1718](https://github.com/Capsulsaurus/Capsule/issues/1718)).
+GC7. A purge happens only when the window signed into the `delete`, counted from its receipt, has passed (:rule[design/organization/deletion#T1]). A delete that signed none is never purged. The server cannot accelerate it by configuration. A takedown hold does not delay it either: the owner asked for the deletion. A hold that preserves bytes for a legal duty is a separate thing and is not built ([#1718](https://github.com/Capsulsaurus/Capsule/issues/1718)).
 
 GC9. No blob is marked or swept while an owner ledger does not verify. A rebuild after a lost database restores nothing past the entry that fails, so the healthy blobs of the rows it left out look like orphans, and nothing on such a blob names its owner. This holds for the whole pass, which names each ledger and exits non-zero. A host without the attestation key cannot verify a signed ledger, so it collects no blob. A torn last frame does not count while the ledger still reaches its anchor, or when it is the owner's first append and no anchor exists, because nobody was told of that entry.
 
@@ -255,4 +255,4 @@ Every write is structurally validated before any state is persisted ([](/design/
 
 ## Gaps
 
-Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1620](https://github.com/Capsulsaurus/Capsule/issues/1620).
+Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479).

@@ -49,7 +49,11 @@ pub(crate) async fn run(command: DropCommands) -> Result<()> {
             json,
         } => {
             let workspace = open_workspace(&library, passphrase_stdin)?;
-            let album = album.unwrap_or_else(|| workspace.default_album_id());
+            let album = album.unwrap_or_else(|| {
+                workspace
+                    .chosen_default_album()
+                    .unwrap_or_else(|| workspace.default_album_id())
+            });
             if !workspace.has_album(&album) {
                 return Err(usage(format!("This library has no album {album}.")));
             }
@@ -440,7 +444,10 @@ async fn settle(
         let transport =
             AlbumTransport::with_session(inbox.session.clone(), &inbox.remote.albums_endpoint);
         AlbumClient::new(transport)
-            .provision(core.album_id)
+            .provision(
+                core.album_id,
+                Some(workspace.album_retention_secs(&core.album_id)),
+            )
             .await
             .map_err(|error| failed(&error, format!("its album was not registered: {error}")))?;
         provisioned.push(core.album_id);

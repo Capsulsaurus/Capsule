@@ -980,3 +980,57 @@ fn what_a_killed_run_wrote_last_does_not_block_the_next() {
     assert_eq!((report.files, report.is_complete()), (6, true));
     assert_sums(&tree(out.path()));
 }
+
+/// A photo in two albums is one file of a copy of the library, whose sidecar names both, and one
+/// file in each album's folder. A copy of one album names no other.
+#[test]
+fn a_photo_in_two_albums_is_written_once_or_once_per_album_folder() {
+    let mut lib = library(&["harbour.png"]);
+    let family = lib.ws.create_album("Family").unwrap();
+    let entry = lib.ws.add_to_album(&lib.photos[0], family).unwrap();
+    assert!(entry.created);
+    let sidecars = Sidecars {
+        json: true,
+        ..Sidecars::default()
+    };
+    let albums = |selection: Selection, folders: Folders| {
+        let to = TempDir::new().unwrap();
+        let to = to.path().join("out");
+        let options = ExportOptions {
+            folders,
+            sidecars,
+            container: Container::Folder,
+            ..ExportOptions::archive(selection)
+        };
+        let plan = plan(&lib.ws, options, &to);
+        assert!(run(&lib.ws, &plan).is_complete());
+        let files = tree(&to);
+        let named = files.iter().filter(|(path, _)| path.ends_with(".png.json"));
+        named
+            .map(|(path, bytes)| {
+                let json: Value = serde_json::from_slice(bytes).unwrap();
+                (path.clone(), json["albums"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |album: &str| {
+        let path = format!("{album}/harbour.png.json");
+        (path, serde_json::json!([album]))
+    };
+
+    assert_eq!(
+        albums(Selection::Library, Folders::None),
+        [(
+            "harbour.png.json".to_owned(),
+            serde_json::json!(["Trip", "Family"])
+        )]
+    );
+    assert_eq!(
+        albums(Selection::Library, Folders::Album),
+        [one("Family"), one("Trip")]
+    );
+    assert_eq!(
+        albums(Selection::Albums(vec![family]), Folders::None),
+        [("harbour.png.json".to_owned(), serde_json::json!(["Family"]))]
+    );
+}

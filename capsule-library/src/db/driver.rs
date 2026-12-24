@@ -276,6 +276,15 @@ impl DatabaseDriver {
         }
     }
 
+    /// The ids of every asset whose original has the plaintext digest `hash`, in hex.
+    pub fn ids_by_hash(&self, hash: &str) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT uuid FROM assets WHERE hash_sha256 = ?1")?;
+        let rows = stmt.query_map([hash], |row| row.get(0))?;
+        rows.collect()
+    }
+
     pub fn find_by_hash(&self, hash: &str) -> Result<Option<AssetRow>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,

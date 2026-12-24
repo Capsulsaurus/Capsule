@@ -76,7 +76,8 @@ pub enum KeyMode {
     /// The file key is recomputed from the AMK (`asset-file/v1`); nothing is stored.
     #[default]
     Derived,
-    /// The file key was chosen externally (an adopted web-upload drop) and is carried in
+    /// The file key was fixed when the bytes were sealed, by a guest (an adopted web-upload
+    /// drop) or for another album (a photo that is in several), and is carried in
     /// `wrapped_file_key`, sealed under the AMK (`asset-keywrap/v1`).
     Wrapped,
 }
@@ -184,6 +185,12 @@ pub struct ManifestCore {
     /// keeps the bytes. Wire-absent while the two are the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_epoch: Option<AmkVersion>,
+    /// The epoch the header of the original's blob names, when the original was sealed for
+    /// another album and this one holds an entry of it: the epoch of that other album's key,
+    /// which opens nothing here. Only a wrapped key goes with it. Wire-absent for every other
+    /// asset, an adopted web-upload drop included, whose header names no epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_epoch: Option<AmkVersion>,
     /// Content address of the asset's encrypted metadata blob. Present on
     /// `create | replace | metadata-update`; wire-absent (key omitted, never null) on
     /// `delete | derivative-* | trash-restore`.
@@ -224,6 +231,12 @@ pub struct ManifestCore {
     pub prior_provenance_hash: Option<Hash32>,
     /// Server-visible retention deadline (RFC3339); set only for `action = delete`.
     pub retention_until: Option<String>,
+    /// Set when this `delete` is the asset's departure: its photo was moved to another album. The
+    /// value is the [`link`](crate::sidecar::link) to the photo's entry there, which that entry
+    /// seals too. It says where only to who holds both. It is a delete in every other way, so a
+    /// build that does not know the key handles it as one. Wire-absent on any other delete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departed: Option<Uuid>,
     /// The album this asset's album was **forked from**, when it is a fork.
     ///
     /// The normative link between an upgraded album and its predecessor — never the MLS group
@@ -245,6 +258,36 @@ pub struct ManifestCore {
     /// keys it did not recognise here, and a caller building a core by hand must do the same.
     #[serde(flatten)]
     pub unknown: BTreeMap<String, Value>,
+}
+
+/// How long a `delete` asks for: from `timestamp` to `retention_until`, both RFC 3339, and zero when
+/// the second is the earlier. Only the length means anything outside the device that signed the
+/// two, because its clock may be wrong and the length is not.
+///
+/// # Errors
+///
+/// [`jiff::Error`] for either one that is not an instant.
+pub fn retention_window(
+    timestamp: &str,
+    retention_until: &str,
+) -> Result<jiff::SignedDuration, jiff::Error> {
+    let until: jiff::Timestamp = retention_until.parse()?;
+    let asked = until.duration_since(timestamp.parse()?);
+    Ok(asked.max(jiff::SignedDuration::ZERO))
+}
+
+impl ManifestCore {
+    /// The window this record asks to stay recoverable for ([`retention_window`]), or `None` when
+    /// it asks for none that can be read, which never closes.
+    #[must_use]
+    pub fn retention_window(&self) -> Option<jiff::SignedDuration> {
+        let until = self.retention_until.as_deref()?;
+        retention_window(&self.timestamp, until)
+            .inspect_err(|error| {
+                tracing::warn!(asset_id = %self.file_id, retention_until = %until, %error, "a delete's retention window cannot be read; it never closes");
+            })
+            .ok()
+    }
 }
 
 // `Value` holds floats, so it is only `PartialEq`. Every known field is `Eq`; the one exception
@@ -272,6 +315,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             key_mode: m.take_opt("key_mode")?.unwrap_or_default(),
             wrapped_file_key: m.take_opt("wrapped_file_key")?,
             key_epoch: m.take_opt("key_epoch")?,
+            sealed_epoch: m.take_opt("sealed_epoch")?,
             metadata_blob_hash: m.take_opt("metadata_blob_hash")?,
             metadata_key_commitment: m.take_opt("metadata_key_commitment")?,
             created_by_user: m.take("created_by_user")?,
@@ -281,6 +325,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             action: m.take("action")?,
             prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
             retention_until: m.take_opt("retention_until")?,
+            departed: m.take_opt("departed")?,
             upgraded_from: m.take_opt("upgraded_from")?,
             unknown: m.into_unknown(),
         })
@@ -309,11 +354,13 @@ impl ManifestCore {
     ///
     /// An action that keeps the bytes keeps their key too: the epoch it comes from, whatever epoch
     /// signs the action, and a wrapped key unchanged. So the head alone still opens the asset. Only
-    /// the adopting `create` introduces a wrapped key, and an action that replaces the bytes derives
+    /// a `create` introduces a wrapped key, and an action that replaces the bytes derives
     /// its own ([`structural_ok`](AssetManifest::structural_ok)).
     pub fn keeps_file_key_of(&self, prior: &Self) -> bool {
         self.keeps_file_key(prior.wrapped_key_binding().as_ref())
-            && (self.action == Action::Replace || self.file_key_epoch() == prior.file_key_epoch())
+            && (self.action == Action::Replace
+                || (self.file_key_epoch() == prior.file_key_epoch()
+                    && self.sealed_epoch == prior.sealed_epoch))
     }
 
     /// [`keeps_file_key_of`](Self::keeps_file_key_of) for a reader that kept only the
@@ -345,13 +392,14 @@ impl ManifestCore {
         Some(crate::crypto::hash::hash_bytes(&bytes))
     }
 
-    /// Which sealing of the original the manifest names. A wrapped key comes from no album key,
-    /// whatever epoch unwraps it.
+    /// Which sealing of the original the manifest names. A wrapped key comes from no key of this
+    /// album, whatever epoch unwraps it: the header names no epoch, or the one of the album the
+    /// original was sealed for.
     pub fn stream_id(&self) -> StreamId {
         StreamId {
             key_epoch: match self.key_mode {
                 KeyMode::Derived => self.file_key_epoch().0,
-                KeyMode::Wrapped => NO_EPOCH,
+                KeyMode::Wrapped => self.sealed_epoch.map_or(NO_EPOCH, |epoch| epoch.0),
             },
             nonce_prefix: self.nonce_prefix,
         }
@@ -421,9 +469,10 @@ impl AssetManifest {
 
     /// Structural well-formedness independent of any key:
     /// - `prior_provenance_hash` is null **iff** the action is `create`;
-    /// - `retention_until` is set only for `delete`;
+    /// - `retention_until` and `departed` are set only for `delete`;
     /// - `wrapped_file_key` is present **iff** `key_mode = wrapped`, which a `replace` never is:
     ///   its bytes are the client's own, under a derived key;
+    /// - `sealed_epoch` is set only with a wrapped key;
     /// - `key_epoch` is set only for an action that keeps an earlier file, and is below `amk_version`;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
     ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`), and
@@ -443,7 +492,8 @@ impl AssetManifest {
     pub fn structural_ok(&self) -> bool {
         let core = &self.core;
         let prior_rule = core.prior_provenance_hash.is_none() == core.action.is_create();
-        let retention_rule = core.retention_until.is_none() || core.action == Action::Delete;
+        let retention_rule = (core.retention_until.is_none() && core.departed.is_none())
+            || core.action == Action::Delete;
         let wrapped_rule = core.wrapped_file_key.is_some() == (core.key_mode == KeyMode::Wrapped)
             && !(core.action == Action::Replace && core.key_mode == KeyMode::Wrapped);
         let key_epoch_rule = core.key_epoch.is_none_or(|epoch| {
@@ -452,7 +502,13 @@ impl AssetManifest {
         let binds = core.action.binds_metadata_blob();
         let blob_hash_rule = core.metadata_blob_hash.is_some() == binds
             && core.metadata_key_commitment.is_some() == binds;
-        prior_rule && retention_rule && wrapped_rule && key_epoch_rule && blob_hash_rule
+        let sealed_epoch_rule = core.sealed_epoch.is_none() || core.key_mode == KeyMode::Wrapped;
+        prior_rule
+            && retention_rule
+            && wrapped_rule
+            && key_epoch_rule
+            && sealed_epoch_rule
+            && blob_hash_rule
     }
 }
 

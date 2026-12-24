@@ -42,6 +42,7 @@ export const SECTIONS = [
             'CameraId',
             'StackMembership',
             'Region',
+            'CopiedFrom',
             'RegionShape',
             'Gps',
             'GpsCapture',

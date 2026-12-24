@@ -82,9 +82,10 @@ const UNPUBLISHED: &str = "a.identity_key IS NOT NULL AND a.oidc_issuer IS NULL 
 /// What goes with a swept account: everything a client can store before it publishes.
 ///
 /// `albums` is among them because a client derives its default album's id from its master key,
-/// and would find it taken by nobody when it registered again. The two standings are because the
-/// id may come back with another account, which brings its own.
-const ACCOUNT_ROWS: [(&str, &str); 12] = [
+/// and would find it taken by nobody when it registered again. The two standings and the accounts it
+/// blocks are because the id may come back with another account, which brings its own. Who blocks it
+/// stays: that is theirs.
+const ACCOUNT_ROWS: [(&str, &str); 14] = [
     ("auth_sessions", "user_id"),
     ("revoke_all_challenges", "user_id"),
     ("enrollment_codes", "user_id"),
@@ -94,9 +95,12 @@ const ACCOUNT_ROWS: [(&str, &str); 12] = [
     ("escrows", "user_id"),
     ("album_key_escrows", "user_id"),
     ("album_members", "user_id"),
+    // Before the albums, one of which it names.
+    ("owner_default_albums", "owner_id"),
     ("albums", "owner_id"),
     ("quota_usage", "user_id"),
     ("moderation_standing", "user_id"),
+    ("user_blocks", "blocker"),
 ];
 
 /// The default batch: large enough to drain a day's backlog in a few hundred statements, small

@@ -97,12 +97,12 @@ use capsule_server::ledger::{
     OwnerLedger,
 };
 use capsule_server::membership::{
-    InMemoryMembership, Listing, MemberRole, Membership, MembershipContext, MembershipStore,
-    RosterOutcome, RosterRecord,
+    Block, BlockOutcome, InMemoryMembership, Listing, MemberRole, Membership, MembershipContext,
+    MembershipStore, RosterOutcome, RosterRecord,
 };
 use capsule_server::moderation::{
     FederatedReport, InMemoryModeration, ModerationContext, ModerationEvent, ModerationStore,
-    Standing,
+    RecordedAction, Standing,
 };
 use capsule_server::quota::{
     ChargeOutcome, ExpiredReservation, InMemoryQuota, PulledDrift, QuotaContext, QuotaLimits,
@@ -2036,11 +2036,28 @@ impl capsule_server::moderation::StandingFacts for SwitchableModeration {
 }
 
 impl ModerationStore for SwitchableModeration {
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, ()> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.apply(event, standing)
+        self.inner.apply(event, standing, signer)
+    }
+
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.apply_hold(event, hold, signer)
     }
 
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing> {
@@ -2050,7 +2067,7 @@ impl ModerationStore for SwitchableModeration {
         self.inner.standing(user)
     }
 
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
@@ -3773,6 +3790,7 @@ impl WriteAuthority for TestAuthority {
             };
             let owner_id = OwnerId::new(owner);
             Ok(AlbumWriteAccess::Writable {
+                retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                 protocol_pin: pin,
                 quiescing_under: self.quiescing_under(&owner_id, album),
                 owner_id,
@@ -3991,6 +4009,8 @@ pub(crate) fn signed_provenance_by(
         key_mode,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: hash("metadata_blob_hash"),
         metadata_key_commitment: hash("metadata_blob_hash").map(|_| Hash32([0; 32])),
         created_by_user: uuid("created_by_user"),
@@ -4431,6 +4451,32 @@ impl MembershipStore for SwitchableMembership {
         }
         self.inner.listings(user)
     }
+
+    fn set_block<'a>(
+        &'a self,
+        blocker: &'a UserId,
+        blocked: &'a UserId,
+        since: Timestamp,
+    ) -> StoreFuture<'a, BlockOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_block(blocker, blocked, since)
+    }
+
+    fn lift_block<'a>(&'a self, blocker: &'a UserId, blocked: &'a UserId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.lift_block(blocker, blocked)
+    }
+
+    fn blocks_of<'a>(&'a self, blocker: &'a UserId) -> StoreFuture<'a, Vec<Block>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.blocks_of(blocker)
+    }
 }
 
 /// An album store that can be made to fail on demand.
@@ -4502,6 +4548,20 @@ impl AlbumStore for SwitchableAlbums {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.end_upgrade(album, owner, intent_id, now)
+    }
+
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.default_of(owner)
+    }
+
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_default(owner, album)
     }
 }
 
@@ -6388,6 +6448,8 @@ pub(crate) fn signed_create_by(
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(hash_bytes(metadata)),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: created_by,

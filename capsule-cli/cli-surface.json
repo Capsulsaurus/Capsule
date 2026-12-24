@@ -5,21 +5,34 @@
   "schema": 1,
   "subcommands": [
     {
-      "about": "Create an album. `capsule library list --view albums` lists them",
+      "about": "Make albums and put photos in them",
       "name": "album",
       "subcommands": [
         {
-          "about": "Create an album in a library. `capsule push` takes it to the server with its first photo",
+          "about": "Put photos in another album as well as the one they are in",
           "args": [
             {
-              "help": "What to call it",
-              "id": "name",
-              "positional": true,
+              "help": "The album to put them in",
+              "id": "album",
+              "long": "album",
+              "positional": false,
               "repeatable": false,
               "required": true,
               "takes_value": true,
               "value_names": [
-                "NAME"
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "The photo to put in it (repeatable)",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
               ]
             },
             {
@@ -35,7 +48,7 @@
               ]
             },
             {
-              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "help": "Read the library passphrase from stdin instead of prompting",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",
               "positional": false,
@@ -44,7 +57,67 @@
               "takes_value": false
             },
             {
-              "help": "Print the new album's id and name as one JSON document on stdout",
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Put photos in another album as well as the one they are in\n\nThe library and the server keep one original. The photo's caption, labels and rating start the same in the new album and are edited there on their own, and people who see one of the albums are not told of the other. `capsule push` sends the change.",
+          "name": "add"
+        },
+        {
+          "about": "Make an album",
+          "args": [
+            {
+              "help": "Its name",
+              "id": "name",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "help": "How many days the album keeps deleted photos, unless a delete says otherwise. At least 30, which is the default. It cannot be changed later",
+              "id": "keep_deleted_days",
+              "long": "keep-deleted-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
               "id": "json",
               "long": "json",
               "positional": false,
@@ -54,6 +127,116 @@
             }
           ],
           "name": "create"
+        },
+        {
+          "about": "Show the album that new photos go to, or choose one",
+          "args": [
+            {
+              "help": "The album to send new photos to from now on",
+              "id": "set",
+              "long": "set",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show the album that new photos go to, or choose one\n\nThe choice is kept on your server and followed by every device after its next sync, so choosing needs you to be signed in. It gives nobody access to anything.",
+          "name": "default"
+        },
+        {
+          "about": "Move photos to another album",
+          "args": [
+            {
+              "help": "The album to move them to",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "The photo to move (repeatable)",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Move photos to another album\n\nThe photo gets a place in the new album and then leaves the one it was in, and the stack it was in there. The people in the old album are told that it left, and not where to. Nothing is uploaded again. Run it again if it was interrupted.",
+          "name": "move"
         }
       ]
     },
@@ -1434,10 +1617,7 @@
           "takes_value": false
         },
         {
-          "default_values": [
-            "30"
-          ],
-          "help": "Retention window, in days, the sweep's soft delete stamps",
+          "help": "Retention window, in days, the sweep's soft delete stamps. Without it, each album's own: 30 days, or what the album was made with",
           "id": "retain_days",
           "long": "retain-days",
           "positional": false,
@@ -1942,7 +2122,7 @@
               ]
             },
             {
-              "help": "The album they go into (default: Imports)",
+              "help": "The album they go into. Without it, the one `capsule album default` shows",
               "id": "album",
               "long": "album",
               "positional": false,
@@ -2248,6 +2428,122 @@
             }
           ],
           "name": "send"
+        }
+      ]
+    },
+    {
+      "about": "Find photos that are stored more than once, and keep one of each",
+      "name": "duplicates",
+      "subcommands": [
+        {
+          "about": "List the photos that are stored more than once",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List the photos that are stored more than once\n\nOnly copies of the same file are listed, never photos that look alike.",
+          "name": "list"
+        },
+        {
+          "about": "Keep one copy of a photo and put the others in the trash",
+          "args": [
+            {
+              "help": "The copy to keep",
+              "id": "keep",
+              "long": "keep",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "The copy to remove (repeatable). Without it, all the others are",
+              "id": "remove",
+              "long": "remove",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "How many days the removed copies can be restored. Without it, as many as each album keeps deleted photos",
+              "id": "retain_days",
+              "long": "retain-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Keep one copy of a photo and put the others in the trash\n\nThe copy you keep takes the labels of the others, their highest rating and their earliest date, and a caption or place if it has none. It is put in every album the others were in, so the people in one of those albums see what was written in another.",
+          "name": "merge"
         }
       ]
     },
@@ -3753,7 +4049,7 @@
           ]
         },
         {
-          "help": "The album the files go into (default: Imports)",
+          "help": "The album the files go into. Without it, the one `capsule album default` shows",
           "id": "album",
           "long": "album",
           "positional": false,
@@ -4651,6 +4947,126 @@
               "name": "zone"
             }
           ]
+        }
+      ]
+    },
+    {
+      "about": "See what the server's operator did to your account",
+      "name": "moderation",
+      "subcommands": [
+        {
+          "about": "Block an account: it can no longer see or add to your albums",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Block an account: it can no longer see or add to your albums\n\nNeither of you can add the other to an album while the block stands. It takes effect on the server at once. What they already downloaded stays with them, and somebody else's album that you are both in is not affected.",
+          "name": "block"
+        },
+        {
+          "about": "List the accounts you block",
+          "args": [
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "blocks"
+        },
+        {
+          "about": "Show what the server's operator did to your account, and check that nothing is missing",
+          "args": [
+            {
+              "help": "Do not ask the server about each photo",
+              "id": "no_photos",
+              "long": "no-photos",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show what the server's operator did to your account, and check that nothing is missing\n\nEvery entry is signed by the server. This library keeps the ones it has seen, so it can tell when one is changed or left out later. It also reports a photo the server stopped serving without saying why.",
+          "name": "record"
+        },
+        {
+          "about": "Lift a block. The account is in your albums again if it still was when you blocked it",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "unblock"
         }
       ]
     },
@@ -6583,6 +6999,288 @@
       "name": "show"
     },
     {
+      "about": "Hide, trash or restore photos, each with everything stacked with it",
+      "name": "stack",
+      "subcommands": [
+        {
+          "about": "Hide photos, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "hide"
+        },
+        {
+          "about": "Take photos out of the trash, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "restore"
+        },
+        {
+          "about": "Move photos to the trash, each with its whole stack",
+          "args": [
+            {
+              "help": "How many days they can be restored. Without it, as many as each album keeps deleted photos",
+              "id": "retain_days",
+              "long": "retain-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "trash"
+        },
+        {
+          "about": "Show hidden photos again, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "unhide"
+        }
+      ]
+    },
+    {
       "about": "Show current status, and what needs your attention: a stale sync, a due check of the recovery secret, storage that is filling up, a quarantine, and files that guests sent. Exits 9 when something does",
       "args": [
         {
@@ -6789,10 +7487,7 @@
               ]
             },
             {
-              "default_values": [
-                "30"
-              ],
-              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`",
+              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`. Without it, the album's own: 30 days, or what the album was made with",
               "id": "retain_days",
               "long": "retain-days",
               "positional": false,

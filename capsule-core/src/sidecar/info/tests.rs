@@ -9,6 +9,7 @@ fn facts() -> CatalogFacts {
     CatalogFacts {
         album_id: Uuid::from_u128(0xA1),
         album_name: Some("Camera Roll".into()),
+        other_albums: vec!["Trip".into(), "Family".into()],
         place: None,
         original_here: false,
         in_trash: false,

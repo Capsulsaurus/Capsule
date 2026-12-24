@@ -80,6 +80,7 @@ impl Harness {
         let asset = AssetId::new(name);
         self.index
             .reserve(PendingAsset {
+                created_by: crate::store::UserId::new(OwnerId::new("sizes-owner").as_str()),
                 asset_id: asset.clone(),
                 owner_id: OwnerId::new("sizes-owner"),
                 album_id: AlbumId::new("sizes-album"),
@@ -107,6 +108,7 @@ impl Harness {
         let outcome = self
             .index
             .apply_op(LifecycleOp {
+                terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("sizes-owner")),
                 asset_id: asset.clone(),
                 owner_id: OwnerId::new("sizes-owner"),
                 album_id: AlbumId::new("sizes-album"),

@@ -245,6 +245,10 @@ mod postgres_conformance {
             "INSERT INTO accounts (user_id, email, credential, created_at, updated_at) \
                VALUES ('old', 'o@example.test', 'c', 0, 0); \
              INSERT INTO moderation_standing (user_id, suspended_since) VALUES ('old', 1); \
+             INSERT INTO moderation_events (user_id, action, at, account_seq, entry) \
+               VALUES ('old', 'suspended', 1, 1, 'signed'); \
+             INSERT INTO user_blocks (blocker, blocked, since) \
+               VALUES ('old', 'x', 0), ('y', 'old', 0), ('z', 'old', 0), ('z', 'new', 0); \
              INSERT INTO quota_usage (user_id, suspended_since, soft_limit, hard_limit, grace_micros) VALUES ('old', 1, 4, 5, 6); \
              INSERT INTO device_cohorts (user_id, cohort_hash, first_seen, last_seen) \
                VALUES ('old', 'c', 0, 0)",
@@ -263,6 +267,7 @@ mod postgres_conformance {
         for (table, expected) in [
             ("accounts", 1),
             ("moderation_standing", 1),
+            ("moderation_events", 1),
             ("quota_usage", 1),
             ("device_cohorts", 1),
         ] {
@@ -270,6 +275,15 @@ mod postgres_conformance {
                 let sql = format!("SELECT count(*) AS n FROM {table} WHERE user_id = '{id}'");
                 assert_eq!(answer(&database, &sql).await, count, "{sql}");
             }
+        }
+        for (rows, count) in [
+            // The entry names the old id, so it stays behind.
+            ("moderation_events WHERE entry IS NULL", 1),
+            ("user_blocks WHERE blocker = 'new' AND blocked = 'x'", 1),
+            ("user_blocks WHERE blocked = 'new'", 2),
+        ] {
+            let sql = format!("SELECT count(*) AS n FROM {rows}");
+            assert_eq!(answer(&database, &sql).await, count, "{sql}");
         }
     }
 }

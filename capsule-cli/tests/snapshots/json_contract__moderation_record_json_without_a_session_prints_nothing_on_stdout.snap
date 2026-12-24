@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"moderation\", \"record\", \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
+---
+status: 5
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"not authenticated"},"schema":1}

@@ -31,12 +31,12 @@ use capsule_sdk::net::admission::{
     Admission, Answer, Batch, HeldReason, NotAdmitted, Permit, RequestClass,
 };
 use cli::{
-    AlbumCommands, AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands,
-    DropLinkCommands, EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs,
-    ExportRunArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
-    LibraryCommands, MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs,
-    PeerCommands, PlacesCommands, ProgressArg, RegionCommands, RepairCommands, SearchArgs,
-    SearchCommands, ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
+    AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
+    EditCommands, EditLibraryArgs, ExportCommands, ExportLibraryArgs, ExportRunArgs,
+    FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands,
+    MetadataCommands, MetadataTimeCommands, NetworkCommands, PathArgs, PeerCommands,
+    PlacesCommands, ProgressArg, RegionCommands, RepairCommands, SearchArgs, SearchCommands,
+    ShareCommands, SyncCommands, TimeBatchArgs, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Input, Password};
@@ -49,6 +49,7 @@ use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
+pub mod album;
 mod alerts;
 mod ask;
 mod backup;
@@ -67,6 +68,7 @@ mod docs;
 mod doctor;
 mod drop_inbox;
 pub mod drop_links;
+mod duplicates;
 pub mod edit;
 pub mod export;
 mod failure;
@@ -79,6 +81,7 @@ pub mod info;
 pub mod integrity;
 mod library;
 pub mod metadata_time;
+pub mod moderation;
 pub mod network;
 pub mod oidc;
 mod output;
@@ -98,6 +101,7 @@ mod server_keys;
 pub mod session;
 pub mod share;
 pub mod show;
+mod stack;
 pub mod stage_log;
 pub mod status;
 pub mod syncstore;
@@ -526,25 +530,6 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Album ─────────────────────────────────────────────────────────
-        Commands::Album { command } => match command {
-            AlbumCommands::Create {
-                name,
-                library,
-                passphrase_stdin,
-                json,
-            } => {
-                let mut ws = open_workspace(&library, passphrase_stdin)?;
-                let album_id = ws.create_album(&name)?;
-                if json {
-                    print_json(&Done(
-                        serde_json::json!({ "album_id": album_id, "name": name.trim() }),
-                    ))?;
-                } else {
-                    println!("{}", format!("Album '{name}' created: {album_id}").green());
-                }
-            }
-        },
-
         // ── Backup ────────────────────────────────────────────────────────
         Commands::Backup { command } => backup::run(command).await?,
 
@@ -691,12 +676,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                     ImportMode::Copy
                 },
                 force_reimport_duplicates: force,
-                // No owner pointer on the CLI yet: without a pick the library's derived de facto
-                // album takes the files, and the plan records the rule that fired.
-                album: DefaultAlbumContext {
+                // A pick, or else the album the owner chose, or else the derived one, bound here so
+                // that the plan records the rule that fired.
+                album: ws.default_albums(&DefaultAlbumContext {
                     explicit_pick: album,
-                    ..DefaultAlbumContext::derived(ws.default_album_id())
-                },
+                    ..DefaultAlbumContext::default()
+                }),
                 ..Default::default()
             };
 
@@ -967,7 +952,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     remote::TrashRequest {
                         action: remote::TrashAction::TrashRestore,
                         assets: asset,
-                        retain_days: cull::DEFAULT_RETAIN_DAYS,
+                        retain_days: None,
                     },
                 ),
             };
@@ -1280,6 +1265,10 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Album { command } => album::run(command).await?,
+        Commands::Duplicates { command } => duplicates::run(command)?,
+        Commands::Stack { command } => stack::run(command)?,
+        Commands::Moderation { command } => moderation::run(command).await?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {

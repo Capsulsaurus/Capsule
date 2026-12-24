@@ -2032,6 +2032,8 @@
     <string name="error_federation_subscription_limit">你关注的其他服务器共享相册已达上限。请移除一个后再添加。</string>
     <string name="error_federation_unavailable">Capsule 无法访问联合记录，请重试。</string>
     <string name="error_moderation_account_suspended">您的账户已被停用。在恢复之前，您无法上传或分享。</string>
+    <string name="error_moderation_block_list_full">您屏蔽的人数已达到此服务器允许的上限。请先取消屏蔽某个人。</string>
+    <string name="error_moderation_member_blocked">您无法与此人分享，因为你们其中一方屏蔽了另一方。</string>
     <string name="error_moderation_report_at_capacity">此服务器当前正在处理过多举报。请稍候再试。</string>
     <string name="error_moderation_report_malformed">该举报无效。</string>
     <string name="error_moderation_report_rate_limited">来自此来源的举报过多。请稍候再试。</string>

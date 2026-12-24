@@ -26,6 +26,7 @@ fn album() -> AlbumId {
 /// A record for `who`.
 fn record(who: &OwnerId) -> AlbumRecord {
     AlbumRecord {
+        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         album_id: album(),
         owner_id: who.clone(),
         protocol_version: "2026-01-01".to_owned(),
@@ -149,6 +150,7 @@ async fn an_album_is_writable_by_the_account_it_was_provisioned_to() {
             .await
             .expect("the authority answers"),
         AlbumWriteAccess::Writable {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             owner_id: owner(),
             role: WriteRole::Owner,
             quiescing_under: None,
@@ -344,6 +346,7 @@ async fn a_writer_member_writes_under_the_owner_and_nobody_else_writes_at_all() 
             .await
             .expect("the authority answers"),
         AlbumWriteAccess::Writable {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             owner_id: owner(),
             role: WriteRole::Member,
             quiescing_under: None,

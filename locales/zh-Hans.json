@@ -10249,6 +10249,16 @@
     "origin": "machine",
     "source": "54d9310c671c2b06"
   },
+  "error.moderation.block_list_full": {
+    "message": "您屏蔽的人数已达到此服务器允许的上限。请先取消屏蔽某个人。",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "您无法与此人分享，因为你们其中一方屏蔽了另一方。",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
+  },
   "error.moderation.report_at_capacity": {
     "message": "此服务器当前正在处理过多举报。请稍候再试。",
     "origin": "machine",

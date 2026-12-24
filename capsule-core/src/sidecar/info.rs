@@ -19,6 +19,8 @@ pub struct CatalogFacts {
     pub album_id: Uuid,
     /// The album's name.
     pub album_name: Option<String>,
+    /// The names of the other albums the same photo is in, or the id of one without a name.
+    pub other_albums: Vec<String>,
     /// The cached name of where it was taken.
     pub place: Option<String>,
     /// Whether the original is on this device.
@@ -122,6 +124,8 @@ pub enum InfoField {
     DatumUncertain,
     /// The album.
     Album,
+    /// The other albums the same photo is in.
+    OtherAlbums,
     /// The user's labels.
     Labels,
     /// The labels a model suggested.
@@ -564,6 +568,7 @@ fn organization(sidecar: &SidecarV1, facts: &CatalogFacts) -> Vec<InfoRow> {
                 name: facts.album_name.clone(),
             },
         ),
+        settable(F::OtherAlbums, sorted(facts.other_albums.iter().cloned())),
         settable(F::Labels, sorted(sidecar.tags_user.value())),
         recorded(
             F::AiTags,

@@ -436,6 +436,7 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         capture_tz: None,
         camera_id: None,
         capture_settings: None,
@@ -3487,6 +3488,13 @@ fn drained(workspace: &FfiWorkspace, asset: &str, changed_at: Option<String>) ->
     FfiFeedDrain {
         latest_changed_at: changed_at,
         server_heads: std::collections::HashMap::from([(asset.to_owned(), head)]),
+        // The server received the delete as it was signed.
+        deadlines: workspace
+            .trash()
+            .unwrap()
+            .into_iter()
+            .filter_map(|entry| Some((entry.asset_id, entry.retention_until?)))
+            .collect(),
     }
 }
 
@@ -3547,6 +3555,7 @@ fn ffi_expired_trash_is_gated_on_a_drain_and_judged_by_the_server_clock() {
         workspace.expired_trash(Some(FfiFeedDrain {
             latest_changed_at: Some("yesterday".into()),
             server_heads: std::collections::HashMap::new(),
+            deadlines: std::collections::HashMap::new(),
         })),
         Err(FfiError::InvalidArgument { .. })
     ));
@@ -4437,11 +4446,11 @@ fn ffi_synced_history_sources_refuses_what_names_no_sources() {
     }
 }
 
-/// **A tombstone's window is judged from its signed `retention_until`**: open strictly before
-/// it, closed from it on; a record that is not a delete has none. An instant that is not RFC
+/// **A tombstone's window runs from the server's receipt**: one that asks for days is open at any
+/// receipt, one that asks for none is closed at once; a record that is not a delete has none. An instant that is not RFC
 /// 3339 is a bad argument and a head that does not decode a sync error.
 #[test]
-fn ffi_synced_retention_closed_reads_the_signed_window() {
+fn ffi_synced_retention_closed_judges_from_the_receipt() {
     let (lib, other_lib, blobs) = (
         tempfile::TempDir::new().unwrap(),
         tempfile::TempDir::new().unwrap(),
@@ -4458,26 +4467,22 @@ fn ffi_synced_retention_closed_reads_the_signed_window() {
     let (create, _) = remote_head(&other, asset, None, blobs.path());
     other.soft_delete(&asset, 30).unwrap();
     let (delete, _) = remote_head(&other, asset, None, blobs.path());
-    let until: jiff::Timestamp =
-        capsule_core::crypto::provenance::ProvenanceRecord::decode(&delete.manifest_cbor)
-            .unwrap()
-            .manifest
-            .core
-            .retention_until
-            .unwrap()
-            .parse()
-            .unwrap();
-    let before = (until - jiff::SignedDuration::from_secs(1)).to_string();
-
-    assert!(!synced_retention_closed(delete.manifest_cbor.clone(), before.clone()).unwrap());
-    assert!(synced_retention_closed(delete.manifest_cbor.clone(), until.to_string()).unwrap());
-    assert!(!synced_retention_closed(create.manifest_cbor, until.to_string()).unwrap());
+    let received = "2999-01-01T00:00:00Z".to_owned();
+    assert!(!synced_retention_closed(delete.manifest_cbor.clone(), received.clone()).unwrap());
+    assert!(!synced_retention_closed(create.manifest_cbor, received.clone()).unwrap());
+    let purge = other
+        .purge(&asset)
+        .unwrap()
+        .reissue
+        .expect("an early purge");
+    let ends = capsule_core::cbor::to_canonical_vec(&purge).unwrap();
+    assert!(synced_retention_closed(ends, received.clone()).unwrap());
     assert!(matches!(
         synced_retention_closed(delete.manifest_cbor, "yesterday".into()),
         Err(FfiError::InvalidArgument { .. })
     ));
     assert!(matches!(
-        synced_retention_closed(b"not a record".to_vec(), before),
+        synced_retention_closed(b"not a record".to_vec(), received),
         Err(FfiError::Sync { .. })
     ));
 }

@@ -23,6 +23,8 @@ fn chain(actions: &[Action]) -> Vec<Vec<u8>> {
                 album_id: Uuid::from_u128(0xA1),
                 amk_version: AmkVersion(1),
                 key_epoch: None,
+                sealed_epoch: None,
+                departed: None,
                 ciphertext_hash: Hash32::from_bytes([0xCC; 32]),
                 plaintext_size: 10,
                 chunk_size: 65_520,

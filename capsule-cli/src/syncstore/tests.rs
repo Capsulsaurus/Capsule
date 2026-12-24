@@ -51,6 +51,8 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0xB1),
@@ -68,10 +70,21 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
 /// A `Deleted` entry for `asset` carrying `manifest_cbor`, changed at `changed_at`.
 fn delete(asset: Uuid, seq: u64, manifest_cbor: Vec<u8>, changed_at: &str) -> FeedEntry {
     FeedEntry {
+        retention_secs: secs_after(changed_at, &manifest_cbor),
         manifest_cbor,
         changed_at: changed_at.to_string(),
         ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Deleted)
     }
+}
+
+/// How long after `changed_at` the date the record signs is: what a server that received the delete
+/// as it was signed says.
+fn secs_after(changed_at: &str, manifest_cbor: &[u8]) -> Option<u64> {
+    let record = ProvenanceRecord::decode(manifest_cbor).ok()?;
+    let until: Timestamp = record.manifest.core.retention_until?.parse().ok()?;
+    let left = until.duration_since(ts(changed_at));
+    let secs = u64::try_from(left.as_secs()).unwrap_or(0);
+    Some(secs + u64::from(left.subsec_nanos() > 0))
 }
 
 fn retention_stored(rows: &[SyncedAssetRow], asset: Uuid) -> Option<i64> {
@@ -94,6 +107,7 @@ fn entry(album: &[u8], asset: &[u8], seq: u64, kind: ChangeKind) -> FeedEntry {
         derivative_manifests: Vec::new(),
         original_held: true,
         purged: false,
+        retention_secs: None,
         changed_at: "1970-01-01T00:00:00Z".to_string(),
     }
 }

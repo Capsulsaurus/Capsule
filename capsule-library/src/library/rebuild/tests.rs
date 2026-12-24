@@ -54,6 +54,7 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         regions: Default::default(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         camera_id: None,
         capture_settings: None,
         media_subtype: None,

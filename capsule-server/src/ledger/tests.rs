@@ -160,6 +160,7 @@ fn key() -> LocalAttestationKey {
 
 fn event(tag: u64) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: format!("asset-{tag}"),
         action: "delete".to_owned(),
         manifest_hash: None,

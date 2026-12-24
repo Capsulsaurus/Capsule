@@ -239,6 +239,8 @@ async fn walk_every_declared_response() {
         ("POST", "/v1/auth/account/revocation"),
         ("POST", "/v1/albums/anything/ops"),
         ("POST", "/v1/albums"),
+        ("GET", "/v1/albums/default"),
+        ("PUT", "/v1/albums/default"),
         ("POST", "/v1/albums/anything/upgrade"),
         ("GET", "/v1/albums/anything/upgrade"),
         ("DELETE", "/v1/albums/anything/upgrade"),
@@ -293,6 +295,9 @@ async fn walk_every_declared_response() {
         ("GET", "/v1/auth/devices/enroll/channel/anything"),
         ("DELETE", "/v1/auth/devices/enroll/channel/anything"),
         ("GET", "/v1/moderation/record"),
+        ("GET", "/v1/moderation/blocks"),
+        ("PUT", "/v1/moderation/blocks/anything"),
+        ("DELETE", "/v1/moderation/blocks/anything"),
         ("GET", "/v1/auth/activity"),
         ("POST", "/v1/shares"),
         ("DELETE", "/v1/shares/anything"),
@@ -1323,6 +1328,7 @@ async fn walk_every_declared_response() {
     fixture
         .index
         .reserve(capsule_server::index::PendingAsset {
+            created_by: capsule_server::store::UserId::new(support::owner().as_str()),
             asset_id: asset.clone(),
             owner_id: support::owner(),
             album_id: support::album(),
@@ -1561,6 +1567,7 @@ async fn walk_every_declared_response() {
         let outcome = fixture
             .index
             .apply_op(LifecycleOp {
+                terms: capsule_server::index::DeleteTerms::by_owner(&row.owner_id),
                 asset_id: asset.clone(),
                 owner_id: row.owner_id.clone(),
                 album_id: row.album_id.clone(),
@@ -2463,6 +2470,7 @@ async fn walk_every_declared_response() {
     fixture
         .index
         .reserve(capsule_server::index::PendingAsset {
+            created_by: capsule_server::store::UserId::new(support::owner().as_str()),
             asset_id: asset.clone(),
             owner_id: support::owner(),
             album_id: support::album(),
@@ -2687,6 +2695,15 @@ async fn walk_every_declared_response() {
         .send()
         .await
         .assert_status(StatusCode::OK);
+
+    Box::pin(default_album_block(
+        client,
+        &fixture,
+        &bearer,
+        &rotated.refresh_token,
+        DERIVED,
+    ))
+    .await;
 
     // ── The album-upgrade ceremony ───────────────────────────────────────────────
     // Boxed like the drops block, and for the same reason: this walk drives every operation on
@@ -3567,6 +3584,14 @@ async fn walk_every_declared_response() {
         .send()
         .await
         .assert_status(StatusCode::OK);
+
+    Box::pin(user_blocks_block(
+        client,
+        &fixture,
+        &bearer,
+        &rotated.refresh_token,
+    ))
+    .await;
 
     // ── The account activity log ─────────────────────────────────────────────────
     client
@@ -6359,6 +6384,113 @@ async fn drops_block(
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
+}
+
+/// `GET` and `PUT /v1/albums/default`: every status either declares.
+async fn default_album_block(
+    client: &support::Client,
+    fixture: &Fixture,
+    bearer: &str,
+    refresh: &str,
+    album: &str,
+) {
+    const PATH: &str = "/v1/albums/default";
+    let wrong_kind = format!("Bearer {refresh}");
+    let body = json!({ "album_id": album });
+    for (credential, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(wrong_kind.as_str()), StatusCode::FORBIDDEN),
+        (Some(bearer), StatusCode::SERVICE_UNAVAILABLE),
+        (Some(bearer), StatusCode::OK),
+    ] {
+        fixture
+            .albums
+            .set_unavailable(status == StatusCode::SERVICE_UNAVAILABLE);
+        for request in [client.put(PATH).json(&body), client.get(PATH)] {
+            let request = request.header("accept", "application/json");
+            let request = match credential {
+                Some(credential) => request.header("authorization", credential),
+                None => request,
+            };
+            request.send().await.assert_status(status);
+        }
+    }
+    let put = || client.put(PATH).header("authorization", bearer);
+    put()
+        .body("text/plain", "{}")
+        .send()
+        .await
+        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    put()
+        .json(&json!({ "album_id": album, "name": "Holidays" }))
+        .send()
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// The caller's own blocks: every status the three operations declare.
+async fn user_blocks_block(
+    client: &support::Client,
+    fixture: &Fixture,
+    bearer: &str,
+    refresh: &str,
+) {
+    use capsule_server::membership::{MAX_BLOCKS, MembershipStore as _};
+    use capsule_server::store::{Clock as _, UserId};
+
+    const LIST: &str = "/v1/moderation/blocks";
+    let one = format!("{LIST}/{}", uuid::Uuid::now_v7());
+    let wrong_kind = format!("Bearer {refresh}");
+    for (credential, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(wrong_kind.as_str()), StatusCode::FORBIDDEN),
+        (Some(bearer), StatusCode::SERVICE_UNAVAILABLE),
+        (Some(bearer), StatusCode::OK),
+    ] {
+        fixture
+            .members
+            .set_unavailable(status == StatusCode::SERVICE_UNAVAILABLE);
+        let lifted = if status == StatusCode::OK {
+            StatusCode::NO_CONTENT
+        } else {
+            status
+        };
+        for (request, status) in [
+            (client.put(&one), status),
+            (client.get(LIST), status),
+            (client.delete(&one), lifted),
+        ] {
+            let request = request.header("accept", "application/json");
+            let request = match credential {
+                Some(credential) => request.header("authorization", credential),
+                None => request,
+            };
+            request.send().await.assert_status(status);
+        }
+    }
+
+    // 409: a full list.
+    let profile = client
+        .get("/v1/auth/profile")
+        .header("authorization", bearer)
+        .send()
+        .await;
+    let profile: serde_json::Value = profile.json();
+    let caller = UserId::new(profile["user_id"].as_str().expect("the caller's id"));
+    for _ in 0..MAX_BLOCKS {
+        let somebody = UserId::new(uuid::Uuid::now_v7().to_string());
+        fixture
+            .members
+            .set_block(&caller, &somebody, fixture.clock.now())
+            .await
+            .expect("the store answers");
+    }
+    client
+        .put(&one)
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
 }
 
 /// Every answer the roster publish can give.

@@ -119,7 +119,7 @@ N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character bec
 
 N5. Collisions are resolved case-insensitively in plan order, over stems and whatever the extension: a later one gains a space and `(2)`, then `(3)`, shared by a file group. No two files of a plan have one path, sidecars, the checksums and the manifest included.
 
-N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset has one album, so it is written once.
+N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset is written once. A photo in several albums is written once per album when folders are albums, and else once. A copy of the whole library that is not in album folders lists every album in the JSON sidecar, and any other export only the asset's own.
 
 N7. A file's modification time is its effective capture time, in a ZIP as the UTC extended timestamp and the DOS field.
 

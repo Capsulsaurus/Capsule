@@ -21,6 +21,7 @@ pub use action::{Action, DerivativeRole};
 pub use manifest::{
     ASSET_MANIFEST_SCHEMA, ASSET_MANIFEST_VERSION, AssetManifest, DERIVATIVE_MANIFEST_VERSION,
     DerivativeCore, DerivativeManifest, KeyMode, ManifestCore, ManifestSchema, WrappedFileKey,
+    retention_window,
 };
 pub use newer::NewerVersion;
 pub use record::{

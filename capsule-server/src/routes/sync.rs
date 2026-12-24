@@ -221,6 +221,11 @@ pub struct SyncEntry {
     /// server that predates the field sends no key, which reads as `false`.
     #[serde(default)]
     pub purged: bool,
+    /// On a tombstone in the trash, how long after `changed_at` a `trash-restore` is still taken, in
+    /// seconds. The window is counted from when the server received the delete, so it is this and
+    /// not the record's own `retention_until` a client goes by. Absent for one that never closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_secs: Option<u64>,
     /// When the change happened, RFC 3339.
     pub changed_at: String,
 }
@@ -719,6 +724,14 @@ enum TombstoneDisclosure {
     Record,
 }
 
+/// How long after `from` `until` is, in whole seconds, rounded up: a client that adds it to `from`
+/// never closes a window before the server does.
+fn whole_seconds_after(until: jiff::Timestamp, from: jiff::Timestamp) -> u64 {
+    let left = until.duration_since(from);
+    let secs = u64::try_from(left.as_secs()).unwrap_or(0);
+    secs + u64::from(left.subsec_nanos() > 0)
+}
+
 /// Render one index entry onto the wire, reading its manifest bytes.
 async fn render(
     sync: &SyncContext,
@@ -776,6 +789,10 @@ async fn render(
         derivative_manifests,
         original_held: !bare && entry.original_held,
         purged: deleted && entry.purged,
+        retention_secs: entry
+            .retention_until
+            .filter(|_| !entry.purged)
+            .map(|until| whole_seconds_after(until, entry.at)),
         changed_at: entry.at.to_string(),
     }
 }

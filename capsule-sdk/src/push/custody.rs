@@ -28,6 +28,7 @@ use uuid::Uuid;
 use super::bundle_blobs;
 use crate::net::admission::{RequestClass, as_class};
 use crate::recovery::{EscrowedAlbumKeys, RecoveryClient, RecoveryError};
+use crate::staged::HeldBlobs;
 use crate::verify::{AssetQuery, StorageVerifyClient, VerifyError};
 
 /// The album key escrows a device has to store before it pushes, sealed, and the albums it
@@ -254,9 +255,9 @@ pub async fn pinned_attestation_keys(
 pub async fn held_blobs(
     verify: &StorageVerifyClient,
     bundles: &[UploadBundle],
-) -> Result<HashSet<String>, VerifyError> {
+) -> Result<HeldBlobs, VerifyError> {
     if bundles.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(HeldBlobs::default());
     }
     let queries: Vec<AssetQuery> = bundles
         .iter()
@@ -268,16 +269,14 @@ pub async fn held_blobs(
                 .collect(),
         })
         .collect();
-    let held: HashSet<String> = as_class(RequestClass::Index, verify.verify(&queries, false))
-        .await?
-        .iter()
-        .flat_map(|verdict| &verdict.blobs)
-        .filter(|blob| blob.safely_stored())
-        .map(|blob| blob.hash.to_hex())
-        .collect();
+    let mut held = HeldBlobs::default();
+    for verdict in as_class(RequestClass::Index, verify.verify(&queries, false)).await? {
+        let stored = verdict.blobs.iter().filter(|blob| blob.safely_stored());
+        held.insert(verdict.asset_id, stored.map(|blob| blob.hash.to_hex()));
+    }
     tracing::info!(
         asked = queries.iter().map(|q| q.blob_hashes.len()).sum::<usize>(),
-        held = held.len(),
+        held = held.everything().len(),
         "push: server truth read off the storage verdicts"
     );
     Ok(held)

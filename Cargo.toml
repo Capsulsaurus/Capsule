@@ -182,7 +182,7 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 # UUIDv7 for every new identifier (members enable `v7`); UUIDv4 only where creation time must
-# not leak, such as `device_id`.
+# not leak, such as `device_id`; UUIDv5 (`v5`) only for an id every device derives alike.
 uuid = { version = "1.29.2", features = ["v4"] }
 # The logging facade. The `log` crate is forbidden in new code; the remaining call sites in
 # `capsule-core-ffi` are to migrate.
