@@ -1662,25 +1662,34 @@ fn a_refused_flush_is_written_again_once() {
     assert_eq!(fs::read(&path).expect("it reads"), b"bundle");
 }
 
-#[test]
-fn the_redial_backoff_doubles_from_its_base() {
-    assert_eq!(redial_backoff(1), REDIAL_BACKOFF);
-    assert_eq!(redial_backoff(2), REDIAL_BACKOFF * 2);
-    assert_eq!(redial_backoff(3), REDIAL_BACKOFF * 4);
-    assert_eq!(
-        redial_backoff(u32::MAX),
-        redial_backoff(17),
-        "the doubling is capped"
-    );
+/// Records the waits instead of making them.
+#[derive(Clone, Default)]
+struct Waits(std::sync::Arc<std::sync::Mutex<Vec<Duration>>>);
+
+impl Waits {
+    fn taken(&self) -> Vec<Duration> {
+        self.0.lock().expect("the waits").clone()
+    }
 }
 
-/// A dial that fails like a sever and then succeeds: two attempts, each after its backoff.
-#[tokio::test(start_paused = true)]
-async fn a_redial_retries_a_severed_dial_after_backing_off() {
-    let mut redials = 0;
+impl Sleeper for Waits {
+    async fn sleep(&self, wait: Duration) {
+        self.0.lock().expect("the waits").push(wait);
+    }
+}
+
+fn severed() -> PeeringError {
+    PeeringError::Io("the channel was severed".into())
+}
+
+/// A dial that fails like a sever and then succeeds: two attempts, each after the wait the shared
+/// engine draws for the bulk-transfer class.
+#[tokio::test]
+async fn a_redial_waits_as_the_bulk_transfer_class_says() {
+    let mut retries = RetryEngine::deterministic(RetryClass::BulkTransfer, 0.25);
+    let waits = Waits::default();
     let mut attempts = 0;
-    let started = tokio::time::Instant::now();
-    let dialed = redial(&mut redials, (), || {
+    let dialed = redial(&mut retries, &waits, (), severed(), || {
         attempts += 1;
         let result = if attempts == 1 {
             Err(PeeringError::Io("the delegate is not accepting yet".into()))
@@ -1691,8 +1700,30 @@ async fn a_redial_retries_a_severed_dial_after_backing_off() {
     })
     .await;
     assert_eq!(dialed.expect("the second dial connects"), 2);
-    assert_eq!(redials, 2, "each attempt is counted");
-    assert_eq!(started.elapsed(), redial_backoff(1) + redial_backoff(2));
+    assert_eq!(retries.attempts(), 2, "each attempt is counted");
+    let first = RetryClass::BulkTransfer.policy().base_delay;
+    assert_eq!(
+        waits.taken(),
+        [first.mul_f64(0.25), (first * 2).mul_f64(0.25)],
+        "the class's ceiling doubles, and the wait is a draw under it"
+    );
+}
+
+/// Two devices severed by one fault do not dial in step.
+#[tokio::test]
+async fn redials_of_two_devices_are_spread() {
+    let mut drawn = Vec::new();
+    for seed in [3, 12_345] {
+        let mut retries = RetryEngine::seeded(RetryClass::BulkTransfer, seed);
+        let waits = Waits::default();
+        let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || async {
+            Err(severed())
+        })
+        .await;
+        assert!(dialed.is_err());
+        drawn.push(waits.taken());
+    }
+    assert_ne!(drawn[0], drawn[1]);
 }
 
 /// Sets its flag when dropped, standing in for the severed channel.
@@ -1705,12 +1736,13 @@ impl Drop for DropFlag {
 }
 
 /// The severed channel is closed before the first re-dial is attempted, not after it.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_redial_closes_the_severed_channel_before_dialing() {
     let closed = std::rc::Rc::new(std::cell::Cell::new(false));
-    let mut redials = 0;
+    let mut retries = RetryClass::BulkTransfer.engine();
     let mut closed_at_dial = Vec::new();
-    let dialed = redial(&mut redials, DropFlag(closed.clone()), || {
+    let channel = DropFlag(closed.clone());
+    let dialed = redial(&mut retries, &Waits::default(), channel, severed(), || {
         closed_at_dial.push(closed.get());
         async { Ok::<_, PeeringError>(()) }
     })
@@ -1719,47 +1751,42 @@ async fn a_redial_closes_the_severed_channel_before_dialing() {
     assert_eq!(closed_at_dial, [true], "dialed once, after the close");
 }
 
-/// Every attempt times out: the redial gives up once it has spent the whole budget.
-#[tokio::test(start_paused = true)]
-async fn a_redial_gives_up_after_max_redials() {
-    let mut redials = 0;
+/// Every attempt times out: the redial gives up once it has spent the whole budget, and a later
+/// sever of the same session finds nothing left.
+#[tokio::test]
+async fn a_session_is_redialed_max_redials_times_in_all() {
+    let mut retries = RetryClass::BulkTransfer.engine();
+    let waits = Waits::default();
     let mut attempts = 0;
-    let dialed: Result<(), _> = redial(&mut redials, (), || {
+    let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || {
         attempts += 1;
         async { Err(PeeringError::Timeout("connecting to the peer")) }
     })
     .await;
     assert!(matches!(dialed, Err(PeeringError::Timeout(_))));
     assert_eq!(attempts, MAX_REDIALS);
-    assert_eq!(redials, MAX_REDIALS);
-}
+    assert_eq!(waits.taken().len(), MAX_REDIALS as usize);
 
-/// The budget is shared across severs: what an earlier sever spent is not given back.
-#[tokio::test(start_paused = true)]
-async fn a_redial_spends_only_what_is_left_of_the_budget() {
-    let mut redials = MAX_REDIALS - 1;
-    let mut attempts = 0;
-    let dialed: Result<(), _> = redial(&mut redials, (), || {
-        attempts += 1;
-        async { Err(PeeringError::Io("refused".into())) }
+    let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || async {
+        panic!("the budget is spent")
     })
     .await;
-    assert!(dialed.is_err());
-    assert_eq!(attempts, 1);
-    assert_eq!(redials, MAX_REDIALS);
+    assert!(
+        matches!(dialed, Err(PeeringError::Io(_))),
+        "the sever itself"
+    );
 }
 
 /// A refusal that is not a sever (the peer is off the LAN) is returned without retrying.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_redial_does_not_retry_a_refusal() {
-    let mut redials = 0;
+    let mut retries = RetryClass::BulkTransfer.engine();
     let mut attempts = 0;
-    let dialed: Result<(), _> = redial(&mut redials, (), || {
+    let dialed: Result<(), _> = redial(&mut retries, &Waits::default(), (), severed(), || {
         attempts += 1;
         async { Err(PeeringError::NotLan(IpAddr::from([8, 8, 8, 8]))) }
     })
     .await;
     assert!(matches!(dialed, Err(PeeringError::NotLan(_))));
     assert_eq!(attempts, 1);
-    assert_eq!(redials, 1);
 }

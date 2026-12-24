@@ -65,7 +65,9 @@ use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::Session;
 use capsule_sdk::directory::DirectoryClient;
-use capsule_sdk::net::ConnectionClass;
+use capsule_sdk::net::{
+    ConnectionClass, RetryClass, RetryDecision, RetryEngine, Sleeper, TokioSleeper,
+};
 use capsule_sdk::peering::delegation::DEFAULT_HAND_OFF_DEADLINE_MS;
 use capsule_sdk::peering::{
     Contents, DelegateInbox, DelegatedUpload, Delegation, DelegationError, DelegationState,
@@ -586,10 +588,6 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Each new session resumes the delegate's partial pulls.
 pub const MAX_REDIALS: u32 = 3;
 
-/// The wait before the first re-dial after a sever. It doubles before each further re-dial,
-/// so the delegate has time to start accepting again.
-pub const REDIAL_BACKOFF: Duration = Duration::from_millis(500);
-
 /// How long `peer accept --listen` waits, by default, for a peer to connect and verify. A
 /// verified session is not cut by it.
 pub const DEFAULT_LISTEN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -1010,30 +1008,18 @@ pub async fn dial(peer: &str, local: LocalPeer<'_>) -> Result<PeerChannel, Peeri
     capsule_sdk::peering::connect(tcp, local).await
 }
 
-/// Whether a session ended because the channel itself failed, so dialing again may finish it.
-fn severed(error: &DelegationError) -> bool {
-    matches!(
-        error,
-        DelegationError::Peering(PeeringError::Io(_) | PeeringError::Timeout(_))
-    )
-}
-
-/// The wait before re-dial number `redial` (1-based): [`REDIAL_BACKOFF`], doubling each time.
-fn redial_backoff(redial: u32) -> Duration {
-    REDIAL_BACKOFF.saturating_mul(1 << redial.saturating_sub(1).min(16))
-}
-
-/// Dial again after a sever, waiting [`redial_backoff`] before each attempt and counting each
-/// one against `redials`. The `severed` channel is closed first, so its socket does not linger
-/// beside the new session. A dial that fails the way a sever does (I/O or a timeout) is retried
-/// while `redials` is under [`MAX_REDIALS`]; any other failure, or the last allowed one, is
-/// returned.
+/// Dial again after the sever `error`, waiting out `retries` before each attempt. The `severed`
+/// channel is closed first, so its socket does not linger beside the new session. A dial that fails
+/// the way a sever does (I/O or a timeout) is retried while the session has re-dials left
+/// ([`may_redial`]); any other failure, or the last allowed one, is returned.
 ///
 /// The channel is dropped before the returned future is built, so the future does not carry
 /// it: the delegate's future stays as small as it was before the re-dial took the channel.
 fn redial<S, T, F, Fut>(
-    redials: &mut u32,
+    retries: &mut RetryEngine,
+    sleeper: &impl Sleeper,
     severed: S,
+    mut error: PeeringError,
     mut dial: F,
 ) -> impl Future<Output = Result<T, PeeringError>>
 where
@@ -1042,29 +1028,34 @@ where
 {
     drop(severed);
     async move {
-        loop {
-            *redials += 1;
-            let wait = redial_backoff(*redials);
-            tracing::debug!(
-                redials = *redials,
-                wait_ms = wait.as_millis(),
+        while may_redial(retries)
+            && matches!(error, PeeringError::Io(_) | PeeringError::Timeout(_))
+            && let RetryDecision::Retry { after } = retries.next_backoff(None)
+        {
+            let redials = retries.attempts();
+            tracing::warn!(
+                %error,
+                class = ?retries.class(),
+                redials,
+                wait_ms = after.as_millis(),
                 "peer delegate: waiting before dialing again"
             );
-            tokio::time::sleep(wait).await;
+            sleeper.sleep(after).await;
             match dial().await {
                 Ok(channel) => {
-                    tracing::info!(redials = *redials, "peer delegate: dialed again");
+                    tracing::info!(redials, "peer delegate: dialed again");
                     return Ok(channel);
                 }
-                Err(error @ (PeeringError::Io(_) | PeeringError::Timeout(_)))
-                    if *redials < MAX_REDIALS =>
-                {
-                    tracing::warn!(%error, redials = *redials, "peer delegate: dialing again failed; retrying");
-                }
-                Err(error) => return Err(error),
+                Err(next) => error = next,
             }
         }
+        Err(error)
     }
+}
+
+/// Whether a session whose severs `retries` counts may be dialed once more.
+fn may_redial(retries: &RetryEngine) -> bool {
+    retries.attempts() < MAX_REDIALS
 }
 
 /// `peer delegate --peer`: dial the delegate, seal each asset for the device the handshake
@@ -1129,7 +1120,8 @@ async fn delegate_over_peer(
     }
 
     let mut acknowledged: BTreeSet<Uuid> = BTreeSet::new();
-    let mut redials = 0;
+    // One engine for the whole session: what an earlier sever spent is not given back.
+    let mut retries = RetryClass::BulkTransfer.engine();
     let ended: Option<(&'static str, String)> = loop {
         // Served even when empty (nothing sealed, or everything acknowledged before a sever),
         // so the delegate's session ends cleanly instead of waiting out its timeout.
@@ -1155,9 +1147,10 @@ async fn delegate_over_peer(
         .await;
         match served {
             Ok(_) => break None,
-            Err(error) if severed(&error) && redials < MAX_REDIALS => {
-                tracing::warn!(%error, redials, "peer delegate: the channel was severed; dialing again");
-                match redial(&mut redials, channel, || {
+            Err(DelegationError::Peering(
+                error @ (PeeringError::Io(_) | PeeringError::Timeout(_)),
+            )) if may_redial(&retries) => {
+                match redial(&mut retries, &TokioSleeper, channel, error, || {
                     dial(sessions.peer, sessions.local)
                 })
                 .await
