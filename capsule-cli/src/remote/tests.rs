@@ -79,10 +79,6 @@ fn endpoint_defaults_target_a_single_origin() {
     assert_eq!(cfg.auth_endpoint, "http://127.0.0.1:3000/v1/auth");
     assert_eq!(cfg.sync_endpoint, "http://127.0.0.1:3000");
     assert_eq!(cfg.upload_endpoint, "http://127.0.0.1:3000/v1/upload");
-    assert_eq!(
-        cfg.protocol_version,
-        capsule_core::crypto::primitives::PROTOCOL_VERSION
-    );
 }
 
 /// One protocol version per binary (system invariant 8, issue #674): the CLI speaks
@@ -90,21 +86,16 @@ fn endpoint_defaults_target_a_single_origin() {
 /// environment cannot move it.
 #[test]
 fn the_protocol_version_is_the_build_s_and_not_configurable() {
-    let cfg = with_clean_env(|| {
+    let handshake = with_clean_env(|| {
         unsafe { std::env::set_var("CAPSULE_PROTOCOL", "2026-12-31") };
-        RemoteConfig::from_env()
+        capsule_sdk::net::protocol_headers()
     });
-    assert_eq!(
-        cfg.protocol_version,
-        capsule_core::crypto::primitives::PROTOCOL_VERSION
-    );
-    let handshake = capsule_sdk::net::protocol_headers();
     assert_eq!(
         handshake
             .get(capsule_sdk::net::negotiation::PROTOCOL_HEADER)
             .and_then(|value| value.to_str().ok()),
-        Some(cfg.protocol_version.as_str()),
-        "the upload pin and the transport's default header are one value"
+        Some(capsule_core::crypto::primitives::PROTOCOL_VERSION),
+        "nothing but the core's constant decides the date a request carries"
     );
 }
 
@@ -1662,7 +1653,6 @@ pub(crate) fn remote_at(origin: &str) -> (RemoteConfig, Session) {
         sync_endpoint: origin.to_owned(),
         upload_endpoint: format!("{origin}/v1/upload"),
         albums_endpoint: format!("{origin}/v1/albums"),
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     };
     let session = AuthClient::new(&remote.auth_endpoint)
         .expect("a base url")

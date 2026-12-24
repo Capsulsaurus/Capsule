@@ -33,6 +33,7 @@ extension AppEnvironment {
             moderation: moderation,
             federation: federation,
             peering: peering,
+            buildInfo: .current(protocolVersion: protocolVersion),
             activeScenarioName: scenario.rawValue
         )
     }

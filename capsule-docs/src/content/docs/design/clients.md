@@ -200,7 +200,7 @@ N1 (planned #1379). The shell reports the system's path, power and thermal state
 
 N2 (planned #1392). Native code sends no request of its own. A system transfer daemon may run only request specifications the core built ([](/design/networking/#one-http-stack)). The Apple app still contains a telemetry uploader.
 
-N3 (planned #1471). No client states the protocol date. It comes from the core ([](/design/versioning/#protocol-version-source)).
+N3. No client states the protocol date. It comes from the core ([](/design/versioning/#protocol-version-source)).
 
 :::
 

@@ -20,7 +20,7 @@ use capsule_cli::share::{self, CreateRequest, IssuedShare, ShareCommandError};
 use capsule_core::sharing::{ShareScope, SharingError};
 use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::push::push_asset;
-use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, Server};
 use capsule_sdk::rest;
 use capsule_sdk::share::open::OpenShareError;
 use tempfile::TempDir;
@@ -49,7 +49,6 @@ async fn signed_in_cli(device: &Device, server: &Server) -> CliState {
             sync_endpoint: server.base_url().to_owned(),
             upload_endpoint: server.upload_base(),
             albums_endpoint: server.albums_base(),
-            protocol_version: PROTOCOL_VERSION.to_owned(),
         },
         store,
         _home: home,

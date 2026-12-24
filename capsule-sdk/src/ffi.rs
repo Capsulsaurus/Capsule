@@ -1013,14 +1013,21 @@ pub fn trust_server_ca(server_url: String, pem: Vec<u8>) -> Result<u32, FfiError
     Ok(u32::try_from(added).unwrap_or(u32::MAX))
 }
 
+/// The protocol date this build speaks: the core's constant, which every request carries. An app
+/// that shows or records the date reads it here and states none itself.
+#[uniffi::export]
+#[must_use]
+pub fn core_protocol_version() -> String {
+    capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned()
+}
+
 /// The unauthenticated entry point over the SDK's auth + upload endpoints. Turns
-/// credentials into an [`FfiSession`] handle; the protocol pin and endpoints are
+/// credentials into an [`FfiSession`] handle; the endpoints are
 /// captured once here and reused by every session this client mints.
 #[derive(uniffi::Object)]
 pub struct FfiCapsuleClient {
     auth: AuthClient,
     upload_base_url: String,
-    protocol_version: String,
 }
 
 #[uniffi::export]
@@ -1030,7 +1037,6 @@ impl FfiCapsuleClient {
     /// - `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).
     /// - `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang
     ///   under `{upload_base_url}/{id}`).
-    /// - `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).
     /// - `cohort_hash` is the optional advisory device-cohort digest; `None`
     ///   sends nothing (the server behaves identically).
     /// - `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at
@@ -1039,7 +1045,6 @@ impl FfiCapsuleClient {
     pub fn new(
         auth_base_url: String,
         upload_base_url: String,
-        protocol_version: String,
         cohort_hash: Option<String>,
         device_token: Option<String>,
     ) -> Result<Arc<Self>, FfiError> {
@@ -1053,7 +1058,6 @@ impl FfiCapsuleClient {
         Ok(Arc::new(Self {
             auth,
             upload_base_url: upload_base_url.trim_end_matches('/').to_string(),
-            protocol_version,
         }))
     }
 }
@@ -1140,7 +1144,6 @@ impl FfiCapsuleClient {
         Arc::new(FfiSession {
             session,
             upload_base_url: self.upload_base_url.clone(),
-            protocol_version: self.protocol_version.clone(),
             events: TransferEvents::default_channel(),
             path: PathMonitor::new(PathSample::desktop(), LaneWindows::default()),
             pool: GenerationPool::sdk(&self.upload_base_url),
@@ -1157,7 +1160,6 @@ impl FfiCapsuleClient {
 pub struct FfiSession {
     session: Session,
     upload_base_url: String,
-    protocol_version: String,
     /// Where every upload, push and fetch this session drives publishes its steps. Nothing is
     /// built while nobody is subscribed.
     events: TransferEvents,
@@ -1615,11 +1617,8 @@ impl FfiSession {
     /// An upload client on the current path's pooled connections, sizing its chunks to the
     /// current plan's class: under `adverse` each chunk request targets the shorter duration.
     fn upload_client(&self) -> UploadClient {
-        let transport = UploadTransport::with_session(
-            self.path_session(),
-            self.upload_base_url.clone(),
-            self.protocol_version.clone(),
-        );
+        let transport =
+            UploadTransport::with_session(self.path_session(), self.upload_base_url.clone());
         UploadClient::new(transport)
             .with_events(self.events.clone())
             .with_connection_class(self.path.plan().class)

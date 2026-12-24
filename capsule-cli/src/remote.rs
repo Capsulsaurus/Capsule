@@ -76,15 +76,6 @@ pub struct RemoteConfig {
     /// there, and the lifecycle-write surface hangs under
     /// `{albums_endpoint}/{album_id}/ops`.
     pub albums_endpoint: String,
-    /// The client's max-known protocol version (`YYYY-MM-DD`), sent on the
-    /// handshake.
-    ///
-    /// [`RemoteConfig::from_env`] sets it to `capsule-core`'s
-    /// [`PROTOCOL_VERSION`](capsule_core::crypto::primitives::PROTOCOL_VERSION) and nothing
-    /// else: a binary sends one protocol version on every request (system invariant 8), and
-    /// the SDK's transport already sends that one as a default header. Only a test pins another
-    /// value, to play a client outside the server's window.
-    pub protocol_version: String,
 }
 
 /// The default server origin — one host, one port, matching `mise run serve-memory`.
@@ -119,7 +110,6 @@ impl RemoteConfig {
             albums_endpoint: std::env::var("CAPSULE_ALBUMS_ENDPOINT")
                 .unwrap_or_else(|_| Self::albums_endpoint_for(&base)),
             sync_endpoint: std::env::var("CAPSULE_SYNC_ENDPOINT").unwrap_or(base),
-            protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
         }
     }
 
@@ -2253,7 +2243,6 @@ async fn push_in_windows(
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ))
     .with_connection_class(options.connection)
     .with_events(run.events.clone());
@@ -3380,7 +3369,6 @@ async fn trash_with(
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
-        &remote.protocol_version,
     ));
     // Which assets the server has indexed, and the head it holds for each: read once, fresh, so
     // a record goes only to a server that has the create it continues.

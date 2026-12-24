@@ -10,13 +10,13 @@
           "kind": "class",
           "name": "FfiCapsuleClient",
           "signature": "open class FfiCapsuleClient: FfiCapsuleClientProtocol, @unchecked Sendable",
-          "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the protocol pin and endpoints are\ncaptured once here and reused by every session this client mints.",
+          "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the endpoints are\ncaptured once here and reused by every session this client mints.",
           "members": [
             {
               "kind": "init",
               "name": "init",
-              "signature": "public convenience init(authBaseUrl: String, uploadBaseUrl: String, protocolVersion: String, cohortHash: String?, deviceToken: String?) throws",
-              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
+              "signature": "public convenience init(authBaseUrl: String, uploadBaseUrl: String, cohortHash: String?, deviceToken: String?) throws",
+              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
               "members": []
             },
             {
@@ -3497,6 +3497,13 @@
         },
         {
           "kind": "func",
+          "name": "coreProtocolVersion",
+          "signature": "public func coreProtocolVersion() -> String",
+          "doc": "The protocol date this build speaks: the core's constant, which every request carries. An app\nthat shows or records the date reads it here and states none itself.",
+          "members": []
+        },
+        {
+          "kind": "func",
           "name": "syncedHistorySources",
           "signature": "public func syncedHistorySources(manifestCbor: Data, history: [Data]) throws -> FfiHistorySources",
           "doc": "**Name what adopting an asset from its history fetches**: the live metadata blob and the\noriginal, read off the asset's latest record `manifest_cbor` (a feed entry's) and `history`,\nthe records before it that [`FfiSession::fetch_provenance_history`] returned.\n\nAn album page — the one a writer member's device reads — serves a `delete` with no metadata\nblob and no blob, so a device that first sees the asset there has only its records. The live\nmetadata blob is the newest record that binds one, and the delete commits to the original;\nthe server serves both to the asset's readers until its retention window closes. Fetch them\nwith [`FfiSession::fetch_metadata_blob`] and [`FfiSession::fetch_blob_to_path`], set the\nentry's `metadata_blob` to the first, and hand the second to\n[`FfiWorkspace::open_synced_history`]: the asset is held in this device's trash and its\n`trash-restore` can be signed. An entry that names its metadata blob (the owner's own feed)\nagrees with this answer.\n\nPure and offline. Nothing is trusted for being named: the adoption binds the metadata blob and\nthe original to the records, and refuses what does not.\n\n# Errors\n\n[`FfiError::Sync`] when a record does not decode or none binds a metadata blob.",
@@ -3787,13 +3794,13 @@
           "kind": "class",
           "name": "FfiCapsuleClient",
           "signature": "open class FfiCapsuleClient: Disposable, AutoCloseable, FfiCapsuleClientInterface",
-          "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the protocol pin and endpoints are\ncaptured once here and reused by every session this client mints.",
+          "doc": "The unauthenticated entry point over the SDK's auth + upload endpoints. Turns\ncredentials into an [`FfiSession`] handle; the endpoints are\ncaptured once here and reused by every session this client mints.",
           "members": [
             {
               "kind": "constructor",
               "name": "constructor",
-              "signature": "constructor(authBaseUrl: kotlin.String, uploadBaseUrl: kotlin.String, protocolVersion: kotlin.String, cohortHash: kotlin.String?, deviceToken: kotlin.String?)",
-              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
+              "signature": "constructor(authBaseUrl: kotlin.String, uploadBaseUrl: kotlin.String, cohortHash: kotlin.String?, deviceToken: kotlin.String?)",
+              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
               "members": []
             },
             {
@@ -7271,6 +7278,13 @@
               "members": []
             }
           ]
+        },
+        {
+          "kind": "fun",
+          "name": "coreProtocolVersion",
+          "signature": "fun coreProtocolVersion(): kotlin.String",
+          "doc": "The protocol date this build speaks: the core's constant, which every request carries. An app\nthat shows or records the date reads it here and states none itself.",
+          "members": []
         },
         {
           "kind": "fun",

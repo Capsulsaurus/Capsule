@@ -1259,7 +1259,6 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
     let uploads = UploadClient::new(UploadTransport::with_session(
         live.clone(),
         format!("{base_url}/v1/upload"),
-        PROTOCOL_VERSION,
     ));
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,

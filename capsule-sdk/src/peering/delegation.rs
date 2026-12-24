@@ -66,6 +66,7 @@ use std::{fmt, io};
 use bytes::Bytes;
 use capsule_core::cbor;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_core::crypto::provenance::{DerivativeManifest, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::verify_device_signature;
 use capsule_library::import::UploadTier;
@@ -888,8 +889,8 @@ impl VerifiedHandOff {
 /// Verify a hand-off addressed to `delegate_device`, all or nothing.
 ///
 /// `trust` is the account's directory as this device pins it (admitted against `versions`, so a
-/// stale directory cannot readmit a revoked origin); `max_protocol` is the newest upload
-/// protocol this delegate speaks.
+/// stale directory cannot readmit a revoked origin). A bundle of a later protocol date than
+/// this build speaks is refused.
 ///
 /// # Errors
 ///
@@ -900,7 +901,6 @@ pub fn verify_hand_off(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
 ) -> Result<VerifiedHandOff, DelegationError> {
     admit_directory(trust, versions)?;
     let hand_off = HandOff::decode(bytes)?;
@@ -910,15 +910,15 @@ pub fn verify_hand_off(
             addressed: header.delegate_device,
         });
     }
-    if header.protocol_version.as_str() > max_protocol {
+    if header.protocol_version.as_str() > PROTOCOL_VERSION {
         tracing::info!(
             bundle = %header.protocol_version,
-            ours = max_protocol,
+            ours = PROTOCOL_VERSION,
             "delegation: refusing a bundle newer than this device speaks"
         );
         return Err(DelegationError::ProtocolUnsupported {
             bundle: header.protocol_version.clone(),
-            ours: max_protocol.to_owned(),
+            ours: PROTOCOL_VERSION.to_owned(),
         });
     }
     let origin = admit_device(trust, header.origin_device)?;
@@ -1212,10 +1212,9 @@ pub fn accept_hand_off(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
 ) -> Result<(VerifiedHandOff, HandOffAck), DelegationError> {
-    let verified = verify_hand_off(bytes, trust, versions, delegate_device, max_protocol)?;
+    let verified = verify_hand_off(bytes, trust, versions, delegate_device)?;
     persist_and_acknowledge(verified, bytes, delegate_device, inbox)
 }
 
@@ -1233,10 +1232,9 @@ pub fn accept_hand_off_from(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
 ) -> Result<(VerifiedHandOff, HandOffAck), DelegationError> {
-    let verified = verify_hand_off(bytes, trust, versions, delegate_device, max_protocol)?;
+    let verified = verify_hand_off(bytes, trust, versions, delegate_device)?;
     let origin = verified.hand_off.header.origin_device;
     if origin != peer {
         tracing::warn!(%origin, %peer, "delegation: a peer served a hand-off it did not seal");
@@ -1353,7 +1351,6 @@ pub async fn take_hand_offs(
     trust: &PinnedTrust,
     versions: &dyn DirectoryVersions,
     delegate_device: Uuid,
-    max_protocol: &str,
     inbox: &dyn DelegateInbox,
     partials: &mut BTreeMap<String, Vec<u8>>,
 ) -> TakenHandOffs {
@@ -1402,15 +1399,7 @@ pub async fn take_hand_offs(
                 }
             }
         };
-        let accepted = accept_hand_off_from(
-            &bytes,
-            peer,
-            trust,
-            versions,
-            delegate_device,
-            max_protocol,
-            inbox,
-        );
+        let accepted = accept_hand_off_from(&bytes, peer, trust, versions, delegate_device, inbox);
         let ack = match accepted {
             Ok((_, ack)) => ack,
             Err(error) => {

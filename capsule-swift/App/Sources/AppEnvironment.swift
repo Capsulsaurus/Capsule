@@ -73,6 +73,8 @@ struct AppEnvironment {
 
     // MARK: Bridged provider surface
 
+    /// The protocol date this build speaks, from the lane that knows it.
+    let protocolVersion: String
     let assetProvider: any AssetProvider
     let albumProvider: any AlbumProvider
     let trashProvider: any TrashProvider
@@ -260,7 +262,12 @@ struct AppEnvironment {
             library: PortBackedCaptionStore(library: mock.library, organize: mock.organize),
             managed: managed
         )
-        albumProvider = PortBackedAlbumProvider(albums: mock.albums, library: mock.library)
+        protocolVersion = lane.protocolVersion
+        albumProvider = PortBackedAlbumProvider(
+            albums: mock.albums,
+            library: mock.library,
+            protocolVersion: lane.protocolVersion
+        )
         // Constructed here rather than at its own assignment below because the
         // trash adapter holds the SR1 gate and needs the same authenticator the
         // Security screen reports on — two instances would be two gates.

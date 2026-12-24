@@ -460,7 +460,6 @@ impl Device {
         UploadClient::new(UploadTransport::with_session(
             self.session.clone(),
             server.upload_base(),
-            PROTOCOL_VERSION,
         ))
     }
 

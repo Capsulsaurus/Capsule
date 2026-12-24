@@ -73,7 +73,6 @@ async fn a_malformed_id_or_expiry_is_refused_before_any_session_is_needed() {
         sync_endpoint: unreachable.clone(),
         upload_endpoint: unreachable.clone(),
         albums_endpoint: unreachable,
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     };
     let store = SessionStore::new(dir.join("session.json"));
     let error = revoke(&remote, &store, "https://capsule.example.com/u/abc")

@@ -259,7 +259,6 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let library = home.path().join("recovered");
 
@@ -435,7 +434,6 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
 
     // A second, unrelated library holds its own identity key for the same account.
@@ -597,7 +595,6 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let recovery =
         RecoveryClient::new(signed_in.clone(), server.base_url()).expect("the API root parses");
@@ -819,7 +816,6 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         sync_endpoint: server.base_url().to_owned(),
         upload_endpoint: server.upload_base(),
         albums_endpoint: server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let mut shown = String::new();
     remote::auth_escrow(

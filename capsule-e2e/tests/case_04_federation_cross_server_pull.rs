@@ -177,7 +177,6 @@ async fn e2e_case_4_bobs_server_pulls_alices_album_with_the_capability_bob_subsc
         sync_endpoint: bob_server.base_url().to_owned(),
         upload_endpoint: bob_server.upload_base(),
         albums_endpoint: bob_server.albums_base(),
-        protocol_version: PROTOCOL_VERSION.to_owned(),
     };
     let subscribed: Subscribed = federation::subscribe(&remote, &store, ALICE, &minted.token)
         .await

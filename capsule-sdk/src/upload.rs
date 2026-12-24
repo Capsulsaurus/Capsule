@@ -50,6 +50,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::time::Duration;
 
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_i18n::error_codes;
 
 use crate::client::wire::{Caller, Failed, Pace, Refusal};
@@ -408,13 +409,11 @@ impl AdaptiveChunkSizeStrategy {
 #[derive(Debug, Clone)]
 pub struct StaticToken(pub String);
 
-/// The authorized HTTP transport for one server's upload surface: the pinned
-/// protocol date sent as `X-Capsule-Protocol`, the authorization seam, and the stall bounds
-/// every request runs under.
+/// The authorized HTTP transport for one server's upload surface: the authorization seam, and the
+/// stall bounds every request runs under. It sends the core's protocol date, and takes none.
 #[derive(Clone)]
 pub struct UploadTransport {
     caller: Caller,
-    protocol_version: String,
     /// The per-request stall and response-wait bounds ([`crate::net::within_bounds`]).
     bounds: RequestBounds,
     /// Stamped whenever a byte of a request on this transport moves.
@@ -428,14 +427,9 @@ impl UploadTransport {
     /// sees raw token material.
     ///
     /// `base_url` is the server's API root, or its upload endpoint (`…/v1/upload`).
-    pub fn with_session(
-        session: crate::auth::Session,
-        base_url: impl Into<String>,
-        protocol_version: impl Into<String>,
-    ) -> Self {
+    pub fn with_session(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
         Self {
             caller: Caller::with_session(session, &base_url.into()),
-            protocol_version: protocol_version.into(),
             bounds: RequestBounds::default(),
             progress: LaneProgress::default(),
         }
@@ -449,12 +443,10 @@ impl UploadTransport {
     pub fn with_static_token(
         http: crate::net::HttpClient,
         base_url: impl Into<String>,
-        protocol_version: impl Into<String>,
         token: StaticToken,
     ) -> Self {
         Self {
             caller: Caller::with_token(http, &base_url.into(), token.0),
-            protocol_version: protocol_version.into(),
             bounds: RequestBounds::default(),
             progress: LaneProgress::default(),
         }
@@ -1604,7 +1596,7 @@ impl UploadClient {
             .transport
             .call(self.transport.exchange(), |client| {
                 let params = rest::CreateUploadParamsRequired {
-                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
                 };
                 let body = request.clone();
                 async move { client.create_upload(params, body).await }
@@ -1662,7 +1654,7 @@ impl UploadClient {
             .transport
             .call(self.transport.exchange(), |client| {
                 let params = rest::HeadUploadParamsRequired {
-                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
                 };
                 async move { client.head_upload(session_id, params).await }
             })
@@ -1765,7 +1757,7 @@ impl UploadClient {
             .transport
             .call(self.transport.exchange(), |client| {
                 let params = rest::CancelUploadParamsRequired {
-                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
                 };
                 async move { client.cancel_upload(session_id, params).await }
             })
@@ -1787,7 +1779,7 @@ impl UploadClient {
             .transport
             .call(self.transport.exchange(), |client| {
                 let params = rest::ListUploadSessionsParamsRequired {
-                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
                 };
                 async move { client.list_upload_sessions(params).await }
             })
@@ -1818,7 +1810,7 @@ impl UploadClient {
             .transport
             .call(progress.clone(), |client| {
                 let params: rest::AppendChunkParams = rest::AppendChunkParamsRequired {
-                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
                 }
                 .into();
                 let params = rest::AppendChunkParams {

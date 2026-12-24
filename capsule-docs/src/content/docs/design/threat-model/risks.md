@@ -205,17 +205,17 @@ R7. :rule[T1] covers the canonical encoding every signed record uses, the peerin
 
 ### The protocol date is restated
 
-**Medium.** The Android app types the date, and the FFI constructor takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
+**Medium.** A client types the date, or an API takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
 
 **Why the checks miss it.** Each copy is right when typed and drifts on the next bump. **What would show it:** The CI gate of the rule.
 
 :::rules[Mitigation]{complete}
 
-R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal is deleted, and a gate and per-client header assertions keep it so.
+R8. The constant is exported over UniFFI and wasm, every literal is deleted, and a gate and per-client header assertions keep it so.
 
 :::
 
-**Status.** Open. The web client takes the constant from the wasm module, and a test checks the header it sends. Android's literal is compared with nothing. **Owner:** [](/design/versioning/#protocol-version-source).
+**Status.** Mitigated. Every client reads the constant, no API takes a date, and `mise run architecture-check` refuses a typed one. The Swift and Kotlin sides are compiled by their own CI jobs alone. **Owner:** [](/design/versioning/#protocol-version-source).
 
 ### Server clock jumps
 
