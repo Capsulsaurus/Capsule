@@ -99,7 +99,8 @@ pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
-    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
+    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
+    enrollment_safety_code,
 };
 pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
@@ -261,6 +262,9 @@ pub enum LifecycleError {
     /// contradict its own history.
     #[error("account id cannot be rebound: {0}")]
     AccountRebind(String),
+    /// The account's keys are being replaced, and that is not finished.
+    #[error("the replacement of the account's keys is not finished")]
+    KeysUnfinished,
     /// [`cross_sign_device`](Workspace::cross_sign_device) was refused: the device or its
     /// signing key is already in the directory, the entry arrived revoked, or the directory
     /// version cannot advance. The directory is left unchanged.

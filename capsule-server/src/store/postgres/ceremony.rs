@@ -162,11 +162,13 @@ impl EnrollmentStore for PostgresEnrollments {
                 self.connection
                     .execute_raw(statement(
                         "INSERT INTO enrollment_codes \
-                           (spelling, user_id, code, text_fallback, issued_at, expires_at) \
-                         VALUES ($1, $2, $3, $4, $5, $6) \
+                           (spelling, user_id, code, text_fallback, issued_at, expires_at, \
+                            channel_id) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7) \
                          ON CONFLICT (spelling) DO UPDATE SET user_id = EXCLUDED.user_id, \
                            code = EXCLUDED.code, text_fallback = EXCLUDED.text_fallback, \
-                           issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at",
+                           issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at, \
+                           channel_id = EXCLUDED.channel_id",
                         [
                             Value::from(spelling.to_owned()),
                             Value::from(record.user_id.as_str().to_owned()),
@@ -174,6 +176,7 @@ impl EnrollmentStore for PostgresEnrollments {
                             Value::from(record.text_fallback.as_str().to_owned()),
                             Value::from(to_micros(record.issued_at)),
                             Value::from(to_micros(expires_at)),
+                            Value::from(record.channel_id.as_str().to_owned()),
                         ],
                     ))
                     .await
@@ -218,7 +221,7 @@ impl EnrollmentStore for PostgresEnrollments {
                      DELETE FROM enrollment_codes AS e USING hit \
                      WHERE e.spelling IN ($1, hit.code, hit.text_fallback) \
                      RETURNING e.spelling, e.user_id, e.code, e.text_fallback, \
-                               e.issued_at, e.expires_at",
+                               e.issued_at, e.expires_at, e.channel_id",
                     [Value::from(code.as_str().to_owned())],
                 ))
                 .await
@@ -236,6 +239,7 @@ impl EnrollmentStore for PostgresEnrollments {
             };
             let record = PendingEnrollment {
                 user_id: UserId::new(column::<String>(ENROLLMENTS, row, "user_id")?),
+                channel_id: ChannelId::new(column::<String>(ENROLLMENTS, row, "channel_id")?),
                 code: EnrollmentCode::new(column::<String>(ENROLLMENTS, row, "code")?),
                 text_fallback: EnrollmentCode::new(column::<String>(
                     ENROLLMENTS,

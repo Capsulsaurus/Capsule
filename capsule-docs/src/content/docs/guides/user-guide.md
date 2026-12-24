@@ -136,7 +136,10 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - `capsule sync --library <path>` pulls the library's change feed from the server and verifies each
   entry's signatures; `capsule list` shows what verified and says how many entries did not. Without
   `--library` nothing can be verified, so new entries wait for a sync that has it.
-- `capsule auth recover` brings the account onto a new machine from the recovery secret.
+- `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
+  the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
+  compare them on the two screens before you confirm. Then `capsule sync` fills the new library.
+- `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.
 - `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
   Without it the new secret works after 7 days, and the old one can stop it until then.
 - `capsule auth recovery` shows how recovery stands and whether a change is waiting.

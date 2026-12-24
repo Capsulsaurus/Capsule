@@ -30,6 +30,7 @@ use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
+use capsule_sdk::enrollment::EnrollmentError;
 use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
@@ -253,6 +254,18 @@ pub enum RemoteError {
     /// names no recovery key.
     #[error("the account has no recovery key yet")]
     NoRecoveryKey,
+    /// The relay leg of adding a device stopped (`capsule device`).
+    #[error(transparent)]
+    Enrollment(#[from] EnrollmentError),
+    /// The other device did something else than the ceremony asks for next.
+    #[error("the other device did not follow the ceremony: {0}")]
+    BrokenCeremony(&'static str),
+    /// The user said that the two devices show different codes, or did not say that they match.
+    #[error("the codes were not confirmed to match")]
+    CodeNotConfirmed,
+    /// The device adding this one belongs to another account than the one signed in here.
+    #[error("the other device belongs to another account")]
+    OtherAccount,
     /// The user did not type the minted recovery secret back, so nothing was stored.
     #[error("the recovery secret was not confirmed")]
     RecoverySecretNotConfirmed,
@@ -281,6 +294,7 @@ impl RemoteError {
             Self::AttestationKeys(VerifyError::Status { code, .. }) => code.as_deref(),
             Self::Recovery(error) => error.error_code(),
             Self::Directory(error) => error.error_code(),
+            Self::Enrollment(error) => error.error_code(),
             _ => None,
         }
     }
@@ -4627,6 +4641,7 @@ pub async fn list(
     Ok(syncstore::list_assets(db, include_tombstoned).await?)
 }
 
+pub mod devices;
 pub(crate) mod held;
 pub mod new_keys;
 mod rotation;

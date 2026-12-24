@@ -103,6 +103,18 @@ impl DeviceDek {
     }
 }
 
+impl DeviceKeys {
+    /// New software keys for a new device.
+    #[must_use]
+    pub fn generate(ids: IdSource<'_>) -> Self {
+        Self {
+            device_id: ids.uuid_v7(),
+            dsk: HybridSigningKey::generate(),
+            dek: DeviceDek::Software(DekKeypair::generate()),
+        }
+    }
+}
+
 impl std::fmt::Debug for DeviceDek {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -354,6 +366,19 @@ impl Account {
         let master = MasterKey::generate();
         let identity = AccountIdentity::generate(&master);
         Self::from_parts(ids, ids.uuid_v7(), master, identity, dek)
+    }
+
+    /// The account `user_id` with `keys`, on the device that has `device`.
+    #[must_use]
+    pub fn with_device(user_id: Uuid, keys: AccountKeys, device: DeviceKeys) -> Self {
+        Self {
+            user_id,
+            master: keys.master,
+            user_ik: keys.identity.key,
+            default_album: keys.identity.default_album,
+            replaced: keys.identity.replaced,
+            device,
+        }
     }
 
     /// Assemble an account from **existing** account-level material on a **new** device: the

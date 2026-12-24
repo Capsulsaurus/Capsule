@@ -47,6 +47,7 @@ pub mod cli;
 pub mod cull;
 pub mod db;
 pub mod demo;
+mod device;
 mod docs;
 pub mod drop_links;
 pub mod edit;
@@ -1048,6 +1049,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Device { command } => device::run(command).await?,
         Commands::Drop {
             command: DropCommands::Link { command },
         } => match command {

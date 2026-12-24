@@ -41559,6 +41559,10 @@
             "type": "string",
             "description": "The shorter transcribable numeric fallback.\n\nDeliberately weaker than the QR payload and safe because it never stands alone:\nredemption is single-use and expires, and channel integrity rests on the safety-code\ncheck rather than on this value."
           },
+          "channel_id": {
+            "type": "string",
+            "description": "The channel that redeeming the code opens. It answers `404` until then."
+          },
           "expires_at": {
             "type": "string",
             "description": "When both spellings stop being redeemable, RFC 3339."
@@ -41568,6 +41572,7 @@
         "required": [
           "code",
           "text_fallback",
+          "channel_id",
           "expires_at"
         ],
         "description": "A freshly issued enrollment code."

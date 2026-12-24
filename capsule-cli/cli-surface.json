@@ -802,6 +802,96 @@
       "name": "demo"
     },
     {
+      "about": "Add this account's devices to each other",
+      "name": "device",
+      "subcommands": [
+        {
+          "about": "Add another device to this account, from one that has the library",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Add another device to this account, from one that has the library\n\nShows a code to enter on the other device with 'capsule device join'. Then both devices show a safety code: compare them before you confirm. The new device gets the account's keys and can do all that this one can.",
+          "name": "add"
+        },
+        {
+          "about": "Make this machine a device of the signed-in account, with the code another device shows",
+          "args": [
+            {
+              "help": "The code 'capsule device add' shows, long or eight digits",
+              "id": "code",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "CODE"
+              ]
+            },
+            {
+              "help": "Where to create the library: a path that does not exist, or an empty directory",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the new library's passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "join"
+        }
+      ]
+    },
+    {
       "about": "Print the address of the documentation for this version of Capsule",
       "args": [
         {

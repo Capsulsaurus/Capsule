@@ -100,6 +100,11 @@ labels! {
         /// descriptor.
         DropKeyWrap = "drop-key-wrap/v1",
 
+        // HKDF-SHA512, under the KEM secret of a device enrollment.
+        /// The key that seals the account's keys for a new device, salted with the hash of what the
+        /// two devices compared.
+        EnrollmentKeyTransfer = "enrollment-key-transfer/v1",
+
         // HMAC-SHA-256, under an upload link's passphrase verifier.
         /// Opens the message of a guest's proof that it knows the passphrase.
         DropPassphraseProof = "capsule/drop-passphrase-proof/v1",

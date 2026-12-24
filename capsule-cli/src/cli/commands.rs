@@ -45,6 +45,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Add this account's devices to each other
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommands,
+    },
     /// Import files into a local Capsule library
     Import {
         /// Source file or directory to import. Repeatable: a split Takeout export extracted
@@ -1598,6 +1603,42 @@ pub(crate) enum AuthCommands {
         limit: Option<u32>,
         /// Print the events as one JSON document on stdout
         #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum DeviceCommands {
+    /// Add another device to this account, from one that has the library
+    ///
+    /// Shows a code to enter on the other device with 'capsule device join'. Then both devices show
+    /// a safety code: compare them before you confirm. The new device gets the account's keys and
+    /// can do all that this one can.
+    Add {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+    /// Make this machine a device of the signed-in account, with the code another device shows
+    Join {
+        /// The code 'capsule device add' shows, long or eight digits
+        code: String,
+        /// Where to create the library: a path that does not exist, or an empty directory
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the new library's passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
         json: bool,
     },
 }

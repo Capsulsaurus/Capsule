@@ -98,6 +98,9 @@ pub trait ChallengeStore: std::fmt::Debug + Send + Sync {
 pub struct PendingEnrollment {
     /// The issuing device-A account — the initiator the relay channel will bind to.
     pub user_id: UserId,
+    /// The relay channel that redeeming the code opens. The issuer is told it with the code,
+    /// because nothing else tells it which channel the other device got.
+    pub channel_id: ChannelId,
     /// The full-entropy code the QR payload carries.
     pub code: EnrollmentCode,
     /// The shorter transcribable numeric fallback.

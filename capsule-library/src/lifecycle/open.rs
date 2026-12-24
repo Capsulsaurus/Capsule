@@ -375,11 +375,21 @@ impl Workspace {
                 capsule_core::crypto::keys::DekKeypair::generate(),
             ),
         );
+        Self::create_from_account(root, passphrase, params, account)
+    }
+
+    /// Create the library of a new device of an existing `account`.
+    pub(super) fn create_from_account(
+        root: &Path,
+        passphrase: &[u8],
+        params: capsule_core::crypto::primitives::Argon2Params,
+        account: Account,
+    ) -> Result<Self> {
         let library = crate::library::init::init_library(root, "Capsule")
             .map_err(|e| LifecycleError::Io(format!("init library: {e}")))?;
         tracing::info!(
             device = %account.device.device_id,
-            "workspace create from master: a new device of an existing account"
+            "workspace create: a new device of an existing account"
         );
         Self::finish_create(root, library, passphrase, params, account, None)
     }
@@ -535,7 +545,7 @@ impl Workspace {
     }
 
     /// Refuse a directory this account did not sign, or that is another account's.
-    fn require_own_directory(&self, published: &DeviceDirectory) -> Result<()> {
+    pub(super) fn require_own_directory(&self, published: &DeviceDirectory) -> Result<()> {
         if !published.verify(&self.account.user_ik.verifying_key()) {
             tracing::warn!("account directory refused: it does not verify under the user IK");
             return Err(LifecycleError::UntrustedDirectory(

@@ -50,7 +50,7 @@ Open an entry to see how each key is made, what opens it and where it is specifi
 
     - **Device encryption key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, public :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"} or :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}
 
-      Enrollment will hand this device its keys by encapsulating to it (:rule[design/device-enrollment#A5]). Nothing else uses it, and nothing does today ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
+      Enrollment hands this device its keys by encapsulating to it (:rule[design/device-enrollment#A5]). Nothing else uses it ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
 
     - **Album escrow**: one sealed blob per album
 
@@ -138,7 +138,7 @@ A device keeps its account in one file. The master key in it is wrapped under th
 
 R1. The server never holds the master key in the clear. A device stores it wrapped under the library passphrase, and the server stores it wrapped under the recovery secret ([](/design/backup-recovery/#master-key-escrow)).
 
-R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow. Enrollment does not transfer it yet, so the escrow is the only way today.
+R2. A new device obtains it by enrollment ([](/design/device-enrollment/)) or from the escrow.
 
 R3. The sealed identity holds the identity key and the default album's id, and is stored in one record with the escrow. The two are replaced together, so no crash leaves a wrapped master key beside an identity it does not open.
 

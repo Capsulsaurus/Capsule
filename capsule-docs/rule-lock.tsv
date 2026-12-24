@@ -478,8 +478,8 @@ design/cryptography/devices	D10	a4912059527f480a
 design/cryptography/devices	D11	09e03be159e6fde1
 design/cryptography/devices	E1	b3952b9ab94ccf65
 design/cryptography/devices	E2	b1d3679f5d60e4ba
-design/cryptography/devices	E3	68a39b3577c4c7ab
-design/cryptography/devices	E4	b358d908db65841e
+design/cryptography/devices	E3	e6ce3df5ff6cdacd
+design/cryptography/devices	E4	6023e6b1fb36f8ef
 design/cryptography/devices	J1	eb27870398c22315
 design/cryptography/devices	J2	e1cd544674d2eac7
 design/cryptography/devices	J3	03f955d20c4f0ba8
@@ -564,7 +564,7 @@ design/cryptography/keys	O1	b2d7375f3b652e2b
 design/cryptography/keys	O2	b52d7dd29a109e4b
 design/cryptography/keys	O3	12d090ca17911423
 design/cryptography/keys	R1	f6389ebeb5f8e971
-design/cryptography/keys	R2	327409ca2d909071
+design/cryptography/keys	R2	be17cc92ff644805
 design/cryptography/keys	R3	867d77cc6006d05a
 design/cryptography/keys	R4	4c171f0f571ba233
 design/cryptography/keys	R5	fddc845d9e199068
@@ -718,11 +718,12 @@ design/developer-docs	R4	aae92302e7b149ff
 design/developer-docs	R5	06c6b8265455712b
 design/developer-docs	R6	e89397f6fb8ef70a
 design/device-enrollment	A1	99c342d2d6e22d8c
-design/device-enrollment	A2	66d4fa344c2f2d68
+design/device-enrollment	A2	dbd9bb154e385070
 design/device-enrollment	A3	bc3ccad43aeb024c
-design/device-enrollment	A4	e89c69614f4a0343
-design/device-enrollment	A5	2ff45a280a279fbe
+design/device-enrollment	A4	840dfba97a1742e4
+design/device-enrollment	A5	d74d990616a902e9
 design/device-enrollment	A6	12e9a2c7563c21f6
+design/device-enrollment	A7	629ddff7868c486b
 design/device-enrollment	C1	07444a07fc9a1ed1
 design/device-enrollment	C2	9fb80598d8960362
 design/device-enrollment	C3	c7d4b851850e6aa0
@@ -730,7 +731,7 @@ design/device-enrollment	C4	112d5552f04b86f7
 design/device-enrollment	C5	9f092c74f46fc1bd
 design/device-enrollment	C6	2451f86dc3abf7fe
 design/device-enrollment	C7	c4b974de1836e03a
-design/device-enrollment	C8	5cf3e4e624eaf629
+design/device-enrollment	C8	97be17780f668ef0
 design/device-enrollment	F1	5f272e56674f35a7
 design/device-enrollment	F2	d38c59dcfe65daa9
 design/device-enrollment	F3	6c29467e5bea73f1
@@ -743,6 +744,10 @@ design/device-enrollment	U1	469e0a92d9f857a0
 design/device-enrollment	U2	8a93b978d4446473
 design/device-enrollment	U3	retired	ADR-0053: the first escrow pins the recovery key, so nothing is unconfirmed on the server
 design/device-enrollment	U4	retired	ADR-0053: the first escrow pins the recovery key, so nothing is unconfirmed on the server
+design/device-enrollment	X1	5e15d387d462481f
+design/device-enrollment	X2	8e9ba1b780a0c607
+design/device-enrollment	X3	7b0021773c739d71
+design/device-enrollment	X4	b7528c2bb8dff27e
 design/export	A1	8807a3dba08a91fc
 design/export	A2	77ec7efca1bbec32
 design/export	A3	94957eda197b261a

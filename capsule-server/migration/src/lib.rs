@@ -71,6 +71,7 @@
 //! - `000048` (#1720): `used_account_ids`, the ids an account left or was deleted under.
 //! - `000049` (#1361, #1444): `escrows` holds the wrapped master key and the sealed identity as one
 //!   signed, numbered record, with the change that waits to replace it.
+//! - `000050` (#1582): `enrollment_codes` names the relay channel each code will open.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -222,6 +223,7 @@ migrations![
     m20260902_000047_identity_anchor,
     m20260902_000048_used_account_ids,
     m20260902_000049_signed_escrows,
+    m20260902_000050_enrollment_channel,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

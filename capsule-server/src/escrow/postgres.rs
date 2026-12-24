@@ -4,7 +4,7 @@
 //!
 //! `escrows` holds one row per account: the escrow in force, and the change that waits to replace
 //! it. A store reads the row under a lock on the account, decides with the same function as the
-//! in-memory adapter ([`super::place`]) and writes the whole row back in one upsert, so there is
+//! in-memory adapter (`super::place`) and writes the whole row back in one upsert, so there is
 //! no instant at which the account has no escrow, and none at which the secret being rotated away
 //! from still unwraps anything this table holds. The lock is an advisory one, because a first
 //! store has no row to lock.

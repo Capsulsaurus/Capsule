@@ -33,7 +33,7 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 - **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
 - **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
 - **A device does not refuse a rolled-back directory of its own account.** Peering does, and so does a reader of another account's directory (:rule[D4]).
-- **No client runs the enrollment ceremony.** Its parts are built and run in tests, and it does not transfer the master key ([](/design/device-enrollment/)).
+- **Every device holds the root keys.** Enrollment hands them over, so one compromised device is the account (:adr[0050]).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
 
 ## Device Keys
@@ -41,7 +41,7 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 | Key                         | Classical half                | Post-quantum half | Purpose                                                                                         |
 | --------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
 | Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                                                  |
-| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5]); unused until then |
+| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5])                    |
 
 Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half is meant to live in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
 
@@ -139,9 +139,9 @@ E1. The code covers both sides' advertised keys and fresh random values, length-
 
 E2. The new device sends a commitment to its keys before it sees the other side's, and the reveal is checked against it. A mismatch aborts.
 
-E3 (planned #1582). A client runs this ceremony. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
+E3. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
 
-E4 (planned #1514). The channel itself has a specified key agreement and seal, so the master key that crosses it is protected independently of the relay.
+E4. The account's keys cross the channel sealed to the new device's encryption key, which the code covers, so they are protected independently of the relay ([](/design/device-enrollment/#the-key-transfer)).
 
 :::
 
@@ -186,4 +186,3 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 ## Gaps
 
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory version in force at receipt.
-- [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel's key agreement.

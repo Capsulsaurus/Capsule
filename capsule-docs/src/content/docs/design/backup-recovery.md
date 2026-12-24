@@ -137,7 +137,7 @@ V5. A kit records the generation of the escrow it holds. The recovery check read
 | #   | Path                                                                  | Survives                          | Status                                                                                  |
 | --- | --------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------- |
 | 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device              | Built                                                                                   |
-| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices              | Partly built                                                                            |
+| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices              | Built in the command line                                                               |
 | 3   | Another owner of the album                                            | Lost membership                   | Not in v1                                                                               |
 | 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
 | 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index           | Built                                                                                   |
