@@ -119,12 +119,23 @@ pub(crate) fn kind(error: &LifecycleError) -> &'static str {
 /// Run a `capsule album` command.
 pub(crate) async fn run(command: AlbumCommands) -> Result<()> {
     match command {
-        AlbumCommands::Create { name, args } => {
+        AlbumCommands::Create {
+            name,
+            keep_deleted_days,
+            args,
+        } => {
             let mut ws = open(&args)?;
-            let album = ws.create_album(&name)?;
+            let album = match keep_deleted_days {
+                Some(days) => ws.create_album_keeping(&name, days)?,
+                None => ws.create_album(&name)?,
+            };
             let name = ws.album_name(&album).unwrap_or_default();
             if args.json {
-                print_json(&serde_json::json!({ "album_id": album, "name": name }))
+                print_json(&serde_json::json!({
+                    "album_id": album,
+                    "name": name,
+                    "keep_deleted_days": ws.album_retention_secs(&album) / 86_400,
+                }))
             } else {
                 println!("Created {name} ({album}).");
                 Ok(())
@@ -191,7 +202,9 @@ pub async fn choose_default(
     let client = album_client(remote, session.clone());
     let chosen = async {
         // An album made since the last push is not on the server yet.
-        client.provision(album).await?;
+        client
+            .provision(album, Some(ws.album_retention_secs(&album)))
+            .await?;
         client.set_default_album(album).await
     };
     let chosen = chosen.await;

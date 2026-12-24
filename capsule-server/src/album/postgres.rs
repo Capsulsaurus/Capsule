@@ -38,7 +38,8 @@ const PORT: Port = Port {
 };
 
 /// The columns every read decodes, in one place so the two `SELECT`s cannot drift.
-const COLUMNS: &str = "owner_id, protocol_version, created_at, upgrade_intent, upgrade_received_at";
+const COLUMNS: &str =
+    "owner_id, protocol_version, retention_secs, created_at, upgrade_intent, upgrade_received_at";
 
 /// The durable album store.
 #[derive(Debug, Clone)]
@@ -80,6 +81,7 @@ fn decode(album: &AlbumId, row: &QueryResult) -> Result<AlbumRecord, StoreError>
     let failed = PORT.failing("reading an album");
     let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
     let protocol_version: String = row.try_get("", "protocol_version").map_err(&failed)?;
+    let retention_secs: i64 = row.try_get("", "retention_secs").map_err(&failed)?;
     let created_at: i64 = row.try_get("", "created_at").map_err(&failed)?;
     let intent: Option<Vec<u8>> = row.try_get("", "upgrade_intent").map_err(&failed)?;
     let received_at: Option<i64> = row.try_get("", "upgrade_received_at").map_err(&failed)?;
@@ -103,6 +105,8 @@ fn decode(album: &AlbumId, row: &QueryResult) -> Result<AlbumRecord, StoreError>
         album_id: album.clone(),
         owner_id: OwnerId::new(owner_id),
         protocol_version,
+        retention_secs: u64::try_from(retention_secs)
+            .map_err(|_| PORT.undecodable(format!("{retention_secs} is not a retention window")))?,
         created_at: instant(created_at)?,
         upgrade,
     })
@@ -207,8 +211,8 @@ impl AlbumStore for PostgresAlbums {
                     DbBackend::Postgres,
                     "INSERT INTO albums \
                        (album_id, owner_id, protocol_version, created_at, upgrade_intent, \
-                        upgrade_received_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6) \
+                        upgrade_received_at, retention_secs) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7) \
                      ON CONFLICT (album_id) DO NOTHING",
                     [
                         Value::from(record.album_id.as_str().to_owned()),
@@ -217,6 +221,7 @@ impl AlbumStore for PostgresAlbums {
                         Value::from(to_micros(record.created_at)),
                         Value::from(intent),
                         Value::from(received_at),
+                        Value::from(i64::try_from(record.retention_secs).unwrap_or(i64::MAX)),
                     ],
                 ))
                 .await

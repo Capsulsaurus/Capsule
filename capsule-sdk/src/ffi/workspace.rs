@@ -2296,7 +2296,8 @@ impl FfiWorkspace {
     // calls these and keeps no retention logic of its own. A refusal is [`FfiError::Trash`].
 
     /// Move an asset to the trash: sign a `delete` whose retention window is `retain_days` days
-    /// from now, and return its trash entry. An asset already in the trash keeps the window it
+    /// from now, or as many as its album was made to keep deleted photos when those are more, and
+    /// return its trash entry. An asset already in the trash keeps the window it
     /// was deleted with and signs nothing, so a retried delete never extends it.
     pub fn delete_asset(
         &self,
@@ -2309,7 +2310,7 @@ impl FfiWorkspace {
                 tracing::debug!(%asset_id, "ffi: delete of an asset already in the trash; nothing signed");
                 return Ok(FfiTrashEntry::new(&entry, Timestamp::now()));
             }
-            ws.soft_delete(&asset_id, i64::from(retain_days))
+            ws.soft_delete(&asset_id, ws.at_least_the_albums(&asset_id, i64::from(retain_days)))
                 .map_err(trash_error)?;
             tracing::info!(%asset_id, retain_days, "ffi: asset moved to the trash");
             let entry = ws.trash_entry(&asset_id).ok_or_else(|| FfiError::Workspace {

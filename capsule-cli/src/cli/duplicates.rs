@@ -26,9 +26,10 @@ pub(crate) enum DuplicatesCommands {
         /// The copy to remove (repeatable). Without it, all the others are
         #[arg(long, value_name = "ASSET_ID")]
         remove: Vec<Uuid>,
-        /// How many days the removed copies can be restored
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS, value_parser = clap::value_parser!(i64).range(0..=36500))]
-        retain_days: i64,
+        /// How many days the removed copies can be restored. Without it, as many as each album
+        /// keeps deleted photos
+        #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(i64).range(0..=36500))]
+        retain_days: Option<i64>,
         #[command(flatten)]
         args: AlbumArgs,
     },

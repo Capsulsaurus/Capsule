@@ -1245,6 +1245,9 @@ fn album_add_json_puts_a_photo_in_a_second_album_once() {
     let asset = only_asset(&scratch);
     let created = run_json(&scratch, &["album", "create", "Family"]);
     assert_eq!(created["name"], "Family");
+    assert_eq!(created["keep_deleted_days"], 30);
+    let longer = ["album", "create", "Archive", "--keep-deleted-days", "90"];
+    assert_eq!(run_json(&scratch, &longer)["keep_deleted_days"], 90);
     let album = created["album_id"]
         .as_str()
         .expect("an album id")

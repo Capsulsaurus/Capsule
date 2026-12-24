@@ -25,7 +25,7 @@
 //!
 //! # No name, and the refusal is deliberate rather than an omission
 //!
-//! Provisioning accepts an id and nothing else. `albums.name` and `albums.description` are
+//! Provisioning accepts an id, and how long the album keeps deleted photos, and nothing else. `albums.name` and `albums.description` are
 //! plaintext columns from before the key-free model and the server is not entitled to album
 //! titles; a body carrying one is refused rather than silently ignored, so a client is told the
 //! server will not hold it. The columns are slated for removal.
@@ -52,6 +52,9 @@ pub struct AlbumRecord {
     pub owner_id: OwnerId,
     /// The protocol date the album is pinned to — the server's own at provisioning.
     pub protocol_version: String,
+    /// How long the album keeps a deleted photo by default, in seconds. Fixed at provisioning, and
+    /// never under [`MIN_ALBUM_RETENTION_SECS`](capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS).
+    pub retention_secs: u64,
     /// When it was provisioned.
     pub created_at: Timestamp,
     /// The upgrade ceremony in flight against this album, if any.

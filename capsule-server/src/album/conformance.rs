@@ -60,6 +60,7 @@ fn owner(case: &str, name: &str) -> OwnerId {
 /// A fresh record for `case`'s album, bound to `who`.
 fn record(case: &str, who: &OwnerId) -> AlbumRecord {
     AlbumRecord {
+        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         album_id: album(case),
         owner_id: who.clone(),
         protocol_version: "2026-01-01".to_owned(),
@@ -164,6 +165,7 @@ pub async fn re_provisioning_by_the_owner_answers_the_stored_record_and_writes_n
 
     let retry = AlbumRecord {
         protocol_version: "2027-01-01".to_owned(),
+        retention_secs: created.retention_secs * 2,
         created_at: at(500),
         ..record(case, &alice)
     };

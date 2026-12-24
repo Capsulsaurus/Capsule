@@ -940,7 +940,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     remote::TrashRequest {
                         action: remote::TrashAction::TrashRestore,
                         assets: asset,
-                        retain_days: cull::DEFAULT_RETAIN_DAYS,
+                        retain_days: None,
                     },
                 ),
             };

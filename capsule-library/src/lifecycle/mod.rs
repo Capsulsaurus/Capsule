@@ -197,6 +197,9 @@ pub enum LifecycleError {
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
+    /// An album was to keep deleted photos for a time no album may. No album was made.
+    #[error("an album keeps deleted photos for 30 to 36500 days, not {0}")]
+    AlbumRetention(u32),
     /// What was to be removed as a duplicate is none of the photo to keep: another file, or an
     /// entry over the same stored original. Nothing was written.
     #[error("asset {asset_id} is not a duplicate of {of}")]

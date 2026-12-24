@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::super::newer::newer_files;
@@ -31,7 +31,8 @@ use crate::library::paths::{
 };
 use crate::utils::paths::{sync_dir, write_durable};
 
-/// How long a delete keeps an asset when the caller asks for nothing else.
+/// How long a delete keeps an asset when the caller asks for nothing else, in an album that was
+/// not made to keep its deleted photos for longer.
 pub const DEFAULT_RETENTION_DAYS: i64 = 30;
 
 /// One asset in the trash, as its latest signed `delete` record describes it.
@@ -128,12 +129,13 @@ pub struct PurgeOutcome {
     pub removed_files: usize,
 }
 
-/// The signed window of a delete now that keeps the asset for `retain_days`.
-fn until_in(retain_days: i64) -> String {
-    // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h, the correct
-    // semantic for a UTC retention window.
-    let window = jiff::SignedDuration::from_hours(retain_days.saturating_mul(24));
-    (Timestamp::now() + window).to_string()
+/// The signed window of a delete now that keeps the asset for `window`.
+fn until_in(window: SignedDuration) -> String {
+    // A window no date can hold ends at the last date.
+    let now = Timestamp::now();
+    now.checked_add(window)
+        .unwrap_or(Timestamp::MAX)
+        .to_string()
 }
 
 /// The trash entry `asset` is in, or `None` when its chain's lifecycle state is not deleted.
@@ -282,13 +284,44 @@ impl Workspace {
         }
     }
 
-    /// Soft-delete: emit a `delete` record carrying a signed retention window.
-    pub fn soft_delete(&mut self, asset_id: &Uuid, retain_days: i64) -> Result<()> {
+    /// How long a delete of `asset_id` keeps it: `retain_days`, or what its album keeps deleted
+    /// photos for.
+    fn retention_window(&self, asset_id: &Uuid, retain_days: Option<i64>) -> SignedDuration {
+        if let Some(days) = retain_days {
+            // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h, the correct
+            // semantic for a UTC retention window.
+            return SignedDuration::from_secs(days.saturating_mul(24 * 60 * 60));
+        }
+        let album = self.assets.get(asset_id).map(|asset| asset.album_id);
+        let secs = album.map_or(0, |album| self.album_retention_secs(&album));
+        SignedDuration::from_secs(i64::try_from(secs).unwrap_or(i64::MAX))
+    }
+
+    /// `retain_days`, or as many as the album of `asset_id` was made to keep deleted photos when
+    /// those are more: the window of an app that always asks for the same one.
+    #[must_use]
+    pub fn at_least_the_albums(&self, asset_id: &Uuid, retain_days: i64) -> i64 {
+        let days = self.retention_window(asset_id, None).as_hours() / 24;
+        if days > DEFAULT_RETENTION_DAYS {
+            days.max(retain_days)
+        } else {
+            retain_days
+        }
+    }
+
+    /// Soft-delete: emit a `delete` record carrying a signed retention window of `retain_days`, or
+    /// `None` for the one its album was made with.
+    pub fn soft_delete(
+        &mut self,
+        asset_id: &Uuid,
+        retain_days: impl Into<Option<i64>>,
+    ) -> Result<()> {
+        let window = self.retention_window(asset_id, retain_days.into());
         self.append_lifecycle(
             asset_id,
             Action::Delete,
             Some(Deletion {
-                until: until_in(retain_days),
+                until: until_in(window),
                 departed: false,
             }),
             |_, _| {},
@@ -300,11 +333,12 @@ impl Workspace {
     /// other members, and the server until the photo's entry elsewhere is uploaded, keep the bytes
     /// as they would after any delete.
     pub(in crate::lifecycle) fn depart(&mut self, asset_id: &Uuid) -> Result<()> {
+        let window = self.retention_window(asset_id, None);
         self.append_lifecycle(
             asset_id,
             Action::Delete,
             Some(Deletion {
-                until: until_in(DEFAULT_RETENTION_DAYS),
+                until: until_in(window),
                 departed: true,
             }),
             |_, _| {},

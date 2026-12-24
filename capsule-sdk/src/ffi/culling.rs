@@ -174,15 +174,18 @@ impl FfiWorkspace {
     }
 
     /// The reject sweep: move every rejected, not-yet-trashed asset to the trash with a
-    /// retention window of `retain_days` days, and return the swept ids, sorted. Each is a
+    /// retention window of `retain_days` days, or as many as an asset's album was made to keep
+    /// deleted photos when those are more, and return the swept ids, sorted. Each is a
     /// signed `delete`, restorable from the trash until its window closes. A refusal partway
     /// is [`FfiError::Trash`]; the assets swept before it stay in the trash, and a retried
     /// sweep moves the rest.
     pub fn reject_sweep(&self, retain_days: u32) -> Result<Vec<String>, FfiError> {
         self.with(|ws| {
-            let swept = ws
-                .reject_sweep(i64::from(retain_days))
-                .map_err(trash_error)?;
+            let swept = ws.assets_by_cull(CullFlag::Reject);
+            for id in &swept {
+                let days = ws.at_least_the_albums(id, i64::from(retain_days));
+                ws.soft_delete(id, days).map_err(trash_error)?;
+            }
             tracing::info!(
                 swept = swept.len(),
                 retain_days,

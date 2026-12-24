@@ -84,6 +84,18 @@
               ]
             },
             {
+              "help": "How many days the album keeps deleted photos, unless a delete says otherwise. At least 30, which is the default. It cannot be changed later",
+              "id": "keep_deleted_days",
+              "long": "keep-deleted-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
               "help": "Path to the Capsule library",
               "id": "library",
               "long": "library",
@@ -1349,10 +1361,7 @@
           "takes_value": false
         },
         {
-          "default_values": [
-            "30"
-          ],
-          "help": "Retention window, in days, the sweep's soft delete stamps",
+          "help": "Retention window, in days, the sweep's soft delete stamps. Without it, each album's own: 30 days, or what the album was made with",
           "id": "retain_days",
           "long": "retain-days",
           "positional": false,
@@ -1827,10 +1836,7 @@
               ]
             },
             {
-              "default_values": [
-                "30"
-              ],
-              "help": "How many days the removed copies can be restored",
+              "help": "How many days the removed copies can be restored. Without it, as many as each album keeps deleted photos",
               "id": "retain_days",
               "long": "retain-days",
               "positional": false,
@@ -6172,10 +6178,7 @@
               ]
             },
             {
-              "default_values": [
-                "30"
-              ],
-              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`",
+              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`. Without it, the album's own: 30 days, or what the album was made with",
               "id": "retain_days",
               "long": "retain-days",
               "positional": false,

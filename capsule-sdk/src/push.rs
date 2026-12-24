@@ -396,8 +396,9 @@ pub fn create_request(
 pub async fn ensure_album(
     client: &AlbumClient,
     album_id: uuid::Uuid,
+    retention_secs: u64,
 ) -> Result<ProvisionedAlbum, AlbumError> {
-    let provisioned = client.provision(album_id).await?;
+    let provisioned = client.provision(album_id, Some(retention_secs)).await?;
     tracing::info!(
         created = provisioned.created,
         "push: album provisioned on the server"

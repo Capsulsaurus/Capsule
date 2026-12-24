@@ -142,6 +142,7 @@ async fn an_id_bound_elsewhere_is_refused_uninformatively() {
     fixture
         .albums
         .provision(capsule_server::album::AlbumRecord {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             album_id: AlbumId::new(DERIVED),
             owner_id: capsule_server::store::OwnerId::new("somebody-else"),
             protocol_version: PROTOCOL_VERSION.to_owned(),
@@ -250,6 +251,7 @@ async fn the_surface_and_the_store_agree_on_what_happened() {
     let outcome = fixture
         .albums
         .provision(capsule_server::album::AlbumRecord {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             album_id: AlbumId::new(DERIVED),
             owner_id: owner(),
             protocol_version: PROTOCOL_VERSION.to_owned(),
@@ -289,4 +291,21 @@ async fn an_owner_points_their_imports_at_an_album_of_theirs() {
     let nobody = fixture.client.get("/v1/albums/default").send().await;
     nobody.assert_status(StatusCode::UNAUTHORIZED);
     assert_eq!(read().await, body);
+}
+
+/// The first call fixes how long the album keeps a deleted photo, and it is never under 30 days.
+#[tokio::test]
+async fn an_albums_retention_window_is_fixed_at_creation_and_never_under_thirty_days() {
+    const DAY: u64 = 24 * 60 * 60;
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let body = |album: &str, days: u64| json!({ "album_id": album, "retention_secs": days * DAY });
+    let made = provision(&fixture, &bearer, &body(DERIVED, 90), StatusCode::CREATED).await;
+    assert_eq!(made["retention_secs"], 90 * DAY);
+    let again = provision(&fixture, &bearer, &body(DERIVED, 30), StatusCode::OK).await;
+    assert_eq!(again["retention_secs"], 90 * DAY);
+
+    let short = uuid::Uuid::now_v7().to_string();
+    let made = provision(&fixture, &bearer, &body(&short, 1), StatusCode::CREATED).await;
+    assert_eq!(made["retention_secs"], 30 * DAY);
 }

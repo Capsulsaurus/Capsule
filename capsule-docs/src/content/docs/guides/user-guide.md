@@ -80,6 +80,8 @@ CLI reference ([](/reference/cli/)) lists them all.
   The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
   per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
   of the album it was in. `capsule album default --set <id>` chooses where new photos go, on every device.
+- `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
+  30 days. It cannot be changed later.
 - `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
   keeps one in every album the copies were in. The others go to the trash.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
@@ -124,7 +126,8 @@ walk are in the library; once they are gone, so is that context.
   library on this machine and ask no server.
 - `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
 - `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
-  retention window (`--retain-days`) before they are purged.
+  retention window before they are purged: `--retain-days`, or without it as long as their album
+  keeps deleted photos.
 - `capsule trash delete --asset <id>` moves an asset to the trash on the server as well as in the
   library. An asset already in the trash, for example after `capsule cull --sweep`, keeps the
   retention window it was trashed with: `--retain-days` applies only to a fresh delete, and

@@ -292,6 +292,7 @@ async fn share(fixture: &Fixture, album: &AlbumId, owner: &str, version: u64, me
     fixture
         .albums
         .provision(AlbumRecord {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             album_id: album.clone(),
             owner_id: OwnerId::new(owner),
             protocol_version: "2026-01-01".to_owned(),

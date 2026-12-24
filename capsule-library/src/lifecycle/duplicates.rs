@@ -85,13 +85,14 @@ impl Workspace {
     /// [`LifecycleError::NotADuplicate`] for an asset that is no duplicate of `keep`, and those of
     /// [`add_to_album`](Self::add_to_album). What can be refused is refused before anything is
     /// written.
-    #[tracing::instrument(skip(self), fields(keep = %keep))]
+    #[tracing::instrument(skip(self, retain_days), fields(keep = %keep))]
     pub fn merge_duplicates(
         &mut self,
         keep: &Uuid,
         remove: &[Uuid],
-        retain_days: i64,
+        retain_days: impl Into<Option<i64>>,
     ) -> Result<MergedDuplicates> {
+        let retain_days = retain_days.into();
         self.ensure_editable(keep)?;
         let kept = self.held(keep)?;
         if asset_is_deleted(kept) {

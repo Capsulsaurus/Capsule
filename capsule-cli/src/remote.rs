@@ -3363,9 +3363,10 @@ impl AssetPusher<'_> {
         // Invariant 6 needs the album to exist and be writable before the first session
         // opens; a dry run deliberately reaches nothing, so it never provisions either.
         if !self.provisioned.contains(&bundle.album_id) {
-            let album = push::ensure_album(&self.albums, bundle.album_id)
-                .await
-                .map_err(PushError::Album)?;
+            let album =
+                push::ensure_album(&self.albums, bundle.album_id, bundle.album_retention_secs)
+                    .await
+                    .map_err(PushError::Album)?;
             self.provisioned.insert(bundle.album_id);
             summary.provisioned_albums += 1;
             if album.created {
@@ -3929,10 +3930,10 @@ pub struct TrashRequest {
     pub action: TrashAction,
     /// The assets, in the order given; repeats are dropped.
     pub assets: Vec<Uuid>,
-    /// The retention window, in days, a fresh delete signs. Unused by a restore, and by an
+    /// The retention window, in days, a fresh delete signs, or `None` for the album's. Unused by a restore, and by an
     /// asset whose latest record already is a delete: that record is resent with its own
     /// window, which the outcome's `retention_until` reports.
-    pub retain_days: i64,
+    pub retain_days: Option<i64>,
 }
 
 /// Where one asset ended up after a `capsule trash` run.

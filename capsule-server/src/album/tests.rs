@@ -26,6 +26,7 @@ fn album() -> AlbumId {
 /// A record for `who`.
 fn record(who: &OwnerId) -> AlbumRecord {
     AlbumRecord {
+        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         album_id: album(),
         owner_id: who.clone(),
         protocol_version: "2026-01-01".to_owned(),

@@ -3247,6 +3247,7 @@ impl Stand<'_> {
         ok(
             self.albums
                 .provision(AlbumRecord {
+                    retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                     album_id: row.album_id.clone(),
                     owner_id: row.owner_id.clone(),
                     protocol_version: row.protocol_version.clone(),

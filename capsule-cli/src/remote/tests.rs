@@ -1224,7 +1224,7 @@ impl LaneMock {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             return json(
                 200,
-                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true }),
+                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true, "retention_secs": 2592000 }),
             );
         }
         if line == "POST /v1/upload" {
@@ -1885,7 +1885,7 @@ fn request(action: TrashAction, asset: Uuid) -> TrashRequest {
     TrashRequest {
         action,
         assets: vec![asset],
-        retain_days: 30,
+        retain_days: Some(30),
     }
 }
 

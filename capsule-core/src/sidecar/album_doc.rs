@@ -25,6 +25,12 @@ use crate::metadata::crdt::{Lww, OrSet};
 /// The current album-document schema version.
 pub const ALBUM_DOC_SCHEMA_V1: u16 = 1;
 
+/// The shortest window an album may keep deleted photos for by default, in seconds: 30 days.
+pub const MIN_ALBUM_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// The longest, in seconds: 36 500 days. A deadline past it could not be written as a date.
+pub const MAX_ALBUM_RETENTION_SECS: u64 = 36_500 * 24 * 60 * 60;
+
 /// An album's signed label record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlbumDocV1 {
@@ -36,6 +42,10 @@ pub struct AlbumDocV1 {
     pub labels: OrSet<String>,
     /// The album's display name.
     pub name: Lww<String>,
+    /// How long the album keeps a deleted photo when the delete asks for nothing else, in seconds,
+    /// from [`MIN_ALBUM_RETENTION_SECS`] on. It is fixed when the album is made. `None` for the
+    /// shortest.
+    pub retention_secs: Option<u64>,
     /// The version of the record, counted from 1.
     pub version: u64,
     /// The hash of the version this one replaces, `None` on the first.
@@ -48,6 +58,15 @@ pub struct AlbumDocV1 {
     pub signature: Option<HybridSignature>,
 }
 
+/// The window an album keeps deleted photos for when `asked` for it: never under
+/// [`MIN_ALBUM_RETENTION_SECS`].
+#[must_use]
+pub fn album_retention_secs(asked: Option<u64>) -> u64 {
+    asked
+        .unwrap_or(MIN_ALBUM_RETENTION_SECS)
+        .clamp(MIN_ALBUM_RETENTION_SECS, MAX_ALBUM_RETENTION_SECS)
+}
+
 impl AlbumDocV1 {
     /// An empty, unsigned record for `album_id`.
     pub fn new(album_id: Uuid) -> Self {
@@ -56,6 +75,7 @@ impl AlbumDocV1 {
             album_id,
             labels: OrSet::new(),
             name: Lww::new(),
+            retention_secs: None,
             version: 1,
             replaces: None,
             unknown: BTreeMap::new(),
@@ -74,6 +94,9 @@ impl AlbumDocV1 {
             ("labels".into(), signed_doc::to_value(&self.labels)),
             ("name".into(), signed_doc::to_value(&self.name)),
         ];
+        if let Some(secs) = self.retention_secs {
+            m.push(("retention_secs".into(), Value::Integer(secs.into())));
+        }
         for (k, v) in &self.unknown {
             m.push((Value::Text(k.clone()), v.clone()));
         }
@@ -162,6 +185,7 @@ impl AlbumDocV1 {
         let album_id = signed_doc::take(&mut fields, "album_id")?;
         let labels = signed_doc::take(&mut fields, "labels")?;
         let name: Lww<String> = signed_doc::take(&mut fields, "name")?;
+        let retention_secs = signed_doc::take_opt(&mut fields, "retention_secs")?;
         let (version, replaces) = signed_doc::take_history(&mut fields)?;
         signed_doc::check_history(version, replaces.as_ref(), name.deepest())?;
         let signed_by = signed_doc::take_author(&mut fields)?;
@@ -171,6 +195,7 @@ impl AlbumDocV1 {
             album_id,
             labels,
             name,
+            retention_secs,
             version,
             replaces,
             unknown: fields,
@@ -184,8 +209,15 @@ impl AlbumDocV1 {
         self.name.get().map(String::as_str)
     }
 
+    /// How long the album keeps a deleted photo by default, in seconds, held to its bounds
+    /// whatever the record says.
+    #[must_use]
+    pub fn default_retention_secs(&self) -> u64 {
+        album_retention_secs(self.retention_secs)
+    }
+
     /// Merge another replica of the same album's record: labels by OR-set union, the name by
-    /// its register, unknown keys by a deterministic fold. What the two make of each other is
+    /// its register, the retention window by the longer one, unknown keys by a deterministic fold. What the two make of each other is
     /// [`Merged`]: `seen` is the versions verified before,
     /// and a combined record is a new, unsigned version.
     ///
@@ -203,6 +235,7 @@ impl AlbumDocV1 {
         let mut joined = self.clone();
         joined.labels.merge(&other.labels);
         joined.name.merge(&other.name);
+        joined.retention_secs = joined.retention_secs.max(other.retention_secs);
         signed_doc::merge_unknown(&mut joined.unknown, &other.unknown);
         let (settled, merged) = signed_doc::settle(self, other, joined, seen)?;
         *self = settled;
@@ -270,7 +303,10 @@ impl Versioned for AlbumDocV1 {
     }
 
     fn same_content(&self, other: &Self) -> bool {
-        self.labels == other.labels && self.name == other.name && self.unknown == other.unknown
+        self.labels == other.labels
+            && self.name == other.name
+            && self.retention_secs == other.retention_secs
+            && self.unknown == other.unknown
     }
 }
 

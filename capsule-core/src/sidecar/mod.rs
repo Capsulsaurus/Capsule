@@ -18,7 +18,10 @@ pub(crate) mod signed_doc;
 pub(crate) mod smart_album;
 pub(crate) mod stack_doc;
 
-pub use album_doc::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1};
+pub use album_doc::{
+    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, MAX_ALBUM_RETENTION_SECS, MIN_ALBUM_RETENTION_SECS,
+    album_retention_secs,
+};
 pub use capture_facts::{
     CaptureSettings, CaptureTz, MAX_CAPTION_BYTES, MAX_EXIF_TEXT_BYTES, MAX_FILE_NAME_BYTES,
     MediaSubtype, clean_exif_text, clean_file_name,

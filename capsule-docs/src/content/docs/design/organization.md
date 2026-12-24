@@ -212,7 +212,7 @@ L4. A region is a circle or a rectangle that lies wholly inside the image, in `[
 
 L5. A region has a UUIDv7 and its own label set. Its deletion is final: the tombstone absorbs every concurrent or later edit, and the id is not reused. Two live writes keep the later shape and both label sets.
 
-L6. The stack and album records follow the sidecar's rules: version first, unknown keys kept under the signature, and only fields that merge. The album record also carries the album's name, a register under the label rule, at creation and at every rename.
+L6. The stack and album records follow the sidecar's rules: version first, unknown keys kept under the signature, and only fields that merge. The album record also carries the album's name, a register under the label rule, at creation and at every rename. How long the album keeps deleted photos is in it from creation and never changes (:rule[design/organization/deletion#T2]); where two copies differ, the longer time holds.
 
 L7. A backup carries each album and stack record sealed under its album key, so a restored library recovers names and labels.
 

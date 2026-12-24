@@ -104,6 +104,9 @@ pub struct UploadBundle {
     pub asset_id: Uuid,
     /// The album the asset belongs to.
     pub album_id: Uuid,
+    /// How long the album keeps a deleted photo by default, in seconds: the server is told when it
+    /// is told of the album.
+    pub album_retention_secs: u64,
     /// The primitive bundle the manifest was produced under.
     pub crypto_suite_id: u16,
     /// The date-based wire protocol version the manifest is pinned to.
@@ -646,6 +649,7 @@ impl Workspace {
         Ok(UploadBundle {
             asset_id: asset.asset_id,
             album_id: asset.album_id,
+            album_retention_secs: self.album_retention_secs(&asset.album_id),
             crypto_suite_id: create.crypto_suite_id,
             protocol_version: create.protocol_version.clone(),
             amk_version: epoch,

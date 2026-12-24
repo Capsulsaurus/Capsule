@@ -59,9 +59,9 @@ The server holds no keys, so the deadline travels in the part of the manifest it
 
 :::rules[Retention window]{complete}
 
-T1. `retention_until` is signed into the `delete` manifest, in its server-visible envelope. Each delete states its own window, 30 days by default.
+T1. `retention_until` is signed into the `delete` manifest, in its server-visible envelope. Each delete states its own window, and one that asks for none has its album's (:rule[T2]).
 
-T2 (planned #1697). An album's policy can set a longer default.
+T2. An album keeps deleted photos for 30 days by default, or for the longer time it was made with. That is fixed when the album is made, signed into its label record ([](/design/organization/#labels)) and told to the server when it is told of the album. The first answer the server is given stands for the album's life, and one under 30 days is kept as 30.
 
 T3. The server refuses a hard purge before `retention_until`, whatever its configuration, and never purges a delete that carries none.
 
@@ -168,6 +168,7 @@ A session that is already finalizing when the delete aborts it completes, and th
 - States: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_survives_a_rebuild_still_trashed_with_its_window`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
 - Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`, `capsule-library/src/lifecycle/newer/tests.rs::an_expired_delete_of_an_asset_a_newer_version_wrote_purges_nothing`, `capsule-library/src/lifecycle/newer/tests.rs::a_purge_begun_is_not_finished_on_an_asset_a_newer_version_wrote`, `capsule-cli/src/syncstore/tests.rs::an_elapsed_window_is_no_purge_while_a_newer_record_is_held`.
 - Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_interrupted_purge_is_finished_on_the_next_open`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_marker_for_another_chain_head_purges_nothing`.
+- An album's window: :rule[T2]: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_without_a_window_has_the_albums`, `capsule-core/src/sidecar/album_doc/tests.rs::the_retention_window_is_signed_and_never_under_thirty_days`, `capsule-server/tests/albums.rs::an_albums_retention_window_is_fixed_at_creation_and_never_under_thirty_days`.
 - Server: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`, `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`, `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`.
 - Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_undoing_a_held_delete_whose_window_closed_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.
 - Not tested: a real power cut. The interrupted purge is an injected failure after the original is removed.

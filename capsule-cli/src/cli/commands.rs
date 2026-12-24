@@ -236,9 +236,10 @@ pub(crate) enum Commands {
         /// retention — swept assets stay restorable until the window elapses.
         #[arg(long)]
         sweep: bool,
-        /// Retention window, in days, the sweep's soft delete stamps
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// Retention window, in days, the sweep's soft delete stamps. Without it, each album's
+        /// own: 30 days, or what the album was made with
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
     },
     /// Move assets to the trash or restore them from it, in the library and on the server
     Trash {
@@ -454,9 +455,10 @@ pub(crate) enum TrashCommands {
         asset: Vec<Uuid>,
         /// Retention window, in days, a fresh delete signs. An asset already in the trash
         /// (for example by `capsule cull --sweep`) is resent with the window it was deleted
-        /// with; `--json` reports that window as `retention_until`.
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// with; `--json` reports that window as `retention_until`. Without it, the album's own:
+        /// 30 days, or what the album was made with.
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]

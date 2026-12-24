@@ -703,3 +703,42 @@ fn a_purged_asset_keeps_its_whole_chain_across_a_reopen() {
     assert_eq!(ws.purged_chain(&gone), Some(chain.as_slice()));
     assert_eq!(ws.purge_record(&gone), chain.last());
 }
+
+/// A delete that names no window keeps the photo for as long as its album was made to, and one
+/// that names a window has that. No album keeps deleted photos for under 30 days.
+#[test]
+fn a_delete_without_a_window_has_the_albums() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, mut ids) = library(&lib, &src, 2);
+    let refused = ws.create_album_keeping("Short", 29);
+    assert!(matches!(refused, Err(LifecycleError::AlbumRetention(29))));
+    let album = ws.create_album_keeping("Archive", 90).unwrap();
+    assert_eq!(ws.album_retention_secs(&album), 90 * 24 * 60 * 60);
+    for n in 0..2 {
+        let file = src.path().join(format!("photo-{n}.jpg"));
+        ids.push(ws.import_asset(album, &file).unwrap());
+    }
+    ws.rename_album(album, "Kept").unwrap();
+    // An app asks for 30 days every time.
+    assert_eq!(ws.at_least_the_albums(&ids[0], 7), 7);
+    assert_eq!(ws.at_least_the_albums(&ids[2], 30), 90);
+    assert_eq!(ws.at_least_the_albums(&ids[2], 120), 120);
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+
+    for (asset, asked, days) in [
+        (ids[0], None, 30),
+        (ids[1], Some(7), 7),
+        (ids[2], None, 90),
+        (ids[3], Some(7), 7),
+    ] {
+        ws.soft_delete(&asset, asked).unwrap();
+        let entry = ws.trash_entry(&asset).unwrap();
+        let window = entry
+            .retention_until
+            .unwrap()
+            .duration_since(entry.deleted_at);
+        let off = (window - SignedDuration::from_hours(24 * days)).abs();
+        assert!(off < SignedDuration::from_secs(5), "{asked:?}: {window}");
+    }
+}

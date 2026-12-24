@@ -49,6 +49,7 @@ fn the_owner_writes_without_a_seat_and_nobody_without_a_device() {
         owners_delete: false,
     };
     let album = AlbumRecord {
+        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         album_id: authority.album.clone(),
         owner_id: authority.owner.clone(),
         protocol_version: authority.protocol_pin.clone(),

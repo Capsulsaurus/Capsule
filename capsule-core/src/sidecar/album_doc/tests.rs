@@ -317,3 +317,24 @@ fn seals_under_the_amk_and_opens_only_for_its_album() {
         AlbumDocV1::open_sealed(&wire, &amk, &Uuid::from_u128(1), ALBUM_DOC_SCHEMA_V1).is_err()
     );
 }
+
+/// The window is signed, survives a round trip, and of two replicas the longer one holds. A record
+/// without one, or with one that is too short, keeps photos for 30 days.
+#[test]
+fn the_retention_window_is_signed_and_never_under_thirty_days() {
+    const DAY: u64 = 24 * 60 * 60;
+    let mut doc = AlbumDocV1::new(ALBUM);
+    let without = doc.signing_bytes();
+    assert_eq!(doc.default_retention_secs(), 30 * DAY);
+    doc.retention_secs = Some(DAY);
+    assert_eq!(doc.default_retention_secs(), 30 * DAY);
+    doc.retention_secs = Some(90 * DAY);
+    assert_eq!(doc.default_retention_secs(), 90 * DAY);
+    assert_ne!(doc.signing_bytes(), without);
+    let read = AlbumDocV1::from_canonical_slice(&doc.to_canonical_vec(), ALBUM_DOC_SCHEMA_V1);
+    assert_eq!(read.unwrap(), doc);
+
+    let mut other = AlbumDocV1::new(ALBUM);
+    other.merge(&doc, &SeenVersions::default()).unwrap();
+    assert_eq!(other.retention_secs, Some(90 * DAY));
+}

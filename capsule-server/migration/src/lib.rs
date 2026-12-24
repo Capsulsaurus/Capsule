@@ -77,6 +77,7 @@
 //!   again.
 //! - `000053` (#1481): `upload_hand_offs`, which device uploads another's bundle and until when.
 //! - `000054` (#1620): `owner_default_albums`, the album each owner pointed their imports at.
+//! - `000055` (#1697): `albums.retention_secs`, how long an album keeps a deleted photo by default.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -233,6 +234,7 @@ migrations![
     m20260902_000052_released_account_ids,
     m20260902_000053_upload_hand_offs,
     m20260902_000054_owner_default_albums,
+    m20260902_000055_album_retention,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

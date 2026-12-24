@@ -444,7 +444,7 @@ impl Device {
             device.session.clone(),
             albums_base_of(api_root),
         ));
-        push::ensure_album(&albums, default_album)
+        push::ensure_album(&albums, default_album, 0)
             .await
             .expect("the default album provisions");
         device

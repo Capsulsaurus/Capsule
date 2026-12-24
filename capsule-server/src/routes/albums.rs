@@ -22,7 +22,7 @@
 //! derived album id is unguessable before creation, and an answer that said "somebody else
 //! holds this" would turn the endpoint into an existence oracle over other accounts' ids.
 //!
-//! **No name is accepted.** The body is strict and its only field is the id, so a `name` or
+//! **No name is accepted.** The body is strict and holds the id and the album's retention window, so a `name` or
 //! `description` is a `400` rather than a silently-dropped extra: a client is told the server
 //! will not hold album titles rather than left to assume it did.
 //!
@@ -30,6 +30,7 @@
 //! is pinned to without a second call — which is the value invariant 6 will compare its next
 //! upload against.
 
+use capsule_core::sidecar::album_retention_secs;
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,11 @@ pub struct AlbumsTag;
 pub struct ProvisionAlbumRequest {
     /// The client-derived album id, as a canonical lowercase hyphenated UUID.
     pub album_id: String,
+    /// How long the album keeps a deleted photo when the delete is not the owner's or the
+    /// photo's creator's to shorten, in seconds. The first call fixes it for the album's life.
+    /// Under 30 days, and absent, it is 30 days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_secs: Option<u64>,
 }
 
 /// What provisioning did.
@@ -62,6 +68,8 @@ pub struct ProvisionAlbumResponse {
     pub album_id: String,
     /// The protocol date the album is pinned to — the server's, fixed at creation.
     pub protocol_version: String,
+    /// How long the album keeps a deleted photo by default, in seconds, as fixed at creation.
+    pub retention_secs: u64,
     /// Whether this call created the album. Advisory; both answers mean the same thing.
     pub created: bool,
 }
@@ -147,6 +155,7 @@ pub async fn provision_album(
             // The server's own protocol, never the request's. An album whose pin came
             // from a request would have invariant 6 comparing a write against itself.
             protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
+            retention_secs: album_retention_secs(request.retention_secs),
             upgrade: None,
             created_at: albums.clock().now(),
         })
@@ -237,6 +246,7 @@ fn describe(record: &AlbumRecord, created: bool) -> ProvisionAlbumResponse {
     ProvisionAlbumResponse {
         album_id: record.album_id.as_str().to_owned(),
         protocol_version: record.protocol_version.clone(),
+        retention_secs: record.retention_secs,
         created,
     }
 }

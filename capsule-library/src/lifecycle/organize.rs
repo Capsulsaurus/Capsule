@@ -211,12 +211,13 @@ impl Workspace {
     }
 
     /// The reject-**sweep**: batch-move every `Reject`-flagged, not-already-trashed managed
-    /// asset to trash — a soft delete carrying the signed `retain_days` retention window. This
-    /// is the *only* destructive step of culling and is reversible via
+    /// asset to trash — a soft delete carrying the signed `retain_days` retention window, or each its
+    /// album's for `None`. This is the *only* destructive step of culling and is reversible via
     /// [`restore`](Self::restore) until the retention window elapses. Returns the swept asset
     /// ids (sorted).
-    #[tracing::instrument(skip(self), fields(retain_days))]
-    pub fn reject_sweep(&mut self, retain_days: i64) -> Result<Vec<Uuid>> {
+    #[tracing::instrument(skip_all)]
+    pub fn reject_sweep(&mut self, retain_days: impl Into<Option<i64>>) -> Result<Vec<Uuid>> {
+        let retain_days = retain_days.into();
         let targets = self.assets_by_cull(CullFlag::Reject);
         for id in &targets {
             self.soft_delete(id, retain_days)?;

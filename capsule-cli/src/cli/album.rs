@@ -25,6 +25,10 @@ pub(crate) enum AlbumCommands {
     Create {
         /// Its name
         name: String,
+        /// How many days the album keeps deleted photos, unless a delete says otherwise. At least
+        /// 30, which is the default. It cannot be changed later
+        #[arg(long, value_name = "DAYS")]
+        keep_deleted_days: Option<u32>,
         #[command(flatten)]
         args: AlbumArgs,
     },

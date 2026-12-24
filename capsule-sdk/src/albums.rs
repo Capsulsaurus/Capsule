@@ -198,8 +198,15 @@ impl AlbumClient {
     /// Idempotent: calling it again with the same id succeeds and writes nothing. The id is
     /// sent in its canonical lowercase hyphenated form, which is the only spelling the server
     /// stores, so two devices can never produce two rows for one album.
+    ///
+    /// `retention_secs` is how long the album keeps a deleted photo by default. The server keeps
+    /// what the first call says for the album's life, and never less than 30 days.
     #[instrument(skip(self), fields(album_id = %album_id))]
-    pub async fn provision(&self, album_id: Uuid) -> Result<ProvisionedAlbum, AlbumError> {
+    pub async fn provision(
+        &self,
+        album_id: Uuid,
+        retention_secs: Option<u64>,
+    ) -> Result<ProvisionedAlbum, AlbumError> {
         let id = album_id.hyphenated().to_string();
         let answer = self
             .transport
@@ -213,7 +220,11 @@ impl AlbumClient {
                                 x_capsule_protocol:
                                     capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
                             },
-                            crate::rest::types::ProvisionAlbumRequest { album_id },
+                            crate::rest::types::ProvisionAlbumRequest {
+                                album_id,
+                                retention_secs: retention_secs
+                                    .map_or(crate::rest::Nullable::Absent, crate::rest::Nullable::Value),
+                            },
                         )
                         .await
                 }
