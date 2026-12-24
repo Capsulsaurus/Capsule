@@ -3,6 +3,7 @@
 //!
 //! [Cryptography — Devices § Safety Numbers]: https://docs/design/cryptography/devices/#safety-numbers
 
+use capsule_core::crypto::account_revocation::AccountRevocation;
 use capsule_library::lifecycle::{ContactStanding, LifecycleError, Workspace};
 use capsule_sdk::directory::DirectoryClient;
 use serde::Serialize;
@@ -46,18 +47,16 @@ pub async fn contact(
     let outcome = async {
         let client = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
         let (identity, directory) = client.fetch_author(user_id).await?;
-        if let Some(certificate) = client.account_revocation(user_id).await? {
-            match workspace.note_revocation(user_id, &certificate) {
-                Ok(_) => {}
-                // Nothing is pinned here for the account, or another key is. Not believed.
-                Err(LifecycleError::NotFound(_) | LifecycleError::UntrustedAuthor { .. }) => {
-                    tracing::warn!("the server's revocation of this account is not believed");
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
+        let certificate = client.account_revocation(user_id).await?;
+        let judge = |workspace: &mut Workspace| match &certificate {
+            Some(certificate) => believe(workspace, user_id, certificate),
+            None => Ok(()),
+        };
+        judge(workspace)?;
         if let Some(number) = number {
             workspace.verify_contact(user_id, &identity, &directory, number)?;
+            // The key it is judged by may be the one just confirmed.
+            judge(workspace)?;
         }
         Ok(Contact {
             user_id,
@@ -68,6 +67,23 @@ pub async fn contact(
     .await;
     checkpoint(store, &session).await;
     outcome
+}
+
+/// Take a certificate that ended `user_id`, when the key held here for that account signed it.
+fn believe(
+    workspace: &mut Workspace,
+    user_id: Uuid,
+    certificate: &AccountRevocation,
+) -> Result<(), RemoteError> {
+    match workspace.note_revocation(user_id, certificate) {
+        Ok(_) => Ok(()),
+        // Nothing is pinned here for the account, or another key is.
+        Err(LifecycleError::NotFound(_) | LifecycleError::UntrustedAuthor { .. }) => {
+            tracing::warn!("the server's revocation of this account is not believed");
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// End the signed-in account for good: contacts and servers take nothing new from it.

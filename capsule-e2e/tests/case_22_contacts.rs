@@ -4,7 +4,9 @@
 #![cfg(test)]
 
 use capsule_cli::remote::contacts::{self, Contact};
-use capsule_cli::remote::{self, PushOptions, RemoteConfig, RemoteError};
+use capsule_cli::remote::{
+    self, PushOptions, RemoteConfig, RemoteError, TrashAction, TrashRequest,
+};
 use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::membership::{AlbumRoster, MemberRole, RosterMember, SignedAlbumRoster};
@@ -118,6 +120,26 @@ async fn e2e_case_22_two_people_compare_one_number() {
     assert_eq!(again.standing, ContactStanding::Verified);
 }
 
+/// Bob compares the number with Alice only after she ended her account: the certificate counts from
+/// the moment her key is confirmed.
+#[tokio::test]
+async fn e2e_case_22_a_number_compared_after_the_end_shows_the_end() {
+    let server = Box::pin(Server::boot()).await;
+    let remote = config(&server);
+    let mut alice = Box::pin(Person::new(&server, "alice")).await;
+    let mut bob = Box::pin(Person::new(&server, "bob")).await;
+    Box::pin(share(&server, &mut alice.device, &bob.device)).await;
+    contacts::end_account(&remote, &alice.store, &alice.device.workspace)
+        .await
+        .expect("the account is ended");
+    let seen = bob.look_up(&remote, &alice, None).await.expect("Alice");
+    let compared = bob
+        .look_up(&remote, &alice, Some(&seen.safety_number))
+        .await
+        .expect("the numbers are the same");
+    assert_eq!(compared.standing, ContactStanding::Ended);
+}
+
 /// Bob, who knew Alice, takes nothing new from her account, and her server no upload.
 #[tokio::test]
 async fn e2e_case_22_an_ended_account_is_ended_for_contacts_and_for_the_server() {
@@ -135,6 +157,16 @@ async fn e2e_case_22_an_ended_account_is_ended_for_contacts_and_for_the_server()
         .await
         .expect("the numbers are the same");
 
+    let trashed = alice.device.import_jpeg("trashed.jpg");
+    let first = remote::push(
+        &remote,
+        &alice.store,
+        &mut alice.device.workspace,
+        PushOptions::default(),
+    )
+    .await
+    .expect("the photo is pushed");
+    assert_eq!(first.failed_assets, 0, "{first:#?}");
     for _ in 0..2 {
         contacts::end_account(&remote, &alice.store, &alice.device.workspace)
             .await
@@ -142,6 +174,17 @@ async fn e2e_case_22_an_ended_account_is_ended_for_contacts_and_for_the_server()
     }
     let ended = bob.look_up(&remote, &alice, None).await.expect("Alice");
     assert_eq!(ended.standing, ContactStanding::Ended);
+
+    // The owner still deletes what the server has, and that alone.
+    let delete = TrashRequest {
+        action: TrashAction::Delete,
+        assets: vec![trashed],
+        retain_days: 30,
+    };
+    let deleted = remote::trash(&remote, &alice.store, &mut alice.device.workspace, &delete)
+        .await
+        .expect("the run");
+    assert_eq!(deleted.applied, 1, "{deleted:#?}");
 
     alice.device.import_jpeg("after.jpg");
     let pushed = remote::push(

@@ -328,6 +328,13 @@ impl Workspace {
             .ok_or(LifecycleError::UnknownAuthor(*user_id))
     }
 
+    /// Whether this device holds a certificate that ended `user_id`.
+    pub(super) fn author_ended(&self, user_id: &Uuid) -> Result<bool> {
+        Ok(self
+            .known_author(user_id)?
+            .is_some_and(|known| known.revoked.is_some()))
+    }
+
     /// What this device holds of `user_id`, itself included. A file that does not read is an
     /// error and not a first contact, which would pin whatever key came next.
     fn known_author(&self, user_id: &Uuid) -> Result<Option<KnownAuthor>> {

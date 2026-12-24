@@ -329,7 +329,7 @@ C2. A user who has lost the recovery secret as well can only end the account (`c
 
 C3. The server takes a certificate only from the account's current identity key. From then on it refuses every directory of the account and every upload, roster and album upgrade its devices sign, and ends every other session. Reading and exporting go on, and so does deleting: a device the last directory lists may still sign the owner's own delete, and nothing else. A delete that follows an edit the server never got cannot be taken, because the edit is refused.
 
-C4. A client checks a certificate against the identity key it pinned, keeps it across restarts, and then takes nothing new from the account. What the account signed before still verifies.
+C4. A client checks a certificate against the identity key it pinned, keeps it across restarts, and then takes nothing new from the account. What the account signed before still verifies. That covers its albums' group documents too. A certificate it could not judge, because it had pinned no key, is judged again once the user compares the safety number.
 
 :::
 
@@ -392,7 +392,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
 - Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
-- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`.
+- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_goes_on_after_the_account_ended`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
 
 ## Gaps
 
