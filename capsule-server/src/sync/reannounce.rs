@@ -88,7 +88,7 @@ use crate::index::{
     AssetRow, AssetState, BlobRef, FeedPosition, LifecycleOp, NamedBlobs, OpAction, OpBlob,
     OpOutcome, RestoreOutcome, restore_window_closed,
 };
-use crate::ledger::{LedgerEvent, manifest};
+use crate::ledger::{LedgerEvent, OwnerLedger, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
 use crate::upload::checkpoint::{self, Verdict};
@@ -185,6 +185,62 @@ pub struct Reannounce<'a> {
     pub attestation: &'a AttestationContext,
     /// Quota attribution for the restored blobs.
     pub quotas: &'a dyn QuotaStore,
+    /// When the owner ledgers first recorded each restore, read once for one request.
+    pub received: &'a FirstReceived,
+}
+
+/// When each owner's ledger first recorded each `trash-restore`, by its asset and record.
+///
+/// Reading a ledger takes its owner's lock and decodes all of it, so one request reads each at most
+/// once, however many late restores it announces. What the request itself appends since is received
+/// now, which is what a restore without an entry is judged by.
+#[derive(Debug, Default)]
+pub struct FirstReceived(tokio::sync::Mutex<BTreeMap<OwnerId, ReceivedRestores>>);
+
+type ReceivedRestores = BTreeMap<(String, Hash32), Timestamp>;
+
+impl FirstReceived {
+    async fn of(
+        &self,
+        ledger: &dyn OwnerLedger,
+        owner: &OwnerId,
+        asset: &AssetId,
+        hash: Hash32,
+    ) -> Result<Option<Timestamp>, Unavailable> {
+        let mut read = self.0.lock().await;
+        if !read.contains_key(owner) {
+            let scan = ledger
+                .scan(owner)
+                .await
+                .map_err(|error| Unavailable(format!("read the owner ledger: {error}")))?;
+            let mut restores = ReceivedRestores::new();
+            for entry in scan.entries {
+                let LedgerEvent::Lifecycle {
+                    asset_id,
+                    action,
+                    manifest_hash: Some(hash),
+                    ..
+                } = entry.core.event
+                else {
+                    continue;
+                };
+                if action != OpAction::TrashRestore.as_str() {
+                    continue;
+                }
+                let Ok(at) = entry.core.recorded_at.parse::<Timestamp>() else {
+                    continue;
+                };
+                let first = restores.entry((asset_id, hash)).or_insert(at);
+                *first = at.min(*first);
+            }
+            tracing::debug!(%owner, restores = restores.len(), "read when an owner's restores were received");
+            read.insert(owner.clone(), restores);
+        }
+        let key = (asset.as_str().to_owned(), hash);
+        Ok(read
+            .get(owner)
+            .and_then(|restores| restores.get(&key).copied()))
+    }
 }
 
 /// One manifest of the walked chain, newest first.
@@ -921,24 +977,8 @@ async fn first_received(
     hash: Hash32,
     now: Timestamp,
 ) -> Result<Timestamp, Unavailable> {
-    let scan = context
-        .attestation
-        .ledger()
-        .scan(owner)
-        .await
-        .map_err(|error| Unavailable(format!("read the owner ledger: {error}")))?;
-    let received = scan
-        .entries
-        .iter()
-        .filter(|entry| {
-            matches!(
-                &entry.core.event,
-                LedgerEvent::Lifecycle { asset_id, manifest_hash, .. }
-                    if asset_id == asset.as_str() && *manifest_hash == Some(hash)
-            )
-        })
-        .filter_map(|entry| entry.core.recorded_at.parse::<Timestamp>().ok())
-        .min();
+    let ledger = context.attestation.ledger();
+    let received = context.received.of(ledger, owner, asset, hash).await?;
     tracing::info!(%asset, ?received, "a restore came back after the window of its delete");
     Ok(received.map_or(now, |received| received.min(now)))
 }

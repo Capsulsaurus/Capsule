@@ -20,9 +20,9 @@ use crate::gc::Mode;
 use crate::index::AssetIndex as _;
 use crate::index::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use crate::index::memory::InMemoryAssetIndex;
+use crate::ledger::InMemoryLedger;
 use crate::ledger::rebuild::{RebuildContext, rebuild};
 use crate::ledger::replay::LedgerKeys;
-use crate::ledger::{InMemoryLedger, OwnerLedger as _};
 use crate::quota::InMemoryQuota;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
 use crate::upload::{
@@ -265,19 +265,25 @@ impl Server {
         .await;
     }
 
-    fn context(&self) -> Reannounce<'_> {
+    /// What one request reads, with a cache of its own.
+    fn context<'a>(&'a self, received: &'a FirstReceived) -> Reannounce<'a> {
         Reannounce {
             upload: &self.upload,
             attestation: &self.attestation,
             quotas: self.quotas.as_ref(),
+            received,
         }
     }
 
     async fn reannounce(&self, caller: Uuid, bytes: &[u8]) -> Answer {
         self.ledger_alices_directory().await;
-        reannounce(self.context(), &UserId::new(caller.to_string()), bytes)
-            .await
-            .expect("decided")
+        reannounce(
+            self.context(&FirstReceived::default()),
+            &UserId::new(caller.to_string()),
+            bytes,
+        )
+        .await
+        .expect("decided")
     }
 
     async fn store(&self, bytes: &[u8]) -> ContentAddress {
@@ -1199,7 +1205,12 @@ async fn an_advance_over_a_manifest_that_cannot_be_flushed_applies_nothing() {
     let delete = asset.after(&update, Action::Delete);
     server.blobs.fail_flush_of(&found);
 
-    let answer = reannounce(server.context(), &UserId::new(alice().to_string()), &delete).await;
+    let answer = reannounce(
+        server.context(&FirstReceived::default()),
+        &UserId::new(alice().to_string()),
+        &delete,
+    )
+    .await;
     assert!(answer.is_err(), "{answer:?}");
     assert_eq!(
         server.index.read(&asset.asset_id()).await.expect("read"),
@@ -1249,7 +1260,12 @@ async fn an_unanswering_authority_is_unavailable_not_a_refusal() {
         .down
         .store(true, std::sync::atomic::Ordering::SeqCst);
 
-    let outcome = reannounce(server.context(), &UserId::new(alice().to_string()), &create).await;
+    let outcome = reannounce(
+        server.context(&FirstReceived::default()),
+        &UserId::new(alice().to_string()),
+        &create,
+    )
+    .await;
     assert!(outcome.is_err(), "got {outcome:?}");
 }
 
@@ -1734,6 +1750,33 @@ async fn a_restore_received_in_time_is_taken_after_the_window() {
         };
         assert_eq!(row.state, state);
     }
+}
+
+/// A request reads an owner's ledger once, whatever it asks of it: a later entry is not seen.
+#[tokio::test]
+async fn one_request_reads_an_owners_ledger_once() {
+    let server = Server::new();
+    let asset = Asset::new("read-once");
+    let (chain, _) = moved(&asset, &[Action::Delete, Action::TrashRestore]);
+    ledger_unanswered(&server, &asset, &chain[2]).await;
+    let owner = OwnerId::new(alice().to_string());
+    let received = FirstReceived::default();
+    let first = async |received: &FirstReceived, record: &[u8]| {
+        received
+            .of(
+                server.ledger.as_ref(),
+                &owner,
+                &asset.asset_id(),
+                hash_bytes(record),
+            )
+            .await
+            .expect("read")
+    };
+    assert_eq!(first(&received, &chain[2]).await, Some(at()));
+    let another = asset.after(&chain[0], Action::TrashRestore);
+    ledger_unanswered(&server, &asset, &another).await;
+    assert_eq!(first(&received, &another).await, None);
+    assert_eq!(first(&FirstReceived::default(), &another).await, Some(at()));
 }
 
 /// The ledger holds no holds, so a rebuild cannot tell that one kept a released record. It keeps
