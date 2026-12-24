@@ -48,6 +48,7 @@ fn record(
     ik: &HybridSigningKey,
 ) -> PublishedDirectory {
     PublishedDirectory {
+        revoked: None,
         user_id: user.clone(),
         directory_version: version,
         document,

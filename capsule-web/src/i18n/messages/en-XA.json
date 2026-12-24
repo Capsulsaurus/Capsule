@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "[Çåþšûļé çöûļðñ'ţ ŕéåçĥ ţĥåţ þĥöţö ƒîļé. Þļéåšé ţŕý åĝåîñ. one two three four five]",
   "error.client.unclassified": "[Šöɱéţĥîñĝ ŵéñţ ŵŕöñĝ. one two three]",
   "error.client.unexpected": "[Çåþšûļé ŕåñ îñţö åñ ûñéẋþéçţéð þŕöƀļéɱ. one two three four]",
+  "error.directory.account_ended": "[Ţĥé öŵñéŕ éñðéð ţĥîš åççöûñţ. Îţ çåññöţ åðð åñýţĥîñĝ ñéŵ. one two three four five]",
   "error.directory.identity_mismatch": "[Ţĥîš ðéṽîçé ļîšţ îš šîĝñéð ƀý å ðîƒƒéŕéñţ åççöûñţ ķéý. one two three four]",
   "error.directory.malformed": "[Ţĥé ðéṽîçé ļîšţ çöûļð ñöţ ƀé ŕéåð. one two three]",
   "error.directory.not_published": "[Ţĥîš åççöûñţ ĥåšñ'ţ þûƀļîšĥéð å ðéṽîçé ļîšţ ýéţ. one two three four]",

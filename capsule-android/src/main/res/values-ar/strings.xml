@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">تعذّر على Capsule الوصول إلى ملف الصورة. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_client_unclassified">حدث خطأ ما.</string>
     <string name="error_client_unexpected">واجه Capsule مشكلة غير متوقعة.</string>
+    <string name="error_directory_account_ended">أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد.</string>
     <string name="error_directory_identity_mismatch">قائمة الأجهزة هذه موقّعة بمفتاح حساب مختلف.</string>
     <string name="error_directory_malformed">تعذّرت قراءة قائمة الأجهزة.</string>
     <string name="error_directory_not_published">لم ينشر هذا الحساب قائمة أجهزة بعد.</string>

@@ -7,8 +7,9 @@
 //! checking a proof of loss has no account here at all. Requiring a credential to fetch the key
 //! that checks the server's own liability would let the server decline to be checked.
 //!
-//! Nothing here is user-scoped. The registry's rule is explicit — *never a user list* — and this
-//! record is server-scoped by construction: it carries an origin and public keys.
+//! The registry's rule is explicit — *never a user list*. Every record is server-scoped but one:
+//! [`account_revocation`] answers for a single id the caller already has, and only for an account
+//! its owner ended.
 //!
 //! # The history is append-only, and why that is the whole record
 //!
@@ -40,15 +41,17 @@ use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::{AttestationContext, rotation};
+use crate::directory::DeviceDirectoryContext;
 use crate::discovery::revocation::MAX_STALENESS;
 use crate::discovery::{DeprecationAnnouncement, DiscoveryContext};
 use crate::problem::RetryAfterHeader;
+use crate::store::UserId;
 
 /// The discovery surface: what a client or peer can learn without an account.
 #[derive(Tag)]
 #[tag(
     name = "well-known",
-    description = "Public, server-scoped discovery records. Never a user list."
+    description = "Public discovery records. Never a user list."
 )]
 pub struct WellKnownTag;
 
@@ -344,4 +347,81 @@ fn announcement(from: &DeprecationAnnouncement) -> DeprecationResponse {
         cutoff: from.cutoff.to_string(),
         detail_url: from.detail_url.clone(),
     }
+}
+
+/// The account asked about.
+#[derive(PathParams, Schema)]
+pub struct AccountRevocationPath {
+    /// The account id.
+    pub user_id: String,
+}
+
+/// The `.well-known/capsule/account-revocations/{user_id}` record.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct AccountRevocationResponse {
+    /// The certificate, canonical CBOR signed by the account's identity key, base64. A reader
+    /// checks it against the identity key it already holds for the account.
+    pub certificate: String,
+}
+
+/// Why no certificate is served.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum AccountRevocationError {
+    /// No account of that id was ended here. An account in use and an id nobody has are one answer.
+    #[error("no account of this id was ended")]
+    #[problem(status = 404, title = "Not found")]
+    NotEnded {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The store could not answer, which says nothing about the account.
+    #[error("the account revocations could not be read")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
+}
+
+/// Serve the certificate that ended an account.
+///
+/// Public, since whoever should stop trusting the account may have no account here. It answers for
+/// one id at a time, and only for an ended account, so it lists nobody and does not tell whether an
+/// id is in use.
+#[kynos::get(
+    "/.well-known/capsule/account-revocations/{user_id}",
+    operation_id = "account_revocation",
+    tag = WellKnownTag
+)]
+pub async fn account_revocation(
+    Inject(directories): Inject<DeviceDirectoryContext>,
+    Path(path): Path<AccountRevocationPath>,
+) -> Result<Json<AccountRevocationResponse>, AccountRevocationError> {
+    let published = directories
+        .store()
+        .fetch(&UserId::new(&path.user_id))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "an account revocation could not be looked up");
+            AccountRevocationError::Unavailable {
+                retry: RetryAfterHeader::outage(),
+                code: error_codes::DIRECTORY_UNAVAILABLE.into(),
+            }
+        })?;
+    published
+        .and_then(|published| published.revoked)
+        .map(|certificate| {
+            Json(AccountRevocationResponse {
+                certificate: BASE64.encode(certificate),
+            })
+        })
+        .ok_or_else(|| AccountRevocationError::NotEnded {
+            code: error_codes::DIRECTORY_NOT_PUBLISHED.into(),
+        })
 }

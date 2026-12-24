@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Cette liste d'appareils est signée par une autre clé de compte.",
     "origin": "machine",

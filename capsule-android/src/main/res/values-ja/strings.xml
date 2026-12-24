@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule はその写真ファイルにアクセスできませんでした。もう一度お試しください。</string>
     <string name="error_client_unclassified">問題が発生しました。</string>
     <string name="error_client_unexpected">Capsule で予期しない問題が発生しました。</string>
+    <string name="error_directory_account_ended">所有者がこのアカウントを終了しました。新しいものは追加できません。</string>
     <string name="error_directory_identity_mismatch">このデバイス一覧は別のアカウントキーで署名されています。</string>
     <string name="error_directory_malformed">デバイス一覧を読み取れませんでした。</string>
     <string name="error_directory_not_published">このアカウントはまだデバイス一覧を公開していません。</string>

@@ -61,8 +61,8 @@ use capsule_server::blob::{
 };
 use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
-    DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
-    PublishedDirectory, Succession,
+    DeviceDirectoryContext, DeviceDirectoryStore, EndOutcome, InMemoryDeviceDirectory,
+    PublishOutcome, PublishedDirectory, Succession,
 };
 use capsule_server::discovery::revocation::{
     PublishedRevocations, RevocationList, RevokeFuture, RevokedToken,
@@ -4553,6 +4553,18 @@ impl DeviceDirectoryStore for SwitchableDirectories {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.publish(record, after)
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.revoke(user, identity_key, certificate)
     }
 
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>> {

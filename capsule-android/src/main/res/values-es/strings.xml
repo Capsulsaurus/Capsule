@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule no pudo acceder a ese archivo de foto. Inténtalo de nuevo.</string>
     <string name="error_client_unclassified">Algo salió mal.</string>
     <string name="error_client_unexpected">Capsule se encontró con un problema inesperado.</string>
+    <string name="error_directory_account_ended">El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo.</string>
     <string name="error_directory_identity_mismatch">Esta lista de dispositivos está firmada con una clave de cuenta diferente.</string>
     <string name="error_directory_malformed">No se pudo leer la lista de dispositivos.</string>
     <string name="error_directory_not_published">Esta cuenta aún no ha publicado una lista de dispositivos.</string>

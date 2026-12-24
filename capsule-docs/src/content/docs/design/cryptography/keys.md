@@ -8,6 +8,7 @@ audit:
   basis: sha256:a990186df3dc3ae992f068e66385860bd5b9427d3c3cb8b16f089848d3929266
   review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
+  - capsule-core/src/crypto/account_revocation.rs
   - capsule-core/src/crypto/keys/master.rs
   - capsule-core/src/crypto/keys/master/**
   - capsule-core/src/crypto/keys/keystore.rs
@@ -122,7 +123,7 @@ I2. Its private half is stored only sealed under the master key, for that accoun
 
 I3. Contacts compare identity keys by safety numbers ([](/design/cryptography/devices/#safety-numbers)). The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
 
-I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
+I4. An account is ended by a revocation certificate that its identity key signs, served to anyone at `/.well-known/capsule/account-revocations/{user_id}`. It is irreversible and the last resort when the recovery secret is lost too. It names no successor, because a thief with the key could name one.
 
 I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, a change of account id, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
 
@@ -323,9 +324,19 @@ Whoever has the master key can open the identity key, so a compromised master ke
 
 C1. From a device the user trusts, with the recovery secret: replace the identity key and the master key, which revokes every other device, and then push, which opens a new epoch in every album the account owns. An album of another account is that owner's to re-key ([](/design/mls-resilience/#group-re-keying-ceremony)).
 
-C2. A user who has lost the recovery secret as well can only reset the account.
+C2. A user who has lost the recovery secret as well can only end the account (`capsule auth end-account`, :rule[I4]) and register a new one.
+
+C3. The server takes a certificate only from the account's current identity key. From then on it refuses every directory of the account and every upload, roster and album upgrade its devices sign, and ends every other session. Reading, exporting and deleting go on.
+
+C4. A client checks a certificate against the identity key it pinned, keeps it across restarts, and then takes nothing new from the account. What the account signed before still verifies.
 
 :::
+
+What ending an account does not do:
+
+- **It proves nothing about who asked.** A thief with the identity key can end the account too. The owner loses writes and keeps everything else.
+- **It does not reach a contact by itself.** A client asks when its user looks the contact up (`capsule contact show`), and a hostile server can answer that there is no certificate. The owner tells their contacts outside Capsule.
+- **It binds only the server that has it.** Deleting the account there deletes the certificate. Clients that saw it keep it.
 
 What the attacker already has stays readable. What its devices signed before revocation stays in the history, under their names. Writes after the response are clean.
 
@@ -380,6 +391,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
 - Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
+- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`.
 
 ## Gaps
 

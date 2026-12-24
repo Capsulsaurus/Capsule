@@ -7987,6 +7987,10 @@
     "message": "Capsule ran into an unexpected problem.",
     "context": "Client-side code for an error the app never expected to see (something other than a typed Capsule error was thrown). Presented as a defect: offer a support report rather than a retry."
   },
+  "error.directory.account_ended": {
+    "message": "The owner ended this account. It cannot add anything new.",
+    "context": "HTTP 410 on publishing a device list for an account whose owner published a revocation certificate. Permanent: nothing takes it back. What the account already holds can still be read, exported and deleted."
+  },
   "error.directory.identity_mismatch": {
     "message": "This device list is signed by a different account key.",
     "context": "HTTP 403 on POST /v1/auth/devices/directory (threat-model invariant 23): the document is well-formed and correctly signed, but under a key that is not this account's identity anchor. The anchor is established by the account's first published directory and is immutable after it. The refusal deliberately says nothing about the stored anchor."

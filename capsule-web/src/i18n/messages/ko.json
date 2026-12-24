@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule이 해당 사진 파일에 접근하지 못했습니다. 다시 시도해 주세요.",
   "error.client.unclassified": "문제가 발생했습니다.",
   "error.client.unexpected": "Capsule에 예기치 않은 문제가 발생했습니다.",
+  "error.directory.account_ended": "소유자가 이 계정을 종료했습니다. 새로운 항목을 추가할 수 없습니다.",
   "error.directory.identity_mismatch": "이 기기 목록은 다른 계정 키로 서명되었습니다.",
   "error.directory.malformed": "기기 목록을 읽을 수 없습니다.",
   "error.directory.not_published": "이 계정은 아직 기기 목록을 게시하지 않았습니다.",

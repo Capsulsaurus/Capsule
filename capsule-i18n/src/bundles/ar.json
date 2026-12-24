@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "تعذّر على Capsule الوصول إلى ملف الصورة. يُرجى المحاولة مرة أخرى.",
   "error.client.unclassified": "حدث خطأ ما.",
   "error.client.unexpected": "واجه Capsule مشكلة غير متوقعة.",
+  "error.directory.account_ended": "أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد.",
   "error.directory.identity_mismatch": "قائمة الأجهزة هذه موقّعة بمفتاح حساب مختلف.",
   "error.directory.malformed": "تعذّرت قراءة قائمة الأجهزة.",
   "error.directory.not_published": "لم ينشر هذا الحساب قائمة أجهزة بعد.",

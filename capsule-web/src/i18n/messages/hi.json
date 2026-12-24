@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule उस फ़ोटो फ़ाइल तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।",
   "error.client.unclassified": "कुछ गड़बड़ हो गई।",
   "error.client.unexpected": "Capsule में एक अनपेक्षित समस्या आ गई।",
+  "error.directory.account_ended": "मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।",
   "error.directory.identity_mismatch": "यह डिवाइस सूची किसी दूसरी खाता कुंजी से हस्ताक्षरित है।",
   "error.directory.malformed": "डिवाइस सूची पढ़ी नहीं जा सकी।",
   "error.directory.not_published": "इस खाते ने अभी तक डिवाइस सूची प्रकाशित नहीं की है।",

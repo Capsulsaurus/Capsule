@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.",
     "origin": "machine",

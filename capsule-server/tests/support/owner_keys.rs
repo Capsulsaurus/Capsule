@@ -90,6 +90,7 @@ impl Owner {
             .directories
             .publish(
                 PublishedDirectory {
+                    revoked: None,
                     user_id: user,
                     directory_version: version,
                     document: self.directory(version, revoked, None, Vec::new()),

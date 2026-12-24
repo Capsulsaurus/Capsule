@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule 無法存取該相片檔案，請重試。",
   "error.client.unclassified": "發生錯誤。",
   "error.client.unexpected": "Capsule 遇到未預期的問題。",
+  "error.directory.account_ended": "擁有者已終止此帳戶。它無法再新增任何內容。",
   "error.directory.identity_mismatch": "此裝置清單是由另一個帳號金鑰簽署的。",
   "error.directory.malformed": "無法讀取裝置清單。",
   "error.directory.not_published": "該帳戶尚未發布裝置清單。",

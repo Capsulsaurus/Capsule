@@ -3217,6 +3217,7 @@ pub(crate) fn stand_directory(
         unknown: std::collections::BTreeMap::new(),
     };
     PublishedDirectory {
+        revoked: None,
         user_id: user.clone(),
         directory_version: version,
         document: capsule_core::cbor::to_canonical_vec(&core.sign(&key))

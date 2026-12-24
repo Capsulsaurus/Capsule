@@ -1,9 +1,10 @@
-//! Case 22: two people who share an album make sure of each other's keys (#1581), over the booted
+//! Case 22: two people who share an album make sure of each other's keys (#1581), and one of them
+//! ends an account whose keys were stolen (#1584), over the booted
 //! server and the commands' own flows.
 #![cfg(test)]
 
 use capsule_cli::remote::contacts::{self, Contact};
-use capsule_cli::remote::{RemoteConfig, RemoteError};
+use capsule_cli::remote::{self, PushOptions, RemoteConfig, RemoteError};
 use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::membership::{AlbumRoster, MemberRole, RosterMember, SignedAlbumRoster};
@@ -46,7 +47,7 @@ impl Person {
     }
 }
 
-fn remote(server: &Server) -> RemoteConfig {
+fn config(server: &Server) -> RemoteConfig {
     RemoteConfig {
         auth_endpoint: server.auth_base(),
         sync_endpoint: server.base_url().to_owned(),
@@ -84,7 +85,7 @@ async fn share(server: &Server, alice: &mut Device, bob: &Device) {
 #[tokio::test]
 async fn e2e_case_22_two_people_compare_one_number() {
     let server = Box::pin(Server::boot()).await;
-    let remote = remote(&server);
+    let remote = config(&server);
     let mut alice = Box::pin(Person::new(&server, "alice")).await;
     let mut bob = Box::pin(Person::new(&server, "bob")).await;
     let stranger = bob.look_up(&remote, &alice, None).await;
@@ -115,4 +116,43 @@ async fn e2e_case_22_two_people_compare_one_number() {
     assert_eq!(compared.standing, ContactStanding::Verified);
     let again = bob.look_up(&remote, &alice, None).await.expect("Alice");
     assert_eq!(again.standing, ContactStanding::Verified);
+}
+
+/// Bob, who knew Alice, takes nothing new from her account, and her server no upload.
+#[tokio::test]
+async fn e2e_case_22_an_ended_account_is_ended_for_contacts_and_for_the_server() {
+    let server = Box::pin(Server::boot()).await;
+    let remote = config(&server);
+    let mut alice = Box::pin(Person::new(&server, "alice")).await;
+    let mut bob = Box::pin(Person::new(&server, "bob")).await;
+    Box::pin(share(&server, &mut alice.device, &bob.device)).await;
+    let number = bob
+        .look_up(&remote, &alice, None)
+        .await
+        .expect("Alice")
+        .safety_number;
+    bob.look_up(&remote, &alice, Some(&number))
+        .await
+        .expect("the numbers are the same");
+
+    for _ in 0..2 {
+        contacts::end_account(&remote, &alice.store, &alice.device.workspace)
+            .await
+            .expect("the account is ended, and ending it again is no error");
+    }
+    let ended = bob.look_up(&remote, &alice, None).await.expect("Alice");
+    assert_eq!(ended.standing, ContactStanding::Ended);
+
+    alice.device.import_jpeg("after.jpg");
+    let pushed = remote::push(
+        &remote,
+        &alice.store,
+        &mut alice.device.workspace,
+        PushOptions::default(),
+    )
+    .await;
+    let nothing_landed = pushed
+        .as_ref()
+        .map_or(true, |summary| summary.uploaded_blobs == 0);
+    assert!(nothing_landed, "{pushed:#?}");
 }

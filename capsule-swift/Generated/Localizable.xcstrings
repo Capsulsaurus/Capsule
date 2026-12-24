@@ -166637,6 +166637,88 @@
         }
       }
     },
+    "error.directory.account_ended": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنهى المالك هذا الحساب. لا يمكنه إضافة أي شيء جديد."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The owner ended this account. It cannot add anything new."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者がこのアカウントを終了しました。新しいものは追加できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소유자가 이 계정을 종료했습니다. 새로운 항목을 추가할 수 없습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O proprietário encerrou esta conta. Ela não pode adicionar nada novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Владелец закрыл этот аккаунт навсегда. Добавить что-либо новое нельзя."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者已终止此账户。它无法再添加任何新内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "擁有者已終止此帳戶。它無法再新增任何內容。"
+          }
+        }
+      }
+    },
     "error.directory.identity_mismatch": {
       "localizations": {
         "ar": {

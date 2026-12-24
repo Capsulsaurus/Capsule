@@ -135,7 +135,7 @@ design/authentication	C1	0f8884fc0ffe8d2a
 design/authentication	C2	159f7f4319a0fa86
 design/authentication	C3	c5f6bcb075351815
 design/authentication	C4	14fa2574c29dac3a
-design/authentication	D1	8fc59f995c5c2e2f
+design/authentication	D1	4f7e1db7a032b7d0
 design/authentication	D2	e868a85dbf077c92
 design/authentication	D3	2c5b3da7dd2fed73
 design/authentication	I1	4b02693bcf00dfc7
@@ -549,11 +549,13 @@ design/cryptography/encryption	W5	d04b41f830f2bbbc
 design/cryptography/encryption	W6	2857fcbc00a35e6f
 design/cryptography/encryption	W7	cb9891806753963a
 design/cryptography/keys	C1	9f8c2ae0558bb1be
-design/cryptography/keys	C2	317e263e795bffaf
+design/cryptography/keys	C2	aade19b58435ed8c
+design/cryptography/keys	C3	dc2b2b14c1ba4e5c
+design/cryptography/keys	C4	a8b56aeb53469b67
 design/cryptography/keys	I1	536196751f32913d
 design/cryptography/keys	I2	a0ed490386d72e3f
 design/cryptography/keys	I3	2fa1e512eb948652
-design/cryptography/keys	I4	df51112497badb24
+design/cryptography/keys	I4	b5385b4a89a154ad
 design/cryptography/keys	I5	b215edd7bf419edb
 design/cryptography/keys	K1	bf3570ccc7344708
 design/cryptography/keys	K2	d7e464f1d1f08e33

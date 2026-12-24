@@ -85,7 +85,7 @@ Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails
 
 ## Validation
 
-`conformance.rs::every_declared_response_is_exercised`, `conformance.rs::the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen`, `conformance.rs::the_protocol_window_rides_every_response_on_the_wire`, `conformance.rs::the_bearer_scheme_is_one_component_and_every_secured_operation_names_it`, `conformance.rs::no_album_schema_carries_a_plaintext_title` and `conformance.rs::the_document_declares_openapi_32`. `mise run openapi-check-kynos` fails when the document and the server disagree.
+`conformance.rs::every_declared_response_is_exercised`, `conformance.rs::the_handshake_is_declared_on_every_operation_but_the_exempt_sixteen`, `conformance.rs::the_protocol_window_rides_every_response_on_the_wire`, `conformance.rs::the_bearer_scheme_is_one_component_and_every_secured_operation_names_it`, `conformance.rs::no_album_schema_carries_a_plaintext_title` and `conformance.rs::the_document_declares_openapi_32`. `mise run openapi-check-kynos` fails when the document and the server disagree.
 
 `client/wire/tests.rs::only_the_transport_names_the_http_library` fails when an SDK module builds a request itself.
 

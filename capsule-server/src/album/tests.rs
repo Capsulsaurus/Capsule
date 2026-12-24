@@ -184,6 +184,7 @@ async fn invariant_seven_reads_the_directory_in_force() {
     directories
         .publish(
             PublishedDirectory {
+                revoked: None,
                 user_id: user.clone(),
                 directory_version: 1,
                 document: directory(&user, device, "2026-03-04T05:06:07Z", None),
@@ -241,6 +242,7 @@ async fn a_revoked_device_may_not_sign_new_manifests() {
     directories
         .publish(
             PublishedDirectory {
+                revoked: None,
                 user_id: user.clone(),
                 directory_version: 1,
                 document: directory(

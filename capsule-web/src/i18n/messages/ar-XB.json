@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "\u200f\u202eCapsule couldn't reach that photo file. Please try again.\u202c\u200f",
   "error.client.unclassified": "\u200f\u202eSomething went wrong.\u202c\u200f",
   "error.client.unexpected": "\u200f\u202eCapsule ran into an unexpected problem.\u202c\u200f",
+  "error.directory.account_ended": "\u200f\u202eThe owner ended this account. It cannot add anything new.\u202c\u200f",
   "error.directory.identity_mismatch": "\u200f\u202eThis device list is signed by a different account key.\u202c\u200f",
   "error.directory.malformed": "\u200f\u202eThe device list could not be read.\u202c\u200f",
   "error.directory.not_published": "\u200f\u202eThis account hasn't published a device list yet.\u202c\u200f",

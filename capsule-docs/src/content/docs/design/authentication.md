@@ -195,7 +195,7 @@ A handle has the form `user@server.tld`. Discovery documents describe the server
 
 :::rules[Discovery]{complete}
 
-D1. Every `.well-known/capsule/*` path is public, takes no credential and never enumerates users. A new path adds a row below.
+D1. Every `.well-known/capsule/*` path is public, takes no credential and never enumerates users: a record about one account answers only for an id the caller already has. A new path adds a row below.
 
 D2. Reading another account's device directory requires a session. A federation capability opens only the federated reads ([](/design/federation/#federation-capabilities)).
 
@@ -208,6 +208,7 @@ D3 (planned #1612). Anonymous WebFinger returns only what the user opted into, b
 | `server-info`                     | API base, authentication and federation endpoints, server signing key, accepted protocol window | this page                                                  |
 | `moved/{user}`                    | Signed moved certificate; not built                                                             | [](#account-portability)                                   |
 | `revoked-jti`                     | Federation capability revocations                                                               | [](/design/federation/#token-lifecycle-and-chain-of-trust) |
+| `account-revocations/{user_id}` | The certificate that ended an account; `404` for any other id | [](/design/cryptography/keys/#master-key-compromise) |
 | `deprecation`                     | Minimum-supported-client announcements                                                          | [](/design/threat-model/schema-rules/)                     |
 | `attestation-keys`                | Storage-attestation keys and their append-only history                                          | [](/design/transfer/durability/)                           |
 

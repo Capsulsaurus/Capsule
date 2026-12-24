@@ -21,7 +21,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{DeviceDirectoryStore, PublishOutcome, PublishedDirectory, Succession};
+use super::{DeviceDirectoryStore, EndOutcome, PublishOutcome, PublishedDirectory, Succession};
 use crate::store::{StoreError, UserId};
 
 /// The store under test.
@@ -52,6 +52,7 @@ fn user(case: &str) -> UserId {
 /// reached — so both are arbitrary bytes that differ per version and per key.
 fn directory(case: &str, version: u64, key: u8) -> PublishedDirectory {
     PublishedDirectory {
+        revoked: None,
         user_id: user(case),
         directory_version: version,
         document: format!("{case}/v{version}/k{key}").into_bytes(),
@@ -294,6 +295,39 @@ pub async fn the_publication_instant_reads_back_to_the_microsecond(h: &dyn Harne
     assert_eq!(fetched(h, case).await, Some(first));
 }
 
+/// An ended account keeps its directory and takes no other, under any key. Ending it again keeps
+/// the first certificate, and only the account's own key ends it.
+pub async fn an_ended_account_publishes_no_more(h: &dyn Harness) {
+    let case = "ended";
+    let last = directory(case, 1, 1);
+    let revoke = async |key: u8, certificate: &[u8]| {
+        ok(
+            h.directories()
+                .revoke(&user(case), &[key; 32], certificate.to_vec())
+                .await,
+            "end an account",
+        )
+    };
+    assert_eq!(revoke(1, b"early").await, EndOutcome::IdentityMismatch);
+    publish(h, last.clone()).await;
+    assert_eq!(revoke(2, b"foreign").await, EndOutcome::IdentityMismatch);
+    assert_eq!(fetched(h, case).await, Some(last.clone()));
+    assert_eq!(revoke(1, b"first").await, EndOutcome::Revoked);
+    assert_eq!(revoke(1, b"second").await, EndOutcome::AlreadyRevoked);
+
+    for key in [1, 2] {
+        assert_eq!(
+            publish(h, directory(case, 2, key)).await,
+            PublishOutcome::Revoked
+        );
+    }
+    let ended = PublishedDirectory {
+        revoked: Some(b"first".to_vec()),
+        ..last
+    };
+    assert_eq!(fetched(h, case).await, Some(ended));
+}
+
 /// Run every case above against one harness, in order.
 pub async fn run_all(h: &dyn Harness) {
     a_first_publish_is_accepted_and_served_back_verbatim(h).await;
@@ -307,6 +341,7 @@ pub async fn run_all(h: &dyn Harness) {
     a_rotation_moves_the_anchor_for_good(h).await;
     a_publish_judged_against_an_older_version_is_stale(h).await;
     the_publication_instant_reads_back_to_the_microsecond(h).await;
+    an_ended_account_publishes_no_more(h).await;
 }
 
 #[cfg(test)]

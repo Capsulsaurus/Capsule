@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule не удалось получить этот файл фотографии. Повторите попытку.",
   "error.client.unclassified": "Что-то пошло не так.",
   "error.client.unexpected": "В Capsule возникла непредвиденная проблема.",
+  "error.directory.account_ended": "Владелец закрыл этот аккаунт навсегда. Добавить что-либо новое нельзя.",
   "error.directory.identity_mismatch": "Этот список устройств подписан ключом другой учётной записи.",
   "error.directory.malformed": "Не удалось прочитать список устройств.",
   "error.directory.not_published": "Эта учётная запись ещё не опубликовала список устройств.",

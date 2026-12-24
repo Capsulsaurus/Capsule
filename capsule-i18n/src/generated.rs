@@ -206,6 +206,9 @@ pub mod error_codes {
     /// `error.client.unexpected`
     pub const CLIENT_UNEXPECTED: &str = "error.client.unexpected";
 
+    /// `error.directory.account_ended`
+    pub const DIRECTORY_ACCOUNT_ENDED: &str = "error.directory.account_ended";
+
     /// `error.directory.identity_mismatch`
     pub const DIRECTORY_IDENTITY_MISMATCH: &str = "error.directory.identity_mismatch";
 

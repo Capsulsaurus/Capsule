@@ -37,6 +37,7 @@ conformance_cases! {
     a_rotation_moves_the_anchor_for_good,
     a_publish_judged_against_an_older_version_is_stale,
     the_publication_instant_reads_back_to_the_microsecond,
+    an_ended_account_publishes_no_more,
 }
 
 /// The whole suite, in one pass on one store — the entry point the container case uses.

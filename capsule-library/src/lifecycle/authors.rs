@@ -8,12 +8,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use capsule_core::cbor;
+use capsule_core::crypto::account_revocation::{AccountRevocation, RevocationCore};
 use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey, safety_number};
 use capsule_core::crypto::recovery_key::{Followed, RecoveryStanding, follow};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{LifecycleError, Result, Workspace};
+use super::{LifecycleError, Result, Workspace, now_rfc3339};
 use crate::utils::paths::write_durable;
 
 /// The folder under `.library/` that holds one file per known account.
@@ -34,6 +35,9 @@ struct KnownAuthor {
     /// The identity key the person confirmed by its safety number, if they did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verified: Option<HybridVerifyingKey>,
+    /// The certificate that ended the account, once it was seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revoked: Option<AccountRevocation>,
 }
 
 /// How sure this device is of another account's identity key.
@@ -46,6 +50,8 @@ pub enum ContactStanding {
     Unverified,
     /// The person compared its safety number.
     Verified,
+    /// The owner ended the account. What it signed before stays readable, and nothing new is taken.
+    Ended,
     /// The person compared another one, and this one is refused until they compare it.
     Changed,
 }
@@ -56,6 +62,9 @@ pub enum AuthorRefusal {
     /// The account is known under another identity key, and its recovery key signed no change.
     #[error("its identity key is not the one this device pinned")]
     IdentityChanged,
+    /// The account's owner ended it.
+    #[error("its owner ended it")]
+    Ended,
     /// The person confirmed this account's identity key, and it is another one now. Even a change
     /// its recovery key signed waits until they compare the new safety number.
     #[error("its identity key changed since you compared its safety number")]
@@ -153,6 +162,7 @@ impl Workspace {
             recovery,
             directory: directory.clone(),
             verified,
+            revoked: None,
         };
         self.write_author(&user_id, &author)?;
         tracing::info!(
@@ -162,6 +172,49 @@ impl Workspace {
             "author's device directory adopted"
         );
         Ok(change)
+    }
+
+    /// Take note of `certificate`, which ends the account `user_id`: nothing new is accepted from it
+    /// afterwards, across restarts. Answers whether it was news.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] when this device never pinned a key for the account, and
+    /// [`LifecycleError::UntrustedAuthor`] when the pinned key did not sign the certificate. It is
+    /// then somebody's attempt to cut the account off, or it follows a rotation not seen here.
+    #[tracing::instrument(skip(self, certificate))]
+    pub fn note_revocation(
+        &mut self,
+        user_id: Uuid,
+        certificate: &AccountRevocation,
+    ) -> Result<bool> {
+        let mut known = self
+            .known_author(&user_id)?
+            .ok_or_else(|| LifecycleError::NotFound(format!("contact {user_id}")))?;
+        if !certificate.verify(user_id, &known.identity) {
+            tracing::warn!("an account revocation the pinned key did not sign; ignored");
+            return Err(LifecycleError::UntrustedAuthor {
+                user_id,
+                reason: AuthorRefusal::IdentityChanged,
+            });
+        }
+        if known.revoked.is_some() {
+            return Ok(false);
+        }
+        known.revoked = Some(certificate.clone());
+        self.write_author(&user_id, &known)?;
+        tracing::warn!("this account was ended by its owner");
+        Ok(true)
+    }
+
+    /// The certificate that ends this library's own account. Publishing it cannot be taken back.
+    #[must_use]
+    pub fn revoke_own_account(&self) -> AccountRevocation {
+        RevocationCore {
+            user_id: self.account.user_id,
+            revoked_at: now_rfc3339(),
+        }
+        .sign(&self.account.user_ik)
     }
 
     /// The number that this account and `user_id` compare, were `identity` the other's key.
@@ -185,6 +238,7 @@ impl Workspace {
     ) -> Result<ContactStanding> {
         Ok(match self.known_author(user_id)? {
             None => ContactStanding::Unknown,
+            Some(known) if known.revoked.is_some() => ContactStanding::Ended,
             Some(known) => match known.verified {
                 Some(verified) if verified == *identity => ContactStanding::Verified,
                 Some(_) => ContactStanding::Changed,
@@ -217,8 +271,14 @@ impl Workspace {
             return Err(LifecycleError::SafetyNumberDiffers);
         }
         // Judged as a first contact, but for a rollback under the key already held.
-        let known = self
-            .known_author(&user_id)?
+        let known = self.known_author(&user_id)?;
+        if known.as_ref().is_some_and(|known| known.revoked.is_some()) {
+            return Err(LifecycleError::UntrustedAuthor {
+                user_id,
+                reason: AuthorRefusal::Ended,
+            });
+        }
+        let known = known
             .filter(|known| known.identity == *identity)
             .map(|known| KnownAuthor {
                 recovery: None,
@@ -238,6 +298,7 @@ impl Workspace {
                     .map(|recovery| recovery.anchor.key.clone()),
                 directory: directory.clone(),
                 verified: Some(identity.clone()),
+                revoked: None,
             },
         )?;
         tracing::info!("the person confirmed this account's identity key");
@@ -280,6 +341,7 @@ impl Workspace {
                     .as_ref()
                     .map(|recovery| recovery.anchor.key.clone()),
                 directory: self.directory.clone(),
+                revoked: None,
                 // Nobody compares a number with themselves.
                 verified: None,
             }));
@@ -309,6 +371,9 @@ fn judge(
     identity: &HybridVerifyingKey,
     directory: &DeviceDirectory,
 ) -> std::result::Result<Followed, AuthorRefusal> {
+    if known.is_some_and(|known| known.revoked.is_some()) {
+        return Err(AuthorRefusal::Ended);
+    }
     let pinned = known.map_or(identity, |known| &known.identity);
     let followed = follow(
         pinned,

@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule couldn\'t reach that photo file. Please try again.</string>
     <string name="error_client_unclassified">Something went wrong.</string>
     <string name="error_client_unexpected">Capsule ran into an unexpected problem.</string>
+    <string name="error_directory_account_ended">The owner ended this account. It cannot add anything new.</string>
     <string name="error_directory_identity_mismatch">This device list is signed by a different account key.</string>
     <string name="error_directory_malformed">The device list could not be read.</string>
     <string name="error_directory_not_published">This account hasn\'t published a device list yet.</string>

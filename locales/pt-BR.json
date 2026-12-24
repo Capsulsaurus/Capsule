@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "O proprietário encerrou esta conta. Ela não pode adicionar nada novo.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Esta lista de dispositivos está assinada pela chave de outra conta.",
     "origin": "machine",

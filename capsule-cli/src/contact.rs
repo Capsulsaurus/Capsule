@@ -1,9 +1,11 @@
-//! `capsule contact`: showing and confirming another account's identity key ([`contacts`]).
+//! `capsule contact` and `capsule auth end-account`: another account's identity key, and ending one's own
+//! account ([`contacts`]).
 
 use std::path::Path;
 
 use capsule_library::lifecycle::{ContactStanding, LifecycleError};
 use colored::*;
+use dialoguer::Confirm;
 use eyre::{Result, eyre};
 use uuid::Uuid;
 
@@ -56,11 +58,52 @@ async fn look(
     let line = standing_line(contact.standing);
     match contact.standing {
         ContactStanding::Verified => println!("{}", line.green()),
-        ContactStanding::Changed => println!("{}", line.red()),
+        ContactStanding::Changed | ContactStanding::Ended => println!("{}", line.red()),
         ContactStanding::Unknown | ContactStanding::Unverified => println!("{}", line.yellow()),
     }
     Ok(())
 }
+
+/// `capsule auth end-account`.
+pub(crate) async fn end_account(
+    library: &Path,
+    passphrase_stdin: bool,
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let workspace = open_workspace(library, passphrase_stdin)?;
+    let confirmed = yes
+        || Confirm::new()
+            .with_prompt(
+                "Nothing can be added to this account any more, by you or anybody else, and nobody \
+                 can take that back. End it?",
+            )
+            .default(false)
+            .interact()?;
+    if !confirmed {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    contacts::end_account(&RemoteConfig::from_env(), &session_store()?, &workspace)
+        .await
+        .map_err(|error| eyre!("The account was not ended: {}", reason(&error)))?;
+    if json {
+        let user_id = workspace.user_id();
+        println!(
+            "{}",
+            serde_json::json!({ "user_id": user_id, "ended": true })
+        );
+        return Ok(());
+    }
+    println!("{}", "The account is ended.".green());
+    println!("{AFTER_THE_END}");
+    Ok(())
+}
+
+/// What is left to do, and what ending an account does not do.
+const AFTER_THE_END: &str = "Export what you want to keep, and register a new account with a new \
+                             library. Tell the people you share with its id yourself. Whoever has \
+                             the old keys can still read what they could read before.";
 
 /// The number on three lines of four groups.
 fn lay_out(contact: &Contact) -> String {
@@ -77,6 +120,10 @@ fn standing_line(standing: ContactStanding) -> &'static str {
         ContactStanding::Unknown | ContactStanding::Unverified => {
             "You have not compared this number. Have the other person read theirs to you, in \
              person or on a call, then run 'capsule contact verify' with it."
+        }
+        ContactStanding::Ended => {
+            "The owner ended this account. Your library takes nothing new from it. Ask them for the id \
+             of their new account."
         }
         ContactStanding::Verified => "You compared this number before, and it is the same.",
         ContactStanding::Changed => {

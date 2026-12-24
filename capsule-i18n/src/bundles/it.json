@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule non è riuscito a raggiungere quel file foto. Riprova.",
   "error.client.unclassified": "Si è verificato un problema.",
   "error.client.unexpected": "Capsule ha riscontrato un problema imprevisto.",
+  "error.directory.account_ended": "Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo.",
   "error.directory.identity_mismatch": "Questo elenco di dispositivi è firmato con la chiave di un altro account.",
   "error.directory.malformed": "Impossibile leggere l'elenco dei dispositivi.",
   "error.directory.not_published": "Questo account non ha ancora pubblicato un elenco di dispositivi.",

@@ -9,6 +9,7 @@ mod support;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::account_revocation::RevocationCore;
 use capsule_core::crypto::keys::{DeviceDirectory, DirectoryCore, HybridSigningKey};
 use capsule_server::album::{AlbumRecord, AlbumStore as _};
 use capsule_server::membership::{MemberRole, MembershipStore as _, RosterOutcome, RosterRecord};
@@ -981,4 +982,125 @@ async fn a_stale_session_does_not_change_an_account_id() {
     let body = support::account_id_change(from, Uuid::now_v7());
     let problem = change_id(&fixture, &bearer, &body, StatusCode::FORBIDDEN).await;
     assert_eq!(problem["code"], "error.auth.credential_stale");
+}
+
+/// The certificate that ends `user`'s account, signed by `ik`, as the wire carries it.
+fn certificate(ik: &HybridSigningKey, user: Uuid) -> String {
+    let signed = RevocationCore {
+        user_id: user,
+        revoked_at: "2026-01-02T00:00:00Z".to_owned(),
+    }
+    .sign(ik);
+    BASE64.encode(capsule_core::cbor::to_canonical_vec(&signed).expect("a certificate encodes"))
+}
+
+/// End the caller's account with `certificate`, asserting the status.
+async fn end(fixture: &Fixture, bearer: &str, certificate: &str, expect: StatusCode) {
+    fixture
+        .client
+        .post("/v1/auth/account/revocation")
+        .header("authorization", bearer)
+        .json(&serde_json::json!({ "certificate": certificate }))
+        .send()
+        .await
+        .assert_status(expect);
+}
+
+/// The public record for `id`.
+async fn served(fixture: &Fixture, id: &str) -> kynos::test::TestResponse {
+    fixture
+        .client
+        .get(&format!("/.well-known/capsule/account-revocations/{id}"))
+        .send()
+        .await
+}
+
+/// An ended account publishes no more, anyone can fetch the proof, and an account in use reads the
+/// same as one that does not exist.
+#[tokio::test]
+async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
+    let fixture = Fixture::working();
+    let ik = ik();
+    let first = bearer(&fixture).await;
+    let other = bearer(&fixture).await;
+    publish(
+        &fixture,
+        &first,
+        &ik,
+        signed_by(&ik, account(), 1),
+        StatusCode::OK,
+    )
+    .await;
+
+    let in_use = served(&fixture, user().as_str()).await;
+    in_use.assert_status(StatusCode::NOT_FOUND);
+    let nobody = served(&fixture, &Uuid::from_u128(77).to_string()).await;
+    nobody.assert_status(StatusCode::NOT_FOUND);
+    let code = |response: &kynos::test::TestResponse| response.json::<Value>()["code"].clone();
+    assert_eq!(code(&in_use), code(&nobody));
+
+    let signed = certificate(&ik, account());
+    end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+    end(&fixture, &first, &signed, StatusCode::NO_CONTENT).await;
+    let record = served(&fixture, user().as_str()).await;
+    record.assert_status(StatusCode::OK);
+    assert_eq!(record.json::<Value>()["certificate"], signed.as_str());
+
+    let refused = publish(
+        &fixture,
+        &first,
+        &ik,
+        signed_by(&ik, account(), 2),
+        StatusCode::GONE,
+    )
+    .await;
+    assert_eq!(code(&refused), "error.directory.account_ended");
+    // Every other session ended with it.
+    fixture
+        .client
+        .get("/v1/auth/devices")
+        .header("authorization", &other)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// A session alone ends nothing: the account's own identity key signs, for this account.
+#[tokio::test]
+async fn only_the_accounts_identity_key_ends_it() {
+    let fixture = Fixture::working();
+    let ik = ik();
+    let bearer = bearer(&fixture).await;
+    end(
+        &fixture,
+        &bearer,
+        &certificate(&ik, account()),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    publish(
+        &fixture,
+        &bearer,
+        &ik,
+        signed_by(&ik, account(), 1),
+        StatusCode::OK,
+    )
+    .await;
+    let stranger = HybridSigningKey::generate();
+    for (certificate, status) in [
+        (certificate(&stranger, account()), StatusCode::FORBIDDEN),
+        (certificate(&ik, Uuid::from_u128(5)), StatusCode::FORBIDDEN),
+        (BASE64.encode(b"garbage"), StatusCode::BAD_REQUEST),
+        ("%%".to_owned(), StatusCode::BAD_REQUEST),
+    ] {
+        end(&fixture, &bearer, &certificate, status).await;
+    }
+    publish(
+        &fixture,
+        &bearer,
+        &ik,
+        signed_by(&ik, account(), 2),
+        StatusCode::OK,
+    )
+    .await;
 }

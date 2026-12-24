@@ -363,3 +363,48 @@ fn comparing_a_number_does_not_bring_back_an_older_directory() {
         AuthorRefusal::RolledBack { .. }
     ));
 }
+
+/// An ended account keeps what it signed, and gives nothing new, whoever asks and after a restart.
+#[test]
+fn an_ended_account_is_refused_for_good_and_its_history_stays() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let bob = fast_workspace(bob_lib.path());
+    let (id, key) = (bob.user_id(), bob.user_ik_public());
+    let certificate = bob.revoke_own_account();
+    assert!(matches!(
+        alice.note_revocation(id, &certificate),
+        Err(LifecycleError::NotFound(_))
+    ));
+    let before = at_version(&bob, 2);
+    alice.trust_author(id, &key, &before).unwrap();
+
+    // Anybody can make a certificate. Only the pinned key's counts.
+    let forged = RevocationCore {
+        user_id: id,
+        revoked_at: "2026-01-01T00:00:00Z".into(),
+    }
+    .sign(&HybridSigningKey::generate());
+    assert!(alice.note_revocation(id, &forged).is_err());
+    alice.trust_author(id, &key, &before).unwrap();
+
+    assert!(alice.note_revocation(id, &certificate).unwrap());
+    assert!(!alice.note_revocation(id, &certificate).unwrap());
+    drop(alice);
+    let mut alice = Workspace::open(alice_lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    let next = at_version(&bob, 3);
+    assert_eq!(
+        refused(alice.trust_author(id, &key, &next)),
+        AuthorRefusal::Ended
+    );
+    let number = alice.safety_number(id, &key);
+    assert_eq!(
+        refused(alice.verify_contact(id, &key, &next, &number)),
+        AuthorRefusal::Ended
+    );
+    assert_eq!(
+        alice.contact_standing(&id, &key).unwrap(),
+        ContactStanding::Ended
+    );
+    assert_eq!(alice.author_directory(&id).unwrap(), before);
+}

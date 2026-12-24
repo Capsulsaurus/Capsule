@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Questo elenco di dispositivi è firmato con la chiave di un altro account.",
     "origin": "machine",

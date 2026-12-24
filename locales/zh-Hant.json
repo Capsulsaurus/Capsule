@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "擁有者已終止此帳戶。它無法再新增任何內容。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "此裝置清單是由另一個帳號金鑰簽署的。",
     "origin": "machine",

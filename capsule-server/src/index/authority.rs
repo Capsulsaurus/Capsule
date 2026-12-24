@@ -92,7 +92,8 @@ impl WritePrecondition {
 
     /// Invariant 7's half, by the check every route and finalization make.
     fn judge_device(&self, directory: Option<&PublishedDirectory>) -> Result<(), AuthorityFault> {
-        let decoded = directory.and_then(|published| {
+        let in_force = directory.filter(|published| published.revoked.is_none());
+        let decoded = in_force.and_then(|published| {
             capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document)
                 .map_err(|error| {
                     tracing::error!(user = %self.uploader, %error, "a stored device directory does not decode");

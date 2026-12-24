@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule konnte diese Bilddatei nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_client_unclassified">Etwas ist schiefgelaufen.</string>
     <string name="error_client_unexpected">Bei Capsule ist ein unerwartetes Problem aufgetreten.</string>
+    <string name="error_directory_account_ended">Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.</string>
     <string name="error_directory_identity_mismatch">Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.</string>
     <string name="error_directory_malformed">Die Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_not_published">Dieses Konto hat noch keine Geräteliste veröffentlicht.</string>

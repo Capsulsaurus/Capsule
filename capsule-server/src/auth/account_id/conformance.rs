@@ -62,6 +62,7 @@ async fn publish(h: &dyn Harness, user: &UserId) {
         .directories()
         .publish(
             PublishedDirectory {
+                revoked: None,
                 user_id: user.clone(),
                 directory_version: 1,
                 document: b"signed".to_vec(),

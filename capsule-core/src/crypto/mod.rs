@@ -19,6 +19,7 @@
 //! against RFC / FIPS known-answer vectors and exhaustive negative cases.
 
 pub mod account_id;
+pub mod account_revocation;
 pub mod attestation_keys;
 pub mod authority;
 pub mod encryption;

@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "O Capsule não conseguiu acessar esse arquivo de foto. Tente novamente.",
   "error.client.unclassified": "Algo deu errado.",
   "error.client.unexpected": "O Capsule encontrou um problema inesperado.",
+  "error.directory.account_ended": "O proprietário encerrou esta conta. Ela não pode adicionar nada novo.",
   "error.directory.identity_mismatch": "Esta lista de dispositivos está assinada pela chave de outra conta.",
   "error.directory.malformed": "Não foi possível ler a lista de dispositivos.",
   "error.directory.not_published": "Esta conta ainda não publicou uma lista de dispositivos.",

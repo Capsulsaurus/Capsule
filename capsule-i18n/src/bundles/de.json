@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule konnte diese Bilddatei nicht erreichen. Bitte versuche es erneut.",
   "error.client.unclassified": "Etwas ist schiefgelaufen.",
   "error.client.unexpected": "Bei Capsule ist ein unerwartetes Problem aufgetreten.",
+  "error.directory.account_ended": "Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.",
   "error.directory.identity_mismatch": "Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.",
   "error.directory.malformed": "Die Geräteliste konnte nicht gelesen werden.",
   "error.directory.not_published": "Dieses Konto hat noch keine Geräteliste veröffentlicht.",

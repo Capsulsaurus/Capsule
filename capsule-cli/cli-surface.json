@@ -36,6 +36,52 @@
           "name": "activity"
         },
         {
+          "about": "End your account for good, when you cannot take it back from somebody who has its keys",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "End your account for good, when you cannot take it back from somebody who has its keys\n\nFor when a device was taken and you no longer have the recovery secret. With the secret, use 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing new from the account afterwards. You can still read, export and delete what it holds. Nothing takes this back.",
+          "name": "end-account"
+        },
+        {
           "about": "Set up recovery for a library: bind it to the signed-in account and store its recovery backup under a new recovery secret",
           "args": [
             {

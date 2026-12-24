@@ -42,6 +42,7 @@ fn directory(
 
 fn published(directory: &DeviceDirectory, key: &HybridSigningKey) -> PublishedDirectory {
     PublishedDirectory {
+        revoked: None,
         user_id: UserId::new(USER.to_string()),
         directory_version: directory.core.directory_version,
         document: capsule_core::cbor::to_canonical_vec(directory).expect("encodes"),

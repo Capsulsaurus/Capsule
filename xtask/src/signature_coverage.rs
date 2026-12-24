@@ -288,13 +288,13 @@ const CLIENT: &[Row<5>] = &[
     },
     Row {
         object: "Account revocation certificate",
-        kinds: &[],
+        kinds: &[SignedKind::AccountRevocation],
         cells: &[
             "User IK",
-            "",
-            "",
-            "",
-            "Planned [#1584](https://github.com/Capsulsaurus/Capsule/issues/1584)",
+            "The account and the time",
+            "The key pinned for the account",
+            "IK anchor, once",
+            "Built",
         ],
     },
     Row {

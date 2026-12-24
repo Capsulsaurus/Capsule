@@ -1571,6 +1571,26 @@ pub(crate) enum AuthCommands {
         #[arg(long, requires = "yes")]
         json: bool,
     },
+    /// End your account for good, when you cannot take it back from somebody who has its keys
+    ///
+    /// For when a device was taken and you no longer have the recovery secret. With the secret, use
+    /// 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing
+    /// new from the account afterwards. You can still read, export and delete what it holds.
+    /// Nothing takes this back.
+    EndAccount {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
     /// Recover the signed-in account onto this machine from its recovery backup
     Recover {
         /// Directory for the recovered library; it must not hold a library yet

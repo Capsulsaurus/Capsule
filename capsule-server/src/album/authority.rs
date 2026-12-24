@@ -159,12 +159,17 @@ impl ProvisionedAuthority {
         &self,
         user: &UserId,
     ) -> Result<Option<DeviceDirectory>, AuthorityError> {
-        let Some(published) = self.directories.fetch(user).await.map_err(|error| {
-            tracing::error!(%error, %user, "the device directory store could not answer");
-            unavailable(&error)
-        })?
+        let Some(published) = self
+            .directories
+            .fetch(user)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, %user, "the device directory store could not answer");
+                unavailable(&error)
+            })?
+            .filter(|published| published.revoked.is_none())
         else {
-            tracing::info!(%user, "no published device directory, so none of its devices may write");
+            tracing::info!(%user, "no device directory in force, so none of its devices may write");
             return Ok(None);
         };
 

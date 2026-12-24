@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule 无法访问该照片文件，请重试。</string>
     <string name="error_client_unclassified">出现问题。</string>
     <string name="error_client_unexpected">Capsule 遇到意外问题。</string>
+    <string name="error_directory_account_ended">所有者已终止此账户。它无法再添加任何新内容。</string>
     <string name="error_directory_identity_mismatch">此设备列表由另一个账户密钥签名。</string>
     <string name="error_directory_malformed">无法读取设备列表。</string>
     <string name="error_directory_not_published">该账户尚未发布设备列表。</string>

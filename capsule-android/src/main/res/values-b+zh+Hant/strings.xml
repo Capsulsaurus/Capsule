@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule 無法存取該相片檔案，請重試。</string>
     <string name="error_client_unclassified">發生錯誤。</string>
     <string name="error_client_unexpected">Capsule 遇到未預期的問題。</string>
+    <string name="error_directory_account_ended">擁有者已終止此帳戶。它無法再新增任何內容。</string>
     <string name="error_directory_identity_mismatch">此裝置清單是由另一個帳號金鑰簽署的。</string>
     <string name="error_directory_malformed">無法讀取裝置清單。</string>
     <string name="error_directory_not_published">該帳戶尚未發布裝置清單。</string>

@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Владелец закрыл этот аккаунт навсегда. Добавить что-либо новое нельзя.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Этот список устройств подписан ключом другой учётной записи.",
     "origin": "machine",

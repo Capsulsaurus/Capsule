@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule はその写真ファイルにアクセスできませんでした。もう一度お試しください。",
   "error.client.unclassified": "問題が発生しました。",
   "error.client.unexpected": "Capsule で予期しない問題が発生しました。",
+  "error.directory.account_ended": "所有者がこのアカウントを終了しました。新しいものは追加できません。",
   "error.directory.identity_mismatch": "このデバイス一覧は別のアカウントキーで署名されています。",
   "error.directory.malformed": "デバイス一覧を読み取れませんでした。",
   "error.directory.not_published": "このアカウントはまだデバイス一覧を公開していません。",

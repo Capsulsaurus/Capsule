@@ -356,6 +356,7 @@ pub async fn begin_album_upgrade(
             tracing::error!(%error, %user, "the directory store could not answer an upgrade");
             UpgradeRejection::unavailable()
         })?
+        .filter(|published| published.revoked.is_none())
         .ok_or_else(|| {
             tracing::info!(%user, "an upgrade was refused: no published device directory");
             UpgradeRejection::ProposerNotAuthorized {

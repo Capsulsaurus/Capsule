@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule 无法访问该照片文件，请重试。",
   "error.client.unclassified": "出现问题。",
   "error.client.unexpected": "Capsule 遇到意外问题。",
+  "error.directory.account_ended": "所有者已终止此账户。它无法再添加任何新内容。",
   "error.directory.identity_mismatch": "此设备列表由另一个账户密钥签名。",
   "error.directory.malformed": "无法读取设备列表。",
   "error.directory.not_published": "该账户尚未发布设备列表。",

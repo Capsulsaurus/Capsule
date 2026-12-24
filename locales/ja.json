@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "所有者がこのアカウントを終了しました。新しいものは追加できません。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "このデバイス一覧は別のアカウントキーで署名されています。",
     "origin": "machine",

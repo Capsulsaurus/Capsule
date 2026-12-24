@@ -1974,6 +1974,7 @@
     <string name="error_blob_unavailable">Capsule उस फ़ोटो फ़ाइल तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।</string>
     <string name="error_client_unclassified">कुछ गड़बड़ हो गई।</string>
     <string name="error_client_unexpected">Capsule में एक अनपेक्षित समस्या आ गई।</string>
+    <string name="error_directory_account_ended">मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।</string>
     <string name="error_directory_identity_mismatch">यह डिवाइस सूची किसी दूसरी खाता कुंजी से हस्ताक्षरित है।</string>
     <string name="error_directory_malformed">डिवाइस सूची पढ़ी नहीं जा सकी।</string>
     <string name="error_directory_not_published">इस खाते ने अभी तक डिवाइस सूची प्रकाशित नहीं की है।</string>

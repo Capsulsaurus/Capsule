@@ -328,6 +328,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let stdin = (passphrase_stdin, recovery_secret_stdin);
                 auth_rotate_keys(&library, stdin, yes, json).await?;
             }
+            AuthCommands::EndAccount {
+                library,
+                passphrase_stdin,
+                yes,
+                json,
+            } => contact::end_account(&library, passphrase_stdin, yes, json).await?,
             AuthCommands::Recover {
                 library,
                 recovery_secret_stdin,

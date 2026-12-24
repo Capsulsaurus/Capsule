@@ -213,7 +213,7 @@ async fn walk_every_declared_response() {
         .assert_status(StatusCode::OK);
 
     // 413 is declared on *every* operation, because every group carries a body-size cap — the
-    // exempt fifteen in a group holding nothing else — and a Kynos interceptor's declaration is its
+    // exempt sixteen in a group holding nothing else — and a Kynos interceptor's declaration is its
     // type (#478). So every operation produces one here, sent the cheapest way the
     // limit can be reached: a `Content-Length` over every group's cap, refused before a byte of
     // the body is read.
@@ -236,6 +236,7 @@ async fn walk_every_declared_response() {
         ("POST", "/v1/sync/reannounce"),
         ("POST", "/v1/auth/devices/directory"),
         ("GET", "/v1/auth/devices/directory/anyone"),
+        ("POST", "/v1/auth/account/revocation"),
         ("POST", "/v1/albums/anything/ops"),
         ("POST", "/v1/albums"),
         ("POST", "/v1/albums/anything/upgrade"),
@@ -266,6 +267,7 @@ async fn walk_every_declared_response() {
         ("GET", "/.well-known/capsule/server-info"),
         ("GET", "/.well-known/capsule/deprecation"),
         ("GET", "/.well-known/capsule/revoked-jti"),
+        ("GET", "/.well-known/capsule/account-revocations/anyone"),
         ("POST", "/v1/auth/logout/all/challenge"),
         ("POST", "/v1/auth/logout/all"),
         ("PUT", "/v1/auth/escrow"),
@@ -3859,6 +3861,9 @@ async fn walk_every_declared_response() {
     // ── Taking the id of a library that began offline (#1720) ──────────────────────────────
     account_id_block(client, &fixture).await;
 
+    // ── Ending an account whose keys were stolen (#1584) ──────────────────────────────────
+    revocation_block(client, &fixture).await;
+
     // ── The album key escrows beside it (#741) ─────────────────────────────────────────────
     album_keys_block(client, &fixture, &owner, &bearer, &rotated.refresh_token).await;
 
@@ -4164,6 +4169,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("GET", "/.well-known/capsule/server-info"),
     ("GET", "/.well-known/capsule/deprecation"),
     ("GET", "/.well-known/capsule/revoked-jti"),
+    ("GET", "/.well-known/capsule/account-revocations/{user_id}"),
     ("GET", "/s/{opaque_id}"),
     ("GET", "/s/{opaque_id}/wrapped-secret"),
     ("GET", "/s/{opaque_id}/blob/{hash}"),
@@ -4320,7 +4326,7 @@ fn is_exempt(method: &str, template: &str) -> bool {
 
 /// The operations declaring the handshake are exactly the ones outside [`EXEMPT`].
 #[test]
-fn the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen() {
+fn the_handshake_is_declared_on_every_operation_but_the_exempt_sixteen() {
     let document = capsule_server::openapi().expect("router describes itself");
     let json = serde_json::to_value(&document).expect("a document serializes");
 
@@ -4377,7 +4383,7 @@ fn the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen() {
         "the gated set is not \"everything but EXEMPT\"; `lib.rs::router` and this pin change \
          together"
     );
-    assert_eq!(EXEMPT.len(), 15, "the design names fifteen exemptions");
+    assert_eq!(EXEMPT.len(), 16, "the design names sixteen exemptions");
 
     for (method, path) in EXEMPT {
         assert!(
@@ -4801,11 +4807,99 @@ fn the_document_declares_openapi_32() {
     );
 }
 
-/// The second factor's whole walk.
-///
-/// On an account of its own, for the reason [`profile_block`] uses one: switching a second
-/// factor on for the fixture's shared account would make every later `POST /v1/auth/login` in the
-/// walk answer `202`.
+/// Every declared answer of ending an account and of the public record of it, on an account of its
+/// own.
+async fn revocation_block(client: &support::Client, fixture: &Fixture) {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use capsule_core::crypto::account_revocation::RevocationCore;
+
+    const PATH: &str = "/v1/auth/account/revocation";
+    let id = "01937b7c-0000-7000-8000-0000000000fd";
+    let owner = support::owner_keys::Owner::of(&capsule_server::store::UserId::new(id));
+    owner.publish(fixture, 1, false).await;
+    let bearer = fixture.other_bearer(id).await;
+    let certificate = RevocationCore {
+        user_id: owner.id,
+        revoked_at: "2026-01-02T00:00:00Z".to_owned(),
+    }
+    .sign(&owner.identity);
+    let certificate = STANDARD
+        .encode(capsule_core::cbor::to_canonical_vec(&certificate).expect("a certificate encodes"));
+    let signed = serde_json::json!({ "certificate": certificate });
+    let revoke = |bearer: Option<&str>, body: &serde_json::Value| {
+        let mut request = client.post(PATH).header("accept", "application/json");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", bearer);
+        }
+        request.json(body).send()
+    };
+    let record = |id: &str| {
+        client
+            .get(&format!("/.well-known/capsule/account-revocations/{id}"))
+            .header("accept", "application/json")
+            .send()
+    };
+
+    revoke(None, &signed)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    client
+        .post(PATH)
+        .header("authorization", &bearer)
+        .body("text/plain", "{}")
+        .send()
+        .await
+        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    revoke(Some(&bearer), &serde_json::json!({}))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    revoke(Some(&bearer), &serde_json::json!({ "certificate": "%%" }))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    let another = support::owner_keys::Owner::seeded();
+    let forged = RevocationCore {
+        user_id: owner.id,
+        revoked_at: "2026-01-02T00:00:00Z".to_owned(),
+    }
+    .sign(&another.identity);
+    let forged = STANDARD
+        .encode(capsule_core::cbor::to_canonical_vec(&forged).expect("a certificate encodes"));
+    revoke(Some(&bearer), &serde_json::json!({ "certificate": forged }))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    record(id).await.assert_status(StatusCode::NOT_FOUND);
+    record("%FF").await.assert_status(StatusCode::BAD_REQUEST);
+
+    fixture.directories.set_unavailable(true);
+    revoke(Some(&bearer), &signed)
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    record(id)
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    fixture.directories.set_unavailable(false);
+
+    revoke(Some(&bearer), &signed)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    record(id).await.assert_status(StatusCode::OK);
+    client
+        .post("/v1/auth/devices/directory")
+        .header("authorization", &bearer)
+        .header(
+            "x-capsule-identity-key",
+            &support::identity_header(&owner.identity),
+        )
+        .body(
+            "application/cbor",
+            owner.directory(2, false, None, Vec::new()),
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::GONE);
+}
+
 /// Every declared answer of `POST /v1/auth/account-id`, on an account of its own.
 async fn account_id_block(client: &support::Client, fixture: &Fixture) {
     const PATH: &str = "/v1/auth/account-id";
@@ -5102,6 +5196,11 @@ async fn album_keys_block(
     }
 }
 
+/// The second factor's whole walk.
+///
+/// On an account of its own, for the reason [`profile_block`] uses one: switching a second
+/// factor on for the fixture's shared account would make every later `POST /v1/auth/login` in the
+/// walk answer `202`.
 async fn totp_block(client: &support::Client, fixture: &Fixture) {
     const OWN_EMAIL: &str = "totp-walk@example.test";
     const OWN_PASSWORD: &str = "correct horse battery staple";

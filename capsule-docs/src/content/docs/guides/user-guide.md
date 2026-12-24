@@ -162,3 +162,7 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
   copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
   they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives
   every album new keys, and make new upload links in the place of old ones.
+- `capsule auth end-account --library ./photos` is for when a device was stolen and you no longer have your
+  recovery secret. Nothing can be added to the account afterwards, by anybody, and nothing takes that back.
+  You can still read, export and delete what it holds. Register a new account, and tell the people you share
+  with its id yourself.

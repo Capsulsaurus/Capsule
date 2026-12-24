@@ -1991,6 +1991,7 @@
   "error.blob.unavailable": "Capsule n'a pas pu accéder à ce fichier photo. Veuillez réessayer.",
   "error.client.unclassified": "Un problème est survenu.",
   "error.client.unexpected": "Capsule a rencontré un problème inattendu.",
+  "error.directory.account_ended": "Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter.",
   "error.directory.identity_mismatch": "Cette liste d'appareils est signée par une autre clé de compte.",
   "error.directory.malformed": "La liste des appareils n'a pas pu être lue.",
   "error.directory.not_published": "Ce compte n'a pas encore publié de liste d'appareils.",

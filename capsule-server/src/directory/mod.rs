@@ -102,6 +102,20 @@ pub struct PublishedDirectory {
     pub identity_key: Vec<u8>,
     /// When the server accepted it.
     pub published_at: Timestamp,
+    /// The certificate that ended the account, canonical CBOR as it arrived. With one, no device
+    /// the document lists may write any more. [`DeviceDirectoryStore::revoke`] alone sets it.
+    pub revoked: Option<Vec<u8>>,
+}
+
+/// What storing an account's revocation did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndOutcome {
+    /// The account is ended.
+    Revoked,
+    /// It was before, and the first certificate stays.
+    AlreadyRevoked,
+    /// The account has no directory under that identity key. Nothing changed.
+    IdentityMismatch,
 }
 
 /// The directory a new one was judged against.
@@ -132,6 +146,8 @@ pub enum PublishOutcome {
     /// recover it — but echoing it *here* would turn a refusal into a lookup, and a refusal
     /// that answers a question the caller did not ask is a refusal that will be used for it.
     IdentityMismatch,
+    /// Refused: the account's owner ended it, and nothing brings it back.
+    Revoked,
     /// Refused by invariant 23: the submitted version does not strictly advance.
     ///
     /// Carries the stored version, which is **not** a disclosure — a caller publishing to their
@@ -167,6 +183,16 @@ pub trait DeviceDirectoryStore: std::fmt::Debug + Send + Sync {
         after: Option<Succession>,
     ) -> StoreFuture<'_, PublishOutcome>;
 
+    /// End `user`'s account with `certificate`, which the caller verified under `identity_key`.
+    /// One operation with the comparison of that key to the account's, so that a rotation in
+    /// flight is either before it or refused after it.
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome>;
+
     /// The directory currently published for `user`, or `None` if they have never published.
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>>;
 }
@@ -186,6 +212,10 @@ fn refusal(
         tracing::info!(%user, "a first device directory establishes this account's identity anchor");
         return None;
     };
+    if stored.revoked.is_some() {
+        tracing::warn!(%user, "a device directory publish was refused: the account is ended");
+        return Some(PublishOutcome::Revoked);
+    }
     let rotated = after.and_then(|after| after.rotated_from.as_ref()) == Some(&stored.identity_key);
     if stored.identity_key != record.identity_key && !rotated {
         tracing::warn!(
@@ -270,6 +300,29 @@ impl DeviceDirectoryStore for InMemoryDeviceDirectory {
             Ok(PublishOutcome::Published {
                 directory_version: accepted,
             })
+        })
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        Box::pin(async move {
+            let mut published = lock(&self.published);
+            let Some(held) = published
+                .get_mut(user)
+                .filter(|held| held.identity_key == identity_key)
+            else {
+                return Ok(EndOutcome::IdentityMismatch);
+            };
+            if held.revoked.is_some() {
+                return Ok(EndOutcome::AlreadyRevoked);
+            }
+            held.revoked = Some(certificate);
+            tracing::warn!(%user, "an account was ended by its owner");
+            Ok(EndOutcome::Revoked)
         })
     }
 

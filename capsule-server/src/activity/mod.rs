@@ -208,11 +208,13 @@ pub enum ActivityKind {
     EscrowChangeStarted,
     /// The recovery key overrode a change that waited.
     EscrowChangeCancelled,
+    /// The owner ended the account with a certificate its identity key signed.
+    AccountRevoked,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -244,6 +246,7 @@ impl ActivityKind {
         Self::AccountIdChanged,
         Self::EscrowChangeStarted,
         Self::EscrowChangeCancelled,
+        Self::AccountRevoked,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -280,6 +283,7 @@ impl ActivityKind {
             Self::AccountIdChanged => "account.id_changed",
             Self::EscrowChangeStarted => "escrow.change_started",
             Self::EscrowChangeCancelled => "escrow.change_cancelled",
+            Self::AccountRevoked => "account.revoked",
         }
     }
 

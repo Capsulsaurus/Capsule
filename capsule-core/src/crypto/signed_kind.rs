@@ -86,6 +86,8 @@ signed_kinds! {
         IdentityRotation = "capsule/identity-rotation/v1",
         /// The replacement of an account's recovery key, by the one in force.
         RecoveryKeyChange = "capsule/recovery-key-change/v1",
+        /// The end of an account, by its identity key.
+        AccountRevocation = "capsule/account-revocation/v1",
         /// A store of the wrapped master key, or of one album's sealed keys.
         EscrowWrite = "capsule/escrow-write/v1",
         /// An album's roster of members.

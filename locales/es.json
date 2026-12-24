@@ -9959,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "El propietario ha cerrado esta cuenta para siempre. No puede añadir nada nuevo.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Esta lista de dispositivos está firmada con una clave de cuenta diferente.",
     "origin": "machine",

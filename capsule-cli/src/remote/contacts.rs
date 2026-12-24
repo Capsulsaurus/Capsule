@@ -46,6 +46,16 @@ pub async fn contact(
     let outcome = async {
         let client = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
         let (identity, directory) = client.fetch_author(user_id).await?;
+        if let Some(certificate) = client.account_revocation(user_id).await? {
+            match workspace.note_revocation(user_id, &certificate) {
+                Ok(_) => {}
+                // Nothing is pinned here for the account, or another key is. Not believed.
+                Err(LifecycleError::NotFound(_) | LifecycleError::UntrustedAuthor { .. }) => {
+                    tracing::warn!("the server's revocation of this account is not believed");
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
         if let Some(number) = number {
             workspace.verify_contact(user_id, &identity, &directory, number)?;
         }
@@ -58,4 +68,23 @@ pub async fn contact(
     .await;
     checkpoint(store, &session).await;
     outcome
+}
+
+/// End the signed-in account for good: contacts and servers take nothing new from it.
+///
+/// # Errors
+///
+/// [`RemoteError::Directory`] when the server refuses or cannot be reached. Nothing changed then,
+/// and running it again is safe.
+#[instrument(skip_all, fields(user_id = %workspace.user_id()))]
+pub async fn end_account(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let client = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
+    let outcome = client.revoke_account(&workspace.revoke_own_account()).await;
+    checkpoint(store, &session).await;
+    Ok(outcome?)
 }
