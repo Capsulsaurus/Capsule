@@ -63,7 +63,7 @@ T2 (planned #1697). An album's policy can set a longer default.
 
 T3. The server refuses a hard purge before `retention_until`, whatever its configuration, and never purges a delete that carries none.
 
-T4. Only a `trash-restore` or a signed `delete` with a shorter window changes when a purge is due.
+T4. Only a `trash-restore` or a signed `delete` with a shorter window changes when a purge is due. A checkpoint that replaced such a restore counts as it, on a server that had not seen the restore (:rule[design/filesystem/server#U4]).
 
 T5. A restore before `retention_until` recovers the asset and appends a record. The delete stays in the chain.
 

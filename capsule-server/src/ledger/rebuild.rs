@@ -394,8 +394,8 @@ struct Accumulated {
     /// The account each address's storage is attributed to, from its latest custody entry.
     uploaders: BTreeMap<ContentAddress, UserId>,
     superseded: Vec<ContentAddress>,
-    /// The records a checkpoint released: a repeat of one is not applied again.
-    released: BTreeSet<ContentAddress>,
+    /// The records a checkpoint stands for: a repeat of one is not applied again.
+    replaced: BTreeSet<ContentAddress>,
     /// What the chain head names, as the live row carries it.
     named: NamedBlobs,
     /// The manifest the asset was created under: its album, protocol pin and suite are the
@@ -776,6 +776,7 @@ async fn accumulate(
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<(), RebuildError> {
     let (context, mode) = (replay.context, replay.mode);
+    let proven = matches!(record.resolution, Resolution::Indexed { .. });
     match record.resolution {
         Resolution::Indexed {
             sync_seq: Some(seq),
@@ -836,7 +837,7 @@ async fn accumulate(
                 facts.renamed(&parsed.core);
                 facts.first.get_or_insert_with(|| parsed.core.clone());
                 facts.head = Some((address.clone(), record.manifest_sha256, parsed.core));
-                release(facts);
+                stand_for_replaced(facts, proven);
             }
         }
     }
@@ -872,24 +873,29 @@ fn supersede(facts: &mut Accumulated, address: &ContentAddress) {
     }
 }
 
-/// Let go of the records the head stands for when it is a checkpoint, as the index did when it
-/// applied it. Their manifests may be gone from the store, and a delete or a restore among them
-/// with it: an asset whose checkpoint was accepted was not in the trash.
-fn release(facts: &mut Accumulated) {
+/// Take what the head says of the records before it, when it is a checkpoint: they are replaced,
+/// and the asset was not in the trash after them, whether or not their manifests are still here.
+///
+/// Nothing is released. The ops route ledgers a checkpoint before the index may refuse it, and the
+/// ledger holds no holds, so a replay cannot prove that the live row let go of a record. Every one
+/// the store still has stays in the chain. One it has not is a loss to report unless `proven` says
+/// that the index took the checkpoint, which is what lets the collector have it.
+fn stand_for_replaced(facts: &mut Accumulated, proven: bool) {
     let Some((_, _, core)) = &facts.head else {
         return;
     };
     let Some(checkpoint) = &core.checkpoint else {
         return;
     };
-    let released = checkpoint
+    let replaced = checkpoint
         .replaced
         .iter()
         .filter_map(|hash| ContentAddress::parse(&hash.to_hex()).ok());
-    facts.released.extend(released);
-    let released = &facts.released;
-    facts.superseded.retain(|held| !released.contains(held));
-    facts.dangling.retain(|held| !released.contains(held));
+    facts.replaced.extend(replaced);
+    if proven {
+        let replaced = &facts.replaced;
+        facts.dangling.retain(|missing| !replaced.contains(missing));
+    }
     facts.state = Some(AssetState::Visible);
     facts.retention_until = Some(None);
 }
@@ -975,7 +981,7 @@ async fn apply_lifecycle(
         return Ok(());
     };
     // The same op twice — a client retry the index answered as a replay — applies once.
-    if *head_address == address || facts.released.contains(&address) {
+    if *head_address == address || facts.replaced.contains(&address) {
         if let Some(seq) = op.sync_seq {
             facts.prove(seq, op.album_seq);
         }
@@ -1016,7 +1022,10 @@ async fn apply_lifecycle(
         // drop one the index applied — and a tombstone the rebuild wrongly keeps is purged.
         // A refused restore with no purge behind it is replayed as invariant 18's refusals
         // are: the bytes are still held, and the epoch moves for it.
-        if op.action == OpAction::TrashRestore.as_str() && facts.purged {
+        // A checkpoint brings a tombstone back as a restore does, and is refused by the same purge.
+        let restores =
+            op.action == OpAction::TrashRestore.as_str() || parsed.core.checkpoint.is_some();
+        if restores && facts.purged {
             tracing::debug!(%asset, "an unrecorded restore follows a confirmed purge; the index refused it");
             return Ok(());
         }
@@ -1067,7 +1076,7 @@ async fn apply_lifecycle(
         facts.retention_until = Some(None);
     }
     facts.head = Some((address, Some(manifest_hash), parsed.core));
-    release(facts);
+    stand_for_replaced(facts, op.sync_seq.is_some());
     Ok(())
 }
 

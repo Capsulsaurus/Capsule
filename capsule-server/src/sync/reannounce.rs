@@ -23,8 +23,10 @@
 //!   refused: nothing it carries proves which came first.
 //!
 //! The clock-drift check (invariant 8) is deliberately not run: a manifest being re-announced is
-//! old by definition. Signatures are not checked, as they are not on an upload: the server is
-//! key-free, and every client runs `verify_asset` on what the feed serves.
+//! old by definition. Device signatures are not checked either, although an upload's are: every
+//! client runs `verify_asset` on what the feed serves. The exception is a checkpoint in the walked
+//! chain, which has to carry the device signature of the account that signed the `create`
+//! ([`checkpoint::is_signed`]), because it makes the server let go of records.
 //!
 //! # What is restored
 //!
@@ -33,7 +35,9 @@
 //! walked back through the store, one `prior_provenance_hash` at a time, to the asset's `create`:
 //! every manifest before the head is the row's superseded chain, which the scrub walks
 //! back to the `create` and the collector counts as referenced, so a partial chain would read as
-//! broken and lose its older manifests to collection. Every blob, the chain's manifests included,
+//! broken and lose its older manifests to collection. What a checkpoint replaced is in the chain too
+//! as far as the store still has it, because nothing tells whether the lost row had let go of it.
+//! Every other blob, the chain's manifests included,
 //! must be in the store, or the answer names what is missing and nothing is written: the client
 //! re-uploads through the transfer protocol.
 //!
@@ -50,7 +54,7 @@
 //! the announced head meets the row's head, the records after it are applied in order as the
 //! lifecycle writes they are, each through [`AssetIndex::apply_op_under`] and ledgered as the
 //! ops route ledgers one. A row whose head the walk does not meet holds something this chain
-//! does not descend from and is left alone. A `replace` is an upload, so a stretch holding one is
+//! does not descend from and is left alone, unless a checkpoint in the chain replaced it. A `replace` is an upload, so a stretch holding one is
 //! answered as missing that manifest.
 //!
 //! [`AssetIndex::apply_op_under`]: crate::index::AssetIndex::apply_op_under
@@ -68,6 +72,8 @@
 //! with the sequence number the restore minted. A rebuild replays them into the same row.
 //!
 //! [Server Filesystem § Sync Epoch and Client Re-Announce]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#sync-epoch-and-client-re-announce
+
+use std::collections::BTreeMap;
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, AssetManifest};
@@ -100,6 +106,12 @@ pub const MAX_REANNOUNCE_BATCH: usize = 64;
 /// per edit, derivative and trash move, so a real chain is far shorter; a longer one is answered
 /// as malformed rather than read without bound.
 pub const MAX_CHAIN_WALK: usize = 256;
+
+/// The most replaced records a lost row's checkpoints may name together, each looked up in the store.
+///
+/// A client makes a checkpoint of a little more than 64 records, so the longest chain the walk takes
+/// names about half as many.
+const MAX_REPLACED_LOOKUPS: usize = 32_768;
 
 /// Why a re-announced manifest was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,10 +281,14 @@ pub async fn reannounce(
         }
     };
 
+    let replaced = match still_stored(context.upload, &owner, &album, &asset, &chain).await? {
+        Ok(replaced) => replaced,
+        Err(reason) => return Ok(refuse(Some(&asset), Refusal::Malformed, reason)),
+    };
     if chain.head().manifest.core.action == Action::Delete {
         store_manifest(context.upload, &chain.head().address, bytes).await?;
     }
-    let restore = match assemble(context.upload, &owner, &album, &asset, &chain).await? {
+    let restore = match assemble(context.upload, &owner, &album, &asset, &chain, &replaced).await? {
         Ok(restore) => restore,
         Err(missing) => {
             tracing::info!(%asset, missing = missing.len(), "a re-announced manifest names blobs the store lacks");
@@ -370,12 +386,6 @@ impl Chain {
     /// The newest manifest naming a metadata blob.
     fn base(&self) -> &Walked {
         &self.walked[self.base]
-    }
-
-    /// The manifests from the `create` up to and including the base, oldest first: what the
-    /// restore ledgers as provenance custody, so a rebuild reproduces the superseded chain.
-    fn through_base(&self) -> impl Iterator<Item = &Walked> {
-        self.walked[self.base..].iter().rev()
     }
 
     /// The manifests after the base, oldest first: what the restore ledgers as lifecycle ops.
@@ -476,6 +486,53 @@ async fn walk(
     }
 }
 
+/// The records the checkpoints of a walked chain replaced that the store still has, oldest first,
+/// under the index in `walked` of the checkpoint; or why the chain is refused.
+///
+/// The row is lost, and with it whether the index had let go of them or a hold kept them, so the
+/// restored row names every one. None is asked of the client.
+async fn still_stored(
+    upload: &UploadContext,
+    owner: &OwnerId,
+    album: &AlbumId,
+    asset: &AssetId,
+    chain: &Chain,
+) -> Result<Result<BTreeMap<usize, Vec<ContentAddress>>, &'static str>, Unavailable> {
+    let checkpoints = || {
+        chain.walked.iter().enumerate().filter_map(|(at, walked)| {
+            let checkpoint = walked.manifest.core.checkpoint.as_ref()?;
+            Some((at, checkpoint))
+        })
+    };
+    if checkpoints()
+        .map(|(_, checkpoint)| checkpoint.replaced.len())
+        .sum::<usize>()
+        > MAX_REPLACED_LOOKUPS
+    {
+        return Ok(Err("its checkpoints replaced too many records"));
+    }
+    let mut found = BTreeMap::new();
+    for (at, checkpoint) in checkpoints() {
+        let run = checkpoint::run_without_a_row(upload, asset, checkpoint)
+            .await
+            .map_err(|error| Unavailable(error.to_string()))?;
+        let Some(run) = run else {
+            return Ok(Err("a checkpoint stands for an asset in the trash"));
+        };
+        let mut stored = Vec::new();
+        for record in run {
+            if record.manifest.is_some()
+                && !filed_elsewhere(upload, owner, album, &record.address).await?
+            {
+                stored.push(record.address);
+            }
+        }
+        tracing::debug!(%asset, stored = stored.len(), "looked up the records a checkpoint replaced");
+        found.insert(at, stored);
+    }
+    Ok(Ok(found))
+}
+
 /// The row a walked chain implies, and the blobs it names, or what the store lacks.
 struct Restore {
     row: AssetRow,
@@ -492,16 +549,20 @@ async fn assemble(
     album: &AlbumId,
     asset: &AssetId,
     chain: &Chain,
+    replaced: &BTreeMap<usize, Vec<ContentAddress>>,
 ) -> Result<Result<Restore, Vec<ContentAddress>>, Unavailable> {
     let head = chain.head();
+    // The provenance records from `walked[newest]` back to the `create`, oldest first, each
+    // checkpoint after what the store still has of its run.
+    let records = |newest: usize| {
+        (newest..chain.walked.len()).rev().flat_map(|at| {
+            let run = replaced.get(&at).into_iter().flatten();
+            run.chain([&chain.walked[at].address])
+        })
+    };
     let metadata = address_of(chain.metadata)?;
     let original = address_of(head.manifest.core.ciphertext_hash)?;
-    let wanted: Vec<&ContentAddress> = chain
-        .walked
-        .iter()
-        .map(|walked| &walked.address)
-        .chain([&metadata, &original])
-        .collect();
+    let wanted: Vec<&ContentAddress> = records(0).chain([&metadata, &original]).collect();
     // A tombstone needs none of the bytes its live asset did.
     let deleted = head.manifest.core.action == Action::Delete;
     let retention_until = if deleted {
@@ -510,7 +571,7 @@ async fn assemble(
         None
     };
     let mut missing = Vec::new();
-    let mut sizes = std::collections::BTreeMap::new();
+    let mut sizes = BTreeMap::new();
     for address in wanted {
         if sizes.contains_key(address) || missing.contains(address) {
             continue;
@@ -575,10 +636,9 @@ async fn assemble(
             metadata: Some(metadata.clone()),
         }),
         // Oldest first, and never the head itself, which is the row's provenance blob.
-        superseded: chain.walked[1..]
-            .iter()
-            .rev()
-            .map(|walked| walked.address.clone())
+        superseded: records(0)
+            .filter(|address| **address != head.address)
+            .cloned()
             .collect(),
         hold: None,
         retention_until,
@@ -587,9 +647,8 @@ async fn assemble(
     };
     Ok(Ok(Restore {
         row,
-        custody: chain
-            .through_base()
-            .map(|walked| blob(BlobRole::Provenance, &walked.address))
+        custody: records(chain.base)
+            .map(|address| blob(BlobRole::Provenance, address))
             .chain(
                 [
                     blob(BlobRole::Metadata, &metadata),

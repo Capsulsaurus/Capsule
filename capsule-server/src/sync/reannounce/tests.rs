@@ -1360,7 +1360,8 @@ async fn a_rebuild_past_a_replaced_restore_keeps_the_asset_live() {
     let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
     assert_eq!(rebuilt.state, AssetState::Visible);
     assert_eq!(rebuilt.retention_until, None);
-    assert_eq!(rebuilt.superseded, [address(&chain[0])]);
+    // The delete was not collected yet, and a rebuild releases nothing.
+    assert_eq!(rebuilt.superseded, [address(&chain[0]), address(&chain[1])]);
 }
 
 /// An asset the index lost is restored from the checkpoint with the records it kept, and only when
@@ -1433,6 +1434,10 @@ async fn a_checkpoint_is_judged_against_the_records_held() {
     let row = |held: usize| {
         let mut row = whole.clone();
         row.superseded.truncate(held - 1);
+        row.chain_head = Some(hash_bytes(&chain[held - 1]));
+        if held < 5 {
+            row.state = AssetState::Visible;
+        }
         for blob in &mut row.blobs {
             if blob.role == BlobRole::Provenance {
                 blob.address = address(&chain[held - 1]);
@@ -1457,7 +1462,7 @@ async fn a_checkpoint_is_judged_against_the_records_held() {
     let Verdict::Releases(released) = verdict(row(4), core(2, 3)).await else {
         panic!("an edit after a derivative record is released");
     };
-    assert_eq!(released.after, address(&chain[2]));
+    assert_eq!(released.onto, hash_bytes(&chain[3]));
     assert_eq!(released.records, [address(&chain[3])]);
     // The server is behind: it holds none of the run yet.
     let Verdict::Releases(released) = verdict(row(3), core(2, 3)).await else {
@@ -1480,4 +1485,332 @@ async fn a_checkpoint_is_judged_against_the_records_held() {
     let mut nowhere = core(2, 3);
     nowhere.checkpoint.as_mut().expect("a checkpoint").after = hash_bytes(b"nowhere");
     assert_eq!(verdict(row(4), nowhere).await, Verdict::Stale);
+}
+
+/// Ledger `record` as the ops route does before it asks the index, which then refused it or never
+/// answered: an op with no recorded position.
+async fn ledger_unanswered(server: &Server, asset: &Asset, record: &[u8]) {
+    server.store(record).await;
+    server
+        .ledger
+        .append(
+            &OwnerId::new(alice().to_string()),
+            LedgerEvent::Lifecycle {
+                asset_id: asset.asset_id().as_str().to_owned(),
+                action: OpAction::MetadataUpdate.as_str().to_owned(),
+                manifest_hash: Some(hash_bytes(record)),
+                sync_seq: None,
+                album_seq: None,
+            },
+            at(),
+            server.signer.as_ref(),
+        )
+        .await
+        .expect("ledgered");
+}
+
+/// Re-announce every record of `chain` in turn.
+async fn announce_all(server: &Server, chain: &[Vec<u8>]) {
+    for record in chain {
+        server.store(record).await;
+        let answer = server.reannounce(alice(), record).await;
+        assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+    }
+}
+
+/// The op that applies `record`, a checkpoint judged against `row`.
+async fn checkpoint_op(server: &Server, row: &AssetRow, record: &[u8]) -> LifecycleOp {
+    use crate::upload::checkpoint::judge;
+
+    let manifest = manifest::parse_valid(record).expect("a record");
+    let checkpoint = manifest.core.checkpoint.as_ref().expect("a checkpoint");
+    let verdict = judge(&server.upload, row, &manifest, checkpoint)
+        .await
+        .expect("decided");
+    let Verdict::Releases(releases) = verdict else {
+        panic!("it is accepted: {verdict:?}");
+    };
+    LifecycleOp {
+        asset_id: row.asset_id.clone(),
+        owner_id: row.owner_id.clone(),
+        album_id: row.album_id.clone(),
+        action: OpAction::MetadataUpdate,
+        manifest_hash: hash_bytes(record),
+        prior_provenance_hash: manifest.core.prior_provenance_hash,
+        amk_version: 0,
+        provenance: OpBlob {
+            address: address(record),
+            size: record.len() as u64,
+        },
+        metadata: None,
+        original: None,
+        releases: Some(releases),
+        retention_until: None,
+        at: at(),
+    }
+}
+
+/// The ops route ledgers a checkpoint before the index can refuse it. One the index refused has
+/// released nothing, so a rebuild keeps every record it names, and the owner's next checkpoint is
+/// still taken on the rebuilt row.
+#[tokio::test]
+async fn a_rebuild_keeps_the_records_of_a_checkpoint_the_index_never_took() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-refused");
+    asset.hold(&server).await;
+    let (mut chain, refused) = checkpointed(&asset, 3);
+    announce_all(&server, &chain).await;
+    ledger_unanswered(&server, &asset, &refused).await;
+    let mut next = asset.core(Action::MetadataUpdate, chain.last().map(|r| hash_bytes(r)));
+    next.timestamp = "2026-01-01T00:01:00Z".to_owned();
+    chain.push(asset.record(next));
+    announce_all(&server, &chain[4..]).await;
+
+    let index = server.rebuilt().await;
+    let rebuilt = row_of(&index, &asset).await;
+    assert_eq!(rebuilt.chain_head, Some(hash_bytes(&chain[4])));
+    for record in &chain {
+        let references = index.reference_count(&address(record)).await;
+        assert_eq!(references.expect("counted"), 1, "a record is collectable");
+    }
+
+    let mut later = checkpoint_core(&asset, &chain);
+    later.timestamp = "2026-01-01T00:02:00Z".to_owned();
+    let later = asset.record(later);
+    let op = checkpoint_op(&server, &rebuilt, &later).await;
+    let outcome = index.apply_op(op).await.expect("decided");
+    assert!(matches!(outcome, OpOutcome::Applied { .. }), "{outcome:?}");
+    let row = row_of(&index, &asset).await;
+    // The refused checkpoint is not in the later one's list, so it is kept.
+    assert_eq!(row.superseded, [address(&chain[0]), address(&refused)]);
+}
+
+/// A checkpoint nothing answered for is replayed when it stands for the head reached, and a rebuild
+/// lets go of nothing for it: the store may hold what an index under a hold kept.
+#[tokio::test]
+async fn an_unrecorded_checkpoint_is_replayed_and_releases_nothing() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-crashed");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = checkpointed(&asset, 3);
+    // The index was two records behind the run's end, so the checkpoint does not name its head as
+    // the record before.
+    announce_all(&server, &chain[..2]).await;
+    ledger_unanswered(&server, &asset, &checkpoint).await;
+
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.chain_head, Some(hash_bytes(&checkpoint)));
+    assert_eq!(
+        rebuilt.superseded,
+        [address(&chain[0]), address(&chain[1])],
+        "what it stands for is kept"
+    );
+}
+
+/// The ledger holds no holds, so a rebuild cannot tell that one kept a released record. It keeps
+/// every one the store still has.
+#[tokio::test]
+async fn a_rebuild_keeps_what_a_hold_kept() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-held");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = checkpointed(&asset, 3);
+    announce_all(&server, &chain).await;
+    server
+        .index
+        .set_hold(
+            &asset.asset_id(),
+            Some(crate::index::ServingHold::LegalHold),
+        )
+        .await
+        .expect("held");
+    announce_all(&server, &[checkpoint]).await;
+    let live = row_of(&server.index, &asset).await;
+    assert_eq!(live.superseded.len(), 4, "the hold keeps them all");
+
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.superseded, live.superseded);
+}
+
+/// A checkpoint over a create and `moves`, each `after` the one before.
+fn moved(asset: &Asset, moves: &[Action]) -> (Vec<Vec<u8>>, Vec<u8>) {
+    let mut chain = vec![asset.create()];
+    for action in moves {
+        chain.push(asset.after(chain.last().expect("a create"), *action));
+    }
+    let checkpoint = asset.record(checkpoint_core(asset, &chain));
+    (chain, checkpoint)
+}
+
+/// An index that is behind at a delete, whose restore the checkpoint also stands for, brings the
+/// live photo back, whether or not the restore is still in the store and however late it is.
+#[tokio::test]
+async fn an_index_behind_at_a_replaced_delete_brings_the_asset_back() {
+    for (name, restore_held) in [("held", true), ("gone", false)] {
+        let server = Server::new();
+        let asset = Asset::new(name);
+        asset.hold(&server).await;
+        let (chain, checkpoint) = moved(
+            &asset,
+            &[Action::Delete, Action::TrashRestore, Action::MetadataUpdate],
+        );
+        announce_all(&server, &chain[..2]).await;
+        let row = row_of(&server.index, &asset).await;
+        assert_eq!(row.state, AssetState::Tombstoned);
+        if restore_held {
+            server.store(&chain[2]).await;
+            server.store(&chain[3]).await;
+        }
+        // The window of the delete closed long ago; the purge has not run yet.
+        server
+            .clock
+            .advance(jiff::SignedDuration::from_hours(24 * 90));
+
+        let answer = server.reannounce(alice(), &checkpoint).await;
+        assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+        let row = row_of(&server.index, &asset).await;
+        assert_eq!(row.state, AssetState::Visible);
+        assert_eq!(row.retention_until, None, "nothing is left to purge by");
+        assert_eq!(row.superseded, [address(&chain[0])]);
+        let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+        assert_eq!(rebuilt.state, AssetState::Visible);
+        assert_eq!(rebuilt.retention_until, None);
+    }
+}
+
+/// A run that ends in the trash is refused wherever the row stands in it, and leaves the row alone.
+#[tokio::test]
+async fn a_checkpoint_never_brings_a_trashed_asset_back() {
+    for (name, moves, held) in [
+        ("whole", &[Action::Delete][..], 2),
+        ("whole-later", &[Action::Delete, Action::MetadataUpdate], 3),
+        (
+            "behind",
+            &[Action::Delete, Action::TrashRestore, Action::Delete],
+            3,
+        ),
+        (
+            "behind-at-the-first-delete",
+            &[Action::Delete, Action::TrashRestore, Action::Delete],
+            2,
+        ),
+    ] {
+        let server = Server::new();
+        let asset = Asset::new(name);
+        asset.hold(&server).await;
+        let (chain, checkpoint) = moved(&asset, moves);
+        for record in &chain {
+            server.store(record).await;
+        }
+        announce_all(&server, &chain[..held]).await;
+        let before = row_of(&server.index, &asset).await;
+        assert_eq!(
+            server.reannounce(alice(), &checkpoint).await,
+            Answer::Refused {
+                asset: Some(asset.asset_id()),
+                refusal: Refusal::Malformed,
+            },
+            "{name}"
+        );
+        assert_eq!(row_of(&server.index, &asset).await, before, "{name}");
+    }
+}
+
+/// The delete is the row's head and the store has lost its bytes: the row's own state still says
+/// that the asset is in the trash.
+#[tokio::test]
+async fn an_unreadable_delete_at_the_head_still_keeps_the_asset_in_the_trash() {
+    use crate::upload::checkpoint::judge;
+
+    let server = Server::new();
+    let asset = Asset::new("delete-gone");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = moved(&asset, &[Action::Delete]);
+    announce_all(&server, &chain).await;
+    server
+        .blobs
+        .remove(&address(&chain[1]))
+        .await
+        .expect("lost");
+    let row = row_of(&server.index, &asset).await;
+    let manifest = manifest::parse_valid(&checkpoint).expect("a record");
+    let run = manifest.core.checkpoint.as_ref().expect("a checkpoint");
+    assert!(matches!(
+        judge(&server.upload, &row, &manifest, run)
+            .await
+            .expect("decided"),
+        Verdict::Refused(_)
+    ));
+}
+
+/// A record the store has lost, or that a rebuild left out of the row, does not refuse the owner's
+/// checkpoint: it is taken, and what cannot be judged stays referenced. With the create or the kept
+/// record before the run gone, that is every record.
+#[tokio::test]
+async fn a_lost_record_never_refuses_the_owners_checkpoint() {
+    for (lost, dropped, released) in [
+        (2, false, &[1, 3][..]),
+        (3, false, &[1, 2]),
+        (2, true, &[1, 3]),
+        (0, false, &[]),
+        (0, true, &[]),
+    ] {
+        let server = Server::new();
+        let asset = Asset::new("lost-record");
+        asset.hold(&server).await;
+        let (chain, checkpoint) = checkpointed(&asset, 3);
+        announce_all(&server, &chain).await;
+        let mut row = row_of(&server.index, &asset).await;
+        server
+            .blobs
+            .remove(&address(&chain[lost]))
+            .await
+            .expect("lost");
+        if dropped {
+            row.superseded.retain(|held| *held != address(&chain[lost]));
+        }
+        let op = checkpoint_op(&server, &row, &checkpoint).await;
+        let expected: Vec<ContentAddress> =
+            released.iter().map(|at| address(&chain[*at])).collect();
+        assert_eq!(op.releases.expect("it is judged").records, expected);
+    }
+}
+
+/// A lost row says neither that the index had let go of the replaced records nor that no hold kept
+/// them. The restored row names those the store still has, and a rebuild makes the same row.
+#[tokio::test]
+async fn a_lost_row_comes_back_with_the_replaced_records_still_stored() {
+    let server = Server::new();
+    let asset = Asset::new("checkpoint-lost-row");
+    asset.hold(&server).await;
+    let (chain, checkpoint) = checkpointed(&asset, 3);
+    for at in [0, 1, 3] {
+        server.store(&chain[at]).await;
+    }
+    let head = asset.after(&checkpoint, Action::DerivativeAdd);
+    server.store(&checkpoint).await;
+    server.store(&head).await;
+    let answer = server.reannounce(alice(), &head).await;
+    assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+    let row = row_of(&server.index, &asset).await;
+    let kept = [&chain[0], &chain[1], &chain[3], &checkpoint].map(|record| address(record));
+    assert_eq!(row.superseded, kept);
+    assert!(!scrub_classes(&server).await.contains(&"chain_broken"));
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(rebuilt.superseded, row.superseded);
+    assert_eq!(rebuilt.chain_head, row.chain_head);
+
+    let trashed = Asset::new("checkpoint-lost-trash");
+    trashed.hold(&server).await;
+    let (chain, checkpoint) = moved(&trashed, &[Action::Delete]);
+    for record in chain.iter().chain([&checkpoint]) {
+        server.store(record).await;
+    }
+    assert_eq!(
+        server.reannounce(alice(), &checkpoint).await,
+        Answer::Refused {
+            asset: Some(trashed.asset_id()),
+            refusal: Refusal::Malformed,
+        }
+    );
 }

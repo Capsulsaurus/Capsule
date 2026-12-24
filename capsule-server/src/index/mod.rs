@@ -778,37 +778,41 @@ pub struct LifecycleOp {
     pub at: Timestamp,
 }
 
-/// The records a checkpoint releases, as they stood in the chain when it was judged.
+/// What an accepted checkpoint releases, and the head it was judged against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Released {
-    /// The kept record before them.
-    pub after: ContentAddress,
-    /// The records, oldest first, up to the chain's head. Empty when the chain ended at `after`.
+    /// The row's chain head when it was judged. Every write moves the head, so a row that still has
+    /// it holds the chain that was judged.
+    pub onto: Hash32,
+    /// The records it releases. One that could not be judged is not among them.
     pub records: Vec<ContentAddress>,
 }
 
 /// Invariant 17: whether `op` extends the chain `row` holds. It names the head as its prior, or, a
-/// checkpoint, was judged against the records the chain still ends with. A checkpoint of a trashed
-/// asset does not: the delete it would release is what the purge waits on.
+/// checkpoint, was judged against that head.
 ///
 /// The one definition both adapters decide by, inside the write's critical section.
 #[must_use]
 pub fn extends_chain(row: &AssetRow, op: &LifecycleOp) -> bool {
-    let Some(released) = &op.releases else {
-        return op.prior_provenance_hash == row.chain_head;
+    let onto = match &op.releases {
+        Some(released) => Some(released.onto),
+        None => op.prior_provenance_hash,
     };
-    let chain: Vec<&ContentAddress> = row.chain().collect();
-    let judged: Vec<&ContentAddress> = std::iter::once(&released.after)
-        .chain(&released.records)
-        .collect();
-    row.state != AssetState::Tombstoned && chain.ends_with(&judged)
+    onto == row.chain_head
 }
 
-/// Drop what a checkpoint releases from the chain of `row`, which has moved to the checkpoint. The
-/// adapters hand what no row references any more to the collector. An asset under a hold keeps all
-/// of it: a hold deletes nothing.
+/// Move `row` past the records an accepted checkpoint stands for.
+///
+/// The asset is live after it: a row at a delete the checkpoint replaced was behind the restore.
+/// What it releases leaves the chain, and the adapters hand what no row references any more to the
+/// collector. An asset under a hold keeps all of it: a hold deletes nothing.
 pub(crate) fn release(row: &mut AssetRow, op: &LifecycleOp) {
     let Some(released) = &op.releases else { return };
+    if row.state == AssetState::Tombstoned {
+        row.state = AssetState::Visible;
+        row.retention_until = None;
+        tracing::info!(asset = %row.asset_id, "a checkpoint past a delete and its restore brought the asset back");
+    }
     if row.hold.is_some() {
         tracing::info!(asset = %row.asset_id, "a checkpoint of a held asset releases nothing");
         return;
@@ -892,15 +896,18 @@ pub fn is_purged(row: &AssetRow) -> bool {
 /// Why `op` may not be applied to `row` because the retention window has closed, or `None`
 /// when it may.
 ///
-/// The one definition both adapters check under the row lock, beside [`purge_refusal`]. Only a
-/// [`OpAction::TrashRestore`] is refused: it is the one op that returns a tombstone to the live
-/// set, and every other action leaves a tombstone a tombstone.
+/// The one definition both adapters check under the row lock, beside [`purge_refusal`]. Only an op
+/// that returns a tombstone to the live set is refused. A [`OpAction::TrashRestore`] is, once its
+/// window has closed. A checkpoint stands for a restore this index missed, and nothing here says
+/// when that one was made, so only a purge that has run refuses it.
 #[must_use]
 pub fn restore_refusal(row: &AssetRow, op: &LifecycleOp) -> Option<OpOutcome> {
-    if op.action != OpAction::TrashRestore {
-        return None;
-    }
-    restore_window_closed(row.state, row.retention_until, is_purged(row), op.at)
+    let at = match op.action {
+        OpAction::TrashRestore => op.at,
+        _ if op.releases.is_some() => Timestamp::MIN,
+        _ => return None,
+    };
+    restore_window_closed(row.state, row.retention_until, is_purged(row), at)
         .map(|retention_until| OpOutcome::RetentionElapsed { retention_until })
 }
 

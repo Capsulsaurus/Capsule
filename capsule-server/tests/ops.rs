@@ -1376,3 +1376,37 @@ async fn a_checkpoint_releases_records_only_on_the_owners_signature() {
     assert_eq!(again["replayed"], true);
     assert_eq!(again["sync_seq"], applied["sync_seq"]);
 }
+
+/// The owner's device already has its checkpoint in its chain. A record this server lost does not
+/// refuse it, or no later edit of that photo could ever be sent: the rest is released, the lost one
+/// stays named, and the next edit is taken.
+#[tokio::test]
+async fn a_checkpoint_over_a_lost_record_is_taken_and_edits_go_on() {
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let (_, create) = signed_update(&fixture, None, None, support::device_key);
+    publish_with(&fixture, &create).await;
+    let (body, first) = signed_update(&fixture, Some(&create), None, support::device_key);
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    fixture.clock.advance(jiff::SignedDuration::from_secs(1));
+    let (body, second) = signed_update(&fixture, Some(&first), None, support::device_key);
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    let held = chain_of(&fixture).await;
+    fixture.blobs.remove(&held[1]).await.expect("lost");
+
+    let (body, checkpoint) = signed_update(
+        &fixture,
+        Some(&second),
+        Some(&[&create, &first, &second]),
+        support::device_key,
+    );
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    let address = ContentAddress::parse(&support::checksum(&checkpoint)).expect("an address");
+    assert_eq!(
+        chain_of(&fixture).await,
+        [held[0].clone(), held[1].clone(), address]
+    );
+
+    let (body, _) = signed_update(&fixture, Some(&checkpoint), None, support::device_key);
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+}

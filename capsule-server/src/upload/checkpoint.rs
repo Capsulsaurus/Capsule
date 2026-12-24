@@ -1,11 +1,18 @@
 //! The checkpoint check: a metadata update may release the records before it only when the
-//! asset's owner signed that, for exactly the records held here ([Provenance — Checkpoints]).
+//! asset's owner signed that, over the chain held here ([Provenance — Checkpoints]).
 //!
 //! Every other lifecycle write is stored unread. This one makes the server let go of signed
 //! records, so what it says is taken from the signed bytes and never from the envelope beside them.
-//! A record that does not decode here, because a newer client wrote it, releases nothing.
+//! A checkpoint that does not decode here, because a newer client wrote it, releases nothing.
+//!
+//! A release cannot be undone, so a record is released only when it was read and judged, and one
+//! that cannot be read is kept. It does not refuse the checkpoint: that is already in the chain of
+//! the owner's device, which could then never send another edit ([Superseded records]).
 //!
 //! [Provenance — Checkpoints]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/cryptography/provenance.md#checkpoints
+//! [Superseded records]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#uniform-opaque-blobs
+
+use std::collections::BTreeSet;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, AssetManifest, Checkpoint};
@@ -13,14 +20,14 @@ use capsule_core::crypto::verify_asset::verify_device_signature;
 
 use super::UploadContext;
 use crate::blob::ContentAddress;
-use crate::index::{AssetRow, Released};
+use crate::index::{AssetRow, AssetState, Released};
 use crate::ledger::manifest;
-use crate::store::UserId;
+use crate::store::{AssetId, UserId};
 
 /// What a checkpoint asks of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// The records it releases, for the index to find where they were read.
+    /// It is accepted, and the asset is live after it. Carries the records it releases.
     Releases(Released),
     /// It does not follow the records held here: the client's chain is stale.
     Stale,
@@ -38,8 +45,43 @@ fn address_of(hash: &Hash32) -> Result<ContentAddress, Unavailable> {
         .map_err(|error| Unavailable(format!("a digest is not an address: {error}")))
 }
 
-/// Judge `checkpoint`, carried by the update `manifest`, against the records `row` holds. The
+/// One record of a checkpoint's run.
+pub(crate) struct Replaced {
+    pub(crate) address: ContentAddress,
+    /// Whether the row holds it.
+    held: bool,
+    /// What it says, when the store has it and this build reads it.
+    pub(crate) manifest: Option<AssetManifest>,
+}
+
+/// The run `checkpoint` stands for, as far as the store still has it, for an asset the index has no
+/// row of; or `None` when it ends in the trash.
+///
+/// # Errors
+///
+/// [`Unavailable`] when the blob store could not answer.
+pub(crate) async fn run_without_a_row(
+    upload: &UploadContext,
+    asset: &AssetId,
+    checkpoint: &Checkpoint,
+) -> Result<Option<Vec<Replaced>>, Unavailable> {
+    let mut run = Vec::with_capacity(checkpoint.replaced.len());
+    for hash in &checkpoint.replaced {
+        let address = address_of(hash)?;
+        run.push(Replaced {
+            manifest: read(upload, asset, &address).await?,
+            address,
+            held: false,
+        });
+    }
+    Ok((!ends_in_the_trash(false, &run)).then_some(run))
+}
+
+/// Judge `checkpoint`, carried by the update `manifest`, against the chain `row` holds. The
 /// signature is the caller's to check.
+///
+/// The chain is followed by the links in the signed records, from the row's head back to the kept
+/// record before the run. A record the row lists that is not on that path is not released.
 ///
 /// # Errors
 ///
@@ -50,62 +92,91 @@ pub async fn judge(
     manifest: &AssetManifest,
     checkpoint: &Checkpoint,
 ) -> Result<Verdict, Unavailable> {
-    let chain: Vec<&ContentAddress> = row.chain().collect();
-    let after = address_of(&checkpoint.after)?;
-    let Some(at) = chain.iter().rposition(|held| **held == after) else {
+    let Some(head) = row.chain_head.filter(|head| manifest.core.follows(head)) else {
         return Ok(Verdict::Stale);
     };
-    let run = &chain[at + 1..];
-    let replaced = checkpoint
-        .replaced
-        .iter()
-        .map(address_of)
-        .collect::<Result<Vec<_>, _>>()?;
-    if run.len() > replaced.len()
-        || run
-            .iter()
-            .zip(&replaced)
-            .any(|(held, named)| *held != named)
-    {
-        return Ok(Verdict::Stale);
+    let held: BTreeSet<&ContentAddress> = row.chain().collect();
+    let mut run = Vec::with_capacity(checkpoint.replaced.len());
+    let mut before = checkpoint.after;
+    for hash in &checkpoint.replaced {
+        let address = address_of(hash)?;
+        let record = read(upload, &row.asset_id, &address).await?;
+        if let Some(record) = &record {
+            if !record.core.is_replaceable() {
+                return Ok(Verdict::Refused("it names a record that is kept"));
+            }
+            if record.core.prior_provenance_hash != Some(before) {
+                return Ok(Verdict::Stale);
+            }
+        }
+        before = *hash;
+        run.push(Replaced {
+            held: *hash == head || held.contains(&address),
+            address,
+            manifest: record,
+        });
     }
 
-    let (Some(create), Some(kept)) = (
-        read(upload, chain[0]).await?,
-        read(upload, chain[at]).await?,
-    ) else {
-        return Ok(Verdict::Refused("the record it follows cannot be read"));
+    let after = address_of(&checkpoint.after)?;
+    let kept = match read(upload, &row.asset_id, &after).await? {
+        Some(kept) if kept.core.is_replaceable() => {
+            return Ok(Verdict::Refused("it does not follow a record that is kept"));
+        }
+        kept => kept.is_some() && held.contains(&after),
     };
-    if create.core.action != Action::Create
-        || create.core.created_by_user != manifest.core.created_by_user
+    let create = match row.chain().next() {
+        Some(first) => read(upload, &row.asset_id, first).await?,
+        None => None,
+    }
+    .filter(|first| first.core.action == Action::Create);
+    if create
+        .as_ref()
+        .is_some_and(|create| create.core.created_by_user != manifest.core.created_by_user)
     {
         return Ok(Verdict::Refused("only the asset's owner signs one"));
     }
-    if kept.core.is_replaceable() {
-        return Ok(Verdict::Refused("it does not follow a record that is kept"));
-    }
-    let mut records = Vec::with_capacity(run.len());
-    for held in run {
-        match read(upload, held).await? {
-            Some(record) if record.core.is_replaceable() => records.push(record),
-            _ => return Ok(Verdict::Refused("it names a record that is kept")),
-        }
-    }
-    let trash = |record: &&AssetManifest| {
-        matches!(record.core.action, Action::Delete | Action::TrashRestore)
-    };
-    if records
-        .iter()
-        .rev()
-        .find(trash)
-        .is_some_and(|last| last.core.action == Action::Delete)
-    {
+    if ends_in_the_trash(row.state == AssetState::Tombstoned, &run) {
         return Ok(Verdict::Refused("the asset is in the trash"));
     }
+
+    let proven = kept && create.is_some();
+    let (released, unjudged): (Vec<Replaced>, Vec<Replaced>) = run
+        .into_iter()
+        .filter(|record| record.held)
+        .partition(|record| proven && record.manifest.is_some());
+    if !unjudged.is_empty() {
+        tracing::warn!(
+            asset = %row.asset_id,
+            kept = unjudged.len(),
+            "a checkpoint stands for records that could not be judged; they are kept"
+        );
+    }
     Ok(Verdict::Releases(Released {
-        after,
-        records: run.iter().map(|held| (*held).clone()).collect(),
+        onto: head,
+        records: released.into_iter().map(|record| record.address).collect(),
     }))
+}
+
+/// Whether the asset is in the trash after the whole run, as far as that can be known.
+///
+/// The row may be behind, at a delete whose restore comes later in the run, so its own state
+/// answers only for a run with nothing unknown after what the row holds. Where a record is neither
+/// held nor readable the owner's signature answers: nobody makes a checkpoint of a trashed asset.
+fn ends_in_the_trash(row_is_trashed: bool, run: &[Replaced]) -> bool {
+    for record in run.iter().rev() {
+        match record
+            .manifest
+            .as_ref()
+            .map(|manifest| manifest.core.action)
+        {
+            Some(Action::Delete) => return true,
+            Some(Action::TrashRestore) => return false,
+            Some(_) => {}
+            // The row was moved by it, and nothing since has changed the state.
+            None => return record.held && row_is_trashed,
+        }
+    }
+    row_is_trashed
 }
 
 /// Whether a device its `created_by_user` published signed `manifest`.
@@ -126,13 +197,17 @@ pub async fn is_signed(
     Ok(directory.is_some_and(|directory| verify_device_signature(manifest, &directory).is_ok()))
 }
 
-/// The manifest at `address`, or `None` when it is gone or this build cannot read it.
+/// The manifest of `asset` at `address`, or `None` when there is none there that this build
+/// can read.
 async fn read(
     upload: &UploadContext,
+    asset: &AssetId,
     address: &ContentAddress,
 ) -> Result<Option<AssetManifest>, Unavailable> {
     let read = manifest::read(upload.blobs(), address)
         .await
         .map_err(|error| Unavailable(format!("read a held manifest: {error}")))?;
-    Ok(read.and_then(Result::ok))
+    Ok(read
+        .and_then(Result::ok)
+        .filter(|manifest| manifest.core.file_id.to_string() == asset.as_str()))
 }

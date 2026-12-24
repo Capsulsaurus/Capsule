@@ -681,10 +681,10 @@ async fn releases(
         .map_err(|error| unavailable(&error))?
     {
         Verdict::Releases(released) => Ok(Some(released)),
-        // Named so that the index finds it nowhere: it answers with the head it holds, or that it
-        // has applied this record before.
+        // Judged against itself, which is no head it can extend: the index answers with the head
+        // it holds, or that it has applied this record before.
         Verdict::Stale => Ok(Some(Released {
-            after: address,
+            onto: hash_bytes(bytes),
             records: Vec::new(),
         })),
         Verdict::Refused(reason) => {
