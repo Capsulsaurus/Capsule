@@ -133,6 +133,11 @@ pub(crate) enum Commands {
         /// run)
         #[arg(long)]
         json: bool,
+        /// Send previews and originals over this connection whatever it costs, this once. Without
+        /// it they wait on a metered or data-saving connection, unless 'capsule network set
+        /// backup' allows them. Low power and heat still hold them back
+        #[arg(long)]
+        spend_data: bool,
         #[command(flatten)]
         path: PathArgs,
     },
@@ -1036,7 +1041,7 @@ pub(crate) enum RuleArg {
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub(crate) struct PathArgs {
     /// What the path costs; on `metered` or `constrained` the push is staged and the preview
-    /// and original tiers wait
+    /// and original tiers wait, unless the rule for `backup` allows them
     #[arg(long, value_enum, value_name = "COST")]
     pub(crate) path_cost: Option<PathCostArg>,
     /// The interface the path runs over

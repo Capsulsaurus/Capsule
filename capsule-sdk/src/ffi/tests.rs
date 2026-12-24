@@ -1134,6 +1134,37 @@ async fn ffi_push_asset_plans_from_the_reported_path() {
     );
 }
 
+/// **The user's rule reaches the push.** With backup allowed on a metered path the original goes,
+/// and the rule taken back holds the next one.
+#[tokio::test]
+async fn ffi_push_asset_honours_the_users_rule_for_backup() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace
+        .ensure_album(workspace.default_album_id().unwrap(), "Camera Roll".into())
+        .unwrap();
+    let server = recording_upload_server(Arc::default()).await;
+    let session = login(&server).await;
+    // The session was never told its path, which counts as a metered one.
+    for (rule, deferred) in [(FfiAdmissionRule::Allow, 0), (FfiAdmissionRule::Deny, 1)] {
+        session.set_admission_rule(FfiRequestClass::Backup, FfiCostClass::Metered, rule);
+        let asset = workspace
+            .seal_asset(
+                album.clone(),
+                format!("IMG_{deferred}.JPG"),
+                original_plaintext(64 * 1024 + deferred as usize),
+            )
+            .unwrap();
+        let report = session.push_asset(workspace.clone(), asset).await.unwrap();
+        assert_eq!(report.deferred, deferred, "{rule:?}");
+        assert_eq!(
+            report.pushed.iter().any(|blob| blob.tier == "original"),
+            deferred == 0,
+            "{rule:?}"
+        );
+    }
+}
+
 /// Whether `asset`'s original has an upload source guard recorded in `workspace`'s catalog.
 fn has_upload_guard(workspace: &FfiWorkspace, asset: &str) -> bool {
     let asset_id = uuid::Uuid::parse_str(asset).unwrap();

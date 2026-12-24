@@ -102,7 +102,7 @@ L3. Anything but an unmetered and well-behaved link holds the bulk tiers, as do 
 
 L4. Low power and a serious thermal state narrow a lane to one session.
 
-L5. The user's force-sync lifts a hold on cost or link behaviour, and never one on the path, power or heat.
+L5. The user's force-sync lifts a hold on cost or link behaviour, and a rule that allows a backup lifts one on cost. Neither lifts one on the path, power, heat or a background deadline, which the plan therefore names first.
 
 :::
 
@@ -114,7 +114,7 @@ The layer sits at the transport seam, so a hand-written path cannot skip it and 
 
 :::rules[Admission]{complete}
 
-A1. Every request has a class. The SDK maps each generated operation to a default, a test fails on an operation that has none, and an operation that serves several classes defaults to its most restrictive one, which the caller may raise. A caller says what a transfer is for; it never says that a transfer is allowed.
+A1. Every request has a class, the user's rule for that class decides, and an upload tier opens by the same rule. The SDK maps each generated operation to a default, a test fails on an operation that has none, and an operation that serves several classes defaults to its most restrictive one, which the caller may raise. A caller says what a transfer is for; it never says that a transfer is allowed.
 
 A2. Interactive requests are the ones a person waits on: sign-in, a feed page, a control operation, a single metadata record. Bulk requests carry the priority of the transfer scheduler ([](/design/transfer/download/)).
 
@@ -124,9 +124,9 @@ A4. Ask raises one event per user action or batch, naming the class, the count, 
 
 A5. In the background, ask is hold.
 
-A6. Held and refused work is counted and shown as waiting, never dropped in silence.
+A6. Held and refused work is counted and shown as waiting, never dropped in silence. A single request that did not leave is listed by its class and operation until one like it is sent.
 
-A7. Force-sync answers once for every bulk class on the current generation.
+A7. Force-sync answers once for every bulk class on the current generation. On the command line it is `capsule push --spend-data`; the apps offer none yet ([#1799](https://github.com/Capsulsaurus/Capsule/issues/1799)).
 
 A8. Cancellation is per request. When the reason for a request goes, or its path stops allowing it, its body stream is dropped at once and a resume reads server truth. What costs little is finished once started.
 
@@ -145,7 +145,7 @@ A9. A web page has only what the browser reports. It asks before an upload the v
 
 `path/tests.rs::the_plan_matches_every_golden_row`, `path/tests.rs::the_plan_is_pure`, `path/tests.rs::force_sync_lifts_only_cost_and_adverse_holds`, `path/tests.rs::only_reachability_interface_or_cost_is_a_new_path`, `path/tests.rs::a_new_path_advances_the_generation_and_resets_the_detector`, `path/tests.rs::an_outcome_on_a_replaced_path_is_dropped` and `path/tests.rs::a_new_generation_builds_a_new_client` cover the snapshot and the plan. `net/tests.rs::signals_map_to_the_expected_class` and `net/tests.rs::offline_is_never_promoted_to_adverse` cover the classes.
 
-`capsule-sdk/src/net/admission/tests.rs` covers admission: every operation has one class, the policy is the table above, a request the path does not allow never leaves, and a body in flight ends when the path narrows. `capsule-sdk/src/ffi/tests.rs::ffi_push_asset_plans_from_the_reported_path` covers an unreported path, `capsule-cli/src/network/tests.rs` the command line's question, and `capsule-web/src/lib/connection.test.ts` what a page asks about.
+`capsule-sdk/src/net/admission/tests.rs` covers admission: every operation has one class, the policy is the table above, a request the path does not allow never leaves, and a body in flight ends when the path narrows. `capsule-sdk/src/ffi/tests.rs::ffi_push_asset_honours_the_users_rule_for_backup` covers the rule in a push. `capsule-sdk/src/ffi/tests.rs::ffi_push_asset_plans_from_the_reported_path` covers an unreported path, `capsule-cli/src/network/tests.rs` the command line's question, and `capsule-web/src/lib/connection.test.ts` what a page asks about.
 
 Nothing tests a native app's reports.
 

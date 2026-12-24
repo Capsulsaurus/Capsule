@@ -759,9 +759,14 @@ async fn dispatch(command: Commands) -> Result<()> {
             staged,
             asset,
             json,
+            spend_data,
             path,
         } => {
             let mut ws = open_workspace(&library, passphrase_stdin)?;
+            if spend_data {
+                // Reported first: the consent is for the path the flags describe.
+                report_path(path)?.force_sync();
+            }
             push_workspace(
                 &mut ws,
                 push_options(dry_run, force, staged, path)?,
@@ -3063,7 +3068,8 @@ fn report_path(flags: PathArgs) -> Result<&'static Arc<Admission>> {
         .map_err(|e| eyre!("Failed to read the network rules: {e}"))
 }
 
-/// The push configuration behind the CLI's push flags, planned from the path they report. A
+/// The push configuration behind the CLI's push flags, planned from the path they report and
+/// the user's rules ([`Admission::plan`]). A
 /// `--staged` run opens the tier sessions in ladder order gated by the plan; the default `Full`
 /// policy opens them all eagerly unless the plan holds bulk transfers back, which stages the
 /// push ([`cache::push_options`]).
@@ -3073,7 +3079,7 @@ fn push_options(
     staged: bool,
     path: PathArgs,
 ) -> Result<remote::PushOptions> {
-    let plan = report_path(path)?.path().plan();
+    let plan = report_path(path)?.plan();
     Ok(cache::push_options(&plan, dry_run, force, staged))
 }
 

@@ -1519,9 +1519,15 @@ impl FfiSession {
     ) -> Result<FfiReannounceReport, FfiError> {
         let held = workspace.held_manifests()?;
         let consumer = SyncConsumer::with_session(&api_base_url, self.session.clone())?;
-        let listed = listed_heads(&consumer, REANNOUNCE_PAGE_SIZE).await?;
+        let answers = self
+            .admission
+            .run(async {
+                let listed = listed_heads(&consumer, REANNOUNCE_PAGE_SIZE).await?;
+                reannounce_behind(&consumer, &held, &listed).await
+            })
+            .await?;
         let mut report = FfiReannounceReport::default();
-        for (_, answer) in reannounce_behind(&consumer, &held, &listed).await? {
+        for (_, answer) in answers {
             report.reannounced += 1;
             *match answer.outcome {
                 ReannounceOutcome::Restored { .. } => &mut report.restored,
@@ -1993,7 +1999,7 @@ impl FfiSession {
         // Full ordering where the path allows it; the plan stages the push where it holds bulk
         // back, and a path change that closes a running tier cancels and re-plans the push.
         let started_on = self.path.snapshot().generation;
-        let pushed = run_under_path(self.path.as_ref(), UploadPolicy::Full, false, |scheduler| {
+        let pushed = run_under_path(&self.admission, UploadPolicy::Full, |scheduler| {
             let client = self.upload_client();
             async move {
                 let lanes = [LanePush {

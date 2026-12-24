@@ -338,6 +338,97 @@ fn a_forced_sync_lasts_one_path_and_not_past_the_battery() {
     );
 }
 
+/// The plan a push reads knows the user's rule and a forced sync, not only the path: either lifts
+/// the hold on cost, and neither the one on power.
+#[test]
+fn the_plan_of_a_push_honours_the_rule_and_a_forced_sync() {
+    let metered = sample(PathCost::Metered);
+    let tired = PathSample {
+        power: PowerState::LowPower,
+        ..metered
+    };
+    let allowed = || {
+        let admission = over(metered);
+        let mut policy = AdmissionPolicy::default();
+        policy.set(CostClass::Metered, RequestClass::Backup, Rule::Allow);
+        admission.set_policy(policy);
+        admission
+    };
+    let forced = || {
+        let admission = over(metered);
+        admission.force_sync();
+        admission
+    };
+    assert!(over(metered).plan().defers_bulk());
+    for admission in [allowed(), forced()] {
+        assert!(!admission.plan().defers_bulk());
+        assert_eq!(admission.plan().class, ConnectionClass::Metered);
+        admission.path().observe(tired);
+        assert_eq!(admission.plan().hold, Some(Hold::LowPower));
+        assert_eq!(
+            admission.decide(RequestClass::Backup),
+            Decision::Hold(HeldReason::Device)
+        );
+    }
+}
+
+/// A request that did not leave is counted and listed until one like it is sent.
+#[tokio::test]
+async fn a_refused_request_is_listed_until_one_like_it_is_sent() {
+    let server = MockServer::start(move |_| {
+        MockResponse::new(200, "OK")
+            .header("Content-Type", "application/octet-stream")
+            .raw_body(vec![7; 16])
+    })
+    .await;
+    let client = client(&server);
+    let admission = over(sample(PathCost::Metered));
+    for _ in 0..2 {
+        admission.run(get_blob(&client)).await.err().unwrap();
+    }
+    let waiting = admission.waiting();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].batch.class, RequestClass::Prefetch);
+    assert_eq!(waiting[0].batch.count, 2);
+    assert_eq!(waiting[0].reason, HeldReason::Cost);
+    admission.path().observe(sample(PathCost::Unmetered));
+    admission.run(get_blob(&client)).await.unwrap();
+    assert!(admission.waiting().is_empty());
+}
+
+/// What a person waits on, and what keeps the session alive, is not dropped with the transfer it
+/// runs inside.
+#[tokio::test]
+async fn a_control_request_keeps_its_class_inside_a_transfer() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&asked);
+    let server = MockServer::start(move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        MockResponse::new(503, "Busy")
+    })
+    .await;
+    let client = client(&server);
+    let admission = over(sample(PathCost::Metered));
+    let quota = client.get_quota(rest::GetQuotaParamsRequired {
+        x_capsule_protocol: crate::net::negotiation::PROTOCOL_VERSION.into(),
+    });
+    admission
+        .run(as_class(RequestClass::Backup, quota))
+        .await
+        .unwrap_err();
+    assert!(asked.load(Ordering::SeqCst) > 0, "it left the device");
+    for named in RequestClass::ALL {
+        assert_eq!(
+            class_of(Some(&ops::REFRESH_TOKEN), Some(named)),
+            RequestClass::Interactive
+        );
+    }
+    assert_eq!(
+        class_of(Some(&ops::CREATE_UPLOAD), Some(RequestClass::Index)),
+        RequestClass::Index
+    );
+}
+
 /// When the path stops allowing a transfer, its body ends at once instead of at the next request.
 #[tokio::test]
 async fn a_body_in_flight_ends_when_the_path_narrows() {

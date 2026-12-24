@@ -28,7 +28,7 @@ use tokio::sync::{broadcast, oneshot};
 use tracing::{debug, info, instrument};
 
 use super::ConnectionClass;
-use super::path::{Execution, Hold, PathGeneration, PathMonitor, PathSample};
+use super::path::{Execution, Hold, PathGeneration, PathMonitor, PathSample, TransferPlan};
 use crate::rest::{self, ops};
 use crate::upload::queue::LaneWindows;
 
@@ -376,6 +376,24 @@ fn default_class(operation: &ops::Operation) -> Option<RequestClass> {
     .find_map(|(operations, class)| operations.contains(operation).then_some(class))
 }
 
+/// The class a request is judged by, given the one its caller `named`. A request a person waits
+/// on, or that keeps the session alive, is its own class inside any transfer: a token refresh
+/// dropped with the backup that needed it would lose the login.
+fn class_of(operation: Option<&ops::Operation>, named: Option<RequestClass>) -> RequestClass {
+    match (operation.and_then(default_class), named) {
+        (Some(RequestClass::Interactive), _) => RequestClass::Interactive,
+        (_, Some(named)) => named,
+        // An operation nobody classed is held to the strictest class; a test finds it first.
+        (default, None) => default.unwrap_or(RequestClass::Prefetch),
+    }
+}
+
+/// What names refused requests of one kind in the waiting list.
+fn request_key(class: RequestClass, operation: Option<&ops::Operation>) -> String {
+    let operation = operation.map_or("request", |operation| operation.id);
+    format!("{}/{operation}", class.name())
+}
+
 // ─── Batches ─────────────────────────────────────────────────────────────────
 
 /// One user action, or one unattended batch, about to transfer.
@@ -597,7 +615,7 @@ impl Admission {
         self.decide_on(class).0
     }
 
-    fn decide_on(&self, class: RequestClass) -> (Decision, PathGeneration, ConnectionClass) {
+    fn decide_on(&self, class: RequestClass) -> (Decision, TransferPlan) {
         let snapshot = self.path.snapshot();
         let plan = self.path.plan();
         let state = self.state();
@@ -611,7 +629,55 @@ impl Admission {
             },
             &state.policy,
         );
-        (decision, plan.generation, plan.class)
+        (decision, plan)
+    }
+
+    /// The plan a backup runs under now: the path's, with the hold on what it costs or how it
+    /// behaves lifted where the user's rule allows a backup or a sync was forced
+    /// ([`force_sync`](Self::force_sync)). A push reads this one, never the path's own.
+    #[must_use]
+    pub fn plan(&self) -> TransferPlan {
+        match self.decide_on(RequestClass::Backup) {
+            (Decision::Send, plan) => plan.consented(),
+            (_, plan) => plan,
+        }
+    }
+
+    /// List a request that did not leave, or was stopped, as waiting. It names no batch, so it is
+    /// listed by its class and operation until such a request is sent.
+    fn note_refusal(
+        &self,
+        class: RequestClass,
+        operation: Option<&ops::Operation>,
+        refusal: NotAdmitted,
+    ) {
+        let key = request_key(class, operation);
+        info!(
+            operation = operation.map(|operation| operation.id),
+            class = class.name(),
+            %refusal,
+            "admission: a request did not leave the device, or was stopped"
+        );
+        let reason = match refusal {
+            NotAdmitted::Held(reason) => reason,
+            NotAdmitted::Refused => HeldReason::Cost,
+        };
+        self.state()
+            .waiting
+            .entry(key.clone())
+            .and_modify(|waiting| {
+                waiting.batch.count += 1;
+                waiting.reason = reason;
+            })
+            .or_insert(Waiting {
+                batch: Batch {
+                    key,
+                    class,
+                    count: 1,
+                    estimated_bytes: 0,
+                },
+                reason,
+            });
     }
 
     /// Ask to run `batch`, waiting for the user's answer when the policy says to ask and
@@ -624,22 +690,22 @@ impl Admission {
     /// [`NotAdmitted::Refused`] when the user's settings refuse it.
     #[instrument(level = "debug", skip(self, batch), fields(class = batch.class.name(), count = batch.count, bytes = batch.estimated_bytes))]
     pub async fn admit(self: &Arc<Self>, batch: Batch) -> Result<Permit, NotAdmitted> {
-        let (decision, generation, _) = self.decide_on(batch.class);
+        let (decision, plan) = self.decide_on(batch.class);
         let decision = if decision == Decision::Ask {
             // One question at a time; what is asked is judged again when its turn comes.
             let _turn = self.asking.lock().await;
             match self.decide_on(batch.class) {
-                (Decision::Ask, asked_on, class) => {
-                    return self.ask(batch, asked_on, class).await;
+                (Decision::Ask, asked_on) => {
+                    return self.ask(batch, asked_on.generation, asked_on.class).await;
                 }
-                (decision, generation, _) => {
-                    return self.settle(batch, decision, generation);
+                (decision, plan) => {
+                    return self.settle(batch, decision, plan.generation);
                 }
             }
         } else {
             decision
         };
-        self.settle(batch, decision, generation)
+        self.settle(batch, decision, plan.generation)
     }
 
     fn settle(
@@ -764,11 +830,11 @@ impl Admission {
         class: RequestClass,
         consent: Option<PathGeneration>,
     ) -> Result<(), NotAdmitted> {
-        let (decision, generation, _) = self.decide_on(class);
+        let (decision, plan) = self.decide_on(class);
         match decision {
             Decision::Send => Ok(()),
             // The batch was judged as a whole and this is one of its requests.
-            Decision::Ask if consent == Some(generation) => Ok(()),
+            Decision::Ask if consent == Some(plan.generation) => Ok(()),
             Decision::Ask => Err(NotAdmitted::Held(HeldReason::NeedsApproval)),
             Decision::Hold(reason) => Err(NotAdmitted::Held(reason)),
             Decision::Refuse => Err(NotAdmitted::Refused),
@@ -816,15 +882,17 @@ pub fn not_admitted(error: &(dyn std::error::Error + 'static)) -> Option<NotAdmi
         .find_map(|error| error.downcast_ref::<NotAdmitted>().copied())
 }
 
-/// Resolves once a request of `class` may no longer be on the wire.
+/// Resolves once a request of `class` may no longer be on the wire, having listed it as waiting.
 async fn withdrawn(
     admission: &Admission,
     class: RequestClass,
+    operation: Option<ops::Operation>,
     consent: Option<PathGeneration>,
 ) -> NotAdmitted {
     let mut plans = admission.path.subscribe();
     loop {
         if let Err(refusal) = admission.screen(class, consent) {
+            admission.note_refusal(class, operation.as_ref(), refusal);
             return refusal;
         }
         if plans.changed().await.is_err() {
@@ -839,36 +907,26 @@ impl rest::HttpBackend for Gate {
         Box::pin(async move {
             let operation = request.extensions().get::<ops::Operation>().copied();
             let scope = current_scope();
-            // An operation nobody classed is held to the strictest class; a test finds it first.
-            let class = scope.class.unwrap_or_else(|| {
-                operation
-                    .as_ref()
-                    .and_then(default_class)
-                    .unwrap_or(RequestClass::Prefetch)
-            });
+            let class = class_of(operation.as_ref(), scope.class);
             let Scope {
                 admission, consent, ..
             } = scope;
             if let Err(refusal) = admission.screen(class, consent) {
-                info!(
-                    operation = operation.map(|operation| operation.id),
-                    class = class.name(),
-                    %refusal,
-                    "admission: a request did not leave the device"
-                );
+                admission.note_refusal(class, operation.as_ref(), refusal);
                 return Err(rest::TransportError::connection(refusal));
             }
+            admission.forget(&request_key(class, operation.as_ref()));
             // What costs little is finished once started.
             if !class.is_bulk() && class != RequestClass::Original {
                 return inner.execute(request).await;
             }
             let response = tokio::select! {
                 response = inner.execute(request) => response?,
-                refusal = withdrawn(&admission, class, consent) => {
+                refusal = withdrawn(&admission, class, operation, consent) => {
                     return Err(rest::TransportError::connection(refusal));
                 }
             };
-            Ok(response.map(|body| watched(body, admission, class, consent)))
+            Ok(response.map(|body| watched(body, admission, class, operation, consent)))
         })
     }
 }
@@ -884,12 +942,13 @@ fn watched(
     body: rest::HttpBody,
     admission: Arc<Admission>,
     class: RequestClass,
+    operation: Option<ops::Operation>,
     consent: Option<PathGeneration>,
 ) -> rest::HttpBody {
     rest::HttpBody::wrap(Watched {
         body,
         withdrawn: Some(Box::pin(async move {
-            withdrawn(&admission, class, consent).await
+            withdrawn(&admission, class, operation, consent).await
         })),
     })
 }

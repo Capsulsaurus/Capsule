@@ -347,6 +347,23 @@ impl TransferPlan {
         self.admission.permits(self.hold, tier, force_sync)
     }
 
+    /// The plan once the user consented to what the link costs or how it behaves: a hold that
+    /// [yields to it](Hold::yields_to_force_sync) is gone, and every other one stays.
+    #[must_use]
+    pub fn consented(self) -> Self {
+        if self.admission == TierAdmission::IndexOnly
+            && self.hold.is_some_and(Hold::yields_to_force_sync)
+        {
+            Self {
+                admission: TierAdmission::All,
+                hold: None,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
     /// Whether the plan holds bulk work back.
     #[must_use]
     pub fn defers_bulk(&self) -> bool {
@@ -373,9 +390,10 @@ impl TransferPlan {
 /// 1. An unreachable path admits nothing ([`Hold::Offline`]); a critical thermal state admits
 ///    nothing ([`Hold::ThermalCritical`]).
 /// 2. The class is the cost's, promoted to `adverse` while the link behaves adversely.
-/// 3. Bulk tiers wait on anything but an unmetered, well-behaved link ([`Hold::Cost`],
-///    [`Hold::Adverse`]), then on low-power mode, a serious thermal state, and a background
-///    deadline under [`MIN_BULK_DEADLINE`], in that order. The index tier still runs.
+/// 3. Bulk tiers wait on low-power mode, a serious thermal state, and a background deadline
+///    under [`MIN_BULK_DEADLINE`], in that order, then on anything but an unmetered,
+///    well-behaved link ([`Hold::Cost`], [`Hold::Adverse`]). The index tier still runs. The two
+///    holds a consent lifts come last, so lifting one never hides another.
 /// 4. The windows are `bounds`, lowered by fresh advice, and narrowed to one session in
 ///    low-power mode or from a serious thermal state up.
 /// 5. Under `adverse` a chunk targets [`ADVERSE_TARGET_REQUEST_DURATION`] and a fetch uses the
@@ -402,21 +420,26 @@ pub fn plan_transfer(
     } else {
         None
     };
-    let bulk_hold = match class {
-        ConnectionClass::Metered | ConnectionClass::Constrained => Some(Hold::Cost),
-        ConnectionClass::Adverse => Some(Hold::Adverse),
-        ConnectionClass::Offline => Some(Hold::Offline),
-        ConnectionClass::Unmetered if sample.power == PowerState::LowPower => Some(Hold::LowPower),
-        ConnectionClass::Unmetered if sample.thermal >= ThermalState::Serious => {
-            Some(Hold::ThermalSerious)
-        }
-        ConnectionClass::Unmetered => match sample.execution {
+    // The device's own limits come first: they are the ones no consent lifts, so a hold on cost
+    // means that nothing else holds.
+    let device_hold = if sample.power == PowerState::LowPower {
+        Some(Hold::LowPower)
+    } else if sample.thermal >= ThermalState::Serious {
+        Some(Hold::ThermalSerious)
+    } else {
+        match sample.execution {
             Execution::Background { deadline } if deadline < MIN_BULK_DEADLINE => {
                 Some(Hold::Deadline)
             }
             _ => None,
-        },
+        }
     };
+    let bulk_hold = device_hold.or(match class {
+        ConnectionClass::Metered | ConnectionClass::Constrained => Some(Hold::Cost),
+        ConnectionClass::Adverse => Some(Hold::Adverse),
+        ConnectionClass::Offline => Some(Hold::Offline),
+        ConnectionClass::Unmetered => None,
+    });
     let (admission, hold) = match (stop, bulk_hold) {
         (Some(stop), _) => (TierAdmission::Nothing, Some(stop)),
         (None, Some(hold)) => (TierAdmission::IndexOnly, Some(hold)),

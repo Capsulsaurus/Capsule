@@ -42,7 +42,8 @@ use capsule_library::import::{UploadPolicy, UploadTier};
 use tracing::instrument;
 
 use crate::net::ConnectionClass;
-use crate::net::path::{Hold, PathMonitor, TierAdmission, TransferPlan};
+use crate::net::admission::Admission;
+use crate::net::path::{Hold, TierAdmission, TransferPlan};
 use crate::sync::FeedEntry;
 use crate::upload::{CreateUploadRequest, UploadClient, UploadError, UploadOutcome};
 
@@ -188,7 +189,8 @@ impl StagedScheduler {
 
     /// A scheduler for the policy the user `requested`, under `plan`: a plan that holds bulk
     /// back stages the run ([`TransferPlan::upload_policy`]), and every tier is gated on what
-    /// the plan admits.
+    /// the plan admits. The plan of a push is [`Admission::plan`], which honours the user's
+    /// rules; the path's own plan knows none.
     #[must_use]
     pub fn from_plan(plan: &TransferPlan, requested: UploadPolicy) -> Self {
         Self {
@@ -279,12 +281,12 @@ impl StagedScheduler {
 
 // ─── Running under a changing path ────────────────────────────────────────────
 
-/// Run `attempt` under the scheduler `monitor`'s current plan allows, and re-plan when the
+/// Run `attempt` under the scheduler `admission`'s current plan allows, and re-plan when the
 /// path changes under it.
 ///
-/// `attempt` is handed a [`StagedScheduler`] for `requested` (with `force_sync`) and drives the
-/// work under it — normally one [`push_bundle`](crate::push::push_bundle). Every change of plan
-/// the monitor publishes wakes this run in the same scheduling tick: when the new plan closes a
+/// `attempt` is handed a [`StagedScheduler`] for `requested` under [`Admission::plan`], which
+/// reads the user's rules and a forced sync beside the path, and drives the work under it — normally one [`push_bundle`](crate::push::push_bundle). Every change of plan
+/// the path publishes wakes this run in the same scheduling tick: when the new plan closes a
 /// tier the running scheduler opens, the running attempt is dropped there — cancelling its
 /// in-flight requests — and `attempt` runs again under the new plan. A change that closes
 /// nothing lets the attempt run on. Cancelled work resumes from server truth (create-dedup and
@@ -292,21 +294,21 @@ impl StagedScheduler {
 ///
 /// Each re-run follows a plan that narrowed, so the loop moves only as fast as the path
 /// changes; it never spins on its own.
-#[instrument(skip_all, fields(?requested, force_sync))]
+#[instrument(skip_all, fields(?requested))]
 pub async fn run_under_path<T, F, Fut>(
-    monitor: &PathMonitor,
+    admission: &Admission,
     requested: UploadPolicy,
-    force_sync: bool,
     mut attempt: F,
 ) -> T
 where
     F: FnMut(StagedScheduler) -> Fut,
     Fut: std::future::Future<Output = T>,
 {
-    let mut plans = monitor.subscribe();
+    let mut plans = admission.path().subscribe();
     loop {
-        let plan = *plans.borrow_and_update();
-        let scheduler = StagedScheduler::from_plan(&plan, requested).with_force_sync(force_sync);
+        plans.mark_unchanged();
+        let plan = admission.plan();
+        let scheduler = StagedScheduler::from_plan(&plan, requested);
         tracing::debug!(
             generation = plan.generation.0,
             class = ?plan.class,
@@ -330,13 +332,12 @@ where
                 }
             };
             if changed.is_err() {
-                // The monitor is borrowed for this whole call, so its sender cannot be gone;
+                // The admission is borrowed for this whole call, so its sender cannot be gone;
                 // were it, no plan could change again and the attempt simply runs out.
                 return run.await;
             }
-            let next = *plans.borrow_and_update();
-            let next_scheduler =
-                StagedScheduler::from_plan(&next, requested).with_force_sync(force_sync);
+            let next = admission.plan();
+            let next_scheduler = StagedScheduler::from_plan(&next, requested);
             if scheduler.narrows_to(&next_scheduler) {
                 break next;
             }

@@ -74,6 +74,8 @@ async fn ffi_sync_pull_keeps_the_floor_in_the_state_the_app_stores() {
     assert!(resynced.resyncing);
 }
 
+/// A re-announcement is bulk work: on a path nobody reported, which counts as metered, it waits
+/// and is listed, and on an unmetered one it goes.
 #[tokio::test]
 async fn ffi_reannounce_sends_what_the_feed_does_not_list() {
     let lib = tempfile::TempDir::new().unwrap();
@@ -81,6 +83,21 @@ async fn ffi_reannounce_sends_what_the_feed_does_not_list() {
     seal_assets(&workspace, 2);
     let server = sync_server(Arc::new(Mutex::new(page(1, &[], "c1")))).await;
     let session = login(&server).await;
+    session
+        .sync_reannounce(server.base_url(), workspace.clone())
+        .await
+        .expect_err("nothing is sent on a metered path");
+    let waiting: Vec<_> = session.waiting_work().iter().map(|w| w.class).collect();
+    assert_eq!(waiting, [FfiRequestClass::Reconciliation]);
+
+    session.set_path(FfiPathSnapshot {
+        cost: FfiPathCost::Unmetered,
+        reachable: true,
+        interface: FfiPathInterface::Wifi,
+        power: FfiPowerState::External,
+        thermal: FfiThermalState::Nominal,
+        background_deadline_ms: None,
+    });
     let report = session
         .sync_reannounce(server.base_url(), workspace)
         .await
@@ -94,4 +111,5 @@ async fn ffi_reannounce_sends_what_the_feed_does_not_list() {
             ..FfiReannounceReport::default()
         }
     );
+    assert!(session.waiting_work().is_empty());
 }
