@@ -314,13 +314,33 @@ pub enum JudgeError {
     /// The directory did not answer.
     #[error(transparent)]
     Authority(#[from] AuthorityError),
+    /// Something else moved the hand-off every time it was tried.
+    #[error("the hand-off kept changing")]
+    Contended,
 }
 
-/// How often a judgement that lost a race is made again.
-const ATTEMPTS: usize = 4;
+/// How often a judgement or a move that lost a race is made again.
+pub const ATTEMPTS: usize = 4;
 
-/// The account's hand-off `id` as it stands now: a lapsed one, or one whose courier was revoked, is
-/// forfeited first. `None` when there is none, or it was let go [`RETENTION`] after its end.
+/// A hand-off as it stands now, beside the record it was judged from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    /// The stored record, which is what [`HandOffStore::replace`] compares.
+    pub stored: HandOffRecord,
+    /// The same with the progress its upload sessions show, which no store holds.
+    pub record: HandOffRecord,
+}
+
+impl Judged {
+    fn as_stored(record: HandOffRecord) -> Self {
+        Self {
+            stored: record.clone(),
+            record,
+        }
+    }
+}
+
+/// The record of [`judged`], for a caller that changes nothing.
 ///
 /// # Errors
 ///
@@ -330,6 +350,20 @@ pub async fn current(
     user: &UserId,
     id: Uuid,
 ) -> Result<Option<HandOffRecord>, JudgeError> {
+    Ok(judged(upload, user, id).await?.map(|judged| judged.record))
+}
+
+/// The account's hand-off `id` as it stands now: a lapsed one, or one whose courier was revoked, is
+/// forfeited first. `None` when there is none, or it was let go [`RETENTION`] after its end.
+///
+/// # Errors
+///
+/// [`JudgeError`] when a store or the directory did not answer.
+pub async fn judged(
+    upload: &UploadContext,
+    user: &UserId,
+    id: Uuid,
+) -> Result<Option<Judged>, JudgeError> {
     let now = upload.clock().now();
     let mut last = None;
     for _ in 0..ATTEMPTS {
@@ -338,7 +372,7 @@ pub async fn current(
         };
         let stored = record.clone();
         if !record.state.is_open() {
-            return Ok(Some(record));
+            return Ok(Some(Judged { stored, record }));
         }
         if record.state == HandOffState::Started {
             let sessions = upload.sessions().sessions_for_uploader(user).await?;
@@ -364,14 +398,14 @@ pub async fn current(
             None => None,
         };
         let Some((at, reason)) = ended else {
-            return Ok(Some(record));
+            return Ok(Some(Judged { stored, record }));
         };
         let forfeited = record.moved(HandOffState::Forfeited, at);
         if upload.hand_offs().replace(&stored, &forfeited).await? {
             tracing::info!(%user, hand_off = %id, asset = %record.asset_id, courier = %record.courier, reason, "a hand-off was forfeited");
-            return Ok(Some(forfeited));
+            return Ok(Some(Judged::as_stored(forfeited)));
         }
-        last = Some(record);
+        last = Some(Judged { stored, record });
     }
     // Something else moved it every time, which is progress.
     Ok(last)

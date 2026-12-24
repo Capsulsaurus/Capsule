@@ -239,6 +239,48 @@ async fn a_started_courier_forfeits_only_when_it_stops_making_progress() {
         .assert_status(StatusCode::NO_CONTENT);
 }
 
+/// The session's progress is not the record's, so the two have to be told apart when the record is
+/// replaced.
+#[tokio::test]
+async fn a_courier_part_way_through_its_upload_is_withdrawn() {
+    let case = Case::new().await;
+    case.register().await.assert_status(StatusCode::OK);
+    case.start().await.assert_status(StatusCode::OK);
+    case.wait(5);
+    let created: serde_json::Value = case
+        .create()
+        .await
+        .assert_status(StatusCode::CREATED)
+        .json();
+    let id = created["id"].as_str().expect("a session");
+    case.wait(5);
+    case.fixture
+        .chunk(id, 0, &two_chunks(&case.whole).0, &case.bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let withdrawn = tokio::time::timeout(std::time::Duration::from_secs(20), case.withdraw())
+        .await
+        .expect("a withdrawal is answered");
+    let withdrawn: serde_json::Value = withdrawn.assert_status(StatusCode::OK).json();
+    assert_eq!(withdrawn["state"], "withdrawn");
+    assert_eq!(case.state().await["state"], "withdrawn");
+}
+
+#[tokio::test]
+async fn a_hand_off_that_changes_under_every_withdrawal_is_answered() {
+    let case = Case::new().await;
+    case.register().await.assert_status(StatusCode::OK);
+    case.fixture.hand_offs.set_contended(true);
+    refused(
+        case.withdraw().await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "error.upload.unavailable",
+    );
+    case.fixture.hand_offs.set_contended(false);
+    case.withdraw().await.assert_status(StatusCode::OK);
+}
+
 #[tokio::test]
 async fn a_withdrawn_or_revoked_courier_no_longer_uploads() {
     for revoked in [false, true] {

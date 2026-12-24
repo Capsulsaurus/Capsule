@@ -3559,9 +3559,15 @@ impl AuthorityFacts for TestAuthority {
 pub(crate) struct CappedHandOffs {
     inner: InMemoryHandOffs,
     full: AtomicBool,
+    contended: AtomicBool,
 }
 
 impl CappedHandOffs {
+    /// Lose every replacement to another writer, or stop.
+    pub(crate) fn set_contended(&self, contended: bool) {
+        self.contended.store(contended, Ordering::SeqCst);
+    }
+
     /// Refuse every new registration as one too many, or stop.
     pub(crate) fn set_full(&self, full: bool) {
         self.full.store(full, Ordering::SeqCst);
@@ -3597,6 +3603,9 @@ impl HandOffStore for CappedHandOffs {
         from: &'a HandOffRecord,
         to: &'a HandOffRecord,
     ) -> StoreFuture<'a, bool> {
+        if self.contended.load(Ordering::SeqCst) {
+            return Box::pin(async { Ok(false) });
+        }
         self.inner.replace(from, to)
     }
 

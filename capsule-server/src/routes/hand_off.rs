@@ -35,7 +35,7 @@ use crate::routes::upload::UploadTag;
 use crate::store::{AssetId, UserId};
 use crate::upload::UploadContext;
 use crate::upload::hand_off::{
-    self, HandOffRecord, HandOffState, JudgeError, MAX_RECORDS, Registered,
+    self, ATTEMPTS, HandOffRecord, HandOffState, JudgeError, Judged, MAX_RECORDS, Registered,
 };
 
 /// How long an account at [`MAX_RECORDS`] is told to wait. Records go a day at a time.
@@ -437,8 +437,9 @@ async fn advance<T: Statement>(
     let id = path.id().ok_or_else(MoveRejection::not_found)?;
     let directory = directory(upload, user).await?;
     let statement: T = verified(body, &directory)?;
-    loop {
-        let record = hand_off::current(upload, user, id)
+    for _ in 0..ATTEMPTS {
+        // The stored record is what the store compares: the other one's progress may be a session's.
+        let Judged { stored, record } = hand_off::judged(upload, user, id)
             .await
             .map_err(Fault::from)?
             .ok_or_else(MoveRejection::not_found)?;
@@ -459,12 +460,14 @@ async fn advance<T: Statement>(
         }
         let now = crate::postgres::time::stored(upload.clock().now());
         let moved = record.moved(to, now);
-        let replaced = upload.hand_offs().replace(&record, &moved).await;
+        let replaced = upload.hand_offs().replace(&stored, &moved).await;
         if replaced.map_err(Fault::from)? {
             tracing::info!(%user, hand_off = %id, asset = %record.asset_id, state = to.as_str(), "a hand-off moved");
             return Ok(status(upload, &moved));
         }
+        tracing::debug!(%user, hand_off = %id, state = to.as_str(), "a hand-off changed while it was moved");
     }
+    Err(Fault::Unavailable(JudgeError::Contended).into())
 }
 
 /// Start a hand-off, before the courier's first create.
