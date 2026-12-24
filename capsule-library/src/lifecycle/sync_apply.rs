@@ -428,15 +428,14 @@ impl VerifiedHead {
 
 impl Workspace {
     /// The position from 1 of the record with `core` in its asset's chain, as far as this
-    /// workspace can tell: a create is the first, and any other follows a record held here.
-    /// `None` when neither holds, as for the head of an asset this workspace does not hold.
+    /// workspace can tell: a create is the first, and any other follows a record held here,
+    /// directly or behind the ones its checkpoint stands for. `None` when neither holds, as for
+    /// the head of an asset this workspace does not hold.
     fn record_depth(&self, core: &ManifestCore) -> Option<u64> {
-        let Some(prior) = core.prior_provenance_hash else {
+        if core.prior_provenance_hash.is_none() {
             return Some(1);
-        };
-        let held = self.assets.get(&core.file_id)?.chain.records();
-        let position = held.iter().position(|r| r.record_hash() == prior)?;
-        Some(position as u64 + 2)
+        }
+        self.assets.get(&core.file_id)?.chain.depth_after(core)
     }
 
     /// Apply one remote feed entry: verify it through the
@@ -540,6 +539,9 @@ impl Workspace {
     /// the bytes ([Provenance — M6](https://docs/design/cryptography/provenance/)). `original` is
     /// the address the feed gives for the original, compared with the one the head commits to.
     ///
+    /// A checkpoint is judged only in a chain that starts at the `create`, which says who may sign
+    /// one, so after `held` it is refused.
+    ///
     /// `Ok(Err(verdict))` is the first record that did not verify. Never `Applied`.
     ///
     /// # Errors
@@ -561,6 +563,7 @@ impl Workspace {
         };
         let mut head = held;
         let mut asset = None;
+        let mut chain = ProvenanceChain::new();
         for (index, bytes) in records.iter().enumerate() {
             let claimed = original.filter(|_| index + 1 == records.len());
             let local = head.map(|head| head.record);
@@ -572,10 +575,18 @@ impl Workspace {
                 return malformed("the chain holds records of two assets");
             }
             let core = &record.manifest.core;
+            let is_checkpoint = core.checkpoint.is_some();
             if head.is_some_and(|head| !core.keeps_file_key(head.wrapped_key.as_ref())) {
                 return malformed("a record changes the file key without replacing the file");
             }
             head = Some(VerifiedHead::of(&record));
+            if held.is_none() {
+                if let Err(error) = chain.append(record) {
+                    return malformed(&error.to_string());
+                }
+            } else if is_checkpoint {
+                return malformed("a checkpoint is judged from the create");
+            }
         }
         Ok(Ok(()))
     }
@@ -1372,8 +1383,23 @@ impl Workspace {
                 None,
             ));
         }
-        let (depth, sidecar) = if let Some(sidecar) = facts.sidecar.clone() {
-            (records.len() + 1, sidecar)
+        records.push(record);
+        let chain = match ProvenanceChain::of(records) {
+            Ok(chain) => chain,
+            Err(error) => {
+                tracing::warn!(asset_id = %facts.asset_id, %error, "sync-adopt: the fetched records are no chain; nothing adopted");
+                return Ok((
+                    SyncApplyOutcome::Quarantined(QuarantineReason::MalformedManifest(format!(
+                        "the history of asset {}: {error}",
+                        facts.asset_id
+                    ))),
+                    None,
+                ));
+            }
+        };
+        let records = chain.records();
+        let (position, sidecar) = if let Some(sidecar) = facts.sidecar.clone() {
+            (records.len() - 1, sidecar)
         } else {
             // A create binds a metadata blob, so a verified history always holds one.
             let Some((position, binding)) = records
@@ -1388,7 +1414,7 @@ impl Workspace {
                 )));
             };
             match self.open_sidecar(&entry.album_id, &binding.manifest.core, entry.metadata_blob)? {
-                Ok(sidecar) => (position + 1, sidecar),
+                Ok(sidecar) => (position, sidecar),
                 Err(refused) => {
                     tracing::warn!(
                         asset_id = %facts.asset_id,
@@ -1399,16 +1425,11 @@ impl Workspace {
                 }
             }
         };
-        if let Some(refused) = too_deep(&sidecar, depth as u64) {
+        let depth = chain.depth_of(position).unwrap_or(0);
+        if let Some(refused) = too_deep(&sidecar, depth) {
             return Ok((refused, None));
         }
-        let mut chain = ProvenanceChain::new();
-        for held in records.into_iter().chain(std::iter::once(record)) {
-            chain
-                .append(held)
-                .map_err(|e| LifecycleError::Cbor(format!("adopted chain: {e}")))?;
-        }
-        let records = chain.records().len();
+        let records = records.len();
         let adoption = self.hold_adopted(chain, facts, sidecar, entry.metadata_blob, plaintext)?;
         tracing::info!(
             asset_id = %facts.asset_id,
@@ -1581,13 +1602,18 @@ impl Workspace {
             tracing::debug!(%asset_id, "sync-adopt: the held chain already contains the record");
             return Ok(Adoption::AlreadyHeld);
         }
-        if record.prior_provenance_hash != held.chain.head() {
+        let follows = held
+            .chain
+            .head()
+            .is_some_and(|head| record.manifest.core.follows(&head));
+        if !follows {
             return self.rebase_held(vec![record], facts, metadata_blob);
         }
         let mut chain = held.chain.clone();
-        chain
-            .append(record)
-            .map_err(|e| LifecycleError::Cbor(format!("adopted chain: {e}")))?;
+        if let Err(error) = chain.append(record) {
+            tracing::warn!(%asset_id, %error, "sync-adopt: the record may not follow the held chain, which stands");
+            return Ok(Adoption::Diverged);
+        }
         let held_ciphertext = held
             .chain
             .records()

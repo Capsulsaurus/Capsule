@@ -160,6 +160,7 @@ async fn trash(
             },
             metadata: None,
             original: None,
+            releases: None,
             retention_until,
             at: Timestamp::UNIX_EPOCH,
         })
@@ -1579,6 +1580,7 @@ async fn a_superseded_record_is_served_to_whoever_reads_the_live_one() {
                 size: 17,
             }),
             original: None,
+            releases: None,
             retention_until: None,
             at: Timestamp::UNIX_EPOCH,
         })

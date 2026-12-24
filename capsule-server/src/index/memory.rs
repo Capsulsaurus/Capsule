@@ -277,7 +277,7 @@ impl Inner {
         }
 
         // Invariant 17.
-        if op.prior_provenance_hash != row.chain_head {
+        if !super::extends_chain(&row, &op) {
             tracing::info!(
                 asset = %op.asset_id,
                 action = op.action.as_str(),
@@ -327,6 +327,7 @@ impl Inner {
         // legitimately moves: the chain *is* a succession of manifests, so the newest one is
         // what the feed must serve.
         set_singular(&mut row, BlobRole::Provenance, &op.provenance);
+        super::release(&mut row, &op);
         if let Some(metadata) = &op.metadata {
             set_singular(&mut row, BlobRole::Metadata, metadata);
         }

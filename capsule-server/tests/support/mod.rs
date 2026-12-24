@@ -3845,6 +3845,7 @@ pub(crate) fn signed_provenance_by(
         action,
         prior_provenance_hash: prior,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: text("retention_until"),
     };
@@ -6212,6 +6213,7 @@ pub(crate) fn signed_create_by(
         action: Action::Create,
         prior_provenance_hash: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: BTreeMap::new(),
         retention_until: None,
     };

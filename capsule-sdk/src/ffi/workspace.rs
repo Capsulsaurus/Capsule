@@ -1944,7 +1944,7 @@ impl FfiWorkspace {
             self.with(|ws| Ok(ws.asset(&record.manifest.core.file_id).is_some()))
                 .unwrap_or(false)
         });
-        if let Some(prior) = record.and_then(|record| record.prior_provenance_hash)
+        if let Some(prior) = record.and_then(|record| record.manifest.core.kept_prior())
             && held
             && history.last().map(|bytes| hash_bytes(bytes)) == Some(prior)
         {

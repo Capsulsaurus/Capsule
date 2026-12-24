@@ -13,7 +13,9 @@
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::primitives::ProtocolDate;
-use capsule_core::crypto::provenance::{Action, NewerVersion, ProvenanceRecord, RecordDecodeError};
+use capsule_core::crypto::provenance::{
+    Action, ManifestCore, NewerVersion, ProvenanceRecord, RecordDecodeError,
+};
 use capsule_core::crypto::verify_asset::{PendingReason, RejectReason};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
@@ -265,36 +267,30 @@ impl Judge<'_> {
         }
         let album = feed_asset_uuid(&claim.album)
             .ok_or_else(|| Hold::quarantined("wrong_album", "the album's id is not a UUID"))?;
-        let records = self
-            .chain(claim, record.prior_provenance_hash, head)
-            .await?;
-        self.verdict(library, album, &records, claim, verified)
+        let (records, from) = self.chain(claim, &record.manifest.core, verified).await?;
+        self.verdict(library, album, &records, claim, from)
     }
 
-    /// The records from the one after `verified`, or from the `create`, to the claimed head.
+    /// The records from the one after `verified`, or from the `create`, to the claimed head, and
+    /// the head they are to be judged from.
+    ///
+    /// Where a checkpoint came after `verified`, that is the `create`: it says who may sign one.
+    /// The checkpoint may stand for `verified` itself, which the server then no longer serves.
     async fn chain(
         &self,
         claim: &Claim,
-        prior: Option<Hash32>,
-        verified: Option<Hash32>,
-    ) -> Result<Vec<Vec<u8>>, Hold> {
-        if prior == verified {
-            return Ok(vec![claim.record.clone()]);
+        core: &ManifestCore,
+        verified: Option<VerifiedHead>,
+    ) -> Result<(Vec<Vec<u8>>, Option<VerifiedHead>), Hold> {
+        let head = verified.map(|verified| verified.record);
+        if core.checkpoint.is_none() && core.prior_provenance_hash == head {
+            return Ok((vec![claim.record.clone()], verified));
         }
         let mut records = fetch_history(self.fetcher, self.chains, &claim.record)
             .await
             .map_err(|error| Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string()))?;
-        if let Some(verified) = verified {
-            let at = records
-                .iter()
-                .position(|record| hash_bytes(record) == verified)
-                .ok_or_else(|| {
-                    Hold::quarantined("stale", "its chain does not hold the verified head")
-                })?;
-            records.drain(..=at);
-        }
         records.push(claim.record.clone());
-        Ok(records)
+        after_verified(records, verified)
     }
 
     fn verdict(
@@ -328,6 +324,39 @@ impl Judge<'_> {
             Err(SyncApplyOutcome::Quarantined(reason)) => Err(hold_of(&reason)),
         }
     }
+}
+
+/// What of a whole chain is left to judge after `verified`, and from where ([`Judge::chain`]).
+fn after_verified(
+    mut records: Vec<Vec<u8>>,
+    verified: Option<VerifiedHead>,
+) -> Result<(Vec<Vec<u8>>, Option<VerifiedHead>), Hold> {
+    let Some(head) = verified.map(|verified| verified.record) else {
+        return Ok((records, None));
+    };
+    let cores: Vec<Option<ManifestCore>> = records
+        .iter()
+        .map(|record| Some(ProvenanceRecord::decode(record).ok()?.manifest.core))
+        .collect();
+    let next = records
+        .iter()
+        .position(|record| hash_bytes(record) == head)
+        .map(|at| at + 1)
+        .or_else(|| {
+            cores
+                .iter()
+                .position(|core| core.as_ref().is_some_and(|core| core.follows(&head)))
+        })
+        .ok_or_else(|| Hold::quarantined("stale", "its chain does not hold the verified head"))?;
+    if cores[next..]
+        .iter()
+        .flatten()
+        .any(|core| core.checkpoint.is_some())
+    {
+        return Ok((records, None));
+    }
+    records.drain(..next);
+    Ok((records, verified))
 }
 
 /// The hold a library's refusal asks for.

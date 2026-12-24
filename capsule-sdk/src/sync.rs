@@ -528,7 +528,7 @@ pub fn continuity(held: Option<&HeldHead>, entry: &FeedEntry) -> Continuity {
 }
 
 /// Whether `entry` descends from `held` through records it does not carry: its chain, walked back
-/// through `source` ([`fetch_history`]), holds the held head.
+/// through `source` ([`fetch_history`]), holds the held head or a checkpoint that stands for it.
 ///
 /// An entry with no record of its asset descends from nothing.
 ///
@@ -557,7 +557,14 @@ where
         })?;
     Ok(history
         .iter()
-        .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash))
+        .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash)
+        || history
+            .iter()
+            .chain([&entry.manifest_cbor])
+            .filter_map(|record| {
+                capsule_core::crypto::provenance::ProvenanceRecord::decode(record).ok()
+            })
+            .any(|record| record.manifest.core.follows(&held.hash)))
 }
 
 // ─── REST consumer ───────────────────────────────────────────────────────────
@@ -1230,13 +1237,14 @@ where
     Ok(history)
 }
 
-/// The `prior_provenance_hash` of the record `bytes`, read off its decode.
+/// The record a server keeps before the record `bytes`: the one it names as prior, or the one
+/// before the run its checkpoint stands for.
 fn prior_of(
     bytes: &[u8],
     hash: &str,
 ) -> Result<Option<capsule_core::crypto::hash::Hash32>, HistoryError> {
     capsule_core::crypto::provenance::ProvenanceRecord::decode(bytes)
-        .map(|record| record.prior_provenance_hash)
+        .map(|record| record.manifest.core.kept_prior())
         .map_err(|error| HistoryError::Malformed {
             hash: hash.to_owned(),
             detail: error.to_string(),

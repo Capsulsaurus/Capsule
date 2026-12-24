@@ -647,7 +647,8 @@ async fn mirrored_facts_agree(
 ///
 /// # Why this is possible now and was not before
 ///
-/// It asks the scrub to follow `prior_provenance_hash` from the head to the beginning, which
+/// It asks the scrub to follow `prior_provenance_hash` from the head to the beginning, stepping
+/// from a checkpoint to the kept record before the ones it stands for, which
 /// needs the server to *hold* every manifest in the chain. A server that held only one would
 /// have a lifecycle write re-point the provenance role and leave the manifest it superseded
 /// referenced by nothing, so the collector would reclaim it on its ordinary schedule; the chain
@@ -682,7 +683,7 @@ async fn chain_walks_back(
         if core.action.is_create() {
             return Ok(());
         }
-        let Some(prior) = core.prior_provenance_hash else {
+        let Some(prior) = core.kept_prior() else {
             report.findings.push(Finding::ChainBroken {
                 asset: row.asset_id.clone(),
                 broken_at: at,
@@ -731,7 +732,7 @@ async fn chain_walks_back(
     report.findings.push(Finding::ChainBroken {
         asset: row.asset_id.clone(),
         broken_at: at,
-        expected_prior: core.prior_provenance_hash.map(|hash| hash.to_hex()),
+        expected_prior: core.kept_prior().map(|hash| hash.to_hex()),
     });
     Ok(())
 }

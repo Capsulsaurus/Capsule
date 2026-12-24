@@ -1567,6 +1567,7 @@ async fn walk_every_declared_response() {
                 },
                 metadata: None,
                 original: None,
+                releases: None,
                 retention_until: Some(fixture.clock.now() + window),
                 at: fixture.clock.now(),
             })

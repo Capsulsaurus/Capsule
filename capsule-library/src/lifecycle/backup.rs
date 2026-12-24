@@ -741,6 +741,9 @@ impl Workspace {
         if head.is_none() {
             return Err(refuse("its chain is empty".to_owned()));
         }
+        // Which records a checkpoint may stand for is the chain's to say, not one record's.
+        ProvenanceChain::verify_walk(records)
+            .map_err(|error| refuse(format!("its records are no chain: {error}")))?;
         tracing::debug!(%asset_id, records = last, "the asset's chain verified");
         Ok(())
     }
@@ -1168,7 +1171,10 @@ impl Workspace {
                 "the sealed sidecar names another prior record than its manifest",
             ));
         }
-        if sidecar.deepest_write() > position as u64 + 1 {
+        let depth = ProvenanceChain::of(records.iter().cloned())
+            .ok()
+            .and_then(|chain| chain.depth_of(position));
+        if depth.is_none_or(|depth| sidecar.deepest_write() > depth) {
             return Err(refuse(
                 "the sealed sidecar holds a write deeper than its record",
             ));

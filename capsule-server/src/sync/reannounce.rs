@@ -85,6 +85,7 @@ use crate::index::{
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
+use crate::upload::checkpoint::{self, Verdict};
 use crate::upload::{AlbumWriteAccess, UploadContext};
 
 /// The most manifests one request may re-announce.
@@ -386,6 +387,8 @@ impl Chain {
 /// Walk back from the head to the asset's `create`, noting the newest manifest that names a
 /// metadata blob on the way.
 ///
+/// A checkpoint is walked past the records it stands for, once its owner's signature is checked.
+///
 /// To the `create` and not only to the metadata: every manifest before the head is the row's
 /// superseded chain, which the scrub walks back to a `create` and the collector
 /// counts as referenced. A row restored with only part of it would read as a broken chain, and
@@ -420,6 +423,19 @@ async fn walk(
             let Some((base, metadata)) = base else {
                 return Ok(Err(Walk::Malformed("a create names no metadata")));
             };
+            let owner = current.core.created_by_user;
+            for later in &walked {
+                if later.manifest.core.checkpoint.is_none() {
+                    continue;
+                }
+                let signed = later.manifest.core.created_by_user == owner
+                    && checkpoint::is_signed(upload, &later.manifest)
+                        .await
+                        .map_err(|error| Unavailable(error.to_string()))?;
+                if !signed {
+                    return Ok(Err(Walk::Malformed("the owner did not sign a checkpoint")));
+                }
+            }
             return Ok(Ok(Chain {
                 walked,
                 base,
@@ -430,7 +446,7 @@ async fn walk(
             return Ok(Err(Walk::Malformed("the chain is longer than the walk")));
         }
         // `structural_ok` holds every manifest here to "a predecessor iff not a create".
-        let Some(prior) = current.core.prior_provenance_hash else {
+        let Some(prior) = current.core.kept_prior() else {
             return Ok(Err(Walk::Malformed("a non-create names no predecessor")));
         };
         let address = address_of(prior)?;
@@ -664,6 +680,15 @@ async fn advance(
         .walked
         .iter()
         .position(|walked| row.chain_head == Some(walked.hash))
+        .or_else(|| {
+            // The oldest record that says it follows the row's head: a checkpoint standing for it.
+            let head = row.chain_head?;
+            let next = chain
+                .walked
+                .iter()
+                .rposition(|walked| walked.manifest.core.follows(&head))?;
+            Some(next + 1)
+        })
     else {
         tracing::info!(%asset, "the row's head is not in the announced chain; left as it is");
         return Ok(Answer::AlreadyIndexed { asset });
@@ -721,6 +746,7 @@ async fn advance(
     let ledger = context.attestation.ledger();
     let signer = context.attestation.signer();
     let mut position = row.position();
+    let mut row = row.clone();
     for (walked, action, metadata) in ops {
         let core = &walked.manifest.core;
         let event = |position: Option<FeedPosition>| LedgerEvent::Lifecycle {
@@ -729,6 +755,21 @@ async fn advance(
             manifest_hash: Some(walked.hash),
             sync_seq: position.map(|position| position.owner),
             album_seq: position.map(|position| position.album),
+        };
+        let releases = match &core.checkpoint {
+            None => None,
+            Some(checkpoint) => {
+                match checkpoint::judge(context.upload, &row, &walked.manifest, checkpoint)
+                    .await
+                    .map_err(|error| Unavailable(error.to_string()))?
+                {
+                    Verdict::Releases(released) => Some(released),
+                    Verdict::Stale => return Ok(Answer::AlreadyIndexed { asset }),
+                    Verdict::Refused(reason) => {
+                        return Ok(refuse(Some(&asset), Refusal::Malformed, reason));
+                    }
+                }
+            }
         };
         let now = context.upload.clock().now();
         let size = context
@@ -756,6 +797,7 @@ async fn advance(
             },
             metadata,
             original: None,
+            releases,
             retention_until: retention_floor(&walked.manifest),
             at: now,
         };
@@ -766,7 +808,10 @@ async fn advance(
             .await
             .map_err(|error| Unavailable(format!("apply a re-announced record: {error}")))?;
         position = match &outcome {
-            OpOutcome::Applied { row, .. } => row.position(),
+            OpOutcome::Applied { row: applied, .. } => {
+                row = (**applied).clone();
+                applied.position()
+            }
             OpOutcome::Replayed {
                 sync_seq,
                 album_seq,

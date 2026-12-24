@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::action::{Action, DerivativeRole};
+use super::checkpoint::Checkpoint;
 use super::newer::NewerVersion;
 use super::record::{RecordDecodeError, text_at};
 use crate::cbor;
@@ -250,6 +251,10 @@ pub struct ManifestCore {
     /// `an_absent_lineage_is_wire_absent_and_does_not_move_the_signature` exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgraded_from: Option<crate::crypto::upgrade::UpgradeLineage>,
+    /// The records this one stands for, on a `metadata-update` of the asset's owner that releases
+    /// them ([`Checkpoint`]). Wire-absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Checkpoint>,
     /// Keys a newer writer added that this build does not know, preserved verbatim and signed
     /// over. Empty (and so wire-absent) on everything this build writes.
     ///
@@ -294,6 +299,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
             retention_until: m.take_opt("retention_until")?,
             upgraded_from: m.take_opt("upgraded_from")?,
+            checkpoint: m.take_opt("checkpoint")?,
             unknown: m.into_unknown(),
         })
     }
@@ -439,7 +445,8 @@ impl AssetManifest {
     /// - `key_epoch` is set only for an action that keeps an earlier file, and is below `amk_version`;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
     ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`), and
-    ///   `metadata_key_commitment` with it.
+    ///   `metadata_key_commitment` with it;
+    /// - `checkpoint` is set only for a `metadata-update`, and ends at the record it follows.
     ///
     /// The first two are mirrored by the server envelope; the wrapped-key rule is the
     /// signature-visible presence rule for an adopted web-upload drop, enforced here at
@@ -464,7 +471,16 @@ impl AssetManifest {
         let binds = core.action.binds_metadata_blob();
         let blob_hash_rule = core.metadata_blob_hash.is_some() == binds
             && core.metadata_key_commitment.is_some() == binds;
-        prior_rule && retention_rule && wrapped_rule && key_epoch_rule && blob_hash_rule
+        let checkpoint_rule = core.checkpoint.as_ref().is_none_or(|checkpoint| {
+            core.action == Action::MetadataUpdate
+                && checkpoint.well_formed(core.prior_provenance_hash)
+        });
+        prior_rule
+            && retention_rule
+            && wrapped_rule
+            && key_epoch_rule
+            && blob_hash_rule
+            && checkpoint_rule
     }
 }
 

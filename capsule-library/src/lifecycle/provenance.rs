@@ -8,7 +8,9 @@ use capsule_core::crypto::encryption::{
 };
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
-use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore, ProvenanceRecord};
+use capsule_core::crypto::provenance::{
+    Action, AssetManifest, Checkpoint, ManifestCore, ProvenanceRecord,
+};
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, RejectReason, VerifyOutcome, verify_metadata_binding,
 };
@@ -46,6 +48,10 @@ impl Workspace {
     ///
     /// The asset's original creator stays recoverable where it always was — the `create` record
     /// at the head of the provenance chain, which is append-only.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one signed field of the manifest"
+    )]
     fn sign_lifecycle(
         &self,
         album: &AlbumKeys,
@@ -54,6 +60,7 @@ impl Workspace {
         prior: Option<Hash32>,
         retention_until: Option<String>,
         metadata_blob: Option<&[u8]>,
+        checkpoint: Option<Checkpoint>,
     ) -> Result<AssetManifest> {
         let amk_version = AmkVersion(album.current_epoch);
         // A replacement derives its key at its own epoch; every other action keeps the file.
@@ -66,6 +73,7 @@ impl Workspace {
             retention_until,
             metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
             metadata_key_commitment: metadata_blob.and_then(blob_commitment),
+            checkpoint,
             timestamp: now_rfc3339(),
             // This record's signer, not the asset's creator — see the doc comment above. The
             // same pair every create path writes (`import.rs`, `drops.rs`, `drop/mod.rs`), for
@@ -150,7 +158,7 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        Ok(self.document_stamp(asset.chain.records().len() as u64 + 1))
+        Ok(self.document_stamp(asset.chain.depth() + 1))
     }
 
     /// The stamp of a write by this device, now, at `depth`: the version of the document that
@@ -259,6 +267,14 @@ impl Workspace {
             sealed_blob_key = Some(blob_key);
         }
 
+        // An edit of a long chain also stands for the edits before it, so a server may let them go.
+        let checkpoint = (action == Action::MetadataUpdate)
+            .then(|| asset.chain.due_checkpoint(self.account.user_id))
+            .flatten();
+        if let Some(checkpoint) = &checkpoint {
+            tracing::info!(%asset_id, replaced = checkpoint.replaced.len(), "this edit is a checkpoint of its chain");
+        }
+
         // Sealing order (4): build + sign the manifest with `prior_provenance_hash = H` over
         // the blob from (3); append it as the new chain head.
         let album = self.album(&album_id)?;
@@ -269,6 +285,7 @@ impl Workspace {
             prior,
             retention_until,
             binds.then_some(asset.metadata_blob.as_slice()),
+            checkpoint,
         )?;
         asset
             .chain

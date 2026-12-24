@@ -350,3 +350,172 @@ fn a_write_deeper_than_its_record_is_quarantined() {
     assert_eq!(head(&pair.b, asset), shared);
     assert_eq!(caption(&pair.b, asset), None);
 }
+
+/// Edit `asset` until its chain ends in a checkpoint, with a delete and a restore on the way.
+fn edit_to_a_checkpoint(ws: &mut Workspace, asset: Uuid) {
+    ws.tag_add(&asset, "first").unwrap();
+    ws.soft_delete(&asset, 30).unwrap();
+    ws.restore(&asset).unwrap();
+    while !is_checkpoint(ws, asset) {
+        let written = ws.asset(&asset).unwrap().chain.records().len();
+        assert!(written < 70, "no checkpoint after {written} records");
+        ws.set_caption(&asset, &format!("caption {written}"))
+            .unwrap();
+    }
+}
+
+fn is_checkpoint(ws: &Workspace, asset: Uuid) -> bool {
+    let head = ws.asset(&asset).unwrap().chain.records().last().cloned();
+    head.unwrap().manifest.core.checkpoint.is_some()
+}
+
+/// The records a server still serves before the head: those no checkpoint stands for.
+fn kept_history_of(ws: &Workspace, asset: Uuid) -> Vec<Vec<u8>> {
+    let records = ws.asset(&asset).unwrap().chain.records();
+    let kept = records[..records.len() - 1]
+        .iter()
+        .filter(|record| !record.is_replaceable());
+    kept.map(|record| capsule_core::cbor::to_canonical_vec(record).unwrap())
+        .collect()
+}
+
+/// A device that never saw the replaced records holds the asset from its create and the
+/// checkpoint, reopens it, and signs records the first device takes.
+#[test]
+fn a_device_that_never_saw_the_replaced_records_adopts_the_checkpoint() {
+    let mut pair = super::super::sync_apply::tests::pair();
+    let (asset, album) = (pair.asset, pair.album);
+    edit_to_a_checkpoint(&mut pair.a, asset);
+    let depth = pair.a.asset(&asset).unwrap().chain.depth();
+    assert!(!pair.a.is_trashed(&asset));
+
+    let wire = live_wire(&pair.a, asset);
+    let history = kept_history_of(&pair.a, asset);
+    assert_eq!(history.len(), 1, "the create alone");
+    let plaintext = pair.staging.path().join("original");
+    std::fs::write(&plaintext, &pair.original).unwrap();
+    let (outcome, adoption) = pair
+        .b
+        .adopt_remote_history(entry(album, &wire, None).head(), &history, &plaintext)
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Adopted), "{outcome:?}");
+    let held = pair.b.asset(&asset).unwrap();
+    assert_eq!(held.chain.records().len(), 2);
+    assert_eq!(held.chain.depth(), depth);
+    assert_eq!(caption(&pair.b, asset), caption(&pair.a, asset));
+    assert_eq!(pair.b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+
+    let prior = head(&pair.a, asset);
+    pair.b.set_caption(&asset, "from b").unwrap();
+    assert!(!is_checkpoint(&pair.b, asset));
+    // This device cannot send the create, so its entry is put together here.
+    let wire = Wire {
+        manifest_cbor: capsule_core::cbor::to_canonical_vec(
+            pair.b
+                .asset(&asset)
+                .unwrap()
+                .chain
+                .records()
+                .last()
+                .unwrap(),
+        )
+        .unwrap(),
+        metadata_blob: pair.b.asset(&asset).unwrap().metadata_blob.clone(),
+        ciphertext: wire.ciphertext,
+    };
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_head(entry(album, &wire, prior).head())
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Advanced));
+    assert_eq!(caption(&pair.a, asset).as_deref(), Some("from b"));
+}
+
+/// A device that stopped part of the way, with an edit of its own, takes the checkpoint over the
+/// records it holds, and its edit is made again.
+#[test]
+fn a_device_behind_a_checkpoint_keeps_its_own_edit() {
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let shared = head(&pair.b, asset);
+    pair.a.tag_add(&asset, "seen by both").unwrap();
+    let seen = head_wire(&pair.a, asset);
+    assert_eq!(pull(&mut pair, &seen, shared), Some(Adoption::Advanced));
+    edit_to_a_checkpoint(&mut pair.a, asset);
+    pair.b.tag_add(&asset, "b-only").unwrap();
+
+    let wire = head_wire(&pair.a, asset);
+    let prior = pair.a.asset(&asset).unwrap().chain.records()[0].record_hash();
+    assert_eq!(pull(&mut pair, &wire, Some(prior)), Some(Adoption::Rebased));
+    let held = pair.b.asset(&asset).unwrap();
+    assert_eq!(
+        held.chain.records().len(),
+        4,
+        "the create, the edit both hold, the checkpoint and b's edit again"
+    );
+    assert!(held.sidecar.tags_user.value().contains("b-only"));
+    assert_eq!(caption(&pair.b, asset), caption(&pair.a, asset));
+    assert_eq!(pair.b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+
+    let prior = head(&pair.a, asset);
+    let wire = head_wire(&pair.b, asset);
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_head(entry(album, &wire, prior).head())
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Advanced));
+    assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
+}
+
+/// Two devices make a checkpoint at once. The one the server took second makes its edit again on
+/// the other's.
+#[test]
+fn two_checkpoints_at_once_leave_one() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    for n in 0..65 {
+        let prior = head(&pair.b, asset);
+        pair.a.set_caption(&asset, &format!("caption {n}")).unwrap();
+        let wire = head_wire(&pair.a, asset);
+        assert_eq!(pull(&mut pair, &wire, prior), Some(Adoption::Advanced));
+    }
+    let shared = head(&pair.a, asset);
+    pair.a.tag_add(&asset, "a-only").unwrap();
+    pair.b.tag_add(&asset, "b-only").unwrap();
+    assert!(is_checkpoint(&pair.a, asset) && is_checkpoint(&pair.b, asset));
+    let wire = head_wire(&pair.a, asset);
+    assert_eq!(pull(&mut pair, &wire, shared), Some(Adoption::Rebased));
+    assert!(!is_checkpoint(&pair.b, asset));
+    let tags = pair.b.asset(&asset).unwrap().sidecar.tags_user.value();
+    assert!(tags.contains("a-only") && tags.contains("b-only"));
+}
+
+/// The index says the asset is live, written now or rebuilt from the files, though the restore it
+/// went through is a record this device never saw.
+#[test]
+fn a_checkpoint_over_a_held_delete_leaves_the_asset_live() {
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let shared = head(&pair.b, asset);
+    pair.a.soft_delete(&asset, 30).unwrap();
+    let delete = head_wire(&pair.a, asset);
+    let (_, adoption) = pair
+        .b
+        .adopt_remote_head(entry(album, &delete, shared).head())
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Advanced));
+    assert!(pair.b.is_trashed(&asset));
+    pair.a.restore(&asset).unwrap();
+    edit_to_a_checkpoint(&mut pair.a, asset);
+    let wire = head_wire(&pair.a, asset);
+    let prior = head(&pair.b, asset);
+    assert_eq!(pull(&mut pair, &wire, prior), Some(Adoption::Advanced));
+    assert!(!pair.b.is_trashed(&asset));
+    let row = pair
+        .b
+        .db()
+        .find_by_uuid(&asset.to_string())
+        .unwrap()
+        .unwrap();
+    assert!(!row.is_deleted && row.deleted_at.is_none());
+}

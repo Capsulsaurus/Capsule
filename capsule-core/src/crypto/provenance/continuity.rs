@@ -45,7 +45,8 @@ pub enum Continuity {
     New,
     /// The entry is the held head, deleted or live as it is held: there is nothing to apply.
     Same,
-    /// The entry's record names the held head as its predecessor: it applies.
+    /// The entry's record names the held head as its predecessor, or its checkpoint stands for it:
+    /// it applies.
     Extends,
     /// The entry is neither. It may descend from the held head through records it does not
     /// carry, which walking its chain back establishes; until then what is held stands.
@@ -93,7 +94,7 @@ impl ServedEntry<'_> {
                 Continuity::Unproven
             };
         }
-        if record.prior_provenance_hash == Some(held.hash) {
+        if record.manifest.core.follows(&held.hash) {
             Continuity::Extends
         } else {
             Continuity::Unproven

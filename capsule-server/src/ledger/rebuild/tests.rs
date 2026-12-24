@@ -89,6 +89,7 @@ fn manifest(asset: &AssetId, metadata: &ContentAddress) -> Vec<u8> {
         action: Action::Create,
         prior_provenance_hash: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: None,
     };
@@ -374,6 +375,7 @@ impl Server {
                 },
                 metadata: None,
                 original: None,
+                releases: None,
                 retention_until: (action == OpAction::Delete).then(retention),
                 at: at(),
             })
@@ -1186,6 +1188,7 @@ async fn refused_restore(server: &Server, owner: &OwnerId, asset: &AssetId, late
             },
             metadata: None,
             original: None,
+            releases: None,
             retention_until: None,
             at: late,
         })

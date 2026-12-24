@@ -123,6 +123,7 @@ impl Harness {
                     size: 0,
                 }),
                 original: None,
+                releases: None,
                 retention_until: None,
                 at: Timestamp::UNIX_EPOCH,
             })

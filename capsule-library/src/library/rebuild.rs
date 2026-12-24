@@ -59,7 +59,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
-use capsule_core::crypto::provenance::{Action, ProvenanceRecord, sealing_manifest};
+use capsule_core::crypto::provenance::{ProvenanceRecord, sealing_manifest, trashed_by};
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::shape;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole};
@@ -313,23 +313,12 @@ fn chain_facts(dir: &Path, sidecar: &SidecarV1) -> Option<ChainFacts> {
         );
         return None;
     }
-    let mut facts = ChainFacts {
+    let delete = trashed_by(&records);
+    let facts = ChainFacts {
         album_id: Some(head.manifest.core.album_id.to_string()),
-        ..ChainFacts::default()
+        is_deleted: delete.is_some(),
+        deleted_at: delete.and_then(|delete| rfc3339_to_secs(&delete.manifest.core.timestamp)),
     };
-    for rec in &records {
-        match rec.manifest.core.action {
-            Action::Delete => {
-                facts.is_deleted = true;
-                facts.deleted_at = rfc3339_to_secs(&rec.manifest.core.timestamp);
-            }
-            Action::TrashRestore => {
-                facts.is_deleted = false;
-                facts.deleted_at = None;
-            }
-            _ => {}
-        }
-    }
     tracing::debug!(
         asset_id = %asset_id,
         records = records.len(),

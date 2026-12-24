@@ -288,12 +288,13 @@ fn authorize_and_place(
         return Some(reason);
     }
     // 11. Chain placement: a create must be new; a non-create must chain to the local head.
+    //     A checkpoint chains to every record it stands for. Which of them the chain held here
+    //     has, and who may sign one, is the chain's to judge (`ProvenanceChain::append`).
     if core.action.is_create() {
         if local_chain_head.is_some() {
             return Some(RejectReason::Replayed);
         }
-    } else if core.prior_provenance_hash.is_none() || core.prior_provenance_hash != local_chain_head
-    {
+    } else if !local_chain_head.is_some_and(|head| core.follows(&head)) {
         return Some(RejectReason::ForgedChain);
     }
     None

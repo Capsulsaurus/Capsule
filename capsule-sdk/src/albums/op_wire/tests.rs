@@ -317,3 +317,22 @@ fn the_judging_clock_is_floored_by_the_servers() {
     );
     assert_eq!(judging_clock(behind, None), behind, "no drain, no floor");
 }
+
+/// The checkpoint is what a server lacks that stands at a record this device never held.
+#[test]
+fn chain_after_a_replaced_head_starts_at_the_checkpoint() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (mut ws, asset) = library(root.path());
+    for n in 0..67 {
+        ws.set_caption(&asset, &n.to_string()).expect("edited");
+    }
+    let chain = records(&ws, &asset);
+    let kept = [chain[0].clone(), chain[66].clone(), chain[67].clone()];
+    assert!(kept[1].manifest.core.checkpoint.is_some());
+    assert_eq!(chain_after(&kept, Some(chain[9].record_hash())), &kept[1..]);
+    // One that holds them sends them all, the checkpoint last but one.
+    assert_eq!(
+        chain_after(&chain, Some(chain[9].record_hash())),
+        &chain[10..]
+    );
+}

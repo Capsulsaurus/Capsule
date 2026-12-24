@@ -313,7 +313,8 @@ pub struct AssetRow {
     ///
     /// These count as references for the collector, so a manifest an asset has moved past is
     /// **not** an orphan. That is the whole retention: content addressing does the rest, and two
-    /// assets whose chains pass through the same manifest share one object.
+    /// assets whose chains pass through the same manifest share one object. The asset's owner ends
+    /// it for the edits a checkpoint replaces ([`Released`]).
     pub superseded: Vec<ContentAddress>,
     /// The serving hold moderation has placed on the asset, if any.
     ///
@@ -411,6 +412,13 @@ impl AssetRow {
             .iter()
             .map(|blob| &blob.address)
             .chain(&self.superseded)
+    }
+
+    /// The asset's provenance chain as it is held, oldest first and the head last.
+    pub(crate) fn chain(&self) -> impl Iterator<Item = &ContentAddress> {
+        self.superseded
+            .iter()
+            .chain(self.address_for(BlobRole::Provenance))
     }
 
     /// Whether the original blob has landed — the `original_held` completeness fact, derived
@@ -758,6 +766,9 @@ pub struct LifecycleOp {
     /// Only a [`OpAction::Replace`] does. The other four leave the asset's bytes alone by
     /// definition, which is what makes them expressible on a route that never sees a byte.
     pub original: Option<OpBlob>,
+    /// The records this write releases, when it is a checkpoint
+    /// ([`crate::upload::checkpoint::judge`]).
+    pub releases: Option<Released>,
     /// The retention floor the manifest signed, when it carries one.
     ///
     /// Meaningful on a `delete`. A `trash-restore` clears it, because an asset back in the live
@@ -765,6 +776,46 @@ pub struct LifecycleOp {
     pub retention_until: Option<Timestamp>,
     /// When the server accepted it.
     pub at: Timestamp,
+}
+
+/// The records a checkpoint releases, as they stood in the chain when it was judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Released {
+    /// The kept record before them.
+    pub after: ContentAddress,
+    /// The records, oldest first, up to the chain's head. Empty when the chain ended at `after`.
+    pub records: Vec<ContentAddress>,
+}
+
+/// Invariant 17: whether `op` extends the chain `row` holds. It names the head as its prior, or, a
+/// checkpoint, was judged against the records the chain still ends with. A checkpoint of a trashed
+/// asset does not: the delete it would release is what the purge waits on.
+///
+/// The one definition both adapters decide by, inside the write's critical section.
+#[must_use]
+pub fn extends_chain(row: &AssetRow, op: &LifecycleOp) -> bool {
+    let Some(released) = &op.releases else {
+        return op.prior_provenance_hash == row.chain_head;
+    };
+    let chain: Vec<&ContentAddress> = row.chain().collect();
+    let judged: Vec<&ContentAddress> = std::iter::once(&released.after)
+        .chain(&released.records)
+        .collect();
+    row.state != AssetState::Tombstoned && chain.ends_with(&judged)
+}
+
+/// Drop what a checkpoint releases from the chain of `row`, which has moved to the checkpoint. The
+/// adapters hand what no row references any more to the collector. An asset under a hold keeps all
+/// of it: a hold deletes nothing.
+pub(crate) fn release(row: &mut AssetRow, op: &LifecycleOp) {
+    let Some(released) = &op.releases else { return };
+    if row.hold.is_some() {
+        tracing::info!(asset = %row.asset_id, "a checkpoint of a held asset releases nothing");
+        return;
+    }
+    row.superseded
+        .retain(|held| !released.records.contains(held));
+    tracing::info!(asset = %row.asset_id, released = released.records.len(), "a checkpoint released earlier records");
 }
 
 /// What a retention purge did to one row.

@@ -80,6 +80,7 @@ pub(crate) fn core(
         prior_provenance_hash: prior,
         retention_until: (action == Action::Delete).then(|| "2026-07-01T00:00:00Z".to_owned()),
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
     }
 }

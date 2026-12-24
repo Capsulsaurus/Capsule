@@ -394,6 +394,8 @@ struct Accumulated {
     /// The account each address's storage is attributed to, from its latest custody entry.
     uploaders: BTreeMap<ContentAddress, UserId>,
     superseded: Vec<ContentAddress>,
+    /// The records a checkpoint released: a repeat of one is not applied again.
+    released: BTreeSet<ContentAddress>,
     /// What the chain head names, as the live row carries it.
     named: NamedBlobs,
     /// The manifest the asset was created under: its album, protocol pin and suite are the
@@ -834,6 +836,7 @@ async fn accumulate(
                 facts.renamed(&parsed.core);
                 facts.first.get_or_insert_with(|| parsed.core.clone());
                 facts.head = Some((address.clone(), record.manifest_sha256, parsed.core));
+                release(facts);
             }
         }
     }
@@ -867,6 +870,28 @@ fn supersede(facts: &mut Accumulated, address: &ContentAddress) {
     {
         facts.superseded.push(previous.clone());
     }
+}
+
+/// Let go of the records the head stands for when it is a checkpoint, as the index did when it
+/// applied it. Their manifests may be gone from the store, and a delete or a restore among them
+/// with it: an asset whose checkpoint was accepted was not in the trash.
+fn release(facts: &mut Accumulated) {
+    let Some((_, _, core)) = &facts.head else {
+        return;
+    };
+    let Some(checkpoint) = &core.checkpoint else {
+        return;
+    };
+    let released = checkpoint
+        .replaced
+        .iter()
+        .filter_map(|hash| ContentAddress::parse(&hash.to_hex()).ok());
+    facts.released.extend(released);
+    let released = &facts.released;
+    facts.superseded.retain(|held| !released.contains(held));
+    facts.dangling.retain(|held| !released.contains(held));
+    facts.state = Some(AssetState::Visible);
+    facts.retention_until = Some(None);
 }
 
 /// Point a singular `role` at `address`, as a lifecycle op does, at the size the store holds it
@@ -950,7 +975,7 @@ async fn apply_lifecycle(
         return Ok(());
     };
     // The same op twice — a client retry the index answered as a replay — applies once.
-    if *head_address == address {
+    if *head_address == address || facts.released.contains(&address) {
         if let Some(seq) = op.sync_seq {
             facts.prove(seq, op.album_seq);
         }
@@ -979,7 +1004,8 @@ async fn apply_lifecycle(
     if let Some(seq) = op.sync_seq {
         facts.prove(seq, op.album_seq);
     } else {
-        if parsed.core.prior_provenance_hash != head_hash {
+        let chains = head_hash.is_some_and(|head| parsed.core.follows(&head));
+        if !chains {
             tracing::debug!(%asset, action = %op.action, "an unrecorded op does not chain; the index refused it");
             return Ok(());
         }
@@ -1041,6 +1067,7 @@ async fn apply_lifecycle(
         facts.retention_until = Some(None);
     }
     facts.head = Some((address, Some(manifest_hash), parsed.core));
+    release(facts);
     Ok(())
 }
 

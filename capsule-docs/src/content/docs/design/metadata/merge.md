@@ -139,7 +139,8 @@ R1. A register write's stamp is its depth in the history that carries it, then i
 canonical value. The higher stamp wins. `ts` is recorded for display and audit and orders nothing. For a region the value
 is its shape, because its labels merge.
 
-R2. An asset register's depth is the provenance depth of the manifest that seals it. A document register's depth is the
+R2. An asset register's depth is the provenance depth of the manifest that seals it, counting the records a checkpoint
+replaced (:rule[design/cryptography/provenance#K6]). A document register's depth is the
 version number of the document that carries it.
 
 R3. Each album, stack and group document version names the hash of the version it replaces and its version number,

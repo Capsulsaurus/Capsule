@@ -40,6 +40,7 @@ fn chain(actions: &[Action]) -> Vec<Vec<u8>> {
                 action,
                 prior_provenance_hash: prior,
                 upgraded_from: None,
+                checkpoint: None,
                 retention_until: None,
                 unknown: Default::default(),
             };
@@ -127,4 +128,40 @@ fn a_head_is_served_for_the_asset_named_alone() {
     assert_eq!(served_head(&ASSET.to_string(), &text), Some(hex(record)));
     assert_eq!(served_head(&Uuid::from_u128(1).to_string(), &text), None);
     assert_eq!(served_head(&ASSET.to_string(), "AQID"), None);
+}
+
+/// A head the server let go of is behind the checkpoint that stands for it, served or walked to.
+#[test]
+fn a_replaced_head_is_proven_by_the_checkpoint() {
+    use capsule_core::crypto::provenance::Checkpoint;
+
+    let ours = chain(&[
+        Action::Create,
+        Action::MetadataUpdate,
+        Action::MetadataUpdate,
+    ]);
+    let other = chain(&[Action::Create, Action::Delete]);
+    let key = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let last = ProvenanceRecord::decode(&ours[2]).unwrap();
+    let after = |record: &[u8], checkpoint| {
+        let prior = Some(hash_bytes(record));
+        let mut core = last.manifest.core.clone();
+        core.prior_provenance_hash = prior;
+        core.checkpoint = checkpoint;
+        let record = ProvenanceRecord::new(ASSET, core.sign(&key, &key).unwrap(), prior);
+        cbor::to_canonical_vec(&record).unwrap()
+    };
+    let checkpoint = after(
+        &ours[2],
+        Some(Checkpoint {
+            after: hash_bytes(&ours[0]),
+            replaced: vec![hash_bytes(&ours[1]), hash_bytes(&ours[2])],
+        }),
+    );
+    let next = after(&checkpoint, None);
+    let served = [ours[0].clone(), checkpoint, next];
+    for held in &ours {
+        assert!(follows(&served, 1, held) && follows(&served, 2, held));
+    }
+    assert!(!follows(&served, 2, &other[1]));
 }

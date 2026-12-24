@@ -123,11 +123,13 @@ An asset is a bundle of blobs, and the store does not tell them apart. Roles liv
 
 :::rules[Superseded records]{complete}
 
-U1. A superseded record stays referenced until a purge closes the asset's retention window, and is served byte for byte under the live record's authority.
+U1. A superseded record stays referenced until a purge closes the asset's retention window or a checkpoint releases it, and is served byte for byte under the live record's authority.
 
 U2. The server never compacts a chain by itself, since only a device can sign what would make earlier records unnecessary.
 
-U3 (planned #1479). A superseded record becomes collectable once a later device-signed checkpoint covers it and no `delete` at or before that checkpoint still has an open window. A client checkpoints a chain past 64 superseded records. Until then a chain is bounded only by the asset's edits.
+U3. A checkpoint ([](/design/cryptography/provenance/#checkpoints)) ends the reference of every superseded record it stands for, and the collector takes them after its window like any orphan. It is the one lifecycle write whose device signature the server checks: under the caller's published directory, with the caller as the account of the `create`, and with every record it would release read and found replaceable. Anything else is refused with nothing written. A record the server cannot decode releases nothing.
+
+U4. The release is decided again in the index transaction. A checkpoint judged against other records than the chain then ends with is stale (`409`), and so is one of a trashed asset. An asset under a hold accepts the checkpoint and keeps every record.
 
 :::
 
@@ -247,6 +249,7 @@ Every write is structurally validated before any state is persisted ([](/design/
 - A blob found in place: `capsule-server/src/blob/fs/tests.rs::claiming_a_blob_found_in_place_flushes_it_first`, `capsule-server/tests/upload.rs::a_recovered_claim_whose_blob_cannot_be_flushed_is_neither_ledgered_nor_indexed`, `capsule-server/tests/drops.rs::a_recovered_deposit_whose_blob_cannot_be_flushed_files_nothing`.
 - Collection: `capsule-server/src/gc/tests.rs::an_orphan_is_marked_then_swept_after_the_window`, `capsule-server/src/gc/tests.rs::a_reference_reappearing_during_the_window_cancels_the_mark`, `capsule-server/src/gc/tests.rs::a_dangling_reference_is_reported_and_never_deleted`, `capsule-server/src/gc/tests.rs::a_claim_that_cannot_be_read_fails_the_pass_closed`.
 - Collection beside a ledger that does not verify: `capsule-server/src/ledger/rebuild/tests.rs::an_accepted_break_lets_only_that_break_through`, `capsule-server/src/ledger/rebuild/tests.rs::an_interrupted_first_append_withholds_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::blobs_a_rebuild_could_not_name_are_never_collected`, `capsule-server/src/ledger/rebuild/tests.rs::a_host_without_the_attestation_key_collects_no_blob_beside_a_signed_ledger`, `capsule-server/src/ledger/rebuild/tests.rs::an_interrupted_append_withholds_collection_only_below_the_anchor`.
+- Released records: `capsule-server/src/index/conformance.rs::a_checkpoint_releases_the_records_it_was_judged_against`, `a_checkpoint_releases_nothing_of_a_held_asset`.
 - Purge: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`.
 - One process, and the filesystem probe: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`, `capsule-server/src/blob/root/tests.rs::a_lock_that_can_be_taken_twice_is_refused`, `capsule-server/src/blob/root/tests.rs::the_filesystems_the_guide_rules_out_are_refused_and_the_supported_ones_are_not`.
 - Sweep against write: `capsule-server/src/gc/conformance.rs::an_unmark_waits_for_the_sweep`, `capsule-server/src/gc/tests.rs::a_write_claims_a_marked_address_from_the_collector`, `capsule-server/tests/drops.rs::a_drop_nobody_reviewed_outlives_every_collection`, and `capsule-e2e/tests/kill_anywhere.rs`, which collects without a window beside every killed phase.
@@ -255,4 +258,4 @@ Every write is structurally validated before any state is persisted ([](/design/
 
 ## Gaps
 
-Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).
+Default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).

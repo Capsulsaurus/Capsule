@@ -29,6 +29,7 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         prior_provenance_hash: prior,
         retention_until: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: BTreeMap::new(),
     }
 }

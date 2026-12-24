@@ -467,7 +467,7 @@ fn screen_entry(
                 Invalid::new("invariant 17", "a second create for an asset already held").into(),
             );
         }
-        if held.head != head && core.prior_provenance_hash != Some(held.head) {
+        if held.head != head && !core.follows(&held.head) {
             tracing::debug!(asset = %asset_id, "a pulled manifest continues past heads this server never saw");
         }
     }
@@ -568,7 +568,7 @@ fn metadata_bound(
     if named == held.metadata_blob {
         return Ok((named, named));
     }
-    if held.head == head || core.prior_provenance_hash == Some(held.head) {
+    if held.head == head || core.follows(&held.head) {
         return Err(Invalid::new(
             "invariant 25",
             "a record binding no metadata blob is served with another than the asset holds",

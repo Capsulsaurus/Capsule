@@ -1592,6 +1592,7 @@ fn an_earlier_epochs_missing_key_does_not_refuse_the_asset() {
     assert_eq!(a.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
     let mut head = restored.provenance[1].manifest.core.clone();
     head.amk_version = AmkVersion(2);
+    head.key_epoch = Some(AmkVersion(1));
     let prior = head.prior_provenance_hash;
     let write_tier = a.album(&album).unwrap().write_tier_signer().unwrap();
     let head = head.sign(a.device_signer.as_ref(), write_tier).unwrap();

@@ -75,7 +75,7 @@ use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::provenance::{Action, ProvenanceChain};
+use capsule_core::crypto::provenance::{ProvenanceChain, trashed_by};
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
@@ -698,20 +698,12 @@ fn media_file_path(root: &Path, capture_utc: i64, asset_id: Uuid, ext: &str) -> 
     media_dir(root, capture_utc).join(format!("{}.{ext}", asset_id.simple()))
 }
 
-/// Whether an asset is currently in trash — derived by replaying its provenance chain's
-/// lifecycle actions (a `delete` moves it to trash; a later `trash-restore` brings it back).
-/// The chain is the single source of truth, so a swept (reject-swept) asset is exactly one
-/// whose head lifecycle state is deleted.
+/// Whether an asset is currently in trash — derived from its provenance chain's lifecycle actions
+/// (a `delete` moves it to trash; a later `trash-restore` brings it back). The chain is the single
+/// source of truth, so a swept (reject-swept) asset is exactly one whose head lifecycle state is
+/// deleted.
 fn asset_is_deleted(asset: &AssetState) -> bool {
-    let mut deleted = false;
-    for rec in asset.chain.records() {
-        match rec.manifest.core.action {
-            Action::Delete => deleted = true,
-            Action::TrashRestore => deleted = false,
-            _ => {}
-        }
-    }
-    deleted
+    trashed_by(asset.chain.records()).is_some()
 }
 
 /// `ids`, comma separated.

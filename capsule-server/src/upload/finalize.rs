@@ -1192,6 +1192,7 @@ async fn apply_replace(
                 },
                 metadata: Some(metadata),
                 original: Some(original),
+                releases: None,
                 retention_until: None,
                 at: context.clock().now(),
             },

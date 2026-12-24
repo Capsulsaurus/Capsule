@@ -152,7 +152,7 @@ R4. Each manifest's device signature is verified against the directory version i
 
 R5. A manifest that fails, or falls under a version with no usable copy, is reported and its asset not restored. If the index lacks that row the owner moves to a new sync epoch, so a client that holds the manifest can re-announce it.
 
-R6. An op with no recorded position is replayed only if it chains onto the head reached, and a restore only if no confirmed purge precedes it. The album-wide epoch check (invariant 18) is not re-run.
+R6. An op with no recorded position is replayed only if it chains onto the head reached, or is a checkpoint that stands for it, and a restore only if no confirmed purge precedes it. The album-wide epoch check (invariant 18) is not re-run. A replayed checkpoint drops the records it stands for, whose manifests may be gone from the store, and leaves the asset live.
 
 R10. Every receipt a ledger holds, except one :rule[R11] leaves out, is filed again in the index where it is missing, and the owner's receipt chain goes on from the last one ([](/design/transfer/durability/#custody-receipts)).
 
@@ -184,7 +184,7 @@ E5. The head is walked back through the store to its `create`. A manifest or blo
 
 E6. A held deletion is re-announced like any other head and restores a tombstone under the retention floor it signed. It is never refused for bytes nobody needs any more.
 
-E7. A row behind the announced head is advanced record by record. A row whose head the chain does not contain is left alone, and a stretch holding a `replace` is answered as missing, because a replace is an upload. Derivatives are not restored; the next push re-attaches them.
+E7. A row behind the announced head is advanced record by record. A row whose head the chain does not contain, and no checkpoint in it stands for, is left alone, and a stretch holding a `replace` is answered as missing, because a replace is an upload. Derivatives are not restored; the next push re-attaches them. A checkpoint in the chain counts only under the device signature of the account that signed the `create`.
 
 E8. A restore appends the ledger entries a finalization would, so a later rebuild keeps the row.
 

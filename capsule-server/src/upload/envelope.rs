@@ -652,6 +652,7 @@ fn build_manifest_core(
         action,
         prior_provenance_hash,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: envelope.retention_until.clone(),
     })

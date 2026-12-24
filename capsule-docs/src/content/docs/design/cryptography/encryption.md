@@ -317,7 +317,7 @@ Q1. A `(key, nonce)` pair is never used for two plaintexts. A rewrite draws agai
 
 Q2. A writer refuses to seal under a key and nonce of any version its id has had, not only of the one it replaces. It draws again, and after eight refused draws it reports a broken random source.
 
-Q3. The history is the signed one: the key commitments in the asset's provenance chain and derivative manifests, each a function of key and nonce. Nothing is uploaded before its manifest is stored, so whatever left the device is in it, and a write that crashed before that has emitted nothing. Album and stack documents keep no history and rely on the draw.
+Q3. The history is the signed one: the key commitments in the asset's provenance chain and derivative manifests, each a function of key and nonce. A device that never saw the edits a checkpoint replaced ([](/design/cryptography/provenance/#checkpoints)) lacks the commitments of their metadata blobs and relies on the draw for those; an original's are never replaced. Nothing is uploaded before its manifest is stored, so whatever left the device is in it, and a write that crashed before that has emitted nothing. Album and stack documents keep no history and rely on the draw.
 
 Q4. The server refuses at finalize an asset manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and answers `error.upload.nonce_reused`. The writer seals again under a fresh prefix. An identical hash passes. What was used is read from the asset's own chain of signed manifests, so there is no second record to keep or to rebuild. This detects reuse across devices and cannot contain it: the bytes have arrived. A derivative is not checked, because its manifest is not in that chain.
 

@@ -17,6 +17,7 @@ use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceChain, ProvenanceRecord,
+    trashed_by,
 };
 use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
@@ -409,22 +410,9 @@ fn rfc3339_to_secs(s: &str) -> i64 {
 /// derived from the provenance chain's lifecycle actions; media-derived fields (dimensions,
 /// duration, chromahash) stay NULL — they are out of scope in this offline core.
 fn asset_row_from_state(asset: &AssetState) -> AssetRow {
-    let mut is_deleted = false;
-    let mut deleted_at = None;
-    for rec in asset.chain.records() {
-        match rec.manifest.core.action {
-            Action::Delete => {
-                is_deleted = true;
-                deleted_at = Some(rfc3339_to_secs(&rec.manifest.core.timestamp));
-            }
-            Action::TrashRestore => {
-                is_deleted = false;
-                deleted_at = None;
-            }
-            _ => {}
-        }
-    }
-    debug_assert_eq!(is_deleted, asset_is_deleted(asset));
+    let deleted_at = trashed_by(asset.chain.records())
+        .map(|delete| rfc3339_to_secs(&delete.manifest.core.timestamp));
+    let is_deleted = deleted_at.is_some();
     // Stack columns are a projection of the signed `stack_membership` register — the
     // same projection `library::rebuild::signed_asset_row` applies, so the write path and a
     // rebuild agree on what the views show. A *written* register is authoritative in both arms:
@@ -1279,6 +1267,7 @@ impl Workspace {
             action: Action::Create,
             prior_provenance_hash: None,
             upgraded_from: None,
+            checkpoint: None,
             unknown: Default::default(),
             retention_until: None,
         };

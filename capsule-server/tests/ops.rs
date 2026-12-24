@@ -44,6 +44,11 @@ fn created_head() -> String {
 
 /// Publish [`ASSET`] into the index so there is something to operate on.
 async fn publish(fixture: &Fixture) -> AssetId {
+    publish_with(fixture, b"published-provenance").await
+}
+
+/// [`publish`], under the create record `create`.
+async fn publish_with(fixture: &Fixture, create: &[u8]) -> AssetId {
     let id = AssetId::new(ASSET);
     fixture
         .index
@@ -58,10 +63,10 @@ async fn publish(fixture: &Fixture) -> AssetId {
         .await
         .expect("the index reserves");
     for (role, seed) in [
-        (BlobRole::Provenance, "published-provenance"),
-        (BlobRole::Metadata, "published-metadata"),
+        (BlobRole::Provenance, create),
+        (BlobRole::Metadata, b"published-metadata".as_slice()),
     ] {
-        let address = store(fixture, seed.as_bytes()).await;
+        let address = store(fixture, seed).await;
         fixture
             .index
             .record_blob(
@@ -1248,4 +1253,126 @@ async fn a_member_is_told_an_ops_position_in_the_albums_numbers() {
         .expect("read")
         .expect("the row exists");
     assert_eq!(row.sync_seq, Some(3));
+}
+
+// ===========================================================================================
+// Checkpoints (#1479)
+// ===========================================================================================
+
+/// A signed record for a metadata update of [`ASSET`] chaining onto `prior` (a create for `None`),
+/// and the op that carries it. `releases` makes it a checkpoint over those records.
+fn signed_update(
+    fixture: &Fixture,
+    prior: Option<&[u8]>,
+    releases: Option<&[&[u8]]>,
+    key: impl Fn(uuid::Uuid) -> capsule_core::crypto::keys::HybridSigningKey,
+) -> (Value, Vec<u8>) {
+    use capsule_core::crypto::provenance::{Checkpoint, ProvenanceRecord};
+
+    let metadata = b"edited metadata";
+    let action = if prior.is_some() {
+        "metadata-update"
+    } else {
+        "create"
+    };
+    let mut body = bundle(
+        fixture,
+        action,
+        "unused",
+        prior.map(support::checksum).as_deref(),
+        Some(metadata),
+    );
+    let ciphertext = body["manifest_envelope"]["ciphertext_hash"].clone();
+    body["manifest_envelope"]["original_blob_hash"] = ciphertext;
+    let mut record = support::signed_provenance_by(&body, &key);
+    if let Some(chain) = releases {
+        let mut core = ProvenanceRecord::decode(&record)
+            .expect("a record")
+            .manifest
+            .core;
+        core.checkpoint = Some(Checkpoint {
+            after: hash_bytes(chain[0]),
+            replaced: chain[1..].iter().map(|record| hash_bytes(record)).collect(),
+        });
+        let prior = core.prior_provenance_hash;
+        let key = key(device());
+        let signed = core.sign(&key, &key).expect("a software key signs");
+        record = capsule_core::cbor::to_canonical_vec(&ProvenanceRecord::new(
+            ASSET.parse().expect("a uuid"),
+            signed,
+            prior,
+        ))
+        .expect("a record encodes");
+    }
+    body["manifest_envelope"]
+        .as_object_mut()
+        .expect("an object")
+        .remove("original_blob_hash");
+    body["manifest_cbor"] = BASE64.encode(&record).into();
+    (body, record)
+}
+
+async fn chain_of(fixture: &Fixture) -> Vec<ContentAddress> {
+    let row = fixture
+        .index
+        .read(&AssetId::new(ASSET))
+        .await
+        .expect("read")
+        .expect("a row");
+    let head = row.address_for(BlobRole::Provenance).cloned();
+    row.superseded.into_iter().chain(head).collect()
+}
+
+/// A checkpoint is the one op whose signature the server checks: the owner's own releases the
+/// records it stands for, and one that is forged, or that names a record which is kept, writes
+/// nothing at all.
+#[tokio::test]
+async fn a_checkpoint_releases_records_only_on_the_owners_signature() {
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let (_, create) = signed_update(&fixture, None, None, support::device_key);
+    publish_with(&fixture, &create).await;
+    let (body, first) = signed_update(&fixture, Some(&create), None, support::device_key);
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    fixture.clock.advance(jiff::SignedDuration::from_secs(1));
+    let (body, second) = signed_update(&fixture, Some(&first), None, support::device_key);
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    let held = chain_of(&fixture).await;
+    assert_eq!(held.len(), 3);
+    let ledgered = ledger_kinds(&fixture).await.len();
+
+    let whole: [&[u8]; 3] = [&create, &first, &second];
+    let forged = |_| capsule_core::crypto::keys::HybridSigningKey::from_seed64(&[0x77; 64]);
+    let (body, _) = signed_update(&fixture, Some(&second), Some(&whole), forged);
+    let problem = apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    assert_eq!(problem["code"], "error.upload.envelope_mismatch");
+    assert!(problem.to_string().contains("does not verify"), "{problem}");
+
+    // After an edit, which is itself one a later checkpoint may replace.
+    let (body, _) = signed_update(
+        &fixture,
+        Some(&second),
+        Some(&whole[1..]),
+        support::device_key,
+    );
+    let problem = apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    assert_eq!(problem["code"], "error.upload.envelope_mismatch");
+
+    // One that leaves out a record held here would hide it from the next device.
+    let gap = [whole[0], whole[2]];
+    let (body, _) = signed_update(&fixture, Some(&second), Some(&gap), support::device_key);
+    let problem = apply(&fixture, &bearer, &body, StatusCode::CONFLICT).await;
+    assert_eq!(problem["code"], "error.upload.stale_revival");
+    assert_eq!(chain_of(&fixture).await, held);
+    assert!(ledger_kinds(&fixture).await.len() <= ledgered + 1);
+
+    let (body, checkpoint) =
+        signed_update(&fixture, Some(&second), Some(&whole), support::device_key);
+    let applied = apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    assert_eq!(applied["action"], "metadata-update");
+    let address = ContentAddress::parse(&support::checksum(&checkpoint)).expect("an address");
+    assert_eq!(chain_of(&fixture).await, [held[0].clone(), address]);
+    let again = apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["sync_seq"], applied["sync_seq"]);
 }

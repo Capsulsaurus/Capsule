@@ -280,6 +280,7 @@ impl Harness {
                     .await,
                 original: None,
                 metadata: None,
+                releases: None,
                 retention_until,
                 at: self.clock.now(),
             })
@@ -646,6 +647,7 @@ async fn a_restore_clears_the_retention_floor() {
             provenance: h.op_blob(b"restored-manifest").await,
             original: None,
             metadata: None,
+            releases: None,
             retention_until: None,
             at: h.clock.now(),
         })
@@ -1181,6 +1183,7 @@ async fn a_restore_between_listing_and_purge_keeps_its_bytes() {
         provenance: h.op_blob(b"raced-restore-manifest").await,
         original: None,
         metadata: None,
+        releases: None,
         retention_until: None,
         at: h.clock.now(),
     };
@@ -1251,6 +1254,7 @@ async fn a_restore_after_the_window_is_refused_and_the_purge_proceeds() {
             provenance: h.op_blob(b"late-restore-manifest").await,
             original: None,
             metadata: None,
+            releases: None,
             retention_until: None,
             at: h.clock.now(),
         })
