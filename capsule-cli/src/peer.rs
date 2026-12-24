@@ -1335,7 +1335,7 @@ pub async fn accept(
     workspace: &Workspace,
     state: &PeerState,
     versions: &DbDirectoryVersions,
-    options: &AcceptOptions,
+    options: AcceptOptions,
 ) -> Result<AcceptSummary, PeerError> {
     let session = remote::resume_session(remote, store).await?;
     let outcome = accept_with(remote, workspace, session.clone(), state, versions, options).await;
@@ -1349,7 +1349,7 @@ async fn accept_with(
     session: Session,
     state: &PeerState,
     versions: &DbDirectoryVersions,
-    options: &AcceptOptions,
+    options: AcceptOptions,
 ) -> Result<AcceptSummary, PeerError> {
     let trust = pinned_trust(remote, workspace, session.clone(), versions).await?;
     let inbox = state.inbox();
@@ -1389,7 +1389,8 @@ async fn accept_with(
         }
     }
 
-    if let Some(listener) = &options.listen {
+    // Given away, so the socket closes and the advertisement says goodbye before the uploads.
+    if let Some(listener) = options.listen {
         let local = LocalPeer {
             device_id: device,
             signer: workspace.device_signer(),
@@ -1448,9 +1449,10 @@ async fn accept_with(
 /// live pull is never thrown away and a trickling one is. Each verified session pulls every
 /// hand-off the peer offers, verifies it was sealed by that peer for this device, persists it durably and acknowledges it over the same channel. A
 /// session the channel severs keeps its partial pulls, and the listener waits for the origin to
-/// dial again, resuming them; a session that ends cleanly ends the listening.
+/// dial again, resuming them; a session that ends cleanly ends the listening. The listener is
+/// closed and no longer advertised once this returns.
 async fn listen(
-    listener: &PeerListener,
+    listener: PeerListener,
     local: LocalPeer<'_>,
     inbox: &FileInbox,
     summary: &mut AcceptSummary,

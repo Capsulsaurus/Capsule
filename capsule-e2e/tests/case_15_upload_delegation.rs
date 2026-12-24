@@ -235,7 +235,7 @@ async fn e2e_case_15_a_delegate_uploads_a_sealed_bundle_and_the_origin_releases_
         &b,
         &cli_b.state,
         &cli_b.versions,
-        &AcceptOptions {
+        AcceptOptions {
             from: vec![file.clone()],
             policy: UploadPolicy::Full,
             connection: ConnectionClass::Unmetered,
@@ -390,7 +390,7 @@ async fn delete_after_hand_off(edit_first: bool) {
         &b,
         &cli_b.state,
         &cli_b.versions,
-        &AcceptOptions {
+        AcceptOptions {
             from: vec![file.clone()],
             policy: UploadPolicy::Full,
             connection: ConnectionClass::Unmetered,
@@ -489,7 +489,7 @@ async fn e2e_case_15_peer_delegate_hands_off_over_the_lan_channel_to_peer_accept
         &b,
         &cli_b.state,
         &cli_b.versions,
-        &accept_options,
+        accept_options,
     );
     let delegate_options = DelegateOptions::over_peer(address, Some(b.device_id()), vec![asset]);
     let delegating = peer::delegate(
@@ -606,6 +606,7 @@ async fn e2e_case_15_peer_delegate_refuses_a_peer_that_is_not_the_named_device()
     .await
     .expect("B listens on loopback");
     let address = listener.local_addr().expect("bound").to_string();
+    let listening = address.clone();
     let accept_options = AcceptOptions {
         from: Vec::new(),
         policy: UploadPolicy::Full,
@@ -622,7 +623,7 @@ async fn e2e_case_15_peer_delegate_refuses_a_peer_that_is_not_the_named_device()
             &b,
             &cli_b.state,
             &cli_b.versions,
-            &accept_options,
+            accept_options,
         ),
         peer::delegate(
             &remote,
@@ -633,6 +634,10 @@ async fn e2e_case_15_peer_delegate_refuses_a_peer_that_is_not_the_named_device()
             &clock,
             &delegate_options,
         )
+    );
+    assert!(
+        tokio::net::TcpStream::connect(&listening).await.is_err(),
+        "the socket is closed once the listening ends"
     );
     let handed = handed.expect("the run reports per asset");
     assert_eq!(
@@ -820,7 +825,7 @@ async fn accept_from(
         b,
         &cli.state,
         &cli.versions,
-        &AcceptOptions {
+        AcceptOptions {
             from,
             policy: UploadPolicy::Full,
             connection: ConnectionClass::Unmetered,

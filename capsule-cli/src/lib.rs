@@ -1278,7 +1278,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     connection: push.connection,
                     listen,
                 };
-                peer_accept(&ws, &options, json).await?;
+                peer_accept(&ws, options, json).await?;
             }
             PeerCommands::Status {
                 library,
@@ -4289,7 +4289,7 @@ async fn peer_listen(
 /// `capsule peer accept`: take the files, then upload what this device holds.
 async fn peer_accept(
     workspace: &Workspace,
-    options: &peer::AcceptOptions,
+    options: peer::AcceptOptions,
     json: bool,
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
