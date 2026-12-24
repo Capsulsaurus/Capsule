@@ -117,6 +117,38 @@ fn a_batch_is_undone_as_one() {
     assert_eq!(ws.plan_time_undo(Some(Uuid::now_v7())).unwrap(), None);
 }
 
+/// A batch a crash kept from being written, and one whose assets were all dated anew, do not stand
+/// in the way of the batches before them.
+#[test]
+fn a_batch_with_nothing_left_to_undo_is_passed_over() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, ids) = dated(&lib, &[TOKYO, TOKYO]);
+    let shift = |hours| TimeCorrection::Shift(SignedDuration::from_hours(hours));
+    let first = ws.plan_time_correction(&ids[..1], &shift(1)).unwrap();
+    let first = ws.apply_time_changes(first).unwrap().unwrap();
+    // All of the second batch was dated anew.
+    let second = ws.plan_time_correction(&ids[1..], &shift(2)).unwrap();
+    ws.apply_time_changes(second).unwrap();
+    ws.set_capture_timestamp(&ids[1], "2020-01-01T00:00:00Z".parse().unwrap())
+        .unwrap();
+    // A crash after the record of a third, and after that of an undo of the first.
+    let third = ws.plan_time_correction(&ids, &shift(3)).unwrap();
+    let kept = |undoes, changes| TimeBatch {
+        batch_id: Uuid::now_v7(),
+        undoes,
+        changes,
+    };
+    ws.keep_time_batch(&kept(None, third)).unwrap();
+    let undo = ws.plan_time_undo(Some(first.batch_id)).unwrap().unwrap();
+    ws.keep_time_batch(&kept(Some(first.batch_id), undo.changes))
+        .unwrap();
+
+    let undo = ws.plan_time_undo(None).unwrap().unwrap();
+    assert_eq!(undo.batch_id, first.batch_id);
+    ws.apply_time_undo(undo).unwrap().unwrap();
+    assert_eq!(times(&ws, &ids), [TOKYO, "2020-01-01T00:00:00Z"]);
+}
+
 #[test]
 fn a_time_past_the_calendar_is_refused() {
     let lib = TempDir::new().unwrap();

@@ -119,26 +119,52 @@ impl Workspace {
         self.write_time_batch(changes, None)
     }
 
-    /// What undoing batch `batch_id`, or the latest one that is not undone, would do. `None` when
-    /// there is no such batch.
+    /// What undoing batch `batch_id`, or the latest one that still has something to undo, would do.
+    /// A batch that a crash kept from being written, or whose assets were all dated anew since, has
+    /// nothing, and does not stand before the ones it follows. `None` when there is no batch left.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::Io`] when the kept batches cannot be read.
     pub fn plan_time_undo(&self, batch_id: Option<Uuid>) -> Result<Option<TimeUndo>> {
         let batches = self.time_batches()?;
-        let undone: HashSet<Uuid> = batches.iter().filter_map(|batch| batch.undoes).collect();
-        let Some(batch) = batches.iter().rev().find(|batch| match batch_id {
-            Some(id) => batch.batch_id == id,
-            None => batch.undoes.is_none() && !undone.contains(&batch.batch_id),
-        }) else {
-            return Ok(None);
+        if let Some(id) = batch_id {
+            let batch = batches.iter().find(|batch| batch.batch_id == id);
+            return Ok(batch.map(|batch| self.undo_of(batch)));
+        }
+        // An undo whose every asset is still as it found it was itself cut off.
+        let took = |undo: &&TimeBatch| {
+            undo.changes.iter().any(|change| {
+                self.effective_time(&change.asset_id)
+                    .is_ok_and(|now| now != change.before)
+            })
         };
+        let undone: HashSet<Uuid> = batches
+            .iter()
+            .filter(took)
+            .filter_map(|batch| batch.undoes)
+            .collect();
+        let mut latest = None;
+        for batch in batches.iter().rev() {
+            if batch.undoes.is_some() || undone.contains(&batch.batch_id) {
+                continue;
+            }
+            let undo = self.undo_of(batch);
+            if !undo.changes.is_empty() {
+                return Ok(Some(undo));
+            }
+            tracing::debug!(batch_id = %batch.batch_id, "time batch: nothing of it is left to undo");
+            latest.get_or_insert(undo);
+        }
+        Ok(latest)
+    }
+
+    fn undo_of(&self, batch: &TimeBatch) -> TimeUndo {
         let (changes, skipped) = batch.changes.iter().partition::<Vec<_>, _>(|change| {
             self.effective_time(&change.asset_id)
                 .is_ok_and(|now| now == change.after)
         });
-        Ok(Some(TimeUndo {
+        TimeUndo {
             batch_id: batch.batch_id,
             changes: changes
                 .into_iter()
@@ -149,7 +175,7 @@ impl Workspace {
                 })
                 .collect(),
             skipped: skipped.into_iter().map(|change| change.asset_id).collect(),
-        }))
+        }
     }
 
     /// Write a planned undo. `None` when it changes nothing.

@@ -213,7 +213,7 @@ B2. Both write `capture_timestamp_user` per asset and never touch `capture_times
 B3. The batch is previewed before and after per asset, and staged and committed atomically
 ([](/design/threat-model/validation/#atomicity-invariants)). Undo is one more batch that writes the prior effective
 values back, from the record of the batch in `.library/time-batches/`. An asset dated anew since is left alone and
-named.
+named. Undo without a batch named takes the latest that still has something to undo.
 
 :::
 
