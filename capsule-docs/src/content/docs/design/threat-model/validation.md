@@ -178,9 +178,10 @@ quarantines the asset. This includes that the epoch is one the album's authority
 C2. No client check compares a self-asserted time with a device's enrolment or revocation. That would prove nothing,
 since the signer picks the time, and it would refuse an honest record from a device whose clock runs behind.
 
-C3 (planned #1634). A structure whose `sidecar_schema` is above the client's maximum, or whose `protocol_version` is above the one it
-implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema, which is
-shown as needing an update. An older or malformed one is refused. Today the schema halves hold, and the protocol date is read only from the unsigned feed entry, which refuses the whole page.
+C3. A structure whose `sidecar_schema` is above the client's maximum, or whose signed `protocol_version` is above the one it
+implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema. Each is
+shown as needing an update. An older schema or a malformed date is refused. Only the signed date is judged. The one beside a
+feed entry is the server's word and holds back nothing.
 
 C4. An unknown closed-enum value is refused, and the bytes are kept without the value being applied.
 
@@ -335,7 +336,7 @@ A6. A lifecycle manifest and its provenance are the same act, because the entry 
 
 The index names one test for each server check. For the rest:
 
-- :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
+- :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_of_a_later_protocol_date_is_held`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
 - :rule[C2]: `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`.
 - :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
 - :rule[C6]: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. :rule[C7]: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.

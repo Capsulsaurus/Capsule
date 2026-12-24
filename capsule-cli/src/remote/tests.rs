@@ -3484,6 +3484,67 @@ async fn a_sync_lists_only_what_verifies() {
     assert_eq!(not_listed(&db).await, expected);
 }
 
+/// `entry` with its record's signed protocol date moved past this build's, and the record's bytes.
+fn from_a_later_protocol(mut entry: serde_json::Value) -> (serde_json::Value, Vec<u8>) {
+    use base64::Engine as _;
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let served = entry["manifest_cbor"].as_str().expect("base64");
+    let mut record = capsule_core::crypto::provenance::ProvenanceRecord::decode(
+        &base64.decode(served).expect("decodes"),
+    )
+    .expect("a record");
+    record.manifest.core.protocol_version = "2999-01-01".to_owned();
+    let bytes = capsule_core::cbor::to_canonical_vec(&record).expect("encodes");
+    entry["manifest_cbor"] = base64.encode(&bytes).into();
+    (entry, bytes)
+}
+
+/// A record of a later protocol holds its own asset and nothing else of the page: it is kept as it
+/// was served, what was verified before it stands, and it is judged again after an update.
+#[tokio::test]
+async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies() {
+    use crate::syncverify::{Hold, HoldState};
+
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    let other = ws
+        .import_bytes(ws.default_album_id(), "second.jpg", b"another photo")
+        .expect("imported");
+    ws.soft_delete(&asset, 30).expect("deleted");
+
+    let mut edit = listed(&ws, &asset, 1);
+    edit["change"] = "deleted".into();
+    let (later, bytes) = from_a_later_protocol(edit);
+    let mut sound = listed(&ws, &other, 0);
+    sound["sync_seq"] = 3.into();
+    // The feed's own date is unsigned and decides nothing.
+    sound["protocol_version"] = "2999-01-01".into();
+    let (remote, session) = feed_of(vec![later, sound]).await;
+
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    assert_eq!(summary.applied, 1, "{summary:?}");
+    assert_eq!(
+        not_listed(&db).await,
+        [(
+            asset.to_string(),
+            HoldState::Pending,
+            Hold::NEWER_VERSION.to_owned()
+        )]
+    );
+    let rows = syncstore::list_assets(&db, true).await.expect("rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| !row.tombstoned), "{rows:?}");
+    let kept: Vec<u8> = db
+        .call(|conn| conn.query_row("SELECT record FROM synced_held", [], |row| row.get(0)))
+        .await
+        .expect("held");
+    assert_eq!(kept, bytes, "kept byte for byte");
+}
+
 /// An asset listed as verified stays as it was when a later entry for it does not verify, and the
 /// entry that does verify takes the place of the one held.
 #[tokio::test]
@@ -3549,9 +3610,7 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
             "library_not_open".to_owned()
         )]
     );
-    let state = syncstore::load_sync_state(&db, &remote.protocol_version)
-        .await
-        .expect("the state");
+    let state = syncstore::load_sync_state(&db).await.expect("the state");
     let album = ws.default_album_id().to_string().into_bytes();
     assert_eq!(state.high_water(&album), Some(1));
 

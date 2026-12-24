@@ -7,9 +7,8 @@
  * worth it. The feed is REST/JSON now and the whole codec is gone: the generated client reads the
  * page, and what is left is its shape in this module's terms.
  *
- * What is kept is the **shape** these types present to `store.ts`, so the store's validation
- * rules — forward-version rejection and per-album anti-rewind — are unchanged by the transport
- * swap. That was the point of the seam.
+ * What is kept is the **shape** these types present to `store.ts`, so the store's per-album
+ * anti-rewind is unchanged by the transport swap. That was the point of the seam.
  *
  * INVARIANT — the signed `AssetManifest` (`manifestCbor`) and the encrypted metadata blob travel
  * as OPAQUE values and are never decoded here: the browser holds no album keys (`gateway.ts`).

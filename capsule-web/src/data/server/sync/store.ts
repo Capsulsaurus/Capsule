@@ -10,10 +10,10 @@
  * and locations live in the encrypted metadata and are NOT available here; the gateway maps these records to key-free display shells.
  *
  * Validation mirrors the native client rules (sync design doc, Cursor Authenticity and Anti-Rewind):
- *   - Forward-version rejection: an entry whose `protocol_version` is above the client's
- *     max known is refused WITHOUT partial application.
  *   - Anti-rewind: a page whose `sync_seq` regresses against the per-album high-water mark
  *     is surfaced, not applied.
+ * An entry's `protocol_version` refuses nothing: nobody signed it, so a server could stop the
+ * whole feed by raising it on one entry.
  * A page is validated in full before any mutation, so a rejected page leaves the store
  * untouched. The opaque cursor and the high-water marks persist together in one snapshot,
  * so they can never diverge across a crash (an unpersisted apply simply refetches the same
@@ -21,27 +21,6 @@
  */
 
 import { ChangeKind, type SyncEntry } from './wire';
-
-/**
- * The newest album protocol pin (`YYYY-MM-DD`) this client understands: the ceiling for
- * feed-entry forward-version rejection. It is not the date a request names, which the generated
- * client sets. Mirrors the server's `DEFAULT_PROTOCOL_MAX`. ISO dates compare correctly as
- * strings, so the check is a lexicographic `>`.
- */
-export const CLIENT_MAX_PROTOCOL = '2026-12-31';
-
-/** A feed entry carried a `protocol_version` above the client's max known. */
-export class SyncProtocolError extends Error {
-    constructor(
-        public readonly protocolVersion: string,
-        public readonly assetId: string,
-    ) {
-        super(
-            `feed entry protocol_version ${protocolVersion} exceeds client max ${CLIENT_MAX_PROTOCOL} (asset ${assetId})`,
-        );
-        this.name = 'SyncProtocolError';
-    }
-}
 
 /** A page's `sync_seq` regressed against the locally-seen high-water mark. */
 export class SyncRewindError extends Error {
@@ -150,7 +129,7 @@ export class SyncStore {
 
     /**
      * Validate and apply a feed page, then advance the cursor. Throws
-     * `SyncProtocolError` / `SyncRewindError` WITHOUT mutating the store or cursor when the
+     * `SyncRewindError` WITHOUT mutating the store or cursor when the
      * page is invalid. A structurally impossible entry never gets here — see below.
      */
     applyPage(entries: SyncEntry[], nextCursor: string): void {
@@ -163,12 +142,6 @@ export class SyncStore {
         // boundary, which is strictly earlier — the page never reaches the store at all.
         const advanced = new Map(this.highWater);
         for (const entry of entries) {
-            if (entry.protocolVersion > CLIENT_MAX_PROTOCOL) {
-                throw new SyncProtocolError(
-                    entry.protocolVersion,
-                    entry.assetId,
-                );
-            }
             const seen = advanced.get(entry.albumId) ?? 0n;
             if (entry.syncSeq <= seen) {
                 throw new SyncRewindError(entry.albumId, seen, entry.syncSeq);

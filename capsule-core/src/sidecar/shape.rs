@@ -44,5 +44,14 @@ pub fn probe(bytes: &[u8]) -> SidecarShape {
     }
 }
 
+/// The schema `bytes` declare, when they are a signed sidecar of a later one than `max_known`: a
+/// newer build wrote it, so it is kept as it is and never called damaged.
+pub fn newer_schema(bytes: &[u8], max_known: u16) -> Option<u16> {
+    match probe(bytes) {
+        SidecarShape::Signed { schema } if schema > max_known => Some(schema),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;

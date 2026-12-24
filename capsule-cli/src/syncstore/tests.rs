@@ -115,7 +115,7 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
     let album_b = b"album-b".to_vec();
 
     // A fresh store starts at the sentinel with no high-water marks.
-    let mut state = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let mut state = load_sync_state(&db).await.unwrap();
     assert!(state.cursor().is_start());
 
     let page1 = page(
@@ -138,7 +138,7 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
     assert_eq!(written, 3);
 
     // Simulate a restart: reload the state from disk.
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.cursor().as_bytes(), &[0x11u8; 41]);
     assert_eq!(reloaded.high_water(&album_a), Some(2));
     assert_eq!(reloaded.high_water(&album_b), Some(7));
@@ -175,7 +175,7 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
     begin_resync(&db, 1).await.unwrap();
     assert!(is_resyncing(&db).await.unwrap());
 
-    let mut reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let mut reloaded = load_sync_state(&db).await.unwrap();
     assert!(reloaded.cursor().is_start());
     assert_eq!(reloaded.high_water(&album), Some(0));
     assert_eq!(list_assets(&db, true).await.unwrap().len(), 2);
@@ -194,7 +194,7 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
     )
     .await
     .unwrap();
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
     assert_eq!(reloaded.epoch(), Some(1), "the epoch survives a restart");
     assert!(
@@ -246,7 +246,7 @@ async fn upsert_advances_and_delete_tombstones() {
         "tombstoned assets are still present when requested"
     );
     // The high-water mark still reflects the delete's sequence.
-    let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
+    let reloaded = load_sync_state(&db).await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
 
     let _ = std::fs::remove_file(path);

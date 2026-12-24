@@ -24,7 +24,7 @@ use crate::crypto::encryption::{
 };
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature};
-use crate::crypto::primitives::SuiteId;
+use crate::crypto::primitives::{ProtocolDate, SuiteId};
 use crate::crypto::provenance::{AssetManifest, ManifestCore, ManifestSchema};
 use crate::crypto::signed_kind::SignedKind;
 
@@ -71,6 +71,9 @@ pub enum PendingReason {
     /// The manifest is of a later schema than this build implements. Held verbatim and checked no
     /// further, until the user updates.
     NewerManifestVersion,
+    /// The manifest's signed protocol date is later than the one this build implements. Held
+    /// verbatim and checked no further, until the user updates.
+    NewerProtocolVersion,
 }
 
 /// The outcome of [`verify_asset`].
@@ -146,8 +149,8 @@ pub fn verify_asset_hashed(
     if core.album_id != authority.album_id() {
         return Reject(WrongAlbum);
     }
-    // 3. The signed schema must be the one this build implements: a later one is held, anything
-    //    else is refused. Then the crypto suite must be one it implements (fail-closed).
+    // 3. The signed schema must be the one this build implements, and the signed protocol date no
+    //    later: a later one is held, anything else is refused. Then the crypto suite must be one it implements (fail-closed).
     match ManifestSchema::of(&core.version) {
         ManifestSchema::Current => {}
         ManifestSchema::Newer { found } => {
@@ -155,6 +158,14 @@ pub fn verify_asset_hashed(
             return VerifyOutcome::Pending(PendingReason::NewerManifestVersion);
         }
         ManifestSchema::Unsupported => return Reject(Structural),
+    }
+    match ProtocolDate::of(&core.protocol_version) {
+        ProtocolDate::Implemented => {}
+        ProtocolDate::Newer(found) => {
+            tracing::warn!(asset_id = %core.file_id, %found, "verify_asset: manifest of a later protocol date held until update");
+            return VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+        }
+        ProtocolDate::Malformed => return Reject(Structural),
     }
     if SuiteId::from_u16(core.crypto_suite_id).is_none() {
         return Reject(SuiteDowngrade);

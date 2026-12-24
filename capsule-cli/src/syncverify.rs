@@ -12,7 +12,7 @@
 //! updated.
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::crypto::provenance::{Action, ProvenanceRecord, RecordDecodeError};
+use capsule_core::crypto::provenance::{Action, NewerVersion, ProvenanceRecord, RecordDecodeError};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
@@ -84,6 +84,15 @@ impl Hold {
     pub fn no_library() -> Self {
         Self::pending("library_not_open", "no library was open to verify it")
     }
+
+    /// The hold of an entry a newer version of Capsule made. It is kept as it was served and judged
+    /// again after an update.
+    fn newer_version(newer: NewerVersion) -> Self {
+        Self::pending(Self::NEWER_VERSION, newer.to_string())
+    }
+
+    /// The reason of an entry a newer version of Capsule made.
+    pub(crate) const NEWER_VERSION: &'static str = "newer_version";
 
     /// The hold of an asset synced by a build that verified nothing, until the feed has been drained
     /// again.
@@ -168,9 +177,7 @@ impl Judge<'_> {
             ));
         }
         let record = ProvenanceRecord::decode(&claim.record).map_err(|error| match error {
-            RecordDecodeError::UnsupportedVersion { .. } => {
-                Hold::pending("unsupported_record_version", error.to_string())
-            }
+            RecordDecodeError::Newer(newer) => Hold::newer_version(newer),
             RecordDecodeError::Malformed(_) => {
                 Hold::quarantined("malformed_manifest", error.to_string())
             }
@@ -256,9 +263,7 @@ fn hold_of(reason: &QuarantineReason) -> Hold {
     let detail = format!("{reason:?}");
     match reason {
         QuarantineReason::UnknownAlbum(_) => Hold::pending("unknown_album", detail),
-        QuarantineReason::UnsupportedRecordVersion { .. } => {
-            Hold::pending("unsupported_record_version", detail)
-        }
+        QuarantineReason::NewerVersion(newer) => Hold::newer_version(*newer),
         QuarantineReason::MalformedManifest(_) => Hold::quarantined("malformed_manifest", detail),
         QuarantineReason::LegacyInheritedDevice { .. } => {
             Hold::quarantined("legacy_inherited_device", detail)

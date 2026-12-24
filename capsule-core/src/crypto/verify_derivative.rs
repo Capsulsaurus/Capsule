@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::crypto::authority::AlbumAuthority;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::DeviceDirectory;
-use crate::crypto::primitives::SuiteId;
+use crate::crypto::primitives::{ProtocolDate, SuiteId};
 use crate::crypto::provenance::{DERIVATIVE_MANIFEST_VERSION, DerivativeManifest};
 use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::verify_asset::{
@@ -111,8 +111,16 @@ fn verify_steps(
     let Some(amk_version) = core.amk_version else {
         return Reject(Structural);
     };
-    if core.version != DERIVATIVE_MANIFEST_VERSION || core.protocol_version.is_none() {
+    if core.version != DERIVATIVE_MANIFEST_VERSION {
         return Reject(Structural);
+    }
+    match core.protocol_version.as_deref().map(ProtocolDate::of) {
+        Some(ProtocolDate::Implemented) => {}
+        Some(ProtocolDate::Newer(found)) => {
+            tracing::warn!(%asset_id, %found, "verify_derivative: manifest of a later protocol date held until update");
+            return VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+        }
+        Some(ProtocolDate::Malformed) | None => return Reject(Structural),
     }
     // 3. Fail closed on a suite this build does not implement.
     if SuiteId::from_u16(core.crypto_suite_id).is_none() {

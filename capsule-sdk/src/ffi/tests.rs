@@ -735,7 +735,7 @@ async fn ffi_sync_apply_quarantines_a_tampered_entry() {
     }
 }
 
-/// A record from a newer writer reaches the app as the stable `UnsupportedRecordVersion`
+/// A record from a newer writer reaches the app as the stable `NewerVersion`
 /// code with both versions in the detail, never as `MalformedManifest` and never applied.
 #[tokio::test]
 async fn ffi_sync_apply_quarantines_a_newer_record_version() {
@@ -777,7 +777,7 @@ async fn ffi_sync_apply_quarantines_a_newer_record_version() {
         .unwrap();
     match outcome {
         FfiSyncApplyOutcome::Quarantined { reason, detail } => {
-            assert_eq!(reason, "UnsupportedRecordVersion");
+            assert_eq!(reason, "NewerVersion");
             assert_eq!(
                 detail.as_deref(),
                 Some(

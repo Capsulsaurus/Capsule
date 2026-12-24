@@ -130,6 +130,38 @@ fn accept_valid_create() {
     assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
+/// The signed protocol date is judged before anything it could change the meaning of: a later one
+/// is held, however well or badly the rest of the manifest reads, and one that is no date is refused.
+#[test]
+fn a_manifest_of_a_later_protocol_date_is_held() {
+    let f = Fixture::new();
+    let manifest = |date: &str| {
+        let mut core = f.core(Action::Create, None);
+        core.protocol_version = date.into();
+        core.sign(&f.device, &f.write1).unwrap()
+    };
+    let held = VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+    assert_eq!(f.verify(&manifest("2999-01-01"), None), held);
+    let mut unverifiable = manifest("2999-01-01");
+    unverifiable.device_sig = f.valid_create().device_sig;
+    assert_eq!(f.verify(&unverifiable, None), held);
+
+    for implemented in [PROTOCOL_VERSION, "2026-01-01"] {
+        assert_eq!(
+            f.verify(&manifest(implemented), None),
+            VerifyOutcome::Accept,
+            "{implemented}"
+        );
+    }
+    for malformed in ["", "2026-5-31", "2026-13-01", "29990101", "later"] {
+        assert_eq!(
+            f.verify(&manifest(malformed), None),
+            VerifyOutcome::TerminalReject(RejectReason::Structural),
+            "{malformed:?}"
+        );
+    }
+}
+
 /// The signed schema version is part of what this build understands: a later one is held, and
 /// an older, foreign or misspelled one is refused, however well it is signed.
 #[test]

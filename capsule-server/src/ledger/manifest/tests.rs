@@ -3,7 +3,7 @@
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
 use capsule_core::crypto::provenance::{
-    ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, PROVENANCE_RECORD_VERSION,
+    ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, NewerVersion, PROVENANCE_RECORD_VERSION,
     ProvenanceRecord,
 };
 
@@ -88,9 +88,9 @@ fn a_record_from_a_newer_client_is_named_as_such_not_as_damage() {
     let bytes = capsule_core::cbor::to_canonical_vec(&newer).expect("encodes");
     assert_eq!(
         parse(&bytes),
-        Err(ManifestFault::NewerVersion {
-            found: u64::from(PROVENANCE_RECORD_VERSION) + 1
-        })
+        Err(ManifestFault::NewerVersion(NewerVersion::Record(
+            u64::from(PROVENANCE_RECORD_VERSION) + 1
+        )))
     );
 }
 
@@ -136,7 +136,7 @@ fn only_the_current_manifest_schema_is_well_formed() {
     assert_eq!(versioned(ASSET_MANIFEST_VERSION), [Ok(()); 2]);
     assert_eq!(
         versioned("asset-manifest/v2"),
-        [Err(ManifestFault::NewerVersion { found: 2 }); 2]
+        [Err(ManifestFault::NewerVersion(NewerVersion::Manifest(2))); 2]
     );
     for refused in [
         "",
@@ -175,7 +175,7 @@ fn each_fault_has_a_stable_name() {
     assert_eq!(ManifestFault::Undecodable.as_str(), "undecodable");
     assert_eq!(ManifestFault::Structural.as_str(), "structural");
     assert_eq!(
-        ManifestFault::NewerVersion { found: 2 }.as_str(),
+        ManifestFault::NewerVersion(NewerVersion::Record(2)).as_str(),
         "newer_version"
     );
     assert_eq!(ManifestFault::RecordMismatch.as_str(), "record_mismatch");

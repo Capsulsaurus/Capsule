@@ -1,11 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import {
-    CLIENT_MAX_PROTOCOL,
-    SyncProtocolError,
-    SyncRewindError,
-    SyncStore,
-} from './store';
+import { SyncRewindError, SyncStore } from './store';
 import { BlobRole, ChangeKind, type SyncEntry } from './wire';
 
 const PROTOCOL = '2026-07-11';
@@ -140,34 +135,20 @@ describe('anti-rewind (download-sync client rule)', () => {
     });
 });
 
-describe('forward-version rejection (download-sync client rule)', () => {
-    test('an entry above the client max protocol is refused without partial apply', () => {
-        const store = new SyncStore();
-        expect(() =>
-            store.applyPage(
-                [
-                    entry({ syncSeq: 1n, assetId: 'ok' }),
-                    entry({
-                        syncSeq: 2n,
-                        assetId: 'future',
-                        protocolVersion: '2099-01-01',
-                    }),
-                ],
-                cursor(2),
-            ),
-        ).toThrow(SyncProtocolError);
-        expect(store.listAssets()).toHaveLength(0);
-        expect([...store.cursor]).toEqual([]);
-    });
-
-    test('the client max protocol itself is accepted', () => {
-        const store = new SyncStore();
-        store.applyPage(
-            [entry({ syncSeq: 1n, protocolVersion: CLIENT_MAX_PROTOCOL })],
-            cursor(1),
-        );
-        expect(store.listAssets()).toHaveLength(1);
-    });
+test('an unsigned protocol date stops nothing', () => {
+    const store = new SyncStore();
+    store.applyPage(
+        [
+            entry({ syncSeq: 1n, assetId: 'ok' }),
+            entry({
+                syncSeq: 2n,
+                assetId: 'later',
+                protocolVersion: '2999-01-01',
+            }),
+        ],
+        cursor(2),
+    );
+    expect(store.listAssets()).toHaveLength(2);
 });
 
 // The `ChangeKind.Unspecified` case this file used to cover is gone with the proto enum that

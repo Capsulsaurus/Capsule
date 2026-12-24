@@ -84,7 +84,7 @@ C2. Each album has its own strictly increasing sequence, minted in the transacti
 
 C3 (planned #1604). A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it. The FFI pull keeps no high-water mark.
 
-C4 (planned #1604). A page with an entry above the client's maximum protocol version is kept and not applied, in whole.
+C4. An entry whose signed record is of a later protocol date or schema than the client implements is kept byte for byte and not applied. The rest of its page applies. The date the feed gives beside the record is signed by nobody and decides nothing, because a server could stop a whole feed by raising it on one entry.
 
 C5. The cursor carries the owner's sync epoch. After a rebuild changes it, an older cursor is refused `error.sync.cursor_stale`, and the client drops its cursor and marks, resyncs from zero and keeps everything it holds.
 
@@ -137,7 +137,7 @@ S2 (planned #1387). New remote content is fetched per library setting: metadata 
 ## Validation
 
 - Cursor: `capsule-server/src/sync/cursor/tests.rs::another_owners_cursor_does_not_authenticate`, `capsule-server/src/sync/cursor/tests.rs::an_album_cursor_and_a_feed_cursor_do_not_cross`, `capsule-server/src/sync/cursor/tests.rs::every_mutation_of_an_epoch_cursor_is_refused`.
-- Anti-rewind: `capsule-sdk/src/sync/tests.rs::older_valid_cursor_is_refused_by_the_high_water_mark`, `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-sdk/src/sync/tests.rs::an_epoch_that_does_not_increase_resets_nothing`, `capsule-sdk/src/sync/tests.rs::a_resynced_entry_is_judged_by_its_chain`.
+- Anti-rewind: `capsule-sdk/src/sync/tests.rs::older_valid_cursor_is_refused_by_the_high_water_mark`, `capsule-sdk/src/sync/tests.rs::an_epoch_that_does_not_increase_resets_nothing`, `capsule-sdk/src/sync/tests.rs::a_resynced_entry_is_judged_by_its_chain`.
 - Disclosure: `capsule-server/tests/sync.rs::a_members_page_does_not_count_the_owners_other_albums`, `capsule-server/tests/sync.rs::a_members_cursor_does_not_state_the_owners_position`, `capsule-server/tests/sync.rs::a_non_member_a_former_member_and_an_unknown_album_get_one_refusal`.
 - Deletes: `capsule-server/tests/sync.rs::a_tombstone_carries_its_delete_record_and_names_what_a_restore_needs`, `capsule-server/tests/sync.rs::a_purged_tombstone_carries_no_manifest_and_the_purge_signal`.
 - Verification: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies`, `an_entry_that_does_not_verify_replaces_nothing` and `an_unverified_store_is_judged_when_the_library_opens`.

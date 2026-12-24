@@ -1,6 +1,6 @@
 //! The sync-fed local store: the durable half of `capsule sync`.
 //!
-//! `capsule-sdk`'s [`SyncState`] is the *pure* anti-rewind / forward-version state
+//! `capsule-sdk`'s [`SyncState`] is the *pure* anti-rewind state
 //! machine; it is network-free and, by itself, in-memory. This
 //! module is the CLI's durable backing for it: it rehydrates a `SyncState` from the
 //! CLI's SQLite (the opaque cursor plus the per-album high-water marks, the latter
@@ -79,12 +79,8 @@ fn kind_label(kind: ChangeKind) -> &'static str {
     }
 }
 
-/// Rehydrate a [`SyncState`] from the durable store, pinned to the running build's
-/// `max_known_protocol`. A fresh store yields the first-sync sentinel.
-pub async fn load_sync_state(
-    db: &LocalDb,
-    max_known_protocol: &str,
-) -> Result<SyncState, SyncStoreError> {
+/// Rehydrate a [`SyncState`] from the durable store. A fresh store yields the first-sync sentinel.
+pub async fn load_sync_state(db: &LocalDb) -> Result<SyncState, SyncStoreError> {
     let (stored, albums) = db
         .call(|conn| {
             let stored: Option<(Vec<u8>, Option<i64>)> = conn
@@ -123,7 +119,7 @@ pub async fn load_sync_state(
         *slot = (*slot).max(seq);
     }
 
-    Ok(SyncState::restore(max_known_protocol, cursor, high_water).in_epoch(epoch))
+    Ok(SyncState::restore(cursor, high_water).in_epoch(epoch))
 }
 
 /// Start the durable sync state over in sync `epoch`, which the server moved the library to

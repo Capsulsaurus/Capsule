@@ -40,9 +40,6 @@ use capsule_server::upload::{UploadContext, UploadPolicy};
 use jiff::Timestamp;
 use support::{EMAIL, Fixture, PASSWORD, PROTOCOL_VERSION, album, owner};
 
-/// A client ceiling above every seeded entry's pin, so nothing is forward-version refused.
-const CLIENT_MAX_PROTOCOL: &str = "2099-12-31";
-
 /// Bind the fixture's own context to an ephemeral port and return its base URL.
 ///
 /// The listener serves the **same** context the fixture holds handles on, so an asset seeded
@@ -150,7 +147,7 @@ async fn the_generated_client_round_trips_the_feed_over_a_socket() {
 
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
 
     // One entry at a time, so the cursor is exercised rather than skipped.
     let page = consumer.pull_into(&mut state, 1).await.expect("page one");
@@ -221,7 +218,7 @@ async fn after_an_epoch_bump_the_sdk_sees_a_stale_cursor_and_resyncs_from_zero()
     let base_url = serve(&fixture).await;
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     consumer
         .pull_into(&mut state, 10)
         .await
@@ -270,7 +267,7 @@ async fn after_an_epoch_change_the_sdk_reannounces_what_the_feed_lost_and_the_in
     let base_url = serve(&fixture).await;
     let consumer =
         SyncConsumer::with_session(&base_url, session(&base_url).await).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     consumer
         .pull_into(&mut state, 10)
         .await
@@ -1290,7 +1287,7 @@ async fn a_pushed_asset_reaches_the_feed_and_the_entry_decodes_and_verifies() {
 
     // ── The feed the push was supposed to reach ───────────────────────────────────────────
     let consumer = SyncConsumer::with_session(&base_url, live).expect("a consumer builds");
-    let mut state = SyncState::new(CLIENT_MAX_PROTOCOL);
+    let mut state = SyncState::new();
     let page = consumer.pull_into(&mut state, 10).await.expect("a page");
     let entry = page
         .entries

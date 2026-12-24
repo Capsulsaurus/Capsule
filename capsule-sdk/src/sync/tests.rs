@@ -1,5 +1,5 @@
 //! Pure reconciliation tests for the client-side halves of the sync doc's
-//! Validation bullets: forward-version rejection, rewind
+//! Validation bullets: rewind
 //! rejection, and the client-side of cursor authenticity (a validly-MAC'd but
 //! *older* cursor is refused by the high-water mark). No network — the
 //! anti-rewind contract is exercised entirely through [`SyncState::apply_page`].
@@ -11,9 +11,6 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-
-/// The protocol version the client treats as its max known.
-const MAX_KNOWN: &str = "2026-12-31";
 
 fn album(tag: u8) -> Vec<u8> {
     vec![tag; 8]
@@ -45,59 +42,21 @@ fn page(entries: Vec<FeedEntry>, cursor_tag: u8) -> SyncPage {
     }
 }
 
-/// **Sync feed forward-version rejection.** A feed entry whose `protocol_version`
-/// is above the client's max known is rejected without partial application — the
-/// whole page is refused and no high-water mark advances.
+/// The feed's `protocol_version` is a word nobody signed. Whatever it says, it stops neither its own
+/// entry nor the others on the page: the record's signed date is what holds an entry.
 #[test]
-fn forward_version_entry_is_rejected_without_partial_apply() {
+fn an_unsigned_protocol_date_stops_nothing() {
     let a = album(1);
-    let mut state = SyncState::new(MAX_KNOWN);
-
-    // A page that is fine up to a forward-version entry: the first entry must NOT
-    // land, proving "no partial application".
-    let p = page(
-        vec![
-            entry(&a, 1, "2026-05-31"),
-            entry(&a, 2, "2027-01-01"), // beyond MAX_KNOWN
-        ],
-        0x10,
-    );
-
-    let err = state.apply_page(&p).unwrap_err();
-    assert!(
-        matches!(err, SyncError::ForwardVersion { ref entry_version, .. } if entry_version == "2027-01-01")
-    );
-    assert_eq!(
-        err.error_code(),
-        Some(capsule_i18n::error_codes::PROTOCOL_VERSION_UNSUPPORTED)
-    );
-    // Nothing applied: no high-water mark moved, cursor unchanged.
-    assert_eq!(state.high_water(&a), None);
-    assert!(state.cursor().is_start());
-}
-
-/// A boundary version equal to max-known is accepted (inclusive), one day past is
-/// rejected.
-#[test]
-fn forward_version_boundary_is_inclusive() {
-    let a = album(2);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
+    let entries = vec![
+        entry(&a, 1, "2026-05-31"),
+        entry(&a, 2, "2999-01-01"),
+        entry(&a, 3, "not a date"),
+    ];
     state
-        .apply_page(&page(vec![entry(&a, 1, MAX_KNOWN)], 0x20))
-        .expect("boundary version applies");
-    assert_eq!(state.high_water(&a), Some(1));
-}
-
-/// A `protocol_version` that is not a `YYYY-MM-DD` date is a structural error.
-#[test]
-fn malformed_protocol_version_is_rejected() {
-    let a = album(3);
-    let mut state = SyncState::new(MAX_KNOWN);
-    let err = state
-        .apply_page(&page(vec![entry(&a, 1, "2026-5-31")], 0x30))
-        .unwrap_err();
-    assert!(matches!(err, SyncError::MalformedProtocol(v) if v == "2026-5-31"));
-    assert_eq!(state.high_water(&a), None);
+        .apply_page(&page(entries, 0x10))
+        .expect("the page applies");
+    assert_eq!(state.high_water(&a), Some(3));
 }
 
 /// **Sync feed rewind rejection.** After applying a page that advances the
@@ -106,7 +65,7 @@ fn malformed_protocol_version_is_rejected() {
 #[test]
 fn regressing_sync_seq_is_surfaced_not_applied() {
     let a = album(4);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     state
         .apply_page(&page(
             vec![
@@ -146,7 +105,7 @@ fn regressing_sync_seq_is_surfaced_not_applied() {
 #[test]
 fn older_valid_cursor_is_refused_by_the_high_water_mark() {
     let a = album(5);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
 
     // Client advances through two pages (seqs 1..=4).
     state
@@ -178,7 +137,7 @@ fn older_valid_cursor_is_refused_by_the_high_water_mark() {
 #[test]
 fn within_page_non_monotonic_is_rejected() {
     let a = album(6);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     let err = state
         .apply_page(&page(
             vec![
@@ -198,7 +157,7 @@ fn within_page_non_monotonic_is_rejected() {
 fn per_album_high_water_is_independent_and_cursor_round_trips() {
     let a = album(7);
     let b = album(8);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     state
         .apply_page(&page(
             vec![
@@ -233,7 +192,7 @@ fn per_album_high_water_is_independent_and_cursor_round_trips() {
 fn restore_rehydrates_cursor_and_high_water_and_still_refuses_rewind() {
     let a = album(9);
     let b = album(10);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     state
         .apply_page(&page(
             vec![
@@ -253,7 +212,7 @@ fn restore_rehydrates_cursor_and_high_water_and_still_refuses_rewind() {
         .collect();
 
     // Rehydrate as if on the next `capsule sync` run.
-    let mut restored = SyncState::restore(MAX_KNOWN, cursor, marks);
+    let mut restored = SyncState::restore(cursor, marks);
     assert_eq!(restored.cursor().as_bytes(), &[0x90u8; 41]);
     assert_eq!(restored.high_water(&a), Some(2));
     assert_eq!(restored.high_water(&b), Some(5));
@@ -421,7 +380,7 @@ fn a_stale_cursor_is_recognised_by_its_code() {
 #[test]
 fn a_resync_to_a_higher_epoch_drops_the_cursor_and_the_marks() {
     let a = album(11);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     state
         .apply_page(&page(vec![entry(&a, 9, "2026-05-31")], 0x40))
         .unwrap();
@@ -452,7 +411,7 @@ fn a_resync_to_a_higher_epoch_drops_the_cursor_and_the_marks() {
 #[test]
 fn an_epoch_that_does_not_increase_resets_nothing() {
     let a = album(21);
-    let mut state = SyncState::new(MAX_KNOWN);
+    let mut state = SyncState::new();
     let at = |epoch, seq, tag| SyncPage {
         sync_epoch: epoch,
         ..page(vec![entry(&a, seq, "2026-05-31")], tag)
@@ -479,7 +438,7 @@ fn an_epoch_that_does_not_increase_resets_nothing() {
     assert_eq!(state.high_water(&a), Some(9));
     assert_eq!(state.cursor().as_bytes(), &[0x40; 41]);
     // And the epoch a client persisted is the one it is held to after a restart.
-    let mut restored = SyncState::restore(MAX_KNOWN, state.cursor().clone(), []).in_epoch(Some(3));
+    let mut restored = SyncState::restore(state.cursor().clone(), []).in_epoch(Some(3));
     assert!(restored.begin_resync(3).is_err());
 }
 

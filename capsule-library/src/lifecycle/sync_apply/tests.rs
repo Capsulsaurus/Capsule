@@ -353,6 +353,14 @@ fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
             .is_some(),
         "the control: the record's own device signed it"
     );
+    let mut newer = signed.clone();
+    newer.sidecar_schema = SIDECAR_SCHEMA_V1 + 1;
+    newer.sign(ws.author(), ws.device_signer()).unwrap();
+    assert_eq!(
+        verdict(&newer),
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Sidecar(2))),
+        "a sidecar of a later schema is held, not called malformed"
+    );
     let mut anonymous = resigned(ws.author(), ws.device_signer());
     anonymous.signed_by_device = None;
     for refused in [
@@ -712,10 +720,7 @@ fn a_record_of_an_unknown_version_is_quarantined_not_applied() {
     };
     assert_eq!(
         ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
-        SyncApplyOutcome::Quarantined(QuarantineReason::UnsupportedRecordVersion {
-            found: 2,
-            max_known: capsule_core::crypto::provenance::PROVENANCE_RECORD_VERSION,
-        })
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Record(2)))
     );
 }
 
@@ -737,10 +742,32 @@ fn a_manifest_of_a_newer_schema_is_held_not_applied() {
     };
     assert_eq!(
         ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
-        SyncApplyOutcome::Quarantined(QuarantineReason::UnsupportedRecordVersion {
-            found: 2,
-            max_known: capsule_core::crypto::provenance::ASSET_MANIFEST_SCHEMA,
-        })
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Manifest(2)))
+    );
+}
+
+/// A manifest whose signed protocol date is past this build's is held the same way, though every
+/// field in it reads and every signature verifies.
+#[test]
+fn a_manifest_of_a_later_protocol_is_held_not_applied() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, _asset, wire) = seeded(&lib, &src);
+
+    let mut core = ProvenanceRecord::decode(&wire.manifest_cbor)
+        .unwrap()
+        .manifest
+        .core;
+    core.protocol_version = "2999-01-01".into();
+    let future = Wire {
+        manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
+        ..wire
+    };
+    assert_eq!(
+        ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
+        SyncApplyOutcome::Quarantined(QuarantineReason::NewerVersion(NewerVersion::Protocol(
+            jiff::civil::date(2999, 1, 1)
+        )))
     );
 }
 

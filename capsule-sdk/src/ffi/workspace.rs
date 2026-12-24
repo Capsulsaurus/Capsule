@@ -740,12 +740,9 @@ impl From<SyncApplyOutcome> for FfiSyncApplyOutcome {
                     QuarantineReason::MalformedManifest(detail) => {
                         ("MalformedManifest".to_string(), Some(detail))
                     }
-                    QuarantineReason::UnsupportedRecordVersion { found, max_known } => (
-                        "UnsupportedRecordVersion".to_string(),
-                        Some(format!(
-                            "record version {found} is newer than this build reads ({max_known})"
-                        )),
-                    ),
+                    QuarantineReason::NewerVersion(newer) => {
+                        ("NewerVersion".to_string(), Some(newer.to_string()))
+                    }
                     QuarantineReason::UnknownAlbum(album) => {
                         ("UnknownAlbum".to_string(), Some(album.to_string()))
                     }

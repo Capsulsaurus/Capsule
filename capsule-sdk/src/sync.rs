@@ -10,20 +10,21 @@
 //! a `.proto` and every other in an OpenAPI document. Nothing below the transport moved:
 //! [`SyncState`] and its two rules were never about gRPC.
 //!
-//! [`SyncState`] is the **client-side anti-rewind + forward-version layer**, split
+//! [`SyncState`] is the **client-side anti-rewind layer**, split
 //! out as a pure, network-free state machine so every rejection rule is a
 //! deterministic unit test (sync doc, "Cursor Authenticity and Anti-Rewind"):
 //!
-//! - **Forward-version rejection.** A feed entry whose `protocol_version` is above
-//!   the client's max known is rejected *without partial application* — the whole
-//!   page is validated before any high-water mark advances (the tightened Postel's
-//!   Law).
 //! - **Rewind rejection.** The client holds a per-album `sync_seq` high-water mark;
 //!   a page whose `sync_seq` regresses against it is surfaced, not applied. This is
 //!   the independent anti-rewind layer that the server's cursor MAC cannot provide:
 //!   a malicious server can always hand back one of its own *older*, validly-MAC'd
 //!   cursors, and only the client-held high-water mark defeats that
 //!   ([Download & Sync — cursor authenticity]).
+//!
+//! A feed entry's `protocol_version` decides nothing here. Nobody signed it, so a server could stop
+//! a whole feed by raising it on one entry. The signed date inside the record is judged with the
+//! record, by [`verify_asset`](capsule_core::crypto::verify_asset::verify_asset), and holds that one
+//! entry.
 //!
 //! Blob bytes never ride this surface; on-demand ranged blob fetch is [`crate::fetch`].
 //!
@@ -244,19 +245,6 @@ pub struct SyncPage {
 /// the stable `error.*` catalog code where one applies.
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
-    /// A feed entry's `protocol_version` is above the client's max known — the
-    /// forward-version rejection. The whole page is refused with no partial apply.
-    #[error(
-        "feed entry protocol {entry_version} exceeds the client's max known {max_known} (album {album})"
-    )]
-    ForwardVersion {
-        /// The offending album (lossy UTF-8 of the id bytes).
-        album: String,
-        /// The entry's protocol version.
-        entry_version: String,
-        /// The client's max known protocol version.
-        max_known: String,
-    },
     /// A feed entry's `sync_seq` regresses against the locally-seen high-water mark
     /// for its album — a malicious/buggy server attempting to rewind the client.
     #[error(
@@ -270,9 +258,6 @@ pub enum SyncError {
         /// The high-water mark the client already applied for the album.
         high_water: u64,
     },
-    /// A feed entry carried a `protocol_version` that is not a `YYYY-MM-DD` date.
-    #[error("malformed feed entry protocol version {0:?}")]
-    MalformedProtocol(String),
     /// A feed entry's `manifest_cbor`, or one of its `derivative_manifests`, is not base64.
     ///
     /// The feed is JSON and a manifest is CBOR, so the signed bytes ride base64. A body that
@@ -298,7 +283,7 @@ pub enum SyncError {
         /// The epoch the server named.
         served: u64,
     },
-    /// The server rejected the call (cursor invalid, forward-version, auth, …).
+    /// The server rejected the call (cursor invalid, auth, …).
     /// Carries the stable `error.*` code when the server supplied one.
     #[error("sync rejected (code {code:?}): {message}")]
     Rejected {
@@ -320,7 +305,6 @@ impl SyncError {
     #[must_use]
     pub fn error_code(&self) -> Option<&str> {
         match self {
-            Self::ForwardVersion { .. } => Some(error_codes::PROTOCOL_VERSION_UNSUPPORTED),
             Self::StaleCursor { .. } => Some(error_codes::SYNC_CURSOR_STALE),
             Self::Rejected { code, .. } => code.as_deref(),
             _ => None,
@@ -343,12 +327,11 @@ impl SyncError {
 // ─── Reconciliation state (pure) ─────────────────────────────────────────────
 
 /// The client-side reconciliation state: the per-album `sync_seq` high-water
-/// marks, the max-known protocol version, and the opaque cursor. Pure and
-/// network-free — [`SyncState::apply_page`] is the whole anti-rewind /
-/// forward-version contract in one testable function.
-#[derive(Debug, Clone)]
+/// marks, the sync epoch they belong to, and the opaque cursor. Pure and
+/// network-free — [`SyncState::apply_page`] is the whole anti-rewind contract in one
+/// testable function.
+#[derive(Debug, Clone, Default)]
 pub struct SyncState {
-    max_known_protocol: String,
     high_water: HashMap<Vec<u8>, u64>,
     cursor: SyncCursor,
     /// The sync epoch the cursor and the marks belong to; `None` before the first page.
@@ -356,34 +339,24 @@ pub struct SyncState {
 }
 
 impl SyncState {
-    /// A fresh state pinned to the client's max-known protocol version.
+    /// A state that has seen nothing.
     #[must_use]
-    pub fn new(max_known_protocol: impl Into<String>) -> Self {
-        Self {
-            max_known_protocol: max_known_protocol.into(),
-            high_water: HashMap::new(),
-            cursor: SyncCursor::start(),
-            epoch: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Rehydrate a state from a durably-persisted cursor and per-album high-water
-    /// marks (the client's store loaded at startup), pinned to the client's
-    /// current max-known protocol. The inverse of [`SyncState::cursor`] +
+    /// marks (the client's store loaded at startup). The inverse of [`SyncState::cursor`] +
     /// [`SyncState::high_water_marks`]: a client persists those two after every
     /// [`apply_page`](SyncState::apply_page) and restores here on the next run so
     /// the anti-rewind high-water mark survives process restarts (the CLI's
-    /// `capsule sync`). `max_known_protocol` is intentionally *not*
-    /// persisted — it is the running build's own ceiling, so a client that
-    /// upgraded raises it here rather than restoring a stale one.
+    /// `capsule sync`).
     #[must_use]
     pub fn restore(
-        max_known_protocol: impl Into<String>,
         cursor: SyncCursor,
         high_water: impl IntoIterator<Item = (Vec<u8>, u64)>,
     ) -> Self {
         Self {
-            max_known_protocol: max_known_protocol.into(),
             high_water: high_water.into_iter().collect(),
             cursor,
             epoch: None,
@@ -458,8 +431,8 @@ impl SyncState {
         self.high_water.get(album_id).copied()
     }
 
-    /// Validate and apply a page: check every entry (forward-version, then
-    /// per-album `sync_seq` monotonicity against the high-water mark) **before**
+    /// Validate and apply a page: check every entry's
+    /// per-album `sync_seq` against the high-water mark **before**
     /// mutating any state, then advance the high-water marks and the cursor.
     ///
     /// On any rejection nothing is applied — no high-water mark moves and the
@@ -504,17 +477,6 @@ impl SyncState {
         // within the page too).
         let mut seen: HashMap<&[u8], u64> = HashMap::new();
         for entry in &page.entries {
-            if !is_protocol_date(&entry.protocol_version) {
-                return Err(SyncError::MalformedProtocol(entry.protocol_version.clone()));
-            }
-            // Forward-version: refuse any entry beyond the client's max known.
-            if entry.protocol_version.as_str() > self.max_known_protocol.as_str() {
-                return Err(SyncError::ForwardVersion {
-                    album: lossy(&entry.album_id),
-                    entry_version: entry.protocol_version.clone(),
-                    max_known: self.max_known_protocol.clone(),
-                });
-            }
             // Rewind: the sequence must strictly exceed the album's floor.
             let floor = seen
                 .get(entry.album_id.as_slice())
@@ -667,9 +629,8 @@ const FEED_PATH: &str = "/v1/sync";
 /// It used to drive `capsule.sync.v1.SyncService` over tonic. The feed is `GET /v1/sync` now and
 /// is a generated operation like every other, which removes the SDK's second transport and, with
 /// it, the second place a wire contract could be described. What did **not** change is
-/// everything below the transport: [`SyncState`], the anti-rewind high-water marks and the
-/// forward-version rule are the same pure state machine, because none of them was ever about
-/// gRPC.
+/// everything below the transport: [`SyncState`] and its anti-rewind high-water marks are the
+/// same pure state machine, because neither was ever about gRPC.
 #[derive(Clone)]
 pub struct SyncConsumer {
     client: rest::Client,
@@ -1326,20 +1287,6 @@ fn prior_of(
 /// Lossy UTF-8 of an id byte string, for error display only.
 fn lossy(id: &[u8]) -> String {
     String::from_utf8_lossy(id).into_owned()
-}
-
-/// True if `v` is a well-formed `YYYY-MM-DD` date (the only grammar
-/// `protocol_version` accepts). Lexicographic comparison of valid values equals
-/// chronological order — mirrors `capsule_core::validation::protocol`'s server-side
-/// gate on the client side.
-fn is_protocol_date(v: &str) -> bool {
-    let b = v.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..].iter().all(u8::is_ascii_digit)
 }
 
 #[cfg(test)]

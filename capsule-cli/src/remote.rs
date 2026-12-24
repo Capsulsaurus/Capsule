@@ -77,7 +77,7 @@ pub struct RemoteConfig {
     /// `{albums_endpoint}/{album_id}/ops`.
     pub albums_endpoint: String,
     /// The client's max-known protocol version (`YYYY-MM-DD`), sent on the
-    /// handshake and used as the forward-version ceiling.
+    /// handshake.
     ///
     /// [`RemoteConfig::from_env`] sets it to `capsule-core`'s
     /// [`PROTOCOL_VERSION`](capsule_core::crypto::primitives::PROTOCOL_VERSION) and nothing
@@ -1184,7 +1184,7 @@ async fn sync_with(
     let chains_session = session.clone();
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
 
-    let mut state = syncstore::load_sync_state(db, &remote.protocol_version).await?;
+    let mut state = syncstore::load_sync_state(db).await?;
     if from_start {
         tracing::info!("sync --force: re-draining the feed from the start of the cursor");
         // Rebuild with a start cursor but the SAME high-water marks: the cursor is only a
@@ -1195,8 +1195,7 @@ async fn sync_with(
             .map(|(album, seq)| (album.to_vec(), seq))
             .collect();
         let epoch = state.epoch();
-        state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), high_water)
-            .in_epoch(epoch);
+        state = SyncState::restore(SyncCursor::start(), high_water).in_epoch(epoch);
     }
 
     let mut summary = SyncSummary {
@@ -1226,7 +1225,7 @@ async fn sync_with(
 
     loop {
         // `pull_into` validates the page against the in-memory `SyncState`
-        // (forward-version + anti-rewind) and advances its cursor before returning.
+        // (anti-rewind) and advances its cursor before returning.
         let page = match consumer.pull_into(&mut state, page_size).await {
             Ok(page) => page,
             // The server rebuilt this library's index and moved it to a new sync epoch (#697):
@@ -1851,7 +1850,7 @@ async fn drain_feed(
     page_size: u32,
 ) -> Result<Vec<FeedEntry>, RemoteError> {
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
-    let mut state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+    let mut state = SyncState::new();
     let mut entries = Vec::new();
     loop {
         let page = consumer.pull_into(&mut state, page_size).await?;

@@ -128,7 +128,7 @@ export class ServerGateway implements CapsuleGateway {
                 if (response.entries.length === 0) {
                     break;
                 }
-                // Throws on rewind / forward-version / structural — leaves the store intact.
+                // Throws on rewind / structural — leaves the store intact.
                 this.store.applyPage(response.entries, response.nextCursor);
                 await this.persistence.save(this.store.snapshot());
                 if (response.entries.length < PAGE_SIZE) {
@@ -142,7 +142,7 @@ export class ServerGateway implements CapsuleGateway {
                 );
                 return;
             }
-            // Validation failures (rewind / forward-version / structural) are surfaced: they
+            // Validation failures (rewind / structural) are surfaced: they
             // indicate a malicious or buggy server, per the sync doc's client rules.
             console.error('sync feed rejected a page', err);
         }
