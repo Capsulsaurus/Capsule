@@ -19,6 +19,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::import::{create_dir_durable, sync_dir_entries};
+use super::newer::newer_files;
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::library::load_receipts;
@@ -151,6 +152,13 @@ impl Workspace {
         }
         for ((dir, id), files) in &found {
             if self.purged.contains_key(id) {
+                continue;
+            }
+            // What a newer version wrote reads as nothing here, and is no damage.
+            if !self.assets.contains_key(id)
+                && let Some(newer) = newer_files(dir, &id.simple().to_string())
+            {
+                tracing::debug!(asset_id = %id, %newer, "integrity: a newer version wrote it; not judged");
                 continue;
             }
             let held = self

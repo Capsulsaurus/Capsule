@@ -12,7 +12,7 @@
 //! prints one of its views through [`listing`], so the subcommand and the screen list the same
 //! entries in the same order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -24,7 +24,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 pub use crate::show::HistoryEntry;
-use crate::show::{Fix, StackReport, stack_role_name};
+use crate::show::{Fix, NEWER_VERSION, NEWER_VERSION_ADVICE, StackReport, stack_role_name};
 
 /// One library as the browser shows it.
 ///
@@ -45,6 +45,8 @@ pub struct Catalogue {
     /// The origin ledger's line for each asset handed to another device whose custody is not
     /// confirmed yet ([`crate::peer::delegation_lines`]); a released one has none.
     delegations: BTreeMap<Uuid, String>,
+    /// The assets a newer version of Capsule wrote, those this one cannot read among them.
+    newer: BTreeSet<Uuid>,
     /// The lookups by id, boxed so a catalogue in flight as an action stays small.
     index: Box<Index>,
 }
@@ -259,6 +261,7 @@ impl Catalogue {
             albums,
             stacks,
             delegations: BTreeMap::new(),
+            newer: BTreeSet::new(),
             index: Box::new(Index {
                 asset_at,
                 album_at,
@@ -281,6 +284,27 @@ impl Catalogue {
     #[must_use]
     pub fn delegation(&self, asset_id: Uuid) -> Option<&str> {
         self.delegations.get(&asset_id).map(String::as_str)
+    }
+
+    /// This catalogue with `newer` as the assets a newer version of Capsule wrote.
+    #[must_use]
+    pub fn with_newer(mut self, newer: BTreeSet<Uuid>) -> Self {
+        self.newer = newer;
+        self
+    }
+
+    /// Whether a newer version of Capsule wrote `asset_id`, so it is shown and not edited.
+    #[must_use]
+    pub fn is_newer(&self, asset_id: Uuid) -> bool {
+        self.newer.contains(&asset_id)
+    }
+
+    /// The assets a newer version wrote that this one cannot read: no view has an entry for them.
+    pub fn unreadable(&self) -> impl Iterator<Item = Uuid> {
+        self.newer
+            .iter()
+            .copied()
+            .filter(|&asset_id| self.asset(asset_id).is_none())
     }
 
     /// Every asset, newest capture first, trashed and hidden ones included.
@@ -372,6 +396,8 @@ pub struct ListedAsset {
     pub labels: Vec<String>,
     /// The stack placement, when the asset is a stack member.
     pub stack: Option<StackReport>,
+    /// Whether a newer version of Capsule wrote it, so this one shows it and refuses to edit it.
+    pub newer_version: bool,
 }
 
 /// One album as `capsule library list --view albums` prints it.
@@ -419,6 +445,9 @@ pub enum Listing {
     Timeline {
         /// The assets the timeline lists, newest first.
         assets: Vec<ListedAsset>,
+        /// The assets a newer version of Capsule wrote that this one cannot read, so nothing but
+        /// their ids is known.
+        newer_version: Vec<Uuid>,
     },
     /// The albums.
     Albums {
@@ -437,7 +466,7 @@ impl Listing {
     /// Keep only the timeline's assets in `assets`, in the order they were listed. An album or a
     /// stack is not an asset, so those views are left as they are.
     pub fn keep(&mut self, assets: &HashSet<Uuid>) {
-        if let Self::Timeline { assets: listed } = self {
+        if let Self::Timeline { assets: listed, .. } = self {
             listed.retain(|asset| assets.contains(&asset.asset_id));
         }
     }
@@ -446,7 +475,10 @@ impl Listing {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         match self {
-            Self::Timeline { assets } => assets.is_empty(),
+            Self::Timeline {
+                assets,
+                newer_version,
+            } => assets.is_empty() && newer_version.is_empty(),
             Self::Albums { albums } => albums.is_empty(),
             Self::Stacks { stacks } => stacks.is_empty(),
         }
@@ -477,8 +509,10 @@ pub fn listing(catalogue: &Catalogue, view: ListView) -> Listing {
                     ext: asset.ext.clone(),
                     labels: asset.labels.clone(),
                     stack: asset.stack.map(StackReport::from),
+                    newer_version: catalogue.is_newer(asset.asset_id),
                 })
                 .collect(),
+            newer_version: catalogue.unreadable().collect(),
         },
         ListView::Albums => Listing::Albums {
             albums: catalogue
@@ -537,10 +571,13 @@ fn labels_column(labels: Option<&[String]>, error: Option<&str>) -> String {
 pub fn render_listing(listing: &Listing) -> String {
     let mut out = String::new();
     match listing {
-        Listing::Timeline { assets } if assets.is_empty() => {
+        Listing::Timeline { .. } if listing.is_empty() => {
             out.push_str("The timeline is empty.\n");
         }
-        Listing::Timeline { assets } => {
+        Listing::Timeline {
+            assets,
+            newer_version,
+        } => {
             for asset in assets {
                 let _ = writeln!(
                     out,
@@ -550,6 +587,12 @@ pub fn render_listing(listing: &Listing) -> String {
                     asset.ext,
                     labels_column(Some(&asset.labels), None)
                 );
+                if asset.newer_version {
+                    let _ = writeln!(out, "  {NEWER_VERSION}. {NEWER_VERSION_ADVICE}");
+                }
+            }
+            for asset_id in newer_version {
+                let _ = writeln!(out, "{asset_id}  {NEWER_VERSION}. {NEWER_VERSION_ADVICE}");
             }
         }
         Listing::Albums { albums } if albums.is_empty() => out.push_str("No albums.\n"),
@@ -647,7 +690,7 @@ pub fn collect(ws: &Workspace) -> Catalogue {
         stacks = stacks.len(),
         "library catalogue collected"
     );
-    Catalogue::new(assets, albums, stacks)
+    Catalogue::new(assets, albums, stacks).with_newer(ws.newer_assets().clone())
 }
 
 /// One asset's entry, or `None` for an id the workspace does not manage.

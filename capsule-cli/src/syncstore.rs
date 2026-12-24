@@ -707,12 +707,19 @@ impl Unverified {
             detail: hold.detail.clone(),
         }
     }
+
+    /// Whether a newer version of Capsule wrote it: it is listed, with a notice, and not edited.
+    #[must_use]
+    pub fn is_newer_version(&self) -> bool {
+        self.reason == Hold::NEWER_VERSION
+    }
 }
 
 /// What to do about the assets in `unverified`, a line for each way out.
 #[must_use]
 pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
-    let judged = |asset: &&Unverified| asset.reason != Hold::SERVER_BEHIND;
+    let judged =
+        |asset: &&Unverified| asset.reason != Hold::SERVER_BEHIND && !asset.is_newer_version();
     let others = unverified.iter().filter(judged).count();
     let verify = (others > 0).then(|| {
         format!(
@@ -723,7 +730,53 @@ pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
     verify
         .into_iter()
         .chain(server_behind_advice(unverified))
+        .chain(newer_version_advice(unverified))
         .collect()
+}
+
+/// What to do about those of `unverified` a newer version of Capsule wrote.
+#[must_use]
+pub fn newer_version_advice(unverified: &[Unverified]) -> Option<String> {
+    let newer = unverified.iter().filter(|a| a.is_newer_version()).count();
+    (newer > 0).then(|| {
+        format!(
+            "{newer} synced asset(s) were {}. They are kept as they are, and this version cannot \
+             edit them. Update Capsule, then sync again.",
+            crate::show::NEWER_VERSION
+        )
+    })
+}
+
+/// The assets the local store at `path` holds from a newer version of Capsule, for a library
+/// opened beside it to refuse their edits.
+///
+/// Read-only, and nothing is created or migrated: a library also opens where nothing ever synced.
+/// A store that cannot be read names none, with a warning: the edit then forks the asset, which
+/// loses nothing.
+#[must_use]
+pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
+    let read = || -> rusqlite::Result<Vec<String>> {
+        let conn = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        conn.prepare("SELECT asset_id FROM synced_held WHERE reason = ?1")?
+            .query_map([Hold::NEWER_VERSION], |row| row.get(0))?
+            .collect()
+    };
+    if !path.is_file() {
+        return Vec::new();
+    }
+    match read() {
+        Ok(ids) => ids
+            .iter()
+            .filter_map(|id| String::from_utf8(decode_id(id).ok()?).ok()?.parse().ok())
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, "sync: which assets a newer version wrote is unknown");
+            Vec::new()
+        }
+    }
 }
 
 /// What to do about those of `unverified` that no sync can verify, because the server is behind.

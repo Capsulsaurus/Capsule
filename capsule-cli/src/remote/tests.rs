@@ -3543,6 +3543,34 @@ async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies()
         .await
         .expect("held");
     assert_eq!(kept, bytes, "kept byte for byte");
+
+    // It is listed with the notice, whether or not a version of it verified before.
+    let unverified = syncstore::unverified(&db).await.expect("held");
+    let line_of = |lines: Vec<String>, id: Uuid| {
+        let named = |line: &String| line.contains(&id.to_string());
+        lines.into_iter().find(named).expect("listed")
+    };
+    for rows in [&rows[..], &[]] {
+        let line = line_of(crate::listed_lines(rows, &unverified), asset);
+        assert!(line.ends_with("newer-version"), "{line}");
+    }
+    assert!(line_of(crate::listed_lines(&rows, &unverified), other).ends_with("active"));
+    let advice = syncstore::unverified_advice(&unverified).join("\n");
+    assert!(advice.contains(crate::show::NEWER_VERSION), "{advice}");
+    assert!(!advice.contains("did not verify"), "{advice}");
+
+    // The library beside it still has the state before it, and refuses to edit that.
+    let newer = syncstore::newer_held(&scratch.0.join("sync.sqlite"));
+    assert_eq!(newer, [asset]);
+    ws.hold_newer(newer);
+    assert!(matches!(
+        ws.tag_add(&asset, "lost"),
+        Err(capsule_library::lifecycle::LifecycleError::NewerVersion(id)) if id == asset
+    ));
+    assert_eq!(
+        syncstore::newer_held(&scratch.0.join("none.sqlite")),
+        [] as [Uuid; 0]
+    );
 }
 
 /// An asset listed as verified stays as it was when a later entry for it does not verify, and the

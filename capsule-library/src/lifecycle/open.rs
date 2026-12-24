@@ -1,7 +1,7 @@
 //! Workspace construction and opening: account create/unlock, device-directory publication,
 //! and the injected client / still-encoder seams.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCor
 use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
-use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::provenance::{Action, NewerVersion, ProvenanceChain, ProvenanceRecord};
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::civil::Date;
@@ -23,6 +23,7 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use super::newer::{newer_files, newer_record};
 use super::unanchored::find_unanchored;
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, now_rfc3339,
@@ -218,6 +219,12 @@ fn purged_chain(provenance_path: &Path, stem: &str) -> Option<(Uuid, ProvenanceC
     let chain = read_chain(provenance_path).ok()?;
     let headed_by_delete = chain.records().last()?.manifest.core.action == Action::Delete;
     headed_by_delete.then_some((asset_id, chain))
+}
+
+/// The asset at `provenance_path` and what of it a newer version wrote.
+fn newer_asset(provenance_path: &Path, stem: &str) -> Option<(Uuid, NewerVersion)> {
+    let asset_id = Uuid::parse_str(stem).ok()?;
+    Some((asset_id, newer_files(provenance_path.parent()?, stem)?))
 }
 
 impl Workspace {
@@ -639,6 +646,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            newer: BTreeSet::new(),
         })
     }
 
@@ -837,6 +845,7 @@ impl Workspace {
             inbox: HashMap::new(),
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
+            newer: BTreeSet::new(),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
@@ -971,6 +980,10 @@ impl Workspace {
                 Ok(asset) => {
                     restored += 1;
                     tracing::trace!(asset_id = %asset.asset_id, album_id = %asset.album_id, "asset restored");
+                    if let Some(newer) = newer_record(asset.chain.records()) {
+                        tracing::info!(asset_id = %asset.asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
+                        self.newer.insert(asset.asset_id);
+                    }
                     self.assets.insert(asset.asset_id, asset);
                 }
                 // A purge keeps the chain, ends it with a `delete`, and removes the sidecar and
@@ -982,6 +995,9 @@ impl Workspace {
                         purged += 1;
                         tracing::trace!(provenance = %path.display(), %asset_id, records = chain.records().len(), restore_error = %e, "workspace open: purged asset; only its provenance chain is kept");
                         self.purged.insert(asset_id, chain);
+                    } else if let Some((asset_id, newer)) = newer_asset(path, stem) {
+                        tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
+                        self.newer.insert(asset_id);
                     } else {
                         skipped += 1;
                         tracing::warn!(
@@ -997,6 +1013,7 @@ impl Workspace {
             restored,
             skipped,
             purged,
+            newer = self.newer.len(),
             "workspace open: assets restored from disk"
         );
 

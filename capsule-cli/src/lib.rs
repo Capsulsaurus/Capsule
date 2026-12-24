@@ -36,7 +36,7 @@ use eyre::{Result, eyre};
 
 use crate::i18n::error_message;
 use crate::utils::directories::{
-    get_cache_dir, get_config_dir, get_data_dir, get_session_file_path,
+    get_cache_dir, get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
 pub mod cache;
@@ -770,6 +770,14 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print!("{}", show::render(&view));
+                if ws.newer_assets().contains(&id) {
+                    let notice = format!(
+                        "This asset was {}. {}",
+                        show::NEWER_VERSION,
+                        show::NEWER_VERSION_ADVICE
+                    );
+                    println!("{}", notice.yellow());
+                }
             }
         }
 
@@ -2562,6 +2570,9 @@ fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| eyre!("Failed to open signed workspace: {e}"))?,
     );
+    if let Some(store) = get_sqlite_db_path() {
+        ws.hold_newer(syncstore::newer_held(&store));
+    }
     let default_album = ws.default_album_id();
     ws.ensure_album(default_album, "Imports")
         .map_err(|e| eyre!("Failed to resolve the default album: {e}"))?;
@@ -4033,6 +4044,44 @@ async fn peer_pull(
 }
 
 /// `capsule list`: query the sync-fed local store and render it.
+/// The line for each synced asset: those verified, and those a newer version wrote, which are held
+/// and listed all the same.
+fn listed_lines(
+    rows: &[syncstore::SyncedAssetView],
+    unverified: &[syncstore::Unverified],
+) -> Vec<String> {
+    let mut newer: std::collections::BTreeSet<&str> = unverified
+        .iter()
+        .filter(|held| held.is_newer_version())
+        .map(|held| held.asset.as_str())
+        .collect();
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let asset = String::from_utf8_lossy(&row.asset_id);
+            let state = if newer.remove(asset.as_ref()) {
+                "newer-version"
+            } else if row.original_held {
+                "active"
+            } else {
+                "awaiting-original"
+            };
+            format!(
+                "  {}  album={}  seq={}  {state}",
+                display_id(&row.asset_id),
+                display_id(&row.album_id),
+                row.sync_seq
+            )
+        })
+        .collect();
+    lines.extend(
+        newer
+            .into_iter()
+            .map(|asset| format!("  {}  newer-version", display_id(asset.as_bytes()))),
+    );
+    lines
+}
+
 async fn list(include_deleted: bool) -> Result<()> {
     let db = db::init_sqlite()
         .await
@@ -4054,7 +4103,8 @@ async fn list(include_deleted: bool) -> Result<()> {
     for line in syncstore::unverified_advice(&unverified) {
         println!("{}", line.yellow());
     }
-    if rows.is_empty() {
+    let lines = listed_lines(&rows, &unverified);
+    if lines.is_empty() {
         if unverified.is_empty() {
             println!("{}", "No assets have synced yet.".yellow());
         }
@@ -4063,20 +4113,10 @@ async fn list(include_deleted: bool) -> Result<()> {
 
     println!(
         "{}",
-        format!("Synced library ({} asset(s)):", rows.len()).green()
+        format!("Synced library ({} asset(s)):", lines.len()).green()
     );
-    for row in rows {
-        let state = if row.original_held {
-            "active"
-        } else {
-            "awaiting-original"
-        };
-        println!(
-            "  {}  album={}  seq={}  {state}",
-            display_id(&row.asset_id),
-            display_id(&row.album_id),
-            row.sync_seq
-        );
+    for line in lines {
+        println!("{line}");
     }
     Ok(())
 }

@@ -854,6 +854,26 @@ fn a_delegated_asset_shows_its_ledger_line_until_it_is_released() {
     );
 }
 
+/// The notice a newer version's asset carries: its row, its detail, and the count of those this
+/// version cannot read, which have no row.
+#[test]
+fn an_asset_of_a_newer_version_carries_the_notice() {
+    let mut app = browsing();
+    let newer = std::collections::BTreeSet::from([asset_id(1), Uuid::from_u128(9)]);
+    library_action(
+        &mut app,
+        LibraryAction::Opened(Ok(catalogue().with_newer(newer))),
+    );
+    let frame = draw(&app);
+    for text in [
+        "2024-06-01 10:00  jpg  newer version",
+        "This asset was made by a newer version",
+        "1 made by a newer version",
+    ] {
+        assert!(frame.contains(text), "{text}:\n{frame}");
+    }
+}
+
 #[test]
 fn a_canvas_with_a_protocol_draws_the_image_instead_of_text() {
     let mut state = browsing();

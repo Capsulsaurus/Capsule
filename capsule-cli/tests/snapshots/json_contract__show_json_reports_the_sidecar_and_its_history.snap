@@ -38,6 +38,7 @@ status: 0
   "location_imported": null,
   "location_imported_capture": null,
   "lqip": false,
+  "newer_version": false,
   "original_here": true,
   "place": null,
   "rating": null,

@@ -44,6 +44,7 @@ mod import;
 mod integrity;
 mod locate;
 mod metadata;
+mod newer;
 mod open;
 mod organize;
 mod places;
@@ -56,7 +57,7 @@ mod sync_apply;
 mod unanchored;
 mod upload;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -139,6 +140,12 @@ pub enum LifecycleError {
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]
     Purged(Uuid),
+    /// A newer version of Capsule wrote this asset, so this one shows it and does not change it.
+    /// Nothing was written.
+    #[error(
+        "a newer version of Capsule wrote asset {0}: this version shows it and cannot change it"
+    )]
+    NewerVersion(Uuid),
     /// A restored asset's provenance chain does not verify against the account's directory and
     /// the album's authority. Nothing of it was written.
     #[error("asset {asset_id}'s provenance does not verify: {why}")]
@@ -609,6 +616,8 @@ pub struct Workspace {
     /// [`open`](Self::open), from every kept chain whose head is a `delete` with no sidecar
     /// beside it, so a reopen or rebuild reproduces it from the provenance file alone.
     purged: BTreeMap<Uuid, ProvenanceChain>,
+    /// The assets a newer version wrote ([`newer_assets`](Self::newer_assets)).
+    newer: BTreeSet<Uuid>,
 }
 
 fn now_rfc3339() -> String {
