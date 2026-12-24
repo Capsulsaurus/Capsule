@@ -101,15 +101,15 @@ U1. Clusters are computed in WGS-84 and placed in the datum the renderer declare
 
 ### Budgets
 
-These are targets, and none has been benchmarked ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)). The location index alone took about 92 MiB for 1,000,000 synthetic rows, so the disk target is already missed.
+| Measure                                  | Target, 1,000,000 geotagged assets | Measured                          | Target, 5,000,000 geotagged assets |
+| ---------------------------------------- | ---------------------------------- | --------------------------------- | ---------------------------------- |
+| Clusters for any viewport (p95, warm)    | < 16 ms                            | not built                         | < 100 ms                           |
+| Index and pyramid on disk                | < 64 MiB                           | **83 MiB**, the index alone       | < 320 MiB                          |
+| One edit's update                        | < 2 ms                             | 1.5 ms p50, **2.3 ms** p95        | < 2 ms                             |
+| Full rebuild                             | < 60 s                             | 37 s, the index alone             | < 5 min                            |
+| First full place-name pass, bundled data | < 10 min                           | not measured; 70 s for 48,001 cells at 100,000 assets | < 30 min       |
 
-| Measure                                  | 1,000,000 geotagged assets | 5,000,000 geotagged assets |
-| ---------------------------------------- | -------------------------- | -------------------------- |
-| Clusters for any viewport (p95, warm)    | < 16 ms                    | < 100 ms                   |
-| Index and pyramid on disk                | < 64 MiB                   | < 320 MiB                  |
-| One edit's update                        | < 2 ms                     | < 2 ms                     |
-| Full rebuild                             | < 60 s                     | < 5 min                    |
-| First full place-name pass, bundled data | < 10 min                   | < 30 min                   |
+Bold is a missed target ([#1819](https://github.com/Capsulsaurus/Capsule/issues/1819)). The harness, build and machine are those of [](/design/search/#budgets). The place-name pass at 1,000,000 assets did not finish: the sidecars held in memory left too little for it, and the system stopped the run.
 
 ### Renderers and Basemap Privacy
 
@@ -213,4 +213,4 @@ The pinned release lists one mirror, GitHub, so a fetch depends on that host for
 
 The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch (:rule[N8]). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate (:rule[N2]). No client runs one in the background yet: the pass takes a callback where one would, and the bindings do one batch per call. Over the bindings the app reports the link and whether it is in the foreground, and a fetch is refused from that report.
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), missed budgets [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).

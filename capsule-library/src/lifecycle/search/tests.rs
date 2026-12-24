@@ -1,3 +1,5 @@
+mod scale;
+
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

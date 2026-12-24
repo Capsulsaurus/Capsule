@@ -91,15 +91,25 @@ S5. The map is read whole, and its header and checksum are checked before it is 
 
 ### Budgets
 
-These are targets that nobody has measured ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)).
+| Measure                                           | Target, 1,000,000 assets | Measured                | Target, 5,000,000 assets |
+| ------------------------------------------------- | ------------------------ | ----------------------- | ------------------------ |
+| Index on disk                                     | < 64 MiB                 | **206 MiB**             | < 320 MiB                |
+| Heap beyond mapped pages                          | < 8 MiB                  | < 1 MiB                 | < 16 MiB                 |
+| One suggestion lookup (p95, warm)                 | < 16 ms                  | 8.4 ms                  | < 16 ms                  |
+| First page of results (p95, warm; cold within 2×) | < 200 ms                 | see below               | < 200 ms                 |
+| Full rebuild from the catalog                     | < 60 s                   | **449 s**               | < 5 min                  |
 
-| Measure                                           | 1,000,000 assets | 5,000,000 assets |
-| ------------------------------------------------- | ---------------- | ---------------- |
-| Index on disk                                     | < 64 MiB         | < 320 MiB        |
-| Heap beyond mapped pages                          | < 8 MiB          | < 16 MiB         |
-| One suggestion lookup (p95, warm)                 | < 16 ms          | < 16 ms          |
-| First page of results (p95, warm; cold within 2×) | < 200 ms         | < 200 ms         |
-| Full rebuild from the catalog                     | < 60 s           | < 5 min          |
+The first page depends on how much a query finds, because every hit is confirmed and sorted before a page is cut.
+
+| First page, warm                               | Hits, mean | p50, 100,000 assets | p95, 100,000 assets | p50, 1,000,000 assets | p95, 1,000,000 assets |
+| ---------------------------------------------- | ---------- | ------------------- | ------------------- | --------------------- | --------------------- |
+| A label                                        | 158        | 5.9 ms              | 6.7 ms              | 52 ms                 | 108 ms                |
+| A misspelled label                             | 727        | 11 ms               | 12 ms               | 82 ms                 | 175 ms                |
+| Two labels                                     | 0          | 11 ms               | 17 ms               | 96 ms                 | 162 ms                |
+| One of the five commonest labels               | 104,276    | 18 ms               | 32 ms               | 233 ms                | **383 ms**            |
+| Two characters, which cannot use the index (:rule[F3]) | 329,622 | 95 ms              | **266 ms**          | 1,731 ms              | **4,408 ms**          |
+
+Hits are those at 1,000,000 assets, and bold is a missed target. The misses are [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819). The harness is `capsule-library/src/lifecycle/search/tests/scale.rs`, over a synthetic library with 20,000 distinct labels and 200 samples a row (40 for two characters, 20 for the commonest). It ran as a release build on a desktop with a Ryzen 9 7900X, under a load of 10 to 25 from other builds, so an idle machine is faster. 5,000,000 assets were not run: the sidecars alone would hold about 40 GB of memory, at 8 KiB each. A phone has not been measured, nor a cold cache.
 
 ### What Search Sees
 
@@ -265,4 +275,4 @@ No budget is measured, and no test runs the same search on two targets.
 
 ## Gaps
 
-Saving a search [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), text recognition [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), a real model runner [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), chips and search in the apps [#1337](https://github.com/Capsulsaurus/Capsule/issues/1337), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Saving a search [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), text recognition [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), a real model runner [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), chips and search in the apps [#1337](https://github.com/Capsulsaurus/Capsule/issues/1337), missed budgets [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).
