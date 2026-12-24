@@ -1,8 +1,15 @@
-//! Assets a newer version of Capsule wrote: shown, never edited.
+//! Assets a newer version of Capsule wrote: shown, never edited, replaced or removed.
 //!
 //! Such an asset is intact, so it is neither damage nor missing ([Clients — E2, E4]). An edit made
 //! here would sign over a state this build cannot represent whole, and lose what it did not read.
-//! Every edit is built in [`Workspace::next_state`], which refuses it.
+//! Two guards hold that:
+//!
+//! - [`Workspace::ensure_editable`] is for what this device decides: every edit, which is built in
+//!   [`Workspace::next_state`], a reseal and a purge. It also covers what the sync feed holds.
+//! - [`Workspace::ensure_replaceable`] is for what is written over the files here, whoever made
+//!   it: it stands in the lowest writers of an asset's signed files and originals. An asset whose
+//!   newer state is only in the feed passes it, because a verified record that follows the one held
+//!   replaces nothing newer.
 //!
 //! [Clients — E2, E4]: https://docs/design/clients/#forward-compatibility
 
@@ -50,6 +57,12 @@ pub(super) fn newer_files(dir: &Path, stem: &str) -> Option<NewerVersion> {
 }
 
 impl Workspace {
+    /// Take note that a newer version wrote the files `asset_id` has in this library.
+    pub(super) fn keep_newer(&mut self, asset_id: Uuid) {
+        self.newer.insert(asset_id);
+        self.newer_files.insert(asset_id);
+    }
+
     /// The assets a newer version of Capsule wrote: those [`open`](Self::open) found in this
     /// library, readable here or not, and those [`hold_newer`](Self::hold_newer) named.
     pub fn newer_assets(&self) -> &BTreeSet<Uuid> {
@@ -62,10 +75,24 @@ impl Workspace {
         self.newer.extend(assets);
     }
 
-    /// Refuse to edit an asset a newer version wrote.
+    /// Refuse to edit or purge an asset a newer version wrote.
     pub(super) fn ensure_editable(&self, asset_id: &Uuid) -> Result<()> {
         if self.newer.contains(asset_id) {
             tracing::warn!(%asset_id, "lifecycle: a newer version wrote this asset; the edit is refused");
+            return Err(LifecycleError::NewerVersion(*asset_id));
+        }
+        Ok(())
+    }
+
+    /// Whether a newer version wrote the files `asset_id` has here, so nothing may replace them.
+    pub(super) fn keeps_newer_files(&self, asset_id: &Uuid) -> bool {
+        self.newer_files.contains(asset_id)
+    }
+
+    /// Refuse to write over the files of an asset that a newer version wrote.
+    pub(super) fn ensure_replaceable(&self, asset_id: &Uuid) -> Result<()> {
+        if self.keeps_newer_files(asset_id) {
+            tracing::warn!(%asset_id, "lifecycle: a newer version wrote this asset's files; they are kept and the write is refused");
             return Err(LifecycleError::NewerVersion(*asset_id));
         }
         Ok(())

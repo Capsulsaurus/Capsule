@@ -27,7 +27,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::newer::{newer_files, newer_record};
-use super::unanchored::find_unanchored;
+use super::unanchored::{UnanchoredShape, find_unanchored};
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, now_rfc3339,
 };
@@ -651,6 +651,7 @@ impl Workspace {
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
             newer: BTreeSet::new(),
+            newer_files: BTreeSet::new(),
         })
     }
 
@@ -850,6 +851,7 @@ impl Workspace {
             unanchored: Vec::new(),
             purged: BTreeMap::new(),
             newer: BTreeSet::new(),
+            newer_files: BTreeSet::new(),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
@@ -987,7 +989,7 @@ impl Workspace {
                     tracing::trace!(asset_id = %asset.asset_id, album_id = %asset.album_id, "asset restored");
                     if let Some(newer) = newer_record(asset.chain.records()) {
                         tracing::info!(asset_id = %asset.asset_id, %newer, "workspace open: a newer version wrote this asset; it cannot be edited here");
-                        self.newer.insert(asset.asset_id);
+                        self.keep_newer(asset.asset_id);
                     }
                     self.assets.insert(asset.asset_id, asset);
                 }
@@ -1002,7 +1004,7 @@ impl Workspace {
                         self.purged.insert(asset_id, chain);
                     } else if let Some((asset_id, newer)) = newer_asset(path, stem) {
                         tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
-                        self.newer.insert(asset_id);
+                        self.keep_newer(asset_id);
                     } else {
                         skipped += 1;
                         tracing::warn!(
@@ -1027,6 +1029,18 @@ impl Workspace {
         // unsigned record. None is restorable here — open must not author signed records
         // unasked — so each is recorded and named, never silently dropped.
         self.unanchored = find_unanchored(&self.root);
+        // One of a newer schema is a newer version's all the same: nothing may be written over it.
+        let newer: Vec<Uuid> = self
+            .unanchored
+            .iter()
+            .filter(|found| {
+                matches!(found.shape, UnanchoredShape::SignedWithoutChain { schema } if schema > SIDECAR_SCHEMA_V1)
+            })
+            .filter_map(|found| found.asset_id)
+            .collect();
+        for asset_id in newer {
+            self.keep_newer(asset_id);
+        }
         for found in &self.unanchored {
             tracing::warn!(
                 sidecar = %found.path.display(),

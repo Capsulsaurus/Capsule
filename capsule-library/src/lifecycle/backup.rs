@@ -632,12 +632,16 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::RestoredChain`] naming the first record that does not stand.
+    /// [`LifecycleError::NewerVersion`] when a newer version wrote the asset's files here, which a
+    /// restore would replace, and [`LifecycleError::RestoredChain`] naming the first record that
+    /// does not stand.
     fn restored_stands(
         &self,
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
     ) -> Result<()> {
+        // Before anything of the asset is written, its evidence logs included.
+        self.ensure_replaceable(&restored.asset_id)?;
         self.chain_stands(
             restored.asset_id,
             restored.album_id,
@@ -744,6 +748,7 @@ impl Workspace {
     ///
     /// [`LifecycleError::Purged`] for an asset this workspace purged,
     /// [`LifecycleError::NotFound`] when the album or its epoch is not held,
+    /// [`LifecycleError::NewerVersion`] when a newer version wrote the asset's files here,
     /// [`LifecycleError::RestoredChain`] when a record of its chain does not verify, and
     /// [`LifecycleError::RestoredMetadata`] when the sealed metadata does not stand (nothing is
     /// written in any of these), or the I/O, chain or index failure that stopped the write.

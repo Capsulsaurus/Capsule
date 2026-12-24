@@ -1190,7 +1190,8 @@ pub enum Adoption {
     /// A record of a held asset that this workspace cannot place: there is a gap of records it
     /// has not seen, which [`Workspace::adopt_remote_history`] fills, or the held records it
     /// would replace are not all this device's own edits, deletes and restores, or the original
-    /// was replaced. Nothing was written; the held chain stands.
+    /// was replaced. Also a record of an asset whose files here a newer version of Capsule wrote:
+    /// they are kept until this app is updated. Nothing was written; the held chain stands.
     Diverged,
 }
 
@@ -1299,14 +1300,19 @@ impl Workspace {
         history: &[Vec<u8>],
         plaintext: &Path,
     ) -> Result<(SyncApplyOutcome, Option<Adoption>)> {
-        if history.is_empty() {
+        let decoded = ProvenanceRecord::decode(entry.manifest_cbor);
+        // Kept as they are, whatever the history says: `adopt_remote` answers that.
+        let kept = decoded
+            .as_ref()
+            .is_ok_and(|record| self.keeps_newer_files(&record.manifest.core.file_id));
+        if history.is_empty() || kept {
             return self.adopt_remote(entry, Some(plaintext));
         }
         // An asset held here already has a chain, so the entry is adopted onto it as
         // `adopt_remote_original` adopts it, against the caller's `local_chain_head`. A history
         // record that would not verify cannot refuse an advance that verb applies. Bytes that do
         // not decode fall through to the checks below, which refuse them.
-        if let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor)
+        if let Ok(record) = decoded
             && self.assets.contains_key(&record.manifest.core.file_id)
         {
             tracing::info!(
@@ -1428,7 +1434,19 @@ impl Workspace {
         let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
             return Ok((outcome, None));
         };
-        let adoption = if self.assets.contains_key(&facts.asset_id) {
+        let holds_record = |asset: &AssetState| {
+            asset
+                .chain
+                .records()
+                .iter()
+                .any(|held| held.record_hash() == facts.provenance_head)
+        };
+        let adoption = if self.keeps_newer_files(&facts.asset_id)
+            && !self.assets.get(&facts.asset_id).is_some_and(holds_record)
+        {
+            tracing::warn!(asset_id = %facts.asset_id, "sync-adopt: a newer version wrote this asset's files; they are kept and nothing is adopted over them");
+            Adoption::Diverged
+        } else if self.assets.contains_key(&facts.asset_id) {
             self.advance_held(record, facts, entry.metadata_blob, plaintext)?
         } else {
             self.adopt_unheld(record, facts, entry.metadata_blob, plaintext)?

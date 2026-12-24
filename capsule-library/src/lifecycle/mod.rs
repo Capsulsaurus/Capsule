@@ -627,6 +627,8 @@ pub struct Workspace {
     purged: BTreeMap<Uuid, ProvenanceChain>,
     /// The assets a newer version wrote ([`newer_assets`](Self::newer_assets)).
     newer: BTreeSet<Uuid>,
+    /// Those of [`newer`](Self::newer) whose files in this library a newer version wrote.
+    newer_files: BTreeSet<Uuid>,
 }
 
 fn now_rfc3339() -> String {

@@ -19,6 +19,7 @@ use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::super::newer::newer_files;
 use super::super::open::{original_extension, read_chain};
 use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
@@ -322,10 +323,13 @@ impl Workspace {
 
     /// The trash entries whose signed retention window has closed at `now`: the retention
     /// sweep's input. Judged by `retention_until` alone, never by how long ago the delete was.
+    ///
+    /// An asset a newer version of Capsule wrote is never among them. The delete read here may not
+    /// be the last word on it, and a purge that waits for the app to be updated loses nothing.
     pub fn expired_trash(&self, now: Timestamp) -> Vec<TrashEntry> {
         self.trash()
             .into_iter()
-            .filter(|entry| entry.is_expired_at(now))
+            .filter(|entry| entry.is_expired_at(now) && !self.newer.contains(&entry.asset_id))
             .collect()
     }
 
@@ -417,11 +421,14 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::NotFound`] for an unknown asset, [`LifecycleError::NotInTrash`] for one
-    /// that is not in the trash (a purge never skips the trash), [`LifecycleError::Io`] when a
-    /// file cannot be removed, and [`LifecycleError::Db`] when the index cannot be updated.
+    /// that is not in the trash (a purge never skips the trash), [`LifecycleError::NewerVersion`]
+    /// for one a newer version of Capsule wrote, expired or not, [`LifecycleError::Io`] when a file
+    /// cannot be removed, and [`LifecycleError::Db`] when the index cannot be updated.
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, now = %now))]
     pub fn purge_at(&mut self, asset_id: &Uuid, now: Timestamp) -> Result<PurgeOutcome> {
         let entry = self.require_trashed(asset_id)?;
+        // Here and not only where the re-issue is signed: an expired delete signs nothing.
+        self.ensure_editable(asset_id)?;
         let reissue = if entry.is_expired_at(now) {
             None
         } else {
@@ -539,7 +546,8 @@ impl Workspace {
 
     /// Finish the purge that a killed process began on the asset whose chain is at
     /// `provenance`, and return its tombstone. `None` when no purge of this chain head was
-    /// begun; a marker that names another head is stale and is dropped.
+    /// begun; a marker that names another head is stale and is dropped. `None` too, with the marker
+    /// left for a later version, when a newer one wrote the asset.
     #[tracing::instrument(skip_all, fields(asset = stem))]
     pub(in crate::lifecycle) fn resume_purge(
         &self,
@@ -553,6 +561,10 @@ impl Workspace {
         let Ok(marked) = fs::read_to_string(&marker) else {
             return Ok(None);
         };
+        if let Some(newer) = newer_files(dir, stem) {
+            tracing::warn!(%newer, "purge: a newer version wrote this asset; the purge begun is left to it");
+            return Ok(None);
+        }
         let chain = read_chain(provenance)?;
         let begun = chain.records().last().is_some_and(|head| {
             head.manifest.core.action == Action::Delete && head.record_hash().to_hex() == marked
