@@ -207,7 +207,7 @@ L2. `--json` prints one report on standard output: job, outcomes and what was st
 
 L3. Progress goes to standard error. Plain progress is a whole line every few seconds, with no spinner, cursor movement or colour, and JSON progress is one event per line.
 
-L4. The exit status is non-zero when anything was refused or failed. A resumed job exits as an uninterrupted one would.
+L4. The exit status is non-zero when anything was refused or failed. A resumed job exits as an uninterrupted one would, and a run cut off before it could stop exits as a partial one.
 
 :::
 

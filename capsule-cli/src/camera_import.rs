@@ -40,6 +40,7 @@ use serde::Serialize;
 
 use crate::camera_discovery::DiscoveredCamera;
 use crate::camera_pairing::Pairing;
+use crate::failure::{Kind, failed, of_kind, usage};
 use crate::import_report::{self, ImportReport};
 
 /// Where, under a library root, the camera adapter stages what it receives.
@@ -178,7 +179,7 @@ pub struct CameraImportReport {
 pub fn parse_address(address: &str) -> Result<SocketAddr> {
     let address = address.trim();
     if address.is_empty() {
-        return Err(eyre!("The camera address is empty."));
+        return Err(usage("The camera address is empty."));
     }
     if let Ok(addr) = address.parse::<SocketAddr>() {
         return Ok(addr);
@@ -197,9 +198,12 @@ pub fn parse_address(address: &str) -> Result<SocketAddr> {
     };
     with_port
         .to_socket_addrs()
-        .wrap_err_with(|| format!("Could not resolve the camera address {address}."))?
+        .map_err(|error| {
+            let sentence = format!("Could not resolve the camera address {address}: {error}");
+            of_kind(Kind::Unreachable, sentence)
+        })?
         .next()
-        .ok_or_else(|| eyre!("The camera address {address} resolves to nothing."))
+        .ok_or_else(|| usage(format!("The camera address {address} resolves to nothing.")))
 }
 
 /// The per-camera staging directory name: manufacturer, model and serial number, reduced to
@@ -266,10 +270,13 @@ pub fn receive_and_import(
     let adapter = CameraAdapter::new(staging_root);
     let receipt = adapter.receive(device).map_err(|error| {
         tracing::warn!(%error, "camera import: receive stopped");
-        eyre!(
-            "The camera import stopped: {error}. What was already received is kept under {} \
-             and the next run resumes it.",
-            staging_root.display()
+        failed(
+            &error,
+            format!(
+                "The camera import stopped: {error}. What was already received is kept under {} \
+                 and the next run resumes it.",
+                staging_root.display()
+            ),
         )
     })?;
     let receive = ReceiveReport::new(staging_root, &receipt);
@@ -384,7 +391,12 @@ pub fn run(
         SESSION_ID,
         Timeouts::default(),
     )
-    .map_err(|e| eyre!("Could not open a PTP/IP session with the camera at {address}: {e}"))?;
+    .map_err(|error| {
+        failed(
+            &error,
+            format!("Could not open a PTP/IP session with the camera at {address}: {error}"),
+        )
+    })?;
     let summary = CameraSummary {
         address: address.to_string(),
         manufacturer: camera.device.manufacturer.clone(),

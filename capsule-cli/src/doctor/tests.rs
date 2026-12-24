@@ -49,3 +49,23 @@ fn a_library_that_did_not_open_is_refused_or_reported_by_why() {
     let damaged = LifecycleError::Cbor("torn".to_owned());
     assert_eq!(unopened(root.path(), damaged).unwrap().1, None);
 }
+
+/// An original that cannot be read has no time to compare, so the check did not look at everything.
+#[test]
+fn an_unreadable_original_leaves_the_capture_times_unchecked() {
+    let mut detected = repair::Detection {
+        scanned: 1,
+        agrees: 1,
+        ..Default::default()
+    };
+    let mut report = Report::default();
+    capture_times(&mut report, &detected);
+    assert_eq!(report.verdict(), Verdict::Clean);
+
+    detected
+        .unreadable
+        .push((uuid::Uuid::nil(), "permission denied".to_owned()));
+    let mut report = Report::default();
+    capture_times(&mut report, &detected);
+    assert_eq!(report.verdict(), Verdict::Unchecked);
+}

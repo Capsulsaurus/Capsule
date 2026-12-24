@@ -30,15 +30,29 @@ pub(crate) fn confirm(yes: bool, prompt: impl Into<String>) -> Result<()> {
              without asking.",
         ));
     }
-    if Confirm::new()
-        .with_prompt(prompt)
-        .default(false)
-        .interact()?
-    {
+    if agrees(prompt)? {
         Ok(())
     } else {
         Err(of_kind(Kind::Failed, "Nothing changed."))
     }
+}
+
+/// Whether the user, who is at the terminal, says yes to `prompt`.
+///
+/// # Errors
+///
+/// A usage failure when no answer can be read, as where there is no terminal: that is not a no.
+pub(crate) fn agrees(prompt: impl Into<String>) -> Result<bool> {
+    let answer = Confirm::new().with_prompt(prompt).default(false).interact();
+    answered(answer)
+}
+
+fn answered(answer: dialoguer::Result<bool>) -> Result<bool> {
+    answer.map_err(|error| {
+        usage(format!(
+            "The question could not be answered ({error}). Give --yes to go on without asking."
+        ))
+    })
 }
 
 /// The next line of stdin, without its line ending: a caller's answer to an event line.
@@ -49,3 +63,6 @@ pub(crate) fn answer() -> std::io::Result<Zeroizing<String>> {
     line.truncate(end);
     Ok(line)
 }
+
+#[cfg(test)]
+mod tests;

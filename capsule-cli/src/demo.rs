@@ -308,7 +308,9 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) 
     say.line(format!("Inspect the on-disk artifacts under {}", root.display()).dimmed());
     if json {
         // Every step above returned early when it failed.
-        crate::output::print_json(&serde_json::json!({ "passed": true, "workdir": root }))?;
+        crate::output::print_json(&crate::output::Done(
+            serde_json::json!({ "passed": true, "workdir": root }),
+        ))?;
     }
     Ok(())
 }

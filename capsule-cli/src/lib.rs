@@ -42,9 +42,9 @@ use colored::*;
 use dialoguer::{Input, Password};
 use eyre::{Result, eyre};
 
-use crate::failure::{Failure, Kind, after, failed, not_authenticated, of_kind, partial, usage};
+use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
-use crate::output::{print_json, print_json_list};
+use crate::output::{Done, finish, print_json, print_json_list};
 use crate::utils::directories::{
     get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
@@ -90,6 +90,7 @@ pub mod reannounce;
 mod recovery_kit;
 pub mod remote;
 pub mod repair;
+mod reports;
 mod reset;
 pub mod restore;
 pub mod search;
@@ -301,9 +302,7 @@ async fn import_streaming(
             eyre!("The streaming import did not run: {error}")
         }
     })?;
-    if json {
-        print_json(&report)?;
-    } else {
+    finish(json, &report, |report| {
         for line in report
             .outcomes
             .iter()
@@ -312,15 +311,11 @@ async fn import_streaming(
         {
             println!("{}", line.yellow());
         }
-        println!("{}", import_stream::summary_line(&report).green());
+        println!("{}", import_stream::summary_line(report).green());
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
         }
-    }
-    match report.failed_run_reason() {
-        Some(reason) => Err(partial(reason)),
-        None => Ok(()),
-    }
+    })
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -371,7 +366,6 @@ pub async fn run() -> Ending {
         }
         Err(error) => error.exit(),
     };
-    tracing::trace!("Parsed CLI arguments: {:#?}", cli);
     remote::RemoteConfig::from_env().trust_configured_ca();
     let outcome = match cli.command {
         Some(command) => Box::pin(dispatch(command)).await,
@@ -542,7 +536,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
                 let album_id = ws.create_album(&name)?;
                 if json {
-                    print_json(&serde_json::json!({ "album_id": album_id, "name": name.trim() }))?;
+                    print_json(&Done(
+                        serde_json::json!({ "album_id": album_id, "name": name.trim() }),
+                    ))?;
                 } else {
                     println!("{}", format!("Album '{name}' created: {album_id}").green());
                 }
@@ -740,11 +736,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 // Nothing executes, so the plan's own skips are the run's outcomes: a source
                 // that could not be read is reported, never an empty success.
                 let skipped = import_report::skipped_by_plan(&plan_result);
+                let report = import_report::ImportReport::new(candidates, files, counts, &skipped);
                 if json {
-                    let report =
-                        import_report::ImportReport::new(candidates, files, counts, &skipped);
-                    print_json(&report)?;
-                    return import_report::whole(report.errors);
+                    return finish(json, &report, |_| ());
                 }
                 for (path, outcome) in &skipped.outcomes {
                     println!("{}", progress_line(path, outcome));
@@ -761,7 +755,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     )
                     .await?;
                 }
-                return import_report::whole(counts.errors);
+                return output::outcome(&report);
             }
 
             // Phase 3: Execute
@@ -799,11 +793,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             .map_err(|e| eyre!("The import failed: {e}"))?;
 
             let report = import_report::ImportReport::new(candidates, files, counts, &summary);
-            if json {
-                print_json(&report)?;
-            } else {
-                println!("{}", import_report::summary_line(&report).green());
-            }
+            // Kept for the end: what was imported is still pushed when a file was not.
+            let imported = finish(json, &report, |report| {
+                println!("{}", import_report::summary_line(report).green());
+            });
 
             // The executor never deletes a Move source: the local copy is not custody
             // (invariant 7). Each one waits for the server, below.
@@ -842,7 +835,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     eprintln!("{line}");
                 }
             }
-            import_report::whole(report.errors)?;
+            imported?;
         }
 
         // ── Camera ────────────────────────────────────────────────────────
@@ -1071,7 +1064,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             PlacesCommands::Credits { json } => {
                 let credits = dataset_store()?.credits(Catalogue::pinned())?;
                 if json {
-                    print_json(&credits)?;
+                    print_json_list("credits", &credits)?;
                 } else {
                     print!("{}", places::render_credits(&credits));
                 }
@@ -1100,8 +1093,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                 };
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
                 match repair::run(&mut ws, request) {
-                    Ok(summary) if json => print_json(&repair::document(&summary))?,
-                    Ok(summary) => print!("{}", repair::render(request, &summary)),
+                    Ok(summary) => finish(json, &summary, |summary| {
+                        print!("{}", repair::render(request, summary));
+                    })?,
                     Err(error) => {
                         return Err(failed(
                             &error,
@@ -1541,19 +1535,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 .transpose()?;
             progress(json, "Checking Capsule status...".blue());
             let status = status::StatusInfo::collect(library.as_ref()).await?;
-            if json {
-                print_json(&status)?;
-            } else {
-                status.display();
-            }
-            let raised = &status.alerts.raised;
-            if !raised.is_empty() {
-                let names: Vec<_> = raised.iter().map(|alert| alert.class.as_str()).collect();
-                return Err(failure::of_kind(
-                    failure::Kind::Attention,
-                    format!("Something needs your attention: {}.", names.join(", ")),
-                ));
-            }
+            finish(json, &status, status::StatusInfo::display)?;
         }
 
         // ── Doctor ────────────────────────────────────────────────────────
@@ -2423,10 +2405,11 @@ async fn auth_escrow(
     let confirm = |secret: &capsule_sdk::recovery::MintedSecret| {
         let hex = zeroize::Zeroizing::new(secret.to_hex());
         if json {
-            output::print_event(&EscrowEvent::Secret {
+            let event = EscrowEvent::Secret {
                 recovery_secret: &hex,
-            });
-            return typed_back(secret);
+            };
+            // A caller that never saw the secret cannot confirm it, so nothing is stored.
+            return output::heard(output::print_event(&event)) && typed_back(secret);
         }
         println!(
             "Your recovery secret is shown once and never again. Write it down and keep it \
@@ -2457,14 +2440,11 @@ async fn auth_escrow(
     )
     .await;
     match stored {
-        Ok(setup) if json => {
-            output::print_event(&EscrowEvent::Stored {
-                user_id: setup.user_id,
-                replaced: setup.replaced,
-                effective_in_seconds: setup.effective_in,
-            });
-            Ok(())
-        }
+        Ok(setup) if json => output::print_event(&EscrowEvent::Stored {
+            user_id: setup.user_id,
+            replaced: setup.replaced,
+            effective_in_seconds: setup.effective_in,
+        }),
         Ok(remote::EscrowSetup {
             effective_in: Some(seconds),
             ..
@@ -2952,8 +2932,7 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
             ),
             _ => None,
         };
-        print_json(&SyncReport { sync, reannounce })?;
-        return Ok(());
+        return finish(json, &SyncReport { sync, reannounce }, |_| ());
     }
     match outcome {
         Ok(summary) => {
@@ -3140,18 +3119,7 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             }
             if dry_run {
                 let dry = export::DryRun::new(&plan, &warnings);
-                if library.json {
-                    print_json(&dry)?;
-                } else {
-                    print!("{}", dry.render());
-                }
-                return match plan.refused.len() {
-                    0 => Ok(()),
-                    refused => Err(failure::of_kind(
-                        failure::Kind::Findings,
-                        format!("{refused} photos would not be in the export."),
-                    )),
-                };
+                return finish(library.json, &dry, |dry| print!("{}", dry.render()));
             }
             run_export(&ws, &plan, &library, run).await
         }
@@ -3169,7 +3137,7 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             let jobs = open_workspace(&library.library, library.passphrase_stdin)?.export_jobs()?;
             if library.json {
                 let document = serde_json::json!({ "jobs": jobs });
-                print_json(&document)?;
+                print_json(&Done(document))?;
             } else {
                 print!("{}", export::render_jobs(&jobs));
             }
@@ -3178,7 +3146,7 @@ async fn export_command(command: ExportCommands) -> Result<()> {
         ExportCommands::Cancel { job, library } => {
             open_workspace(&library.library, library.passphrase_stdin)?.cancel_export(&job)?;
             if library.json {
-                print_json(&serde_json::json!({ "cancelled": job }))?;
+                print_json(&Done(serde_json::json!({ "cancelled": job })))?;
             } else {
                 println!("Cancelled. The files it finished are where it wrote them.");
             }
@@ -3205,13 +3173,12 @@ async fn run_export(
         .filter(|id| !ws.has_original(id))
         .collect();
     let stop = Arc::new(AtomicBool::new(false));
-    let asked = stop.clone();
+    let (asked, json) = (stop.clone(), library.json);
+    let cut_off = export::cut_off(&plan.id, &library.library);
     let listening = tokio::spawn(async move {
-        while tokio::signal::ctrl_c().await.is_ok() {
-            if asked.swap(true, Ordering::Relaxed) {
-                std::process::exit(130);
-            }
-        }
+        export::interrupted_twice(&asked, tokio::signal::ctrl_c).await;
+        failure::print(json, &cut_off);
+        std::process::exit(cut_off.kind.exit_status().into());
     });
     let mut reporter = export::Reporter::new(run.progress == ProgressArg::Json);
     let mut hear = |event: capsule_library::export::Event<'_>| {
@@ -3263,26 +3230,19 @@ async fn run_export(
             failed(&error, format!("Export failed: {error}"))
         }
     })?;
-    if library.json {
-        print_json(&report)?;
-    } else {
-        print!("{}", export::render(&report));
-    }
-    match export::failed_run_reason(&report, &library.library) {
-        Some(reason) => Err(partial(format!("Export: {reason}"))),
-        None => Ok(()),
-    }
+    let ran = export::Ran {
+        report: &report,
+        library: &library.library,
+    };
+    finish(library.json, &ran, |ran| {
+        print!("{}", export::render(ran.report));
+    })
 }
 
 /// Run `capsule search`. The query is never logged.
 fn search_command(command: SearchCommands) -> Result<()> {
     let print = |json: bool, document: serde_json::Value, lines: String| -> Result<()> {
-        if json {
-            print_json(&document)?;
-        } else {
-            print!("{lines}");
-        }
-        Ok(())
+        finish(json, &Done(document), |_| print!("{lines}"))
     };
     let open = |args: &SearchArgs| -> Result<_> {
         let ws = open_workspace(&args.library, args.passphrase_stdin)?;
@@ -3462,7 +3422,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                     "name": pairing.name,
                     "created": created,
                 });
-                print_json(&document)?;
+                print_json(&Done(document))?;
             } else {
                 println!("Camera identity: {} ({})", pairing.name, pairing.guid);
                 if created {
@@ -3541,9 +3501,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                     );
                 }
             })?;
-            if json {
-                print_json(&report)?;
-            } else {
+            finish(json, &report, |report| {
                 for outcome in &report.import.outcomes {
                     if outcome.status != import_report::FileImportStatus::Imported {
                         let line = format!(
@@ -3558,10 +3516,10 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                         println!("{}", line.yellow());
                     }
                 }
-                for line in camera_import::summary_lines(&report) {
+                for line in camera_import::summary_lines(report) {
                     println!("{}", line.green());
                 }
-            }
+            })?;
         }
     }
     Ok(())
@@ -3785,8 +3743,8 @@ fn cache_budget(set: Option<u64>, reset: bool, json: bool) -> Result<()> {
 /// `capsule sync reannounce`: re-announce what `workspace` holds and the server's feed does not
 /// list, and report each answer; `json` prints the run as one document on stdout.
 ///
-/// A refused or missing-blobs answer is a result, not a failure: the run exits non-zero only
-/// when it could not complete (no session, the feed unreadable, a batch refused whole).
+/// An asset the server refused, or cannot take back before its blobs are uploaded again, is one the
+/// run did not give back: the run ends as a partial one.
 async fn reannounce_workspace(workspace: &Workspace, dry_run: bool, json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
@@ -3800,24 +3758,24 @@ async fn reannounce_workspace(workspace: &Workspace, dry_run: bool, json: bool) 
         )
     };
 
-    if json {
-        let summary = remote::reannounce(&remote, &store, workspace, dry_run)
-            .await
-            .map_err(|error| run_error(&error))?;
-        return print_json(&summary);
+    if !json {
+        println!(
+            "{}",
+            format!(
+                "Re-announcing this library's manifests to {}…",
+                remote.sync_endpoint
+            )
+            .green()
+        );
     }
-
-    println!(
-        "{}",
-        format!(
-            "Re-announcing this library's manifests to {}…",
-            remote.sync_endpoint
-        )
-        .green()
-    );
     let summary = remote::reannounce(&remote, &store, workspace, dry_run)
         .await
         .map_err(|error| run_error(&error))?;
+    finish(json, &summary, show_reannounce)
+}
+
+/// What a finished re-announce did.
+fn show_reannounce(summary: &reannounce::ReannounceSummary) {
     if summary.dry_run {
         println!(
             "{}",
@@ -3827,19 +3785,20 @@ async fn reannounce_workspace(workspace: &Workspace, dry_run: bool, json: bool) 
             )
             .cyan()
         );
-        return Ok(());
+        return;
     }
     if summary.reannounced == 0 {
         println!(
             "{}",
             "The server lists everything this library holds.".cyan()
         );
-        return Ok(());
+        return;
     }
     println!(
         "{}",
         format!(
-            "Re-announced {} asset(s): {} restored, {} already on the server, {} missing blobs, {} refused.",
+            "Re-announced {} asset(s): {} restored, {} already on the server, {} missing blobs, \
+             {} refused.",
             summary.reannounced,
             summary.restored,
             summary.already_indexed,
@@ -3848,18 +3807,11 @@ async fn reannounce_workspace(workspace: &Workspace, dry_run: bool, json: bool) 
         )
         .green()
     );
-    if summary.missing_blobs > 0 {
-        println!(
-            "{}",
-            "Run `capsule push` to upload what the server no longer holds.".yellow()
-        );
-    }
     for line in &summary.assets {
         if let Some(code) = &line.code {
             println!("  {}: {}", line.asset_id, error_message(code).red());
         }
     }
-    Ok(())
 }
 
 /// `capsule push`: upload every managed asset of `workspace` over the SDK.
@@ -3896,29 +3848,33 @@ async fn push_workspace(
         ..remote::PushRun::default()
     };
 
-    if json {
-        let summary = if assets == 0 {
-            remote::PushSummary {
-                dry_run: options.dry_run,
-                ..Default::default()
-            }
+    let summary = if assets == 0 {
+        remote::PushSummary {
+            dry_run: options.dry_run,
+            ..Default::default()
+        }
+    } else {
+        if !json {
+            announce_push(assets, &remote.upload_endpoint, &options);
+        }
+        remote::push_run(&remote, &store, workspace, options, run())
+            .await
+            .map_err(|error| push_run_error(&error))?
+    };
+    finish(json, &summary, |summary| {
+        if assets == 0 {
+            println!("{}", "The library holds no assets to push.".yellow());
         } else {
-            remote::push_run(&remote, &store, workspace, options, run())
-                .await
-                .map_err(|error| push_run_error(&error))?
-        };
-        print_json(&summary)?;
-        return push_failures(&summary);
-    }
+            show_push(summary);
+        }
+    })
+}
 
-    if assets == 0 {
-        println!("{}", "The library holds no assets to push.".yellow());
-        return Ok(());
-    }
-
+/// What a push is about to do.
+fn announce_push(assets: usize, endpoint: &str, options: &remote::PushOptions) {
     println!(
         "{}",
-        format!("Pushing {assets} asset(s) to {}…", remote.upload_endpoint).green()
+        format!("Pushing {assets} asset(s) to {endpoint}…").green()
     );
     if options.dry_run {
         println!("{}", "Dry run: nothing will be uploaded.".yellow());
@@ -3929,50 +3885,44 @@ async fn push_workspace(
             "Force: re-driving every blob, ignoring what the server already holds.".yellow()
         );
     }
+}
 
-    match remote::push_run(&remote, &store, workspace, options, run()).await {
-        Ok(summary) => {
-            if summary.dry_run {
-                println!(
-                    "{}",
-                    format!(
-                        "Dry run: would upload {} blob(s) across {} asset(s) ({} bytes).",
-                        summary.uploaded_blobs, summary.pushed_assets, summary.bytes
-                    )
-                    .cyan()
-                );
-            } else if summary.is_no_op()
-                && summary.failed_assets == 0
-                && summary.delegated_assets == 0
-            {
-                println!(
-                    "{}",
-                    "Everything in this library is already on the server.".cyan()
-                );
-            } else {
-                println!(
-                    "{}",
-                    format!(
-                        "Push complete: {} blob(s) uploaded, {} already stored, {} already held, \
-                         {} deferred ({} bytes sent).",
-                        summary.uploaded_blobs,
-                        summary.merged_blobs,
-                        summary.already_held_blobs,
-                        summary.deferred_blobs,
-                        summary.bytes
-                    )
-                    .green()
-                );
-            }
-            if !summary.dry_run {
-                println!("{}", remote::custody_line(&summary).cyan());
-            }
-            for failed in summary.failures() {
-                eprintln!("{}", remote::failure_line(failed).red());
-            }
-            push_failures(&summary)
-        }
-        Err(error) => Err(push_run_error(&error)),
+/// What a finished push did.
+fn show_push(summary: &remote::PushSummary) {
+    if summary.dry_run {
+        println!(
+            "{}",
+            format!(
+                "Dry run: would upload {} blob(s) across {} asset(s) ({} bytes).",
+                summary.uploaded_blobs, summary.pushed_assets, summary.bytes
+            )
+            .cyan()
+        );
+    } else if summary.is_no_op() && summary.failed_assets == 0 && summary.delegated_assets == 0 {
+        println!(
+            "{}",
+            "Everything in this library is already on the server.".cyan()
+        );
+    } else {
+        println!(
+            "{}",
+            format!(
+                "Push complete: {} blob(s) uploaded, {} already stored, {} already held, \
+                 {} deferred ({} bytes sent).",
+                summary.uploaded_blobs,
+                summary.merged_blobs,
+                summary.already_held_blobs,
+                summary.deferred_blobs,
+                summary.bytes
+            )
+            .green()
+        );
+    }
+    if !summary.dry_run {
+        println!("{}", remote::custody_line(summary).cyan());
+    }
+    for failed in summary.failures() {
+        eprintln!("{}", remote::failure_line(failed).red());
     }
 }
 
@@ -3986,15 +3936,6 @@ fn push_run_error(error: &remote::RemoteError) -> eyre::Report {
         error,
         format!("Push failed: {}", describe_remote_error(error)),
     )
-}
-
-/// The exit status of a finished push: an error naming how many assets failed when any did,
-/// so the process exits non-zero after every asset has been tried and reported.
-fn push_failures(summary: &remote::PushSummary) -> Result<()> {
-    match remote::failed_run_reason(summary) {
-        Some(reason) => Err(partial(format!("Push failed: {reason}"))),
-        None => Ok(()),
-    }
 }
 
 /// The Move half of `capsule import --move --push`: delete each of `moved` the server holds,
@@ -4066,18 +4007,12 @@ async fn restore_workspace(
                 format!("restore failed: {}", describe_remote_error(&error)),
             )
         })?;
-    if json {
-        print_json(&summary)?;
-    } else {
-        println!("{}", restore::summary_line(&summary).cyan());
+    finish(json, &summary, |summary| {
+        println!("{}", restore::summary_line(summary).cyan());
         for failed in summary.failures() {
             eprintln!("{}", restore::failure_line(failed).red());
         }
-    }
-    match restore::failed_run_reason(&summary) {
-        Some(reason) => Err(partial(format!("restore failed: {reason}"))),
-        None => Ok(()),
-    }
+    })
 }
 
 /// Fetch the `wanted` originals into `workspace`, through `.library/fetch/` where a cut-off fetch
@@ -4123,9 +4058,7 @@ async fn cache_fetch(
             .map_err(|failure| after("cache fetch failed: ", &failure.into()))?;
         report.settle(&fetched);
     }
-    if json {
-        print_json(&report)?;
-    } else {
+    finish(json, &report, |report| {
         println!(
             "{}",
             format!(
@@ -4142,11 +4075,7 @@ async fn cache_fetch(
                 );
             }
         }
-    }
-    match report.failed_run_reason() {
-        Some(reason) => Err(partial(format!("cache fetch failed: {reason}"))),
-        None => Ok(()),
-    }
+    })
 }
 
 /// `capsule library check`: check, repair when asked, and fail while damage is left.
@@ -4164,15 +4093,9 @@ async fn check_workspace(
             Err(failure) => report.originals_unavailable(&failure.message),
         }
     }
-    if json {
-        print_json(&report)?;
-    } else {
-        print!("{}", integrity::render(&report, repair));
-    }
-    match integrity::failed_run_reason(&report) {
-        Some(reason) => Err(of_kind(Kind::Integrity, format!("library check: {reason}"))),
-        None => Ok(()),
-    }
+    finish(json, &report, |report| {
+        print!("{}", integrity::render(report, repair));
+    })
 }
 
 /// `capsule verify`: ask the server about the assets in `options` and report the run.
@@ -4214,22 +4137,12 @@ async fn verify_workspace(
                 format!("verify failed: {}", describe_remote_error(&error)),
             )
         })?;
-    if json {
-        print_json(&summary)?;
-    } else {
-        println!("{}", verify::summary_line(&summary).cyan());
+    finish(json, &summary, |summary| {
+        println!("{}", verify::summary_line(summary).cyan());
         for problem in summary.problems() {
             eprintln!("{}", verify::problem_line(problem).red());
         }
-    }
-    match verify::failed_run_reason(&summary) {
-        // Without a loss among them, all that is wrong is that some got no answer.
-        Some(reason) if summary.not_durable_assets == 0 => {
-            Err(partial(format!("verify failed: {reason}")))
-        }
-        Some(reason) => Err(of_kind(Kind::Integrity, format!("verify failed: {reason}"))),
-        None => Ok(()),
-    }
+    })
 }
 
 /// Run one `capsule trash delete|restore` over `workspace` and report it: one JSON document
@@ -4253,22 +4166,12 @@ async fn trash_workspace(
                 format!("trash failed: {}", describe_remote_error(&error)),
             )
         })?;
-    if json {
-        print_json(&summary)?;
-    } else {
-        println!("{}", remote::trash_line(&summary).cyan());
+    finish(json, &summary, |summary| {
+        println!("{}", remote::trash_line(summary).cyan());
         for outcome in summary.failures() {
             eprintln!("{}", remote::trash_failure_line(outcome).red());
         }
-    }
-    if summary.failed > 0 {
-        return Err(partial(format!(
-            "trash failed: {} of {} assets were not applied",
-            summary.failed,
-            summary.outcomes.len()
-        )));
-    }
-    Ok(())
+    })
 }
 
 /// The passphrase of a share or upload link: none without `--protect`, else read from stdin or
@@ -4810,9 +4713,7 @@ async fn peer_delegate(
     )
     .await
     .map_err(|error| peer_run_error("Hand-off", &error))?;
-    if json {
-        print_json(&summary)?;
-    } else {
+    finish(json, &summary, |summary| {
         let delegate = summary.delegate.map_or_else(
             || "the other device".to_owned(),
             |id| format!("device {id}"),
@@ -4837,15 +4738,7 @@ async fn peer_delegate(
                 format!("{}: not handed off: {}", failed.subject, failed.message).red()
             );
         }
-    }
-    if summary.failed.is_empty() {
-        Ok(())
-    } else {
-        Err(partial(format!(
-            "Hand-off failed for {} asset(s)",
-            summary.failed.len()
-        )))
-    }
+    })
 }
 
 /// Bind `capsule peer accept --listen`, and say on stderr where it listens (stdout stays the
@@ -4888,9 +4781,7 @@ async fn peer_accept(
     let summary = peer::accept(&remote, &store, workspace, &state, &versions, options)
         .await
         .map_err(|error| peer_run_error("Accept", &error))?;
-    if json {
-        print_json(&summary)?;
-    } else {
+    finish(json, &summary, |summary| {
         for accepted in &summary.accepted {
             let line = match (&accepted.ack_file, accepted.peer, accepted.acknowledged) {
                 (Some(ack_file), _, _) => format!(
@@ -4942,12 +4833,7 @@ async fn peer_accept(
             };
             println!("{line}");
         }
-    }
-    if summary.has_failures() {
-        Err(partial("Accept finished with refused or failed hand-offs"))
-    } else {
-        Ok(())
-    }
+    })
 }
 
 /// `capsule peer status`: one line per handed-off asset.
@@ -4968,9 +4854,7 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
     )
     .await
     .map_err(|error| peer_run_error("Status", &error))?;
-    if json {
-        print_json(&summary)?;
-    } else {
+    finish(json, &summary, |summary| {
         if summary.delegations.is_empty() {
             println!("{}", "Nothing is handed to another device.".yellow());
         }
@@ -5039,12 +4923,7 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
             };
             println!("{line}");
         }
-    }
-    if summary.refused_acks.is_empty() {
-        Ok(())
-    } else {
-        Err(partial("Some acknowledgements were refused"))
-    }
+    })
 }
 
 /// `capsule peer discard`: delete one quarantined hand-off.
@@ -5099,9 +4978,7 @@ async fn peer_offer(workspace: &Workspace, options: &peer::OfferOptions, json: b
     let summary = peer::offer(&remote, &store, workspace, &versions, options)
         .await
         .map_err(|error| peer_run_error("Offer", &error))?;
-    if json {
-        print_json(&summary)?;
-    } else {
+    finish(json, &summary, |summary| {
         if let (Some(receiver), Some(artifact)) = (summary.receiver, &summary.artifact) {
             println!(
                 "{}",
@@ -5121,15 +4998,7 @@ async fn peer_offer(workspace: &Workspace, options: &peer::OfferOptions, json: b
                 format!("{}: not offered: {}", failed.subject, failed.message).red()
             );
         }
-    }
-    if summary.failed.is_empty() {
-        Ok(())
-    } else {
-        Err(partial(format!(
-            "Offer finished with {} failure(s)",
-            summary.failed.len()
-        )))
-    }
+    })
 }
 
 /// `capsule peer pull`: take what the device that dials in offers, against the tombstones this
@@ -5157,9 +5026,7 @@ async fn peer_pull(
     let summary = peer::pull(&remote, &store, workspace, &db, &versions, &listener)
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;
-    if json {
-        print_json(&summary)?;
-    } else {
+    finish(json, &summary, |summary| {
         let peer = summary
             .peer
             .map_or_else(|| "the peer".to_owned(), |id| format!("device {id}"));
@@ -5182,15 +5049,7 @@ async fn peer_pull(
                 format!("{}: {}", failed.subject, failed.message).red()
             );
         }
-    }
-    if summary.has_failures() {
-        Err(partial(format!(
-            "Pull finished with {} failure(s)",
-            summary.failed.len()
-        )))
-    } else {
-        Ok(())
-    }
+    })
 }
 
 /// One asset as `capsule list` shows it.

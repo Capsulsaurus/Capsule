@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::cli::commands::ContactCommands;
 use crate::failure::failed;
-use crate::output::print_json;
+use crate::output::{Done, print_json};
 use crate::remote::contacts::{self, Contact};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{NOT_AUTHENTICATED, describe_remote_error, open_workspace, session_store};
@@ -87,7 +87,9 @@ pub(crate) async fn end_account(
         })?;
     if json {
         let user_id = workspace.user_id();
-        return print_json(&serde_json::json!({ "user_id": user_id, "ended": true }));
+        return print_json(&Done(
+            serde_json::json!({ "user_id": user_id, "ended": true }),
+        ));
     }
     println!("{}", "The account is ended.".green());
     println!("{AFTER_THE_END}");

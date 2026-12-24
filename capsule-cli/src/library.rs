@@ -9,7 +9,9 @@ use eyre::{Result, eyre};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::output::print_json;
+use crate::output::{Done, complete, print_json};
+
+complete!(Created<'_>, Info);
 use crate::{library_info_unanchored, open_library_or_err, progress};
 
 /// What `capsule library init --json` prints.
@@ -95,7 +97,7 @@ pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
     if json {
-        return print_json(&serde_json::json!({ "path": path, "rebuilt": true }));
+        return print_json(&Done(serde_json::json!({ "path": path, "rebuilt": true })));
     }
     println!("{}", "Index rebuilt successfully.".green());
     Ok(())

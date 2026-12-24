@@ -16,8 +16,8 @@ use jiff::Timestamp;
 
 use crate::alerts::{AlertReport, sentence};
 use crate::db::LocalDb;
-use crate::failure::{Kind, of_kind, usage};
-use crate::output::print_json;
+use crate::failure::{Failure, Kind, usage};
+use crate::output::{self, finish};
 use crate::remote::RemoteConfig;
 use crate::status::{ConnectionStatus, ServerStatus};
 use crate::syncstore::{self, Unverified};
@@ -60,15 +60,17 @@ pub(crate) async fn run(library: &Path, passphrase: &str, options: Options) -> R
     let unverified = syncstore::unverified(&db).await;
     check_account(&mut report, &db, workspace.as_ref(), unverified).await?;
 
-    if options.json {
-        print_json(&report)?;
-    } else {
-        print!("{report}");
-    }
-    match report.verdict() {
-        Verdict::Clean => Ok(()),
-        Verdict::Findings => Err(of_kind(Kind::Findings, report.summary())),
-        Verdict::Unchecked => Err(of_kind(Kind::Unchecked, report.summary())),
+    finish(options.json, &report, |report| print!("{report}"))
+}
+
+impl output::Report for Report {
+    fn shortfall(&self) -> Option<Failure> {
+        let kind = match self.verdict() {
+            Verdict::Clean => return None,
+            Verdict::Findings => Kind::Findings,
+            Verdict::Unchecked => Kind::Unchecked,
+        };
+        Some(Failure::new(kind, self.summary()))
     }
 }
 
@@ -124,17 +126,26 @@ fn check_library(report: &mut Report, workspace: &Workspace, options: Options) {
         report.completed("library", found);
     }
     if options.deep {
-        let detected = repair::detect(workspace);
-        report.completed(
+        capture_times(report, &repair::detect(workspace));
+    }
+}
+
+/// The capture times, compared with the originals' own.
+fn capture_times(report: &mut Report, detected: &repair::Detection) {
+    let found = detected.affected.iter().map(|affected| {
+        Found::new(
+            Code::CaptureTimeFault,
+            affected.asset_id,
+            "it disagrees with the original's own",
+        )
+    });
+    match detected.unreadable.len() {
+        0 => report.completed("capture_time", found),
+        unread => report.cut_short(
             "capture_time",
-            detected.affected.iter().map(|affected| {
-                Found::new(
-                    Code::CaptureTimeFault,
-                    affected.asset_id,
-                    "it disagrees with the original's own",
-                )
-            }),
-        );
+            format!("{unread} original(s) could not be read"),
+            found,
+        ),
     }
 }
 
@@ -169,14 +180,21 @@ async fn check_account(
             .any(|&class| place(class).is_some_and(|(of, _)| of == check))
     };
 
+    // Without a session a library that was never synced has no server to be behind of.
+    let nowhere_to_sync = !signed_in
+        && workspace.is_some()
+        && matches!(syncstore::last_completed_sync(db).await, Ok(None));
+
     match unverified {
         Ok(unverified) => {
             let held = unverified
                 .iter()
                 .map(|entry| Found::new(held_code(entry), &entry.asset, entry.reason.clone()));
             let found = held.chain(raised("sync"));
-            if blind("sync") {
-                report.could_not_run("sync", "what waits to be sent could not be read", found);
+            if blind("sync") && !nowhere_to_sync {
+                let reason = "nothing says how long changes have waited to be sent; 'capsule sync' \
+                              has to end once on this device";
+                report.could_not_run("sync", reason, found);
             } else {
                 report.completed("sync", found);
             }

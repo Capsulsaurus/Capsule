@@ -69,7 +69,7 @@ impl AlertReport {
         };
         read(
             &[AlertClass::SyncStale],
-            sync.map(|facts| input.sync = facts),
+            sync.map(|facts| input.sync = Some(facts)),
         );
         let recovery = library.ok_or_else(no_library).and_then(|library| {
             recovery_kit::facts(library, now).wrap_err("the schedule of recovery checks")
@@ -141,11 +141,18 @@ impl AlertReport {
             println!("  {} {}", "Not checked:".dimmed(), names.join(", "));
             println!(
                 "  {}",
-                "Name the library with --library, and sign in, to check everything.".dimmed()
+                "To check everything, name the library with --library, sign in, and run 'capsule \
+                 sync' once."
+                    .dimmed()
             );
         }
     }
 }
+
+/// What frees storage. Trash counts in full, so it does not do so at once (design/quota A3).
+const MAKE_ROOM: &str = "Delete photos you do not need with 'capsule trash delete': their space is \
+                         free once their time in the trash ends. Or ask whoever runs the server \
+                         for more.";
 
 /// What a person is told, and the command that settles it.
 pub(crate) fn sentence(alert: &Alert) -> String {
@@ -165,12 +172,12 @@ pub(crate) fn sentence(alert: &Alert) -> String {
         AlertClass::RecoveryCheckDue => "It is time to check that you still have your recovery \
              secret: run 'capsule auth recovery --check'."
             .to_owned(),
-        AlertClass::QuotaSoft => "Your storage is almost full.".to_owned(),
-        AlertClass::QuotaGraceExpiring if param("grace") == "expired" => {
-            "Your storage is full, and the server now refuses edits as well as uploads.".to_owned()
-        }
+        AlertClass::QuotaSoft => format!("Your storage is almost full. {MAKE_ROOM}"),
+        AlertClass::QuotaGraceExpiring if param("grace") == "expired" => format!(
+            "Your storage is full, and the server now refuses edits as well as uploads. {MAKE_ROOM}"
+        ),
         AlertClass::QuotaGraceExpiring => {
-            "Your storage is full, and the server refuses new uploads.".to_owned()
+            format!("Your storage is full, and the server refuses new uploads. {MAKE_ROOM}")
         }
         AlertClass::QuarantinePending => format!(
             "{} item(s) are in quarantine and wait for your decision. See 'capsule library \
@@ -191,11 +198,16 @@ async fn in_time<T>(asking: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 /// When the last sync ended, and how many assets of `library` the server is not known to hold as
-/// they are here. `None` when no sync has ended on this device.
-async fn sync_facts(db: &LocalDb, library: &Workspace) -> Result<Option<SyncFacts>> {
-    let Some(last_completed_sync) = syncstore::last_completed_sync(db).await? else {
-        return Ok(None);
-    };
+/// they are here.
+///
+/// # Errors
+///
+/// The store cannot be read, or no sync has ended on this device since it keeps that date, so
+/// nothing says how long the changes have waited.
+async fn sync_facts(db: &LocalDb, library: &Workspace) -> Result<SyncFacts> {
+    let last_completed_sync = syncstore::last_completed_sync(db)
+        .await?
+        .ok_or_else(|| eyre!("no sync has ended on this device"))?;
     let served: std::collections::HashMap<_, _> = syncstore::verified_heads(db)
         .await?
         .into_iter()
@@ -211,10 +223,10 @@ async fn sync_facts(db: &LocalDb, library: &Workspace) -> Result<Option<SyncFact
             None => !library.create_is_receipted(asset),
         })
         .count();
-    Ok(Some(SyncFacts {
+    Ok(SyncFacts {
         last_completed_sync,
         unsynced_changes: behind as u64,
-    }))
+    })
 }
 
 /// Everything set aside for a person: files a repair moved, entries of the feed that were refused,

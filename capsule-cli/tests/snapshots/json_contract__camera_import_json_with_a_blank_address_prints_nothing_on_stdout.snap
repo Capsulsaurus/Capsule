@@ -2,8 +2,8 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch,\n&[\"camera\", \"import\", \"--address\", \" \", \"--library\", \"lib\",\n\"--passphrase-stdin\", \"--json\"],)"
 ---
-status: 1
+status: 2
 --- stdout ---
 
 --- stderr ---
-{"error":{"code":null,"exit_status":1,"kind":"failed","message":"The camera address is empty."},"schema":1}
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"The camera address is empty."},"schema":1}

@@ -23,6 +23,9 @@ fn every_class_has_its_own_sentence() {
         &[("grace", "expired")],
     )));
     assert_eq!(told.iter().filter(|text| text.contains('7')).count(), 3);
+    for text in &told {
+        assert!(text.contains("'capsule "), "no command settles it: {text}");
+    }
     told.sort();
     told.dedup();
     assert_eq!(told.len(), AlertClass::ALL.len() + 2);

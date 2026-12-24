@@ -212,20 +212,6 @@ pub fn skipped_by_plan(plan: &ImportActionPlan) -> ImportExecutionSummary {
     ImportExecutionSummary { outcomes }
 }
 
-/// A failure when `errors` files of an import that ran to its end were not imported.
-///
-/// # Errors
-///
-/// When `errors` is not zero.
-pub(crate) fn whole(errors: usize) -> eyre::Result<()> {
-    match errors {
-        0 => Ok(()),
-        errors => Err(crate::failure::partial(format!(
-            "{errors} file(s) could not be imported."
-        ))),
-    }
-}
-
 /// The closing line of a human-readable run: what was imported, and every reason an imported
 /// original is still missing its derivatives, so a library of HEICs or videos never looks like
 /// it silently lost its previews.

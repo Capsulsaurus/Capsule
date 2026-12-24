@@ -25,9 +25,9 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use crate::cli::commands::DropCommands;
-use crate::failure::{Failure, failed, partial, usage};
+use crate::failure::{Failure, failed, usage};
 use crate::i18n::error_message;
-use crate::output::{print_json, print_json_list};
+use crate::output::{Report, finish, print_json_list};
 use crate::remote::{self, RemoteConfig};
 use crate::{open_workspace, progress, push_options, session_store};
 
@@ -284,37 +284,57 @@ async fn adopt(
         }
     }
 
-    if json {
-        print_json_list("drops", &results)?;
-    } else if results.is_empty() {
-        println!("Nothing is waiting.");
-    }
-    let mut left = 0;
-    for result in &results {
-        left += usize::from(result.error.is_some() || !result.published);
-        if json {
-            continue;
+    let adoptions = Adoptions {
+        drops: results,
+        unpublished,
+    };
+    finish(json, &adoptions, |adoptions| {
+        if adoptions.drops.is_empty() {
+            println!("Nothing is waiting.");
         }
-        match (&result.error, result.asset_id) {
-            (Some(error), _) => eprintln!("{}", format!("{}: {error}", result.drop_id).red()),
-            (None, Some(asset)) => {
-                println!(
-                    "{}",
-                    format!("{} is now asset {asset}.", result.drop_id).green()
-                );
+        for result in &adoptions.drops {
+            match (&result.error, result.asset_id) {
+                (Some(error), _) => eprintln!("{}", format!("{}: {error}", result.drop_id).red()),
+                (None, Some(asset)) => {
+                    println!(
+                        "{}",
+                        format!("{} is now asset {asset}.", result.drop_id).green()
+                    );
+                }
+                (None, None) => {}
             }
-            (None, None) => {}
         }
+    })
+}
+
+/// What `capsule drop adopt --json` prints.
+#[derive(Debug, Serialize)]
+struct Adoptions {
+    drops: Vec<Adopted>,
+    /// Why nothing was pushed, for the failure's sentence.
+    #[serde(skip)]
+    unpublished: Option<String>,
+}
+
+impl Report for Adoptions {
+    fn shortfall(&self) -> Option<Failure> {
+        let left = self
+            .drops
+            .iter()
+            .filter(|drop| drop.error.is_some() || !drop.published)
+            .count();
+        let reason = self
+            .unpublished
+            .as_ref()
+            .map_or_else(String::new, |reason| format!(" {reason}"));
+        (left > 0).then(|| {
+            Failure::partial(format!(
+                "{left} of {} files are not fully adopted.{reason} Run the command again for those \
+                 still in `capsule drop list`, and `capsule push` for the rest.",
+                self.drops.len()
+            ))
+        })
     }
-    if left == 0 {
-        return Ok(());
-    }
-    let reason = unpublished.map_or_else(String::new, |reason| format!(" {reason}"));
-    Err(partial(format!(
-        "{left} of {} files are not fully adopted.{reason} Run the command again for those still in \
-         `capsule drop list`, and `capsule push` for the rest.",
-        results.len()
-    )))
 }
 
 async fn adopt_each(
@@ -455,25 +475,31 @@ async fn reject(drops: &[String], json: bool) -> Result<()> {
         });
     }
     inbox.done(Ok(())).await?;
-    if json {
-        print_json_list("drops", &results)?;
-    }
-    let mut left = 0;
-    for result in &results {
-        left += usize::from(!result.rejected);
-        match &result.error {
-            _ if json => {}
-            None => println!("{}", format!("{} is deleted.", result.drop_id).green()),
-            Some(error) => eprintln!("{}", format!("{}: {error}", result.drop_id).red()),
+    finish(json, &Rejections { drops: results }, |rejections| {
+        for result in &rejections.drops {
+            match &result.error {
+                None => println!("{}", format!("{} is deleted.", result.drop_id).green()),
+                Some(error) => eprintln!("{}", format!("{}: {error}", result.drop_id).red()),
+            }
         }
-    }
-    if left == 0 {
-        Ok(())
-    } else {
-        Err(partial(format!(
-            "{left} of {} files were not deleted.",
-            results.len()
-        )))
+    })
+}
+
+/// What `capsule drop reject --json` prints.
+#[derive(Debug, Serialize)]
+struct Rejections {
+    drops: Vec<Rejected>,
+}
+
+impl Report for Rejections {
+    fn shortfall(&self) -> Option<Failure> {
+        let left = self.drops.iter().filter(|drop| !drop.rejected).count();
+        (left > 0).then(|| {
+            Failure::partial(format!(
+                "{left} of {} files were not deleted.",
+                self.drops.len()
+            ))
+        })
     }
 }
 
@@ -539,25 +565,25 @@ async fn send(url: &str, files: &[PathBuf], passphrase_stdin: bool, json: bool) 
             error: error.map(|error| Failure::of(&error).message),
         });
     }
-    if json {
-        print_json(&report)?;
-    }
-    let mut left = 0;
-    for file in &report.files {
-        left += usize::from(!file.sent);
-        match &file.error {
-            _ if json => {}
-            None => println!("{}", format!("{} is sent.", file.path.display()).green()),
-            Some(error) => eprintln!("{}", format!("{}: {error}", file.path.display()).red()),
+    finish(json, &report, |report| {
+        for file in &report.files {
+            match &file.error {
+                None => println!("{}", format!("{} is sent.", file.path.display()).green()),
+                Some(error) => eprintln!("{}", format!("{}: {error}", file.path.display()).red()),
+            }
         }
-    }
-    if left == 0 {
-        Ok(())
-    } else {
-        Err(partial(format!(
-            "{left} of {} files were not sent.",
-            report.files.len()
-        )))
+    })
+}
+
+impl Report for SendReport {
+    fn shortfall(&self) -> Option<Failure> {
+        let left = self.files.iter().filter(|file| !file.sent).count();
+        (left > 0).then(|| {
+            Failure::partial(format!(
+                "{left} of {} files were not sent.",
+                self.files.len()
+            ))
+        })
     }
 }
 

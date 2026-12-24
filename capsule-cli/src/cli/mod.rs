@@ -100,9 +100,24 @@ where
     let matches = Cli::command()
         .arg_required_else_help(!interactive)
         .try_get_matches_from(args)?;
+    // The command alone: its arguments can be a link with its secret, a join code or a search.
+    tracing::debug!(command = command_path(&matches), "the command line is read");
     let cli = Cli::from_arg_matches(&matches)?;
     refuse_placed_groups(&cli)?;
     Ok(cli)
+}
+
+/// The names of the command `matches` chose, as typed after `capsule`.
+fn command_path(matches: &clap::ArgMatches) -> String {
+    let chosen = |matches: &clap::ArgMatches| {
+        matches
+            .subcommand()
+            .map(|(name, inner)| (name.to_owned(), inner.clone()))
+    };
+    std::iter::successors(chosen(matches), |(_, inner)| chosen(inner))
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `library list --near` and `--bbox` choose assets, so only the timeline view takes them. The

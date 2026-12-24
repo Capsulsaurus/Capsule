@@ -70,8 +70,8 @@ pub(crate) async fn run(command: DeviceCommands) -> Result<()> {
 /// shows, so a script that does not know it cannot agree.
 fn compare(comparison: &Comparison, json: bool) -> bool {
     if json {
-        output::print_event(&Event::Compare(comparison));
-        return ask::answer().is_ok_and(|line| same_code(&line, &comparison.safety_code));
+        return output::heard(output::print_event(&Event::Compare(comparison)))
+            && ask::answer().is_ok_and(|line| same_code(&line, &comparison.safety_code));
     }
     println!(
         "Both devices now show a code. This one shows:\n\n    {}\n",
@@ -95,7 +95,8 @@ async fn add(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
     let mut workspace = open_workspace(library, passphrase_stdin)?;
     let show = |code: &JoinCode| {
         if json {
-            output::print_event(&Event::Code(code));
+            // Nobody can join by a code nobody saw: the wait then ends as a failure.
+            output::heard(output::print_event(&Event::Code(code)));
         } else {
             println!(
                 "Sign in on the other device, then run there:\n\n    capsule device join {} \
@@ -116,8 +117,7 @@ async fn add(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
     .await
     .map_err(|error| failed(&error, format!("No device was added: {}", reason(&error))))?;
     if json {
-        output::print_event(&Event::Added(added));
-        return Ok(());
+        return output::print_event(&Event::Added(added));
     }
     if added.joined {
         println!(
@@ -175,7 +175,7 @@ async fn join(code: &str, library: &Path, passphrase_stdin: bool, json: bool) ->
     if json {
         output::print_event(&Event::Joined {
             device_id: workspace.device_id(),
-        });
+        })?;
     } else {
         println!(
             "{}",

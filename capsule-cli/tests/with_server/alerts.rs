@@ -130,6 +130,12 @@ async fn status_raises_each_condition_and_exits_nine() {
         assert_eq!(unchecked.len(), 6, "{unchecked:?}");
 
         set_up_recovery(&machine, root);
+        // Before the first sync nothing says how long the changes have waited, which is no all-clear.
+        let (nothing, unchecked) = status(&machine, Some(root));
+        assert_eq!(nothing, <[&str; 0]>::default());
+        assert_eq!(unchecked, ["sync_stale"]);
+        let out = machine.run(&with_library(&["doctor"], root), PASS);
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
         succeeds(&machine, &with_library(&["sync"], root), PASS);
         let (quiet, unchecked) = status(&machine, Some(root));
         assert_eq!(quiet, <[&str; 0]>::default());

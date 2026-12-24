@@ -17,8 +17,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::cli::commands::{BackupArgs, BackupCommands};
-use crate::failure::{Kind, failed, of_kind, partial};
-use crate::output::print_json;
+use crate::failure::{Failure, Kind, failed, of_kind};
+use crate::output::{Report, complete, finish, print_json};
 use crate::remote::{RemoteConfig, RemoteError, recovery_kit, recovery_secret_candidates};
 use crate::{describe_remote_error, open_workspace, progress, read_password, session_store};
 
@@ -188,6 +188,27 @@ impl<'a> Checked<'a> {
     }
 }
 
+impl Report for Checked<'_> {
+    fn shortfall(&self) -> Option<Failure> {
+        let refused = self.refused.len();
+        (refused > 0).then(|| {
+            if self.committed {
+                Failure::partial(format!(
+                    "{refused} photo(s) of the backup were not restored."
+                ))
+            } else {
+                // A file with a photo that does not open is a damaged one.
+                Failure::new(
+                    Kind::Integrity,
+                    format!("{refused} photo(s) of the backup do not open."),
+                )
+            }
+        })
+    }
+}
+
+complete!(Exported<'_>);
+
 /// `act` under each reading of `typed`, until one opens the file.
 fn with_secret(
     typed: &str,
@@ -220,17 +241,13 @@ fn verify(args: &BackupArgs) -> Result<()> {
     let (workspace, typed) = open(args)?;
     let checked = with_secret(&typed, |secret| workspace.check_backup(&args.file, secret))?;
     let checked = Checked::new(&args.file, false, checked);
-    if args.json {
-        print_json(&checked)?;
-    } else {
+    finish(args.json, &checked, |checked| {
         println!("The backup holds {} photo(s).", checked.assets);
-        notes(&checked);
-    }
-    unreadable(&checked)?;
-    if !args.json {
-        println!("{}", "The file is whole and every original opens.".green());
-    }
-    Ok(())
+        notes(checked);
+        if checked.refused.is_empty() {
+            println!("{}", "The file is whole and every original opens.".green());
+        }
+    })
 }
 
 #[instrument(skip_all, fields(file = %args.file.display(), commit))]
@@ -244,9 +261,7 @@ fn restore(args: &BackupArgs, commit: bool) -> Result<()> {
         }
     })?;
     let restored = Checked::new(&args.file, commit, import);
-    if args.json {
-        print_json(&restored)?;
-    } else {
+    finish(args.json, &restored, |restored| {
         println!(
             "{} {} of {} photo(s). Already here: {}. Here with another history, and left as they \
              are: {}.",
@@ -256,38 +271,14 @@ fn restore(args: &BackupArgs, commit: bool) -> Result<()> {
             restored.held,
             restored.differing
         );
-        notes(&restored);
+        notes(restored);
         if !commit {
             println!(
                 "{}",
                 "Nothing was changed. Run it again with --commit to add them.".yellow()
             );
         }
-    }
-    if !commit {
-        return unreadable(&restored);
-    }
-    if restored.refused.is_empty() {
-        return Ok(());
-    }
-    Err(partial(format!(
-        "{} photo(s) of the backup were not restored.",
-        restored.refused.len()
-    )))
-}
-
-/// A file with a photo that does not open is a damaged one.
-fn unreadable(checked: &Checked<'_>) -> Result<()> {
-    if checked.refused.is_empty() {
-        return Ok(());
-    }
-    Err(of_kind(
-        Kind::Integrity,
-        format!(
-            "{} photo(s) of the backup do not open.",
-            checked.refused.len()
-        ),
-    ))
+    })
 }
 
 /// The lines about a removed exporter and each refused photo.

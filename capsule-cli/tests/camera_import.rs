@@ -209,8 +209,22 @@ fn send_ok(command: &mut TcpStream, transaction: u32) {
     .expect("response");
 }
 
+/// What the camera does when it is asked for the second object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Second {
+    Served,
+    /// It answers `Access_Denied` and goes on.
+    Refused,
+    /// The connection ends.
+    HangsUp,
+}
+
 /// A camera that serves one session on `listener` and reports what it saw.
 fn camera(listener: TcpListener) -> JoinHandle<Seen> {
+    camera_that(listener, Second::Served)
+}
+
+fn camera_that(listener: TcpListener, second: Second) -> JoinHandle<Seen> {
     std::thread::spawn(move || {
         let timeout = Some(Duration::from_secs(30));
         let (mut command, _) = listener.accept().expect("command channel");
@@ -293,6 +307,22 @@ fn camera(listener: TcpListener) -> JoinHandle<Seen> {
                 }
                 OperationCode::GET_OBJECT => {
                     fetched.push(params[0]);
+                    match second {
+                        Second::HangsUp if params[0] == CARD[1].0 => break,
+                        Second::Refused if params[0] == CARD[1].0 => {
+                            write_packet(
+                                &mut command,
+                                &Packet::OperationResponse {
+                                    code: ResponseCode(0x200F),
+                                    transaction,
+                                    params: vec![],
+                                },
+                            )
+                            .expect("refusal");
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let (_, _, data) = CARD
                         .iter()
                         .find(|(h, _, _)| *h == params[0])
@@ -306,6 +336,7 @@ fn camera(listener: TcpListener) -> JoinHandle<Seen> {
                 other => panic!("the camera does not implement {other}"),
             }
         }
+        drop(command);
         let probe_answered = matches!(read_packet(&mut event), Ok(Packet::ProbeResponse));
         Seen {
             guid,
@@ -395,6 +426,55 @@ fn a_camera_is_imported_under_a_stable_identity_and_a_second_run_fetches_nothing
     assert_eq!(report["receive"]["already_staged"], 2, "{report:#}");
     assert_eq!(report["import"]["imported"], 0);
     assert_eq!(report["import"]["duplicates"], 2, "{report:#}");
+}
+
+/// The failure line a run ends stderr with.
+fn failure(out: &Output) -> Value {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line = stderr.lines().last().expect("a line on stderr");
+    let failure: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{stderr}"));
+    failure["error"].clone()
+}
+
+/// An object the camera would not hand over is in the report, and the run is a partial one. The
+/// next run fetches what is missing and is a success.
+#[test]
+fn an_object_the_camera_refuses_makes_the_import_a_partial_one() {
+    let fixture = fixture();
+    let (listener, addr) = listen();
+    let seen = camera_that(listener, Second::Refused);
+    let out = camera_import(&fixture, addr);
+    seen.join().expect("camera thread");
+    assert_eq!(out.status.code(), Some(8), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).expect("the whole report");
+    assert_eq!(report["receive"]["received"], 1, "{report:#}");
+    assert_eq!(report["receive"]["failures"][0]["handle"], 11, "{report:#}");
+    assert_eq!(report["import"]["imported"], 1, "{report:#}");
+    let failure = failure(&out);
+    assert_eq!(failure["kind"], "partial", "{failure}");
+
+    let (listener, addr) = listen();
+    let seen = camera(listener);
+    let report = json_stdout(&camera_import(&fixture, addr));
+    assert_eq!(seen.join().expect("camera thread").fetched, [11]);
+    assert_eq!(report["import"]["imported"], 1, "{report:#}");
+}
+
+/// A script can tell a camera that went away, or is not there, from any other failure.
+#[test]
+fn a_camera_that_is_lost_or_absent_is_unreachable() {
+    let fixture = fixture();
+    let (listener, addr) = listen();
+    let seen = camera_that(listener, Second::HangsUp);
+    let lost = camera_import(&fixture, addr);
+    seen.join().expect("camera thread");
+    // Nothing listens at the address any more.
+    let absent = camera_import(&fixture, addr);
+    for out in [lost, absent] {
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(out.stdout, b"");
+        assert_eq!(failure(&out)["kind"], "unreachable");
+    }
 }
 
 #[test]

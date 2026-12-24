@@ -2727,3 +2727,36 @@ fn doctor_json_exits_by_what_it_found_and_names_no_file() {
         assert!(out.stdout.is_empty(), "{args:?}");
     }
 }
+
+/// A join code and what was searched for stay out of the log, whatever level it was kept at. The
+/// links' secrets are covered against a real server, in `with_server/drops.rs`.
+#[test]
+fn a_trace_of_a_command_names_it_without_its_arguments() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let library = path(&library);
+    let typed = "zanzibar-7QX2";
+    let share = format!("http://127.0.0.1:9/s/{}#{typed}", "0".repeat(32));
+    for (named, args) in [
+        (
+            "device join",
+            vec!["device", "join", typed, "--library", library, "--json"],
+        ),
+        (
+            "search query",
+            vec!["search", "query", typed, "--library", library, "--json"],
+        ),
+        ("share open", vec!["share", "open", &share, "--json"]),
+        ("share revoke", vec!["share", "revoke", &share, "--json"]),
+        (
+            "drop link revoke",
+            vec!["drop", "link", "revoke", &share, "--json"],
+        ),
+    ] {
+        let out = spawn(&scratch, &args, "trace");
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(log.contains(named), "{named} is traced: {log}");
+        assert!(!log.contains(typed), "{named}: {log}");
+    }
+}

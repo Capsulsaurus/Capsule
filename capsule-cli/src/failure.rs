@@ -1,7 +1,7 @@
 //! How a command fails: one kind and one exit status per class of failure, the stable `error.*`
 //! code when the server or the SDK gave one, and a sentence.
 //!
-//! A command returns an [`eyre::Report`]. One made by [`failed`], [`partial`], [`usage`] or
+//! A command returns an [`eyre::Report`]. One made by [`failed`], [`usage`] or
 //! [`not_authenticated`] carries a [`Failure`]; any other is classified by the first error in its
 //! chain that this module knows, and is [`Kind::Failed`] when it knows none. [`report`] prints it:
 //! a sentence for a person, or under `--json` one line of JSON, the last line of stderr.
@@ -10,6 +10,7 @@ use std::fmt;
 
 use capsule_core::backup::BackupError;
 use capsule_library::export::{PlanError, RunError};
+use capsule_library::import::CameraError;
 use capsule_library::lifecycle::LifecycleError;
 use capsule_sdk::albums::{AlbumError, LifecycleOpError};
 use capsule_sdk::auth::AuthError;
@@ -141,12 +142,17 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    fn new(kind: Kind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: Kind, message: impl Into<String>) -> Self {
         Self {
             kind,
             code: None,
             message: message.into(),
         }
+    }
+
+    /// A run that reached its end with some parts failed.
+    pub(crate) fn partial(message: impl Into<String>) -> Self {
+        Self::new(Kind::Partial, message)
     }
 
     /// What `report` carries, with the whole report as the sentence.
@@ -219,11 +225,6 @@ pub(crate) fn failed(error: &impl Classify, message: impl Into<String>) -> eyre:
         code,
         message: message.into(),
     })
-}
-
-/// A run that reached its end with some parts failed.
-pub(crate) fn partial(message: impl Into<String>) -> eyre::Report {
-    of_kind(Kind::Partial, message)
 }
 
 /// A command given wrongly in a way the parser cannot see.
@@ -300,6 +301,8 @@ fn classify(error: &(dyn std::error::Error + 'static)) -> Option<Class> {
         PeerError,
         DelegationError,
         PeeringError,
+        CameraError,
+        ptpip::Error,
     );
     None
 }
@@ -545,6 +548,34 @@ impl Classify for DropLinkError {
             Self::Content(error) => return error.classify(),
         };
         (kind, owned(self.error_code()))
+    }
+}
+
+impl Classify for CameraError {
+    fn classify(&self) -> Class {
+        let kind = match self {
+            Self::Disconnected(_) => Kind::Unreachable,
+            Self::Refused { .. } => Kind::Refused,
+            Self::SizeMismatch { .. } | Self::IntegrityMismatch { .. } => Kind::Integrity,
+            Self::ResumeUnsupported { .. } | Self::Staging { .. } | Self::Sink(_) => Kind::Failed,
+        };
+        (kind, None)
+    }
+}
+
+impl Classify for ptpip::Error {
+    fn classify(&self) -> Class {
+        let kind = match self {
+            Self::InitFailed { .. } | Self::Response { .. } => Kind::Refused,
+            Self::Sink(_) => Kind::Failed,
+            Self::Io(_)
+            | Self::Decode(_)
+            | Self::UnexpectedPacket { .. }
+            | Self::PacketTooLarge { .. }
+            | Self::TransactionMismatch { .. }
+            | Self::DataLength { .. } => Kind::Unreachable,
+        };
+        (kind, None)
     }
 }
 

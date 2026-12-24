@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::cli::TwoFactorCommands;
 use crate::failure::{failed, usage};
-use crate::output::{print_event, print_json};
+use crate::output::{Done, print_event, print_json};
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::{ask, describe_remote_error, read_password, session_store};
 
@@ -70,7 +70,7 @@ async fn enable(json: bool) -> Result<()> {
     let code = if json {
         print_event(&Event::Enrollment {
             provisioning_uri: uri.expose_secret(),
-        });
+        })?;
         ask::answer()?
     } else {
         println!(
@@ -87,7 +87,7 @@ async fn enable(json: bool) -> Result<()> {
         .await
         .map_err(|error| refused(&error))?;
     if json {
-        print_event(&Event::Enabled);
+        print_event(&Event::Enabled)?;
     } else {
         println!(
             "{}",
@@ -112,7 +112,7 @@ async fn disable(code_stdin: bool, json: bool) -> Result<()> {
             )
         })?;
     if json {
-        return print_json(&serde_json::json!({ "enabled": false }));
+        return print_json(&Done(serde_json::json!({ "enabled": false })));
     }
     println!("{}", "Two-factor authentication is off.".green());
     Ok(())

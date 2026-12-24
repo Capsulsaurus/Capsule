@@ -3,12 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use colored::Colorize as _;
-use dialoguer::Confirm;
 use eyre::{Result, eyre};
 use serde::Serialize;
 
-use crate::failure::{partial, usage};
-use crate::output::print_json;
+use crate::failure::{Failure, usage};
+use crate::output::{self, finish};
 use crate::utils::directories::{get_cache_dir, get_config_dir, get_data_dir};
 
 /// Which directories to delete.
@@ -46,6 +45,19 @@ struct Report {
     directories: Vec<Directory>,
 }
 
+impl output::Report for Report {
+    fn shortfall(&self) -> Option<Failure> {
+        let left: Vec<_> = self
+            .directories
+            .iter()
+            .filter(|directory| directory.error.is_some())
+            .map(|directory| directory.name)
+            .collect();
+        (!left.is_empty())
+            .then(|| Failure::partial(format!("reset: not deleted: {}", left.join(", "))))
+    }
+}
+
 /// Delete the `chosen` directories, asking for each unless `yes`.
 pub(crate) fn run(chosen: Chosen, yes: bool, json: bool) -> Result<()> {
     if !(chosen.config || chosen.data || chosen.cache) {
@@ -74,8 +86,12 @@ pub(crate) fn run(chosen: Chosen, yes: bool, json: bool) -> Result<()> {
     let mut report = Report {
         directories: Vec::new(),
     };
-    for (name, path) in directories {
-        let (outcome, error) = match remove(&path, || yes || confirm(name, &path)) {
+    // Every question comes first, so an answer that cannot be read leaves everything as it was.
+    let agreed = agreements(&directories, |name, path| {
+        if yes { Ok(true) } else { confirm(name, path) }
+    })?;
+    for ((name, path), agreed) in directories.into_iter().zip(agreed) {
+        let (outcome, error) = match remove(&path, agreed) {
             Ok(outcome) => (outcome, None),
             Err(error) => (Outcome::Failed, Some(error.to_string())),
         };
@@ -87,28 +103,35 @@ pub(crate) fn run(chosen: Chosen, yes: bool, json: bool) -> Result<()> {
             error,
         });
     }
-    if json {
-        print_json(&report)?;
-    } else {
+    finish(json, &report, |report| {
         for directory in &report.directories {
             println!("{}", line(directory));
         }
-    }
-    let failed = report.directories.iter().filter(|d| d.error.is_some());
-    match failed.map(|d| d.name).collect::<Vec<_>>().as_slice() {
-        [] => Ok(()),
-        left => Err(partial(format!("reset: not deleted: {}", left.join(", ")))),
-    }
+    })
 }
 
-/// Delete the directory at `path` once `agreed` says so. A link is deleted as a link, so what it
+/// What the user says about each of `directories`. One that is not there is not asked about.
+fn agreements(
+    directories: &[(&'static str, PathBuf)],
+    mut ask: impl FnMut(&str, &Path) -> Result<bool>,
+) -> Result<Vec<bool>> {
+    directories
+        .iter()
+        .map(|(name, path)| match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            _ => ask(name, path),
+        })
+        .collect()
+}
+
+/// Delete the directory at `path` when that is `agreed`. A link is deleted as a link, so what it
 /// points to stays.
-fn remove(path: &Path, agreed: impl FnOnce() -> bool) -> std::io::Result<Outcome> {
+fn remove(path: &Path, agreed: bool) -> std::io::Result<Outcome> {
     let found = match path.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::Absent),
         found => found?,
     };
-    if !agreed() {
+    if !agreed {
         return Ok(Outcome::Kept);
     }
     if found.is_dir() {
@@ -119,16 +142,12 @@ fn remove(path: &Path, agreed: impl FnOnce() -> bool) -> std::io::Result<Outcome
     Ok(Outcome::Removed)
 }
 
-/// Ask about one directory. No answer is a no.
-fn confirm(name: &str, path: &Path) -> bool {
-    Confirm::new()
-        .with_prompt(format!(
-            "Are you sure you want to delete the {name} directory?\n  Path: {}",
-            path.display()
-        ))
-        .default(false)
-        .interact()
-        .unwrap_or(false)
+/// Ask about one directory.
+fn confirm(name: &str, path: &Path) -> Result<bool> {
+    crate::ask::agrees(format!(
+        "Are you sure you want to delete the {name} directory?\n  Path: {}",
+        path.display()
+    ))
 }
 
 fn line(directory: &Directory) -> colored::ColoredString {

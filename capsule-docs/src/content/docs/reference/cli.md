@@ -89,10 +89,17 @@ list is closed for this `schema`:
 | 8           | `partial`           | The command ran to its end and part of it failed; the document names the parts |
 | 9           | `attention`         | The command did its work, and something needs your attention                   |
 
+A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
+an original that could not be read, an upload the server refused. What a command leaves alone on
+purpose, such as a duplicate, is in its document and is no failure. An export that a second Ctrl-C cuts
+off before it can stop is also `partial`, without its document; its message names the command that goes
+on with it.
+
 `capsule status --library PATH` is the command to run from a timer. It exits 9 when changes have waited
 two weeks for a sync, a check of the recovery secret is due, storage fills up, something is in
 quarantine, or a guest's file waits. Under `alerts.unchecked` it names what it could not check, for
-example because no library was named or the server did not answer.
+example because no library was named, no `capsule sync` has ended on this device yet, or the server did
+not answer.
 
 `capsule doctor --library PATH` goes further: it looks for damage and for what a sync left unsettled,
 and names the command that resolves each finding. It exits 1 on a finding, and 3 when nothing was

@@ -137,6 +137,12 @@ pub struct RepairSummary {
     pub limit_reached: bool,
 }
 
+impl serde::Serialize for RepairSummary {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        document(self).serialize(serializer)
+    }
+}
+
 /// Why a repair could not complete.
 #[derive(Debug, Error)]
 pub enum RepairError {
