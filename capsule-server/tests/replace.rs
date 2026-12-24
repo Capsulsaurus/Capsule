@@ -361,6 +361,151 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     assert_eq!(held(&fixture, BlobRole::Original).await, original_hex);
 }
 
+/// R5: an address is not a proof of having sent the bytes. A replace naming a blob the store holds
+/// from somebody else, or that this account sent for another asset, is answered exactly as one
+/// naming a blob nobody holds, at the create (#1785).
+#[tokio::test]
+async fn a_replace_may_not_name_a_blob_its_uploader_never_sent_for_the_asset() {
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, head) = publish(&fixture, &bearer).await;
+
+    let metadata = described("metadata", 1, &payload(b'M', 4096));
+    let body = replace_request(&fixture.clock, &metadata, "metadata", &head, None);
+    upload(&fixture, &body, &metadata, &bearer).await;
+
+    // Somebody else's ciphertext, in the same store.
+    let foreign = described_replacement("original", 1, &payload(b'F', 8192));
+    let foreign_address = ContentAddress::parse(&checksum(&foreign)).expect("an address");
+    fixture
+        .blobs
+        .put(&foreign_address, &foreign)
+        .await
+        .expect("the store takes it");
+    // This account's own bytes, sent for another asset.
+    let sibling = described_replacement("original", 1, &payload(b'S', 8192));
+    let mut other = create_request(&fixture.clock, &sibling, "original");
+    other["manifest_envelope"]["file_id"] = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e99".into();
+    upload(&fixture, &other, &sibling, &bearer).await;
+    let absent = described_replacement("original", 1, &payload(b'A', 8192));
+
+    let mut answers = Vec::new();
+    for named in [&foreign, &sibling, &absent] {
+        let (body, _) = replace_manifest(&fixture, &head, named, &metadata);
+        let refused = fixture
+            .client
+            .post("/v1/upload")
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", PROTOCOL_VERSION)
+            .json(&body)
+            .send()
+            .await;
+        refused.assert_status(StatusCode::CONFLICT);
+        answers.push(support::without_request_id(refused.json()));
+    }
+    assert_eq!(answers[0]["code"], "error.upload.replace_incomplete");
+    assert_eq!(
+        answers[0], answers[2],
+        "the store holds it, and says so to nobody"
+    );
+    assert_eq!(answers[1], answers[2]);
+    assert_eq!(held(&fixture, BlobRole::Provenance).await, head);
+}
+
+/// Point the asset at `original` and at a manifest hashing to `manifest`, over `prior`, as a replace
+/// this account sent nothing for would.
+async fn repoint(fixture: &Fixture, prior: &str, manifest: &[u8], original: &[u8]) {
+    use capsule_core::crypto::hash::Hash32;
+    use capsule_server::blob::ContentAddress;
+    use capsule_server::index::{LifecycleOp, OpAction, OpBlob, OpOutcome};
+
+    let row = fixture.index.read(&asset()).await.expect("answers");
+    let row = row.expect("the asset exists");
+    let blob = |bytes: &[u8]| OpBlob {
+        address: ContentAddress::parse(&checksum(bytes)).expect("an address"),
+        size: bytes.len() as u64,
+    };
+    let outcome = fixture
+        .index
+        .apply_op(LifecycleOp {
+            asset_id: asset(),
+            owner_id: row.owner_id.clone(),
+            album_id: row.album_id.clone(),
+            action: OpAction::Replace,
+            manifest_hash: hash_bytes(manifest),
+            prior_provenance_hash: Some(Hash32::from_hex(prior).expect("a hash")),
+            amk_version: row.amk_version,
+            provenance: blob(manifest),
+            metadata: None,
+            original: Some(blob(original)),
+            retention_until: None,
+            at: row.updated_at,
+        })
+        .await
+        .expect("the index answers");
+    assert!(matches!(outcome, OpOutcome::Applied { .. }), "{outcome:?}");
+}
+
+/// The same refusal at finalization, where the create's answer no longer holds: the asset held the
+/// blob, which this account never sent, when the session opened, and has let go of it since. The
+/// store still has the bytes, and the refusal is the one an absent blob gets (#1785).
+#[tokio::test]
+async fn a_replace_is_refused_at_finalization_for_a_blob_its_uploader_never_sent() {
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, head) = publish(&fixture, &bearer).await;
+    let metadata = described("metadata", 1, &payload(b'm', 4096));
+    let foreign = described_replacement("original", 1, &payload(b'F', 8192));
+    let foreign_address = ContentAddress::parse(&checksum(&foreign)).expect("an address");
+    fixture
+        .blobs
+        .put(&foreign_address, &foreign)
+        .await
+        .expect("the store takes it");
+    repoint(&fixture, &head, b"names the foreign blob", &foreign).await;
+
+    let prior = checksum(b"names the foreign blob");
+    let (body, manifest) = replace_manifest(&fixture, &prior, &foreign, &metadata);
+    let id = fixture.open_session_with(&body, &bearer).await;
+    let next = described_replacement("original", 1, &payload(b'N', 8192));
+    repoint(&fixture, &prior, b"lets go of it", &next).await;
+
+    assert_eq!(
+        refused_at_finalization(&fixture, &bearer, &id, &manifest).await,
+        "error.upload.replace_incomplete"
+    );
+    let claimed = fixture.blobs.claim(&foreign_address).await;
+    assert!(claimed.expect("the store answers").is_some(), "held still");
+    assert_eq!(
+        held(&fixture, BlobRole::Provenance).await,
+        checksum(b"lets go of it")
+    );
+}
+
+/// R5's other half: a blob the asset holds needs no second upload to be named again.
+#[tokio::test]
+async fn a_replace_names_a_blob_the_asset_holds_already() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, head) = publish(&fixture, &bearer).await;
+
+    // Only the original changes: the metadata blob is the one the create landed.
+    let original = described_replacement("original", 1, &payload(b'O', 8192));
+    let metadata = described("metadata", 1, &payload(b'm', 4096));
+    let body = replace_request(&fixture.clock, &original, "original", &head, None);
+    upload(&fixture, &body, &original, &bearer).await;
+    let (body, manifest) = replace_manifest(&fixture, &head, &original, &metadata);
+    upload(&fixture, &body, &manifest, &bearer).await;
+    assert_eq!(
+        held(&fixture, BlobRole::Original).await,
+        checksum(&original)
+    );
+}
+
 #[tokio::test]
 async fn a_replace_that_does_not_chain_onto_the_head_is_refused() {
     // Invariant 17, decided where the comparison and the write are one operation. A gate-side

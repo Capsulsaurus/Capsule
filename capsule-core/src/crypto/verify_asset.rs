@@ -24,7 +24,7 @@ use crate::crypto::encryption::{
 };
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature};
-use crate::crypto::primitives::SuiteId;
+use crate::crypto::primitives::{ProtocolDate, SuiteId};
 use crate::crypto::provenance::{AssetManifest, ManifestCore, ManifestSchema};
 use crate::crypto::signed_kind::SignedKind;
 
@@ -43,9 +43,8 @@ pub enum RejectReason {
     CiphertextHashMismatch,
     /// The signing device is not in the user's published directory.
     UnknownDevice,
-    /// The device's `added_at` postdates the manifest timestamp (key older than itself).
-    DeviceAddedAfter,
-    /// A timestamp field was not valid RFC3339.
+    /// The signer's own time is not RFC 3339. Judged for its grammar only: a time the signer chose
+    /// decides nothing else.
     BadTimestamp,
     /// The device signature (`device_sig`) did not verify.
     BadDeviceSig,
@@ -75,6 +74,9 @@ pub enum PendingReason {
     /// The manifest is of a later schema than this build implements. Held verbatim and checked no
     /// further, until the user updates.
     NewerManifestVersion,
+    /// The manifest's signed protocol date is later than the one this build implements. Held
+    /// verbatim and checked no further, until the user updates.
+    NewerProtocolVersion,
 }
 
 /// The outcome of [`verify_asset`].
@@ -95,11 +97,10 @@ impl VerifyOutcome {
     }
 }
 
-/// `a <= b` over two RFC 3339 timestamps; `None` when either does not parse.
-pub(super) fn rfc3339_le(a: &str, b: &str) -> Option<bool> {
-    let pa = a.parse::<jiff::Timestamp>().ok()?;
-    let pb = b.parse::<jiff::Timestamp>().ok()?;
-    Some(pa <= pb)
+/// Whether `timestamp` is an instant at all. Its value is never compared with anything: the signer
+/// writes it, so it cannot show when a device was enrolled or revoked.
+pub(super) fn is_rfc3339(timestamp: &str) -> bool {
+    timestamp.parse::<jiff::Timestamp>().is_ok()
 }
 
 /// Verify a manifest against the device directory, the album's MLS-attested authority, and
@@ -151,8 +152,8 @@ pub fn verify_asset_hashed(
     if core.album_id != authority.album_id() {
         return Reject(WrongAlbum);
     }
-    // 3. The signed schema must be the one this build implements: a later one is held, anything
-    //    else is refused. Then the crypto suite must be one it implements (fail-closed).
+    // 3. The signed schema must be the one this build implements, and the signed protocol date no
+    //    later: a later one is held, anything else is refused. Then the crypto suite must be one it implements (fail-closed).
     match ManifestSchema::of(&core.version) {
         ManifestSchema::Current => {}
         ManifestSchema::Newer { found } => {
@@ -160,6 +161,14 @@ pub fn verify_asset_hashed(
             return VerifyOutcome::Pending(PendingReason::NewerManifestVersion);
         }
         ManifestSchema::Unsupported => return Reject(Structural),
+    }
+    match ProtocolDate::of(&core.protocol_version) {
+        ProtocolDate::Implemented => {}
+        ProtocolDate::Newer(found) => {
+            tracing::warn!(asset_id = %core.file_id, %found, "verify_asset: manifest of a later protocol date held until update");
+            return VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+        }
+        ProtocolDate::Malformed => return Reject(Structural),
     }
     if SuiteId::from_u16(core.crypto_suite_id).is_none() {
         return Reject(SuiteDowngrade);
@@ -172,8 +181,8 @@ pub fn verify_asset_hashed(
     if *ciphertext_hash != core.ciphertext_hash {
         return Reject(CiphertextHashMismatch);
     }
-    // 6–8. The signing device is in this user's directory, was added before it signed, and its
-    //      key produced `device_sig`.
+    // 6–8. The signing device is in this user's directory, its time is an instant, and its key
+    //      produced `device_sig`.
     if let Err(reason) = verify_device_signature(manifest, directory) {
         return Reject(reason);
     }
@@ -206,8 +215,12 @@ pub fn verify_asset_hashed(
     }
 }
 
-/// Steps 6–8 of [`verify_asset`]: the manifest's signer is a device of `directory`, added no
-/// later than the manifest's timestamp, and its signing key produced `device_sig`.
+/// Steps 6–8 of [`verify_asset`]: the manifest's signer is a device of `directory`, and its signing
+/// key produced `device_sig`.
+///
+/// No time is compared. The manifest's `timestamp` is its signer's own claim, so setting it
+/// against the entry's `added_at` would refuse an honest device whose clock runs behind and stop
+/// nobody who backdates.
 ///
 /// Public because the server's index rebuild checks exactly this against the directory version
 /// its owner ledger recorded, and a second implementation of the device check would be a second
@@ -218,7 +231,7 @@ pub fn verify_asset_hashed(
 /// # Errors
 ///
 /// [`RejectReason::UnknownDevice`] when `directory` is another user's or does not list the
-/// device, [`RejectReason::BadTimestamp`] or [`RejectReason::DeviceAddedAfter`] for step 7, and
+/// device, [`RejectReason::BadTimestamp`] when the manifest's time is not RFC 3339, and
 /// [`RejectReason::BadDeviceSig`] when the signature does not verify under the entry's key.
 pub fn verify_device_signature(
     manifest: &AssetManifest,
@@ -232,11 +245,9 @@ pub fn verify_device_signature(
     let Some(entry) = directory.device(&core.created_by_device) else {
         return Err(RejectReason::UnknownDevice);
     };
-    // 7. The device cannot have been added after it claims to have signed.
-    match rfc3339_le(&entry.added_at, &core.timestamp) {
-        None => return Err(RejectReason::BadTimestamp),
-        Some(false) => return Err(RejectReason::DeviceAddedAfter),
-        Some(true) => {}
+    // 7. The signer's time is an instant. That is its grammar, and all that is asked of it.
+    if !is_rfc3339(&core.timestamp) {
+        return Err(RejectReason::BadTimestamp);
     }
     // 8. The device signature must verify under the entry's **declared classical algorithm**.
     //    The directory entry's `dsk_public` is algorithm-tagged — Ed25519 (software) or
@@ -327,8 +338,7 @@ pub(super) fn authorize_write(
 ///    any other verdict, and never turns a rejection into an acceptance;
 /// 2. the record is a continuation (not a `create`): the create paths always named their signer;
 /// 3. `device_sig` verifies under a **different** device of the same published directory, under
-///    that entry's declared classical algorithm, and that device was added no later than the
-///    record's timestamp (steps 7–8 hold for the true signer);
+///    that entry's declared classical algorithm (step 8 holds for the true signer);
 /// 4. steps 9–11 hold unchanged: the epoch is attested, `write_sig` verifies under its write-tier
 ///    key, and the record chains to `local_chain_head`.
 ///
@@ -366,7 +376,6 @@ pub fn diagnose_misattributed_signer(
     let signing_bytes = manifest.signing_bytes();
     let signer = directory.core.devices.iter().find(|entry| {
         entry.device_id != core.created_by_device
-            && rfc3339_le(&entry.added_at, &core.timestamp) == Some(true)
             && manifest.device_sig.classical_algorithm() == entry.dsk_public.classical_algorithm()
             && entry.dsk_public.verify(
                 SignedKind::AssetManifest,

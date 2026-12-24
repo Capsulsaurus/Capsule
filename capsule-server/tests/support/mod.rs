@@ -131,7 +131,9 @@ use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
     AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority,
 };
-use capsule_server::upload::{ChunkPace, ChunkReadPace, UploadContext, UploadPolicy, WriteRole};
+use capsule_server::upload::{
+    ChunkPace, ChunkReadPace, DeviceInForce, UploadContext, UploadPolicy, WriteRole,
+};
 use capsule_server::verify::VerifyContext;
 use jiff::{SignedDuration, Timestamp};
 use kynos::test::{TestClient, TestRequest};
@@ -3414,8 +3416,8 @@ impl BlobStore for SwallowingBlobs {
 ///
 /// There is no adapter for [`WriteAuthority`] in `src/` — the real one is Postgres — so this is
 /// the only implementation the suite has, and it is deliberately a *directory*, not a
-/// permission bit: a test revokes a device by removing its row, exactly as the real directory
-/// would, rather than by flipping a flag the port does not have.
+/// permission bit: a test revokes a device by marking its entry, exactly as a later directory
+/// version would, and the port's own check reads it.
 #[derive(Debug, Default)]
 pub(crate) struct TestAuthority {
     /// Each album's owner and protocol pin.
@@ -3423,7 +3425,8 @@ pub(crate) struct TestAuthority {
     /// Each `(album, member)`'s role on the roster.
     shares: Mutex<BTreeMap<(String, String), MemberRole>>,
     upgrades: Mutex<BTreeMap<(String, String), Uuid>>,
-    devices: Mutex<BTreeMap<(String, Uuid), Timestamp>>,
+    /// Each listed `(user, device)` and when it was revoked.
+    devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
     unavailable: AtomicBool,
@@ -3500,10 +3503,13 @@ impl TestAuthority {
         }
     }
 
-    /// Record `device` as entering `user`'s directory at `added_at`.
-    pub(crate) fn add_device(&self, user: &UserId, device: Uuid, added_at: Timestamp) {
+    /// List `device`, unrevoked, in `user`'s directory in force.
+    ///
+    /// Its entry is dated after every manifest a case writes ([`ENTRY_ADDED_AT`]), so no case
+    /// passes because something compared the two.
+    pub(crate) fn add_device(&self, user: &UserId, device: Uuid) {
         self.devices()
-            .insert((user.as_str().to_owned(), device), added_at);
+            .insert((user.as_str().to_owned(), device), None);
     }
 
     /// Publish `key` as `device`'s signing key, for a case whose manifests a real library signs.
@@ -3525,9 +3531,65 @@ impl TestAuthority {
         self.forget_after_lookup.store(true, Ordering::SeqCst);
     }
 
-    /// Remove a device from the directory, as a revocation would.
+    /// Revoke a device, as a later directory version would: the entry stays, marked.
     pub(crate) fn revoke_device(&self, user: &UserId, device: Uuid) {
-        self.devices().remove(&(user.as_str().to_owned(), device));
+        self.devices().insert(
+            (user.as_str().to_owned(), device),
+            Some(ENTRY_REVOKED_AT.to_owned()),
+        );
+    }
+
+    /// `user`'s directory in force, or `None` when no case gave them a device.
+    fn directory(&self, user: &UserId) -> Option<capsule_core::crypto::keys::DeviceDirectory> {
+        use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
+
+        // Signed once, under a fixed identity key, over nothing: every check here reads entries,
+        // and the directory's own signature was the publish route's to verify.
+        static SIGNATURE: std::sync::OnceLock<capsule_core::crypto::keys::HybridSignature> =
+            std::sync::OnceLock::new();
+
+        let user_id = Uuid::parse_str(user.as_str()).ok()?;
+        let keys = self
+            .keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let devices: Vec<DeviceEntry> = self
+            .devices()
+            .iter()
+            .filter(|((holder, _), _)| holder == user.as_str())
+            .map(|((holder, device), revoked_at)| DeviceEntry {
+                device_id: *device,
+                dsk_public: keys
+                    .get(&(holder.clone(), *device))
+                    .cloned()
+                    .unwrap_or_else(|| published_key(*device)),
+                dek_public: None,
+                added_at: ENTRY_ADDED_AT.to_owned(),
+                revoked_at: revoked_at.clone(),
+                unknown: Default::default(),
+            })
+            .collect();
+        if devices.is_empty() {
+            return None;
+        }
+        let core = DirectoryCore {
+            user_id,
+            directory_version: 1,
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            devices,
+            recovery: None,
+            unknown: Default::default(),
+        };
+        let signature = SIGNATURE.get_or_init(|| {
+            core.clone()
+                .sign(&HybridSigningKey::from_seed_bytes(&[0x1D; 32], &[0x1D; 32]))
+                .signature
+        });
+        Some(DeviceDirectory {
+            signature: signature.clone(),
+            core,
+        })
     }
 
     /// Make every subsequent lookup fail, or stop.
@@ -3543,7 +3605,7 @@ impl TestAuthority {
         self.shares.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn devices(&self) -> MutexGuard<'_, BTreeMap<(String, Uuid), Timestamp>> {
+    fn devices(&self) -> MutexGuard<'_, BTreeMap<(String, Uuid), Option<String>>> {
         self.devices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -3562,7 +3624,10 @@ impl AuthorityFacts for TestAuthority {
         if self.is_down() {
             return SwitchableIndex::refuse();
         }
-        let devices = self.devices();
+        let device = DeviceInForce::judge(
+            self.directory(&authority.uploader).as_ref(),
+            authority.device,
+        );
         let albums = self.albums();
         let shares = self.shares();
         let album = authority.album.as_str().to_owned();
@@ -3573,7 +3638,7 @@ impl AuthorityFacts for TestAuthority {
         );
         let writes = uploader == pinned.0
             || shares.get(&(album.clone(), uploader.clone())) == Some(&MemberRole::Writer);
-        write(if !devices.contains_key(&(uploader, authority.device)) {
+        write(if device.is_err() {
             Err(AuthorityFault::DeviceNotAuthorized)
         } else if albums.get(&album) != Some(&pinned) || !writes {
             Err(AuthorityFault::AlbumNotWritable)
@@ -3618,22 +3683,17 @@ impl WriteAuthority for TestAuthority {
         })
     }
 
-    fn device_added_at<'a>(
+    fn device_in_force<'a>(
         &'a self,
         user: &'a UserId,
         device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
+    ) -> AuthorityFuture<'a, Option<DeviceInForce>> {
         Box::pin(async move {
-            if self.is_down() {
-                return Err(AuthorityError::unavailable(REFUSAL));
-            }
-            let key = (user.as_str().to_owned(), device);
-            let mut devices = self.devices();
-            let added_at = devices.get(&key).copied();
+            let directory = self.device_directory(user).await?;
             if self.forget_after_lookup.swap(false, Ordering::SeqCst) {
-                devices.remove(&key);
+                self.revoke_device(user, device);
             }
-            Ok(added_at)
+            Ok(DeviceInForce::judge(directory.as_ref(), device).ok())
         })
     }
 
@@ -3642,53 +3702,31 @@ impl WriteAuthority for TestAuthority {
         user: &'a UserId,
     ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
         Box::pin(async move {
-            use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore};
-
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            let Ok(user_id) = Uuid::parse_str(user.as_str()) else {
-                return Ok(None);
-            };
-            let keys = self
-                .keys
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            let devices: Vec<DeviceEntry> = self
-                .devices()
-                .iter()
-                .filter(|((holder, _), _)| holder == user.as_str())
-                .map(|((holder, device), added_at)| DeviceEntry {
-                    device_id: *device,
-                    dsk_public: keys
-                        .get(&(holder.clone(), *device))
-                        .cloned()
-                        .unwrap_or_else(|| device_key(*device).verifying_key()),
-                    dek_public: None,
-                    added_at: added_at.to_string(),
-                    revoked_at: None,
-                    unknown: Default::default(),
-                })
-                .collect();
-            if devices.is_empty() {
-                return Ok(None);
-            }
-            // Signed under a fixed identity key: the signer check reads entries, and the
-            // directory's own signature was the publish route's to verify, not this double's.
-            Ok(Some(
-                DirectoryCore {
-                    user_id,
-                    directory_version: 1,
-                    updated_at: "2026-01-01T00:00:00Z".to_owned(),
-                    devices,
-                    recovery: None,
-                    unknown: Default::default(),
-                }
-                .sign(&HybridSigningKey::from_seed_bytes(&[0x1D; 32], &[0x1D; 32])),
-            ))
+            Ok(self.directory(user))
         })
     }
+}
+
+/// When every device [`TestAuthority`] lists was added: long after any manifest here says it was
+/// signed. The server compares the two nowhere, and a check that did would fail every upload.
+const ENTRY_ADDED_AT: &str = "2999-01-01T00:00:00Z";
+
+/// When a device [`TestAuthority::revoke_device`] marked was revoked: still to come, because a
+/// revoked entry is refused whatever its date says.
+const ENTRY_REVOKED_AT: &str = "2999-01-02T00:00:00Z";
+
+/// [`device_key`]'s public half, derived once per device: the authority is asked on every write.
+fn published_key(device: Uuid) -> capsule_core::crypto::keys::HybridVerifyingKey {
+    static KEYS: Mutex<BTreeMap<Uuid, capsule_core::crypto::keys::HybridVerifyingKey>> =
+        Mutex::new(BTreeMap::new());
+    KEYS.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(device)
+        .or_insert_with(|| device_key(device).verifying_key())
+        .clone()
 }
 
 /// The signing key [`TestAuthority`] publishes for `device`: derived from its id, so a case signs
@@ -5191,9 +5229,8 @@ impl Fixture {
         // The album the suite uploads into, pinned to the protocol version core speaks — the
         // pin the request is compared against, never the request's own value.
         authority.allow_album(&owner(), &album(), PROTOCOL_VERSION);
-        // The device the suite's manifests are written by, admitted at the clock's own zero so
-        // every manifest timestamp the suite writes is at or after it.
-        authority.add_device(&user(), device(), clock.now());
+        // The device the suite's manifests are written by.
+        authority.add_device(&user(), device());
 
         let index = Arc::new(SwitchableIndex::new(authority.clone()));
         let index_fault = Arc::new(fault::CrashBeforeCommit::new(index.clone()));
@@ -5448,7 +5485,7 @@ impl Fixture {
         accounts.insert(EMAIL, PASSWORD, &user());
         let authority = Arc::new(TestAuthority::new());
         authority.allow_album(&owner(), &album(), PROTOCOL_VERSION);
-        authority.add_device(&user(), device(), clock.now());
+        authority.add_device(&user(), device());
 
         let blobs = Arc::new(SwallowingBlobs::new());
         let index = Arc::new(SwitchableIndex::new(authority.clone()));

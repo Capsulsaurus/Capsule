@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use capsule_core::crypto::hash::hash_bytes;
 use jiff::Timestamp;
-use uuid::Uuid;
 
 use super::*;
 use crate::blob::InMemoryBlobStore;
@@ -32,14 +31,6 @@ impl WriteAuthority for Unasked {
         _caller: &'a UserId,
         _album: &'a AlbumId,
     ) -> AuthorityFuture<'a, AlbumWriteAccess> {
-        Box::pin(async { Err(AuthorityError::unavailable("not asked")) })
-    }
-
-    fn device_added_at<'a>(
-        &'a self,
-        _user: &'a UserId,
-        _device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
         Box::pin(async { Err(AuthorityError::unavailable("not asked")) })
     }
 

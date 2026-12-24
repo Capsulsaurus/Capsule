@@ -59,7 +59,7 @@ public struct SettingsEnvironment: Sendable {
         moderation: any ModerationPort,
         federation: any FederationPort,
         peering: any PeeringPort,
-        buildInfo: SettingsBuildInfo = .current(),
+        buildInfo: SettingsBuildInfo,
         activeScenarioName: String? = nil
     ) {
         self.auth = auth
@@ -98,10 +98,9 @@ public struct SettingsEnvironment: Sendable {
 /// and the `protocol_version` decides which albums it may write to at all — so
 /// a test must be able to pin them.
 ///
-/// ``protocolVersion`` and ``cryptoSuiteID`` have no port of their own yet; the
-/// values live in `capsule-core` and reach the client through manifests. They
-/// are injected here so the screen is honest today and correct the moment a
-/// port surfaces them.
+/// ``protocolVersion`` is the core's constant, which the composition root reads
+/// and passes in; nothing here states a date. ``cryptoSuiteID`` has no export
+/// yet.
 public struct SettingsBuildInfo: Sendable, Equatable, Hashable {
     /// `CFBundleShortVersionString`.
     public var marketingVersion: String
@@ -142,14 +141,12 @@ public struct SettingsBuildInfo: Sendable, Equatable, Hashable {
         self.hardwareModel = hardwareModel
     }
 
-    /// The protocol version this build writes under when nothing overrides it.
-    public static let defaultProtocolVersion = "2026-05-01"
     /// The primitive bundle this build writes under when nothing overrides it.
     public static let defaultCryptoSuiteID: UInt16 = 1
 
     /// Read what the bundle knows, and compose the `client_version` string the
     /// same way for every manifest so a provenance chain reads consistently.
-    public static func current(bundle: Bundle = .main) -> SettingsBuildInfo {
+    public static func current(protocolVersion: String, bundle: Bundle = .main) -> SettingsBuildInfo {
         let info = bundle.infoDictionary
         let marketing = info?["CFBundleShortVersionString"] as? String ?? SettingsFormat.unknown
         let build = info?["CFBundleVersion"] as? String ?? SettingsFormat.unknown
@@ -157,7 +154,7 @@ public struct SettingsBuildInfo: Sendable, Equatable, Hashable {
             marketingVersion: marketing,
             buildNumber: build,
             clientVersion: "capsule-\(PlatformEnvironment.platformTag)/\(marketing)+\(build)",
-            protocolVersion: defaultProtocolVersion,
+            protocolVersion: protocolVersion,
             cryptoSuiteID: defaultCryptoSuiteID,
             platformTag: PlatformEnvironment.platformTag,
             systemDescription: "\(PlatformEnvironment.systemName) \(PlatformEnvironment.systemVersion)",

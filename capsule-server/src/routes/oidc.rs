@@ -117,10 +117,10 @@ pub struct OidcAuthorizationResponse {
     /// `code_challenge_method`, `max_age`.
     pub authorization_url: String,
     /// The `state` the provider will echo on the redirect. Present it, with the `code`, to the
-    /// callback. Good once, and until `expires_by`.
+    /// callback. Good once, and for `expires_in`.
     pub state: String,
-    /// The **absolute** Unix-seconds instant the ceremony stops being redeemable.
-    pub expires_by: u64,
+    /// How long the ceremony can be redeemed, in seconds from this answer.
+    pub expires_in: u64,
 }
 
 impl fmt::Debug for OidcAuthorizationResponse {
@@ -130,7 +130,7 @@ impl fmt::Debug for OidcAuthorizationResponse {
         f.debug_struct("OidcAuthorizationResponse")
             .field("authorization_url", &"<redacted>")
             .field("state", &"<redacted>")
-            .field("expires_by", &self.expires_by)
+            .field("expires_in", &self.expires_in)
             .finish()
     }
 }
@@ -651,12 +651,11 @@ async fn begin_ceremony(
                 }
             })?;
 
-        let expires_at = crate::store::deadline(issued_at, oidc.authorizations().ttl());
         tracing::info!(reauthenticate, "began an OIDC sign-in");
         Ok(Json(OidcAuthorizationResponse {
             authorization_url,
             state: state.as_str().to_owned(),
-            expires_by: u64::try_from(expires_at.as_second()).unwrap_or(0),
+            expires_in: oidc.authorizations().ttl().as_secs().unsigned_abs(),
         }))
     }
     .instrument(tracing::info_span!("oidc.authorize"))
@@ -948,7 +947,7 @@ async fn settle_federated(
         tracing::info!(user_id = %user, challenge_id = %challenge, "a federated sign-in needs a second factor");
         return Ok(LoginReply::SecondFactorRequired(SecondFactorChallenge {
             mfa_token: issued.token,
-            expires_by: u64::try_from(issued.expires_at.as_second()).unwrap_or(0),
+            expires_in: issued.expires_in,
         }));
     }
 
@@ -987,7 +986,7 @@ pub struct OidcDeviceRequest {
 #[derive(Schema, Serialize, Deserialize, Clone)]
 pub struct OidcDeviceAuthorizationResponse {
     /// The handle to poll `POST /v1/auth/oidc/device/poll` with. The server's own, never the
-    /// provider's device code. Good until `expires_by`, and ended by the first terminal answer.
+    /// provider's device code. Good for `expires_in`, and ended by the first terminal answer.
     pub handle: String,
     /// The code the person types at `verification_uri`. Show it exactly.
     pub user_code: String,
@@ -1001,9 +1000,9 @@ pub struct OidcDeviceAuthorizationResponse {
     /// `error.auth.oidc_device_slow_down` (RFC 8628 §3.5); the server does the same, so the two
     /// stay in step without the new interval being sent.
     pub interval: u64,
-    /// The **absolute** Unix-seconds instant the ceremony stops being honoured: the provider's
-    /// `expires_in` or the server's fifteen minutes, whichever is sooner.
-    pub expires_by: u64,
+    /// How long the ceremony is honoured, in seconds from this answer: the provider's `expires_in`
+    /// or the server's fifteen minutes, whichever is sooner.
+    pub expires_in: u64,
 }
 
 impl fmt::Debug for OidcDeviceAuthorizationResponse {
@@ -1014,7 +1013,7 @@ impl fmt::Debug for OidcDeviceAuthorizationResponse {
             .field("user_code", &"<redacted>")
             .field("verification_uri", &self.verification_uri)
             .field("interval", &self.interval)
-            .field("expires_by", &self.expires_by)
+            .field("expires_in", &self.expires_in)
             .finish_non_exhaustive()
     }
 }
@@ -1370,7 +1369,6 @@ pub async fn begin_oidc_device_login(
                 }
             })?;
 
-        let expires_at = crate::store::deadline(issued_at, lifetime);
         tracing::info!(
             interval_secs = device.interval.as_secs(),
             lifetime_secs = lifetime.as_secs(),
@@ -1382,7 +1380,7 @@ pub async fn begin_oidc_device_login(
             verification_uri: device.verification_uri,
             verification_uri_complete: device.verification_uri_complete,
             interval: u64::try_from(device.interval.as_secs()).unwrap_or(0),
-            expires_by: u64::try_from(expires_at.as_second()).unwrap_or(0),
+            expires_in: lifetime.as_secs().unsigned_abs(),
         }))
     }
     .instrument(tracing::info_span!("oidc.device"))

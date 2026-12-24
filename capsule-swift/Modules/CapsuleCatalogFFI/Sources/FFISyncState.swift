@@ -2,13 +2,16 @@ import Foundation
 
 // MARK: - Persisted state
 
-/// What a sync keeps between drains: the cursor the last applied page ended
+/// What a sync keeps between drains: the position the last applied page ended
 /// at, and the record hash of the head each asset's applied entry
 /// established, which is handed back to the chokepoint as the asset's local
 /// chain head for its next entry.
 struct FFISyncState: Codable, Equatable, Sendable {
-    /// The cursor to pull the next page from; empty for the feed's start.
-    var cursor = Data()
+    /// What to pull the next page after, as the last pull handed it back:
+    /// opaque, and it carries the anti-rewind marks. Empty for the feed's start.
+    var position = Data()
+    /// Whether a resync is not yet followed by its re-announcement.
+    var reannounceDue = false
     /// The 32-byte provenance head per listed asset, keyed by
     /// ``FFIPurgeDelivery/feedKey(_:)``.
     var heads: [String: Data] = [:]
@@ -48,7 +51,7 @@ public struct FFISyncDrain: Sendable, Equatable {
     /// The assets the drain listed that the feed had not listed before it, in
     /// the order the feed first listed them, as the workspace names them.
     public var newlyIndexed: [String] = []
-    /// Pages applied, each one's cursor kept.
+    /// Pages applied, each one's position kept.
     public var pages = 0
     /// Entries the chokepoint verified and applied.
     public var applied = 0

@@ -29,7 +29,6 @@ A signature protects only what someone checks, over exactly the bytes they act o
 
 An attacker who cannot forge looks for a valid signature to reuse: on another object, in another album, under another account, or later. A verifier that decodes and encodes again may check bytes other than the ones it received. The checks that are missing today, in order of consequence:
 
-- **Clients compare a signed directory time with a time the signer chose** (:rule[design/cryptography/devices#J2]).
 - **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **A signature shows no freshness.** An older album document verifies as well as the newest. A device refuses one it verified before (:rule[design/metadata/merge#R9]), but one that has seen nothing newer cannot tell.
 
@@ -67,7 +66,7 @@ C2. An address fixes the header under it, so a manifest holder checks both witho
 
 C3. The signer is the device that sealed. Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires it to be in the uploader's own directory.
 
-C4 (planned #1483, #1533). No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote. Both do today ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
+C4. No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 
 C5. The signed `version` is judged before another field is relied on. A newer asset manifest is held verbatim, an older or malformed one is refused, and a derivative manifest of any other version is refused.
 
@@ -171,4 +170,4 @@ Not tested: a derivative manifest no device signed (:rule[C8]).
 ## Gaps
 
 - [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): album members over MLS.
-- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): missing checks.
+- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the signer of a derivative manifest is not checked.

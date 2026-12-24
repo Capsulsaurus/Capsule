@@ -54,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use super::replay::{self, DirectoryOffer};
 use super::{LedgerEntry, LedgerError, OwnerLedger};
 use crate::store::{OwnerId, UserId};
+use crate::upload::{DeviceFault, DeviceInForce};
 
 /// The version of the [`DirectoryCopy`] encoding this server writes and reads.
 pub const DIRECTORY_COPY_VERSION: u64 = 1;
@@ -203,11 +204,8 @@ impl fmt::Display for Refusal {
             Self::Device(RejectReason::UnknownDevice) => {
                 f.write_str("the signing device is not in the directory in force")
             }
-            Self::Device(RejectReason::DeviceAddedAfter) => {
-                f.write_str("the signing device was added after the manifest's timestamp")
-            }
             Self::Device(RejectReason::BadTimestamp) => {
-                f.write_str("a timestamp the device check compares does not parse")
+                f.write_str("the manifest's timestamp does not parse")
             }
             Self::Device(RejectReason::BadDeviceSig) => {
                 f.write_str("the device signature does not verify")
@@ -375,9 +373,8 @@ impl DirectoryHistory {
         // The server refuses a revoked device outright when it accepts a write
         // (`crate::album::authority`), so one revoked in the version in force did not sign
         // anything the server accepted then. A later revocation is not in force here.
-        if directory
-            .device(&manifest.core.created_by_device)
-            .is_some_and(|entry| entry.revoked_at.is_some())
+        if DeviceInForce::judge(Some(directory), manifest.core.created_by_device)
+            == Err(DeviceFault::Revoked)
         {
             return Err(Refusal::Revoked);
         }

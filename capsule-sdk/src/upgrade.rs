@@ -24,8 +24,9 @@
 //!
 //! [Versioning — Album Upgrade Ceremony]: https://docs/design/versioning/#album-upgrade-ceremony
 
+use std::time::Duration;
+
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
-use jiff::Timestamp;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -153,8 +154,8 @@ pub struct UpgradePhase {
     pub intent_id: Option<Uuid>,
     /// The protocol version the fork will be pinned to, when a ceremony is in flight.
     pub to_protocol_version: Option<String>,
-    /// When the window closes, on the **server's** clock — never the client's.
-    pub expires_at: Option<Timestamp>,
+    /// How long until the window closes, as the server counted it when it answered.
+    pub expires_in: Option<Duration>,
     /// How many upload sessions are still in flight against this album.
     ///
     /// The drain signal of the ceremony's step 3: the proposer waits for zero. A count and not
@@ -247,7 +248,7 @@ impl UpgradeClient {
         tracing::info!(
             intent_id = ?phase.intent_id,
             in_flight = phase.in_flight,
-            expires_at = ?phase.expires_at,
+            expires_in = ?phase.expires_in,
             "album upgrade proposed; the album is quiesced"
         );
         Ok(phase)
@@ -300,12 +301,7 @@ fn decode_phase(wire: UpgradePhaseResponse) -> Result<UpgradePhase, UpgradeError
         .map(|id| Uuid::parse_str(id))
         .transpose()
         .map_err(|e| UpgradeError::MalformedResponse(format!("response intent_id: {e}")))?;
-    let expires_at = wire
-        .expires_at
-        .as_option()
-        .map(|at| at.parse::<Timestamp>())
-        .transpose()
-        .map_err(|e| UpgradeError::MalformedResponse(format!("response expires_at: {e}")))?;
+    let expires_in = wire.expires_in.into_option().map(Duration::from_secs);
     // The contract declares the count `uint64` and the generated type carries it unsigned, so a
     // negative count never decodes.
     let in_flight = wire.in_flight;
@@ -313,7 +309,7 @@ fn decode_phase(wire: UpgradePhaseResponse) -> Result<UpgradePhase, UpgradeError
         album_id,
         intent_id,
         to_protocol_version: wire.to_protocol_version.into_option(),
-        expires_at,
+        expires_in,
         in_flight,
     })
 }

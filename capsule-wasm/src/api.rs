@@ -11,16 +11,20 @@
 //! whoever answered in its place.
 
 use std::future::Future;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::{Bytes, BytesMut};
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
+use capsule_core::crypto::provenance::continuity::Continuity;
 use capsule_core::sharing::MAX_SHARE_RECORD_LEN;
 use http_body_util::{BodyExt as _, Limited};
 use secrecy::SecretString;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
+
+use crate::sync::ResyncedEntry;
 
 /// The generated client. Its lints are the generator's to keep.
 #[allow(
@@ -101,6 +105,9 @@ const MAX_ANSWER_BYTES: usize = 64 * 1024 * 1024;
 /// The most one shared original may hold. The tab keeps the ciphertext and the plaintext both,
 /// and a wasm module addresses 4 GiB.
 const MAX_BLOB_BYTES: usize = 1024 * 1024 * 1024;
+
+/// The most one provenance record may hold, as `capsule-sdk` reads one.
+const MAX_RECORD_BYTES: usize = 1024 * 1024;
 
 /// The most of a refusal that is read; a longer one is dropped, and its status kept.
 const MAX_REFUSAL_BYTES: usize = 64 * 1024;
@@ -560,6 +567,44 @@ impl CapsuleApi {
         };
         self.json(async |client: rest::Client| client.sync_feed(params).await)
             .await
+    }
+
+    /// Whether a resynced `entry` stands: it is, or follows, the head held for its asset, or none
+    /// is held. `GET /v1/blob/{hash}` reads the records between them when the entry does not name
+    /// the held head itself.
+    ///
+    /// A record the server does not serve proves nothing, so the entry does not stand. A server
+    /// that does not answer is thrown, and the page is judged again later.
+    #[wasm_bindgen(js_name = follows)]
+    pub async fn follows(&self, entry: &ResyncedEntry) -> Result<bool, JsValue> {
+        match entry.standing() {
+            Continuity::New | Continuity::Same | Continuity::Extends => return Ok(true),
+            Continuity::Unproven => {}
+        }
+        let Some(mut walk) = entry.walk() else {
+            return Ok(false);
+        };
+        loop {
+            let hash = walk.address();
+            let params = rest::GetBlobParams::from(handshake!(GetBlobParamsRequired));
+            let (client, met) = self.client(MAX_RECORD_BYTES)?;
+            let record = match client.get_blob(hash, params).await {
+                Ok(answer) => match answer.into_inner() {
+                    rest::GetBlobResponse::Status200(bytes)
+                    | rest::GetBlobResponse::Status206(bytes) => bytes,
+                },
+                Err(error) => {
+                    let status = error.status();
+                    return match status.map(|status| status.as_u16()) {
+                        Some(403 | 404 | 410) => Ok(false),
+                        _ => Err(thrown(&met, &error.to_string(), status)),
+                    };
+                }
+            };
+            if let ControlFlow::Break(proven) = walk.step(&record) {
+                return Ok(proven);
+            }
+        }
     }
 
     /// `GET /s/{opaque_id}`.

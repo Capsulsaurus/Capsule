@@ -474,7 +474,6 @@ impl Device {
         UploadClient::new(UploadTransport::with_session(
             self.session.clone(),
             server.upload_base(),
-            PROTOCOL_VERSION,
         ))
     }
 
@@ -564,7 +563,7 @@ pub async fn feed_from_start(server: &Server, session: Session) -> Vec<FeedEntry
 /// [`feed_from_start`] from the server answering at `api_root`.
 pub async fn feed_at(api_root: &str, session: Session) -> Vec<FeedEntry> {
     let consumer = SyncConsumer::with_session(api_root, session).expect("the API root parses");
-    let mut state = SyncState::new(PROTOCOL_VERSION);
+    let mut state = SyncState::new();
     let mut entries = Vec::new();
     loop {
         let page = consumer

@@ -17,29 +17,17 @@
 //!
 //! # Invariant 7, from the published device directory
 //!
-//! The floor was account-creation time, with a comment saying "until the directory table lands"
-//! that had outlived the table landing. It is now the device's own `added_at` from the account's
-//! published [`DeviceDirectory`] — which is what
-//! makes invariant 7 mean what it says: *this* device was in the directory before it signed
-//! that manifest, not merely that the account existed.
+//! This adapter answers with the account's published [`DeviceDirectory`], and the port judges the
+//! device by it ([`crate::upload::DeviceInForce`]): listed and not revoked in the version in force
+//! while the write is received. The entry's `added_at` is not read, because the only time a
+//! manifest offers to set against it is one its signer chose.
 //!
-//! **A revoked device is refused outright**, whatever its `added_at`. The entry is retained
-//! rather than deleted, so that manifests it signed *before* revocation stay verifiable forever
-//! — but it may not sign new ones, and the directory carries `revoked_at` precisely so the
-//! difference is expressible.
-//!
-//! **An account with no published directory has no floor, and is refused.** That is a change
-//! from the retired behaviour, which fell back to account-creation time. The fallback made
-//! invariant 7 vacuous for exactly the accounts most likely to be wrong about their devices,
-//! and the honest answer to "was this device in the directory" for an account with no directory
-//! is no. A client publishes its directory at first-device enrollment, so the state is
-//! transient by design.
+//! **An account with no published directory has no device, and is refused.** A client publishes
+//! its directory at first-device enrollment, so the state is transient by design.
 
 use std::sync::Arc;
 
 use capsule_core::crypto::keys::DeviceDirectory;
-use jiff::Timestamp;
-use uuid::Uuid;
 
 use super::AlbumStore;
 use crate::directory::DeviceDirectoryStore;
@@ -157,40 +145,6 @@ impl WriteAuthority for ProvisionedAuthority {
         })
     }
 
-    fn device_added_at<'a>(
-        &'a self,
-        user: &'a UserId,
-        device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
-        Box::pin(async move {
-            let Some(directory) = self.published_directory(user).await? else {
-                return Ok(None);
-            };
-
-            let Some(entry) = directory
-                .core
-                .devices
-                .iter()
-                .find(|entry| entry.device_id == device)
-            else {
-                return Ok(None);
-            };
-            if entry.revoked_at.is_some() {
-                tracing::info!(%user, %device, "a revoked device may not sign new manifests");
-                return Ok(None);
-            }
-            match entry.added_at.parse::<Timestamp>() {
-                Ok(added_at) => Ok(Some(added_at)),
-                Err(error) => {
-                    // A signed field the server cannot read. Refusing is the only safe answer:
-                    // an unparseable floor cannot be compared against anything.
-                    tracing::error!(%user, %device, %error, "a directory entry's added_at is unreadable");
-                    Ok(None)
-                }
-            }
-        })
-    }
-
     fn device_directory<'a>(
         &'a self,
         user: &'a UserId,
@@ -210,7 +164,7 @@ impl ProvisionedAuthority {
             unavailable(&error)
         })?
         else {
-            tracing::info!(%user, "no published device directory, so no invariant-7 floor");
+            tracing::info!(%user, "no published device directory, so none of its devices may write");
             return Ok(None);
         };
 

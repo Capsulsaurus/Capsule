@@ -40983,11 +40983,11 @@
             "type": "string",
             "description": "Always `Bearer`."
           },
-          "expires_by": {
+          "expires_in": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The **absolute** Unix-seconds instant `access_token` stops being honoured.\n\nAbsolute rather than a duration, which is what the field has always carried despite its\nname; the SDK depends on it."
+            "description": "How long `access_token` is honoured, in seconds from this answer."
           },
           "device_token": {
             "type": [
@@ -41002,9 +41002,9 @@
           "access_token",
           "refresh_token",
           "token_type",
-          "expires_by"
+          "expires_in"
         ],
-        "description": "A freshly issued token pair.\n\nThe field names and `expires_by`'s meaning are a live client contract — `capsule-sdk`'s\n`TokenResponseBody` reads exactly these — so they are preserved verbatim from the Salvo\nsurface. `Debug` is hand-written; both tokens are bearer credentials.\n\n`Deserialize` is derived so the suite reads the pair back through the same type the server\nwrote — a test that pulled `access_token` out of a `serde_json::Value` would still pass if\nthe field were renamed on the way out."
+        "description": "A freshly issued token pair.\n\n`Debug` is hand-written; both tokens are bearer credentials.\n\n`Deserialize` is derived so the suite reads the pair back through the same type the server\nwrote — a test that pulled `access_token` out of a `serde_json::Value` would still pass if\nthe field were renamed on the way out."
       },
       "LoginRequest": {
         "properties": {
@@ -41054,17 +41054,17 @@
             "type": "string",
             "description": "The token to present alongside the code."
           },
-          "expires_by": {
+          "expires_in": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The **absolute** Unix-seconds instant the challenge stops being honoured.\n\nAbsolute rather than a duration, matching `TokenResponse::expires_by`, so a client has\none convention rather than two."
+            "description": "How long the challenge is honoured, in seconds from this answer."
           }
         },
         "type": "object",
         "required": [
           "mfa_token",
-          "expires_by"
+          "expires_in"
         ],
         "description": "A half-finished sign-in.\n\n`Debug` is hand-written: the token is a credential, even though it authenticates nothing on\nits own."
       },
@@ -41074,15 +41074,17 @@
             "type": "string",
             "description": "The single-use token. Burned on the first attempt, successful or not."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When it stops being redeemable, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long it can be redeemed, in seconds from this answer."
           }
         },
         "type": "object",
         "required": [
           "challenge",
-          "expires_at"
+          "expires_in"
         ],
         "description": "The challenge a global sign-out is signed over."
       },
@@ -41403,20 +41405,20 @@
           },
           "state": {
             "type": "string",
-            "description": "The `state` the provider will echo on the redirect. Present it, with the `code`, to the\ncallback. Good once, and until `expires_by`."
+            "description": "The `state` the provider will echo on the redirect. Present it, with the `code`, to the\ncallback. Good once, and for `expires_in`."
           },
-          "expires_by": {
+          "expires_in": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The **absolute** Unix-seconds instant the ceremony stops being redeemable."
+            "description": "How long the ceremony can be redeemed, in seconds from this answer."
           }
         },
         "type": "object",
         "required": [
           "authorization_url",
           "state",
-          "expires_by"
+          "expires_in"
         ],
         "description": "A begun ceremony: where to send the person, and the `state` that comes back."
       },
@@ -41476,7 +41478,7 @@
         "properties": {
           "handle": {
             "type": "string",
-            "description": "The handle to poll `POST /v1/auth/oidc/device/poll` with. The server's own, never the\nprovider's device code. Good until `expires_by`, and ended by the first terminal answer."
+            "description": "The handle to poll `POST /v1/auth/oidc/device/poll` with. The server's own, never the\nprovider's device code. Good for `expires_in`, and ended by the first terminal answer."
           },
           "user_code": {
             "type": "string",
@@ -41499,11 +41501,11 @@
             "format": "uint64",
             "description": "How many seconds to wait before the first poll and between polls. Add five on every\n`error.auth.oidc_device_slow_down` (RFC 8628 §3.5); the server does the same, so the two\nstay in step without the new interval being sent."
           },
-          "expires_by": {
+          "expires_in": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The **absolute** Unix-seconds instant the ceremony stops being honoured: the provider's\n`expires_in` or the server's fifteen minutes, whichever is sooner."
+            "description": "How long the ceremony is honoured, in seconds from this answer: the provider's `expires_in`\nor the server's fifteen minutes, whichever is sooner."
           }
         },
         "type": "object",
@@ -41512,7 +41514,7 @@
           "user_code",
           "verification_uri",
           "interval",
-          "expires_by"
+          "expires_in"
         ],
         "description": "A begun device authorization: what to show the person, and the handle to poll with."
       },
@@ -41563,9 +41565,11 @@
             "type": "string",
             "description": "The channel that redeeming the code opens. It answers `404` until then."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When both spellings stop being redeemable, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long both spellings can be redeemed, in seconds from this answer."
           }
         },
         "type": "object",
@@ -41573,7 +41577,7 @@
           "code",
           "text_fallback",
           "channel_id",
-          "expires_at"
+          "expires_in"
         ],
         "description": "A freshly issued enrollment code."
       },
@@ -41597,15 +41601,17 @@
             "type": "string",
             "description": "The handle both devices relay through. Possession of it *is* the capability."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When the channel closes on its own, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the channel stays open, in seconds from this answer."
           }
         },
         "type": "object",
         "required": [
           "channel_id",
-          "expires_at"
+          "expires_in"
         ],
         "description": "The channel a redeemed code opens."
       },
@@ -41685,12 +41691,14 @@
             ],
             "description": "The protocol version the fork will be pinned to, when a ceremony is in flight."
           },
-          "expires_at": {
+          "expires_in": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "When the window closes, RFC 3339, on the **server's** clock."
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long until the window closes, in seconds from this answer."
           },
           "in_flight": {
             "type": "integer",
@@ -42002,12 +42010,14 @@
             "format": "uint16",
             "description": "The suite a drop must be sealed under."
           },
-          "expires_at": {
+          "expires_in": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "When the link stops accepting drops, RFC 3339."
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the link accepts drops, in seconds from its arrival here. Absent means no expiry."
           },
           "max_total_bytes": {
             "type": [
@@ -42469,12 +42479,14 @@
             ],
             "description": "The passphrase-wrapped scope material, base64, when the link is passphrase-protected.\n\nOpaque to this server. The passphrase never crosses the wire — unwrap is client-side.\nAbsent for a link with no passphrase, whose scope travels inside the sealed metadata blob."
           },
-          "expires_at": {
+          "expires_in": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "When the link stops being live, RFC 3339. Absent means no expiry."
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the link stays live, in seconds from its arrival here. Absent means no expiry."
           },
           "metadata_blob": {
             "type": "string",
@@ -42535,12 +42547,14 @@
             "format": "uint64",
             "description": "How long **one token** should live, in seconds. Clamped to the 24-hour ceiling; absent is\nsix hours."
           },
-          "renewable_until": {
+          "renewable_for": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "The absolute deadline the whole grant dies at, RFC 3339 — and the only thing that makes\nit **renewable**.\n\nAbsent, the default, is a grant that cannot be refreshed at all: it lives exactly\n`ttl_seconds` and then the owner mints again if they still mean to share. Present, it\nmust be in the future and at most ninety days out."
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the whole grant lives, in seconds from the mint — and the only thing that makes it\n**renewable**.\n\nAbsent, the default, is a grant that cannot be refreshed at all: it lives exactly\n`ttl_seconds` and then the owner mints again if they still mean to share. Present, it is\nmore than zero and at most ninety days."
           }
         },
         "additionalProperties": false,
@@ -42582,17 +42596,21 @@
             "type": "string",
             "description": "When it was minted, RFC 3339."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When **this token** stops being honoured, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long **this token** is honoured, in seconds from this answer."
           },
-          "not_after": {
-            "type": "string",
-            "description": "When the **whole grant** dies, RFC 3339. Equal to `expires_at` when it is not renewable."
+          "grant_expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the **whole grant** lives, in seconds from this answer. Equal to `expires_in` when it\nis not renewable."
           },
           "renewable": {
             "type": "boolean",
-            "description": "Whether a refresh may issue a successor from this grant.\n\nStated plainly rather than left to be inferred from the two timestamps above: how long\nan owner is sharing for is the decision this response reports back to them."
+            "description": "Whether a refresh may issue a successor from this grant.\n\nStated plainly rather than left to be inferred from the two durations above: how long\nan owner is sharing for is the decision this response reports back to them."
           },
           "min_protocol_version": {
             "type": "string",
@@ -42608,8 +42626,8 @@
           "member",
           "scope",
           "issued_at",
-          "expires_at",
-          "not_after",
+          "expires_in",
+          "grant_expires_in",
           "renewable",
           "min_protocol_version"
         ],
@@ -42625,13 +42643,17 @@
             "type": "string",
             "description": "Its identifier."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When this token stops being honoured, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long this token is honoured, in seconds from this answer."
           },
-          "not_after": {
-            "type": "string",
-            "description": "When the whole grant dies, RFC 3339 — unchanged by this or any refresh."
+          "grant_expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the whole grant still lives, in seconds from this answer. No refresh extends it."
           },
           "replayed": {
             "type": "boolean",
@@ -42642,8 +42664,8 @@
         "required": [
           "token",
           "jti",
-          "expires_at",
-          "not_after",
+          "expires_in",
+          "grant_expires_in",
           "replayed"
         ],
         "description": "A refreshed capability."
@@ -42815,9 +42837,11 @@
             "type": "string",
             "description": "When the capability was issued, RFC 3339."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "When the capability stops being honoured, RFC 3339."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long the capability is still honoured, in seconds from this answer; `0` once it lapsed."
           },
           "subscribed_at": {
             "type": "string",
@@ -42846,7 +42870,7 @@
           "scope",
           "jti",
           "issued_at",
-          "expires_at",
+          "expires_in",
           "subscribed_at",
           "live",
           "degraded"
@@ -43224,12 +43248,14 @@
             "type": "string",
             "description": "When it was provisioned, RFC 3339."
           },
-          "expires_at": {
+          "expires_in": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "When it stops accepting drops, RFC 3339."
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long it still accepts drops, in seconds from this answer; `0` once it expired."
           },
           "revoked_at": {
             "type": [
@@ -44123,15 +44149,17 @@
             "type": "string",
             "description": "The token's `jti` claim."
           },
-          "expires_at": {
-            "type": "string",
-            "description": "The token's own `exp`, RFC 3339. After this the entry is pruned."
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long after `generated_at` the token's own `exp` falls, in seconds. The entry is pruned\nthen."
           }
         },
         "type": "object",
         "required": [
           "jti",
-          "expires_at"
+          "expires_in"
         ],
         "description": "One revoked capability token."
       },
@@ -44754,12 +44782,13 @@
             ],
             "description": "The manifest hash the asset's chain is actually at. Absent when the conflict is not a chain conflict, which is why it is nullable."
           },
-          "retention_until": {
+          "retention_elapsed_for": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "On `error.upload.retention_elapsed`, the signed retention floor (RFC 3339) the trash-restore came too late for. Absent on every other conflict, which is why it is nullable."
+            "format": "uint64",
+            "description": "On `error.upload.retention_elapsed`, how long ago the signed retention window closed, in seconds. Absent on every other conflict, which is why it is nullable."
           }
         },
         "additionalProperties": true,

@@ -289,15 +289,13 @@ fn rejects_an_unknown_device() {
     );
 }
 
+/// `generated_at` is the signer's claim, so it is compared with no enrolment time (#1533).
 #[test]
-fn rejects_a_device_added_after_generation() {
+fn accepts_a_derivative_dated_before_its_device_was_added() {
     let f = Fixture::new();
     let mut core = f.core(DerivativeRole::Thumbnail, None);
     core.generated_at = "2026-05-29T00:00:00Z".into();
-    assert_eq!(
-        f.verify(&f.sign(core), None),
-        rejects(RejectReason::DeviceAddedAfter)
-    );
+    assert_eq!(f.verify(&f.sign(core), None), VerifyOutcome::Accept);
 }
 
 #[test]

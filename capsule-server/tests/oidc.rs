@@ -717,10 +717,9 @@ async fn a_begun_ceremony_publishes_the_url_the_state_and_its_deadline() {
     let url = body["authorization_url"].as_str().expect("a URL");
     assert!(url.contains(state), "the URL carries the state: {url}");
     assert_eq!(
-        body["expires_by"],
-        u64::try_from((fixture.clock.now() + OIDC_AUTHORIZATION_TTL).as_second())
-            .expect("positive"),
-        "the deadline is the store's TTL from now, absolute"
+        body["expires_in"],
+        OIDC_AUTHORIZATION_TTL.as_secs(),
+        "the ceremony lives as long as the store keeps it"
     );
 
     // The double saw exactly one request, carrying the admitted redirect and an S256 challenge.
@@ -1879,11 +1878,7 @@ async fn a_begun_device_sign_in_publishes_what_to_show_and_never_the_device_code
     );
     assert_eq!(begun["interval"], 5);
     // The provider's ten minutes are sooner than the server's fifteen.
-    assert_eq!(
-        begun["expires_by"],
-        u64::try_from((fixture.clock.now() + SignedDuration::from_mins(10)).as_second())
-            .expect("after the epoch")
-    );
+    assert_eq!(begun["expires_in"], SignedDuration::from_mins(10).as_secs());
     let handle = begun["handle"].as_str().expect("a handle");
     assert!(handle.len() >= 22, "128 bits, base64url: {handle}");
     assert!(
@@ -1897,11 +1892,7 @@ async fn a_begun_device_sign_in_publishes_what_to_show_and_never_the_device_code
         .idp
         .set_device_expires_in(SignedDuration::from_mins(30));
     let capped = device_begin(&fixture).await;
-    assert_eq!(
-        capped["expires_by"],
-        u64::try_from((fixture.clock.now() + OIDC_DEVICE_TTL).as_second())
-            .expect("after the epoch")
-    );
+    assert_eq!(capped["expires_in"], OIDC_DEVICE_TTL.as_secs());
     assert_ne!(
         capped["handle"], begun["handle"],
         "a fresh handle each time"

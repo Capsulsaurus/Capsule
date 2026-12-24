@@ -365,7 +365,7 @@ async fn duplicate_blob_resolves_as_merge_not_error() {
     })
     .await;
 
-    let client = server.client(&bundle.protocol_version);
+    let client = server.client();
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -412,7 +412,7 @@ async fn a_fully_held_bundle_pushes_nothing() {
         .into_iter()
         .map(|(_, hash)| hash)
         .collect();
-    let client = server.client(&bundle.protocol_version);
+    let client = server.client();
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -703,9 +703,7 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
 
     let events = TransferEvents::channel(4096);
     let mut subscriber = events.subscribe().unwrap();
-    let uploads = server
-        .client(&bundle.protocol_version)
-        .with_events(events.clone());
+    let uploads = server.client().with_events(events.clone());
     let verify = StorageVerifyClient::new(VerifyTransport::with_static_token(
         reqwest::Client::new(),
         server.base_url(),
@@ -1126,14 +1124,7 @@ async fn push_refusing(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
     );
-    push_bundle(
-        &server.client(&bundle.protocol_version),
-        &scheduler,
-        bundle,
-        &HashSet::new(),
-        false,
-    )
-    .await
+    push_bundle(&server.client(), &scheduler, bundle, &HashSet::new(), false).await
 }
 
 /// **A refused create is named.** Finalization refusing a create's provenance blob is the
@@ -1240,7 +1231,7 @@ async fn redaction_cancels_every_session_of_the_asset_and_no_other() {
         ("s-orig", "asset-a", "pending"),
     ];
     let (server, seen) = session_server(SESSIONS, |_| MockResponse::new(204, "No Content")).await;
-    let client = server.client("2026-01-01");
+    let client = server.client();
 
     let redaction = redact_asset(&client, "asset-a").await.expect("redacts");
 
@@ -1283,7 +1274,7 @@ async fn a_session_finalizing_during_the_abort_is_reported_not_failed() {
         }
     })
     .await;
-    let client = server.client("2026-01-01");
+    let client = server.client();
 
     let redaction = redact_asset(&client, "asset-a").await.expect("redacts");
 
@@ -1299,7 +1290,7 @@ async fn an_unexpected_cancel_refusal_fails_the_redaction() {
         MockResponse::api_error(403, "Forbidden", "error.auth.forbidden", "no")
     })
     .await;
-    let client = server.client("2026-01-01");
+    let client = server.client();
 
     let error = redact_asset(&client, "asset-a")
         .await
@@ -1328,7 +1319,7 @@ async fn a_terminal_session_is_skipped_not_cancelled_or_finalizing() {
         }
     })
     .await;
-    let client = server.client("2026-01-01");
+    let client = server.client();
 
     let redaction = redact_asset(&client, "asset-a").await.expect("redacts");
 
@@ -1349,7 +1340,7 @@ async fn a_terminal_session_is_skipped_not_cancelled_or_finalizing() {
 async fn an_asset_with_no_open_session_redacts_to_nothing() {
     static SESSIONS: &[ListedSession] = &[("s-1", "asset-b", "uploading")];
     let (server, seen) = session_server(SESSIONS, |_| MockResponse::new(500, "boom")).await;
-    let client = server.client("2026-01-01");
+    let client = server.client();
 
     let redaction = redact_asset(&client, "asset-a").await.expect("redacts");
 
@@ -1399,7 +1390,7 @@ async fn push_two_on_one_lane(
     let (_dir_a, a) = real_bundle();
     let (_dir_b, b) = real_bundle();
     let (server, creates) = lane_server().await;
-    let client = server.client(&a.protocol_version);
+    let client = server.client();
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -1493,7 +1484,7 @@ async fn a_quota_refusal_pauses_the_rest_of_its_lane() {
         )
     })
     .await;
-    let client = server.client(&a.protocol_version);
+    let client = server.client();
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -1584,7 +1575,7 @@ async fn push_original_under(lane_ranges: u32) -> Vec<std::time::Instant> {
     })
     .await;
 
-    let client = server.client(&bundle.protocol_version);
+    let client = server.client();
     assert_eq!(
         client.ranges_window(),
         crate::upload::DEFAULT_CLIENT_RANGES,
@@ -1682,10 +1673,7 @@ async fn a_stalled_lane_is_revoked_and_runs_again() {
         })
     };
     let (dead, live) = (serve("dead", true).await, serve("live", false).await);
-    let (dead_client, live_client) = (
-        dead.client(&a.protocol_version),
-        live.client(&b.protocol_version),
-    );
+    let (dead_client, live_client) = (dead.client(), live.client());
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -1786,7 +1774,6 @@ async fn a_lane_whose_retries_send_nothing_is_revoked() {
         crate::upload::UploadClient::new(crate::upload::UploadTransport::with_static_token(
             crate::net::trust::http_client_for(&front.origin).unwrap(),
             front.origin.clone(),
-            &bundle.protocol_version,
             crate::upload::StaticToken("test-token".into()),
         ))
         .with_request_bounds(crate::net::RequestBounds::new(
@@ -2102,7 +2089,7 @@ async fn a_push_whose_original_changes_mid_upload_ends_as_a_source_change() {
         ConnectionClass::Unmetered,
     );
     let pushed = push_bundle(
-        &server.client(&bundle.protocol_version),
+        &server.client(),
         &scheduler,
         &bundle,
         &HashSet::new(),

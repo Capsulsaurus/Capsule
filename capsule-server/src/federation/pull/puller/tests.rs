@@ -643,8 +643,8 @@ fn refreshed(issuer: &CapabilityCodec, token: &str) -> Canned {
         &serde_json::json!({
             "token": token,
             "jti": grant.jti,
-            "expires_at": grant.expires_at.to_string(),
-            "not_after": grant.expires_at.to_string(),
+            "expires_in": 6 * 3600,
+            "grant_expires_in": 6 * 3600,
             "replayed": false,
         }),
     )
@@ -836,8 +836,8 @@ async fn a_successor_longer_than_a_subscription_keeps_is_never_kept() {
         &serde_json::json!({
             "token": "t".repeat(MAX_CAPABILITY_BYTES + 1),
             "jti": "j",
-            "expires_at": "2026-06-02T00:00:00Z",
-            "not_after": "2026-06-02T00:00:00Z",
+            "expires_in": 3600,
+            "grant_expires_in": 3600,
             "replayed": false,
         }),
     ));

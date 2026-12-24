@@ -11,7 +11,6 @@ use super::*;
 use crate::ffi::{FfiCapsuleClient, FfiClientBuild, FfiDeviceTier, FfiLoginOutcome};
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
-const PROTOCOL: &str = "2026-07-10";
 const PASSPHRASE: &[u8] = b"test-passphrase";
 
 fn client_build() -> FfiClientBuild {
@@ -26,7 +25,7 @@ fn token_json() -> String {
         "access_token": "access-1",
         "refresh_token": "refresh-1",
         "token_type": "Bearer",
-        "expires_by": jiff::Timestamp::now().as_second() + 3600,
+        "expires_in": 3600,
     })
     .to_string()
 }
@@ -89,7 +88,6 @@ async fn login(server: &MockServer) -> Arc<FfiSession> {
     let outcome = FfiCapsuleClient::new(
         format!("{}/v1/auth", server.base_url()),
         format!("{}/v1/upload", server.base_url()),
-        PROTOCOL.to_string(),
         None,
         None,
     )
@@ -532,7 +530,7 @@ async fn refusals_are_typed() {
             code: Some("error.upload.stale_revival".into()),
             permanent: true,
             chain_head: Some("ab".repeat(32)),
-            retention_until: None,
+            retention_elapsed_for: None,
             detail: "lifecycle op refused with status 409 (error.upload.stale_revival)".into(),
         }
     );

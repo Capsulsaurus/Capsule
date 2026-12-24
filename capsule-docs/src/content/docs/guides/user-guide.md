@@ -136,6 +136,9 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - `capsule sync --library <path>` pulls the library's change feed from the server and verifies each
   entry's signatures; `capsule list` shows what verified and says how many entries did not. Without
   `--library` nothing can be verified, so new entries wait for a sync that has it.
+- `capsule sync forget <asset>` drops an entry that waits and that nothing can verify, such as one
+  that claims to be from a version of Capsule that does not exist. What verified stays. Update
+  Capsule and sync first: an entry from a real newer version is worth keeping.
 - `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
   the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
   compare them on the two screens before you confirm. Then `capsule sync` fills the new library.

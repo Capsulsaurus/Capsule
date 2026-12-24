@@ -248,7 +248,7 @@ impl Ceremony for SdkCeremony<'_> {
 
 /// The longest the CLI polls a device sign-in for.
 ///
-/// Fifteen minutes, the server's own ceiling on a device ceremony; the ceremony's `expires_by`
+/// Fifteen minutes, the server's own ceiling on a device ceremony; the ceremony's `expires_in`
 /// caps it further, and is usually what decides.
 pub const DEVICE_TIMEOUT: Duration = Duration::from_mins(15);
 
@@ -302,7 +302,7 @@ impl DeviceCeremony for SdkCeremony<'_> {
 /// the CLI prints the address and the code there, and never opens a browser. The CLI waits one
 /// interval before **every** poll, the first included (RFC 8628 §3.4), and raises the interval by
 /// five seconds on every slow-down (§3.5), which keeps it in step with the server without being
-/// told the new number. It stops at the ceremony's `expires_by` or `ceiling`, whichever is
+/// told the new number. It stops at the ceremony's `expires_in` or `ceiling`, whichever is
 /// sooner, and before a poll that would land past it.
 ///
 /// # Errors
@@ -321,8 +321,7 @@ pub async fn login_device<C: DeviceCeremony>(
         interval_secs = pending.interval_secs,
         "began a device sign-in from the terminal"
     );
-    let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
-    let bound = wait_bound(pending.expires_by, now, ceiling);
+    let bound = wait_bound(pending.expires_in, ceiling);
     show(&pending, bound);
 
     let mut waited = Duration::ZERO;
@@ -589,10 +588,10 @@ fn escape_html(text: &str) -> String {
 }
 
 /// How long to wait for the redirect: [`LISTENER_TIMEOUT`], or less when the ceremony's
-/// `expires_by` (absolute Unix seconds) is nearer than that.
+/// `expires_in` (seconds) is shorter than that.
 #[must_use]
-pub fn wait_bound(expires_by: u64, now_unix: u64, ceiling: Duration) -> Duration {
-    ceiling.min(Duration::from_secs(expires_by.saturating_sub(now_unix)))
+pub fn wait_bound(expires_in: u64, ceiling: Duration) -> Duration {
+    ceiling.min(Duration::from_secs(expires_in))
 }
 
 /// Sign in through the identity provider: bind, begin, show the URL, wait, complete.
@@ -620,8 +619,7 @@ pub async fn login<C: Ceremony>(
     let pending = ceremony.begin(listener.redirect_uri()).await?;
     tracing::info!("began an OIDC sign-in from the terminal");
 
-    let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
-    let waited = wait_bound(pending.expires_by, now, ceiling);
+    let waited = wait_bound(pending.expires_in, ceiling);
     show(&pending.authorization_url, waited);
 
     let redirect = tokio::time::timeout(

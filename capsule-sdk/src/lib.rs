@@ -25,6 +25,7 @@ pub mod auth;
 pub mod cache_budget;
 pub mod client;
 pub mod cohort;
+pub mod deadline;
 pub mod directory;
 pub mod drop_links;
 pub mod enrollment;

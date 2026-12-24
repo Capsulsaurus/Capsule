@@ -59,8 +59,8 @@ pub struct EnrollmentCodeResponse {
     pub text_fallback: String,
     /// The channel that redeeming the code opens. It answers `404` until then.
     pub channel_id: String,
-    /// When both spellings stop being redeemable, RFC 3339.
-    pub expires_at: String,
+    /// How long both spellings can be redeemed, in seconds from this answer.
+    pub expires_in: u64,
 }
 
 /// The code a device presents.
@@ -76,8 +76,8 @@ pub struct RedeemRequest {
 pub struct ChannelResponse {
     /// The handle both devices relay through. Possession of it *is* the capability.
     pub channel_id: String,
-    /// When the channel closes on its own, RFC 3339.
-    pub expires_at: String,
+    /// How long the channel stays open, in seconds from this answer.
+    pub expires_in: u64,
 }
 
 /// One relayed payload.
@@ -364,7 +364,7 @@ pub async fn issue_enrollment_code(
         code: code.as_str().to_owned(),
         text_fallback: text_fallback.as_str().to_owned(),
         channel_id: channel_id.as_str().to_owned(),
-        expires_at: crate::store::deadline(now, enrollment.enrollments().ttl()).to_string(),
+        expires_in: enrollment.enrollments().ttl().as_secs().unsigned_abs(),
     }))
 }
 
@@ -479,7 +479,7 @@ pub async fn redeem_enrollment_code(
         .await;
     Ok(Json(ChannelResponse {
         channel_id: channel_id.as_str().to_owned(),
-        expires_at: crate::store::deadline(now, enrollment.channels().ttl()).to_string(),
+        expires_in: enrollment.channels().ttl().as_secs().unsigned_abs(),
     }))
 }
 

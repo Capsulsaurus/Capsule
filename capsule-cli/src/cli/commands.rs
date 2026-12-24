@@ -437,6 +437,22 @@ pub(crate) enum TrashCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum SyncCommands {
+    /// Drop an entry of the feed that is held because nothing can verify it, such as one that
+    /// claims to be from a newer version of Capsule and that no version reads. Local only: what
+    /// verified is never dropped, and an entry the server serves again is held again
+    Forget {
+        /// The asset the entry is of, as `capsule sync` and `capsule list` print it
+        #[arg(value_name = "ASSET")]
+        asset: String,
+        /// The entry to drop, by the hash `capsule sync --json` gives; needed only when the asset
+        /// has several
+        #[arg(long, value_name = "HASH")]
+        entry: Option<String>,
+        /// Print the dropped entry as one JSON document on stdout: its asset, hash, reason and
+        /// detail, and how many entries of the asset are still held
+        #[arg(long)]
+        json: bool,
+    },
     /// Give the server back the signed manifests this library holds and its feed no longer
     /// lists, after it rebuilt this library's index. Manifests only: no bytes are uploaded
     Reannounce {

@@ -5,52 +5,13 @@
 //! `409 error.sync.cursor_stale`, resyncs from zero, and runs this; it also runs on demand. The
 //! network half is [`crate::remote::reannounce`], over the SDK's
 //! [`reannounce_behind`](capsule_sdk::sync::reannounce::reannounce_behind); this module is
-//! the pure half: which manifests the library holds, and the `--json` report of what the server
-//! answered.
+//! the `--json` report of what the server answered.
 //!
 //! A deleted asset is announced like any other: a rebuild that lost a delete brings the asset
 //! back, and only a client holding the delete knows.
 
-use std::collections::HashSet;
-
-use capsule_core::crypto::provenance::ProvenanceRecord;
-use capsule_library::lifecycle::{LifecycleError, Workspace};
 use capsule_sdk::sync::reannounce::{HeldManifest, ReannounceOutcome, ReannounceResult};
 use serde::Serialize;
-
-/// Every asset's chain-head provenance record, deleted assets included, with the records its
-/// chain has moved past.
-///
-/// The record is the chain head in the canonical CBOR the feed serves back as `manifest_cbor`
-/// (the encoding an upload's `provenance` blob uses for the create, [`Workspace::upload_bundle`]),
-/// so the server's chain head is its hash. Re-announce sends manifests only, so it never reads
-/// an original.
-///
-/// # Errors
-///
-/// [`LifecycleError::Cbor`] when a record does not encode, which is a corrupt library.
-pub fn held_manifests(workspace: &Workspace) -> Result<Vec<HeldManifest>, LifecycleError> {
-    let mut held = Vec::new();
-    for asset_id in workspace.asset_ids() {
-        let Some(asset) = workspace.asset(&asset_id) else {
-            continue;
-        };
-        let Some((head, before)) = asset.chain.records().split_last() else {
-            continue;
-        };
-        let manifest = capsule_core::cbor::to_canonical_vec(head)
-            .map_err(|e| LifecycleError::Cbor(format!("encoding the provenance record: {e}")))?;
-        held.push(HeldManifest {
-            asset_id: asset_id.to_string(),
-            manifest,
-            earlier: before
-                .iter()
-                .map(ProvenanceRecord::record_hash)
-                .collect::<HashSet<_>>(),
-        });
-    }
-    Ok(held)
-}
 
 /// Where one asset ended up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

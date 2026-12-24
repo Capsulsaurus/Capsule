@@ -17,12 +17,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::SealedSecret;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::drop::{LinkCaps, UploadLink, UploadLinkId};
+use jiff::Timestamp;
 use tracing::instrument;
 
 use crate::auth::Session;
 use crate::client::{
     AuthenticatedClient, ClientError, absent_unless, describe_error, is_token_failure,
 };
+use crate::deadline::{seconds_until, shown_after};
 use crate::rest;
 
 /// Why an upload-link operation did not complete.
@@ -36,6 +38,9 @@ pub enum DropLinkError {
         /// Why it was refused.
         reason: String,
     },
+    /// The link's expiry is not an RFC 3339 instant, so nothing was sent.
+    #[error("the link's expiry cannot be read: {0}")]
+    BadExpiry(String),
     /// The server refused the request, or answered a status this client does not model.
     #[error("the upload link request was refused ({status}): {detail}")]
     Refused {
@@ -68,6 +73,7 @@ impl DropLinkError {
             Self::Refused { code, .. } => code.as_deref(),
             Self::UpgradeRequired(refusal) => Some(refusal.error_code()),
             Self::InvalidBaseUrl { .. }
+            | Self::BadExpiry(_)
             | Self::Unauthorized
             | Self::BadAnswer(_)
             | Self::Transport(_) => None,
@@ -134,10 +140,9 @@ pub struct ProvisionedLink {
     pub sealed_drop_key: ListedDropKey,
 }
 
-impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
-    type Error = DropLinkError;
-
-    fn try_from(wire: rest::types::UploadLinkResponse) -> Result<Self, DropLinkError> {
+impl ProvisionedLink {
+    /// Read `wire`, with its expiry placed on this device's clock at `now`.
+    fn read(wire: rest::types::UploadLinkResponse, now: Timestamp) -> Result<Self, DropLinkError> {
         let link = UploadLinkId::from_hex(&wire.opaque_id)
             .ok_or(DropLinkError::BadAnswer("the opaque id is malformed"))?;
         Ok(Self {
@@ -145,7 +150,10 @@ impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
             created_at: wire.created_at,
             revoked_at: wire.revoked_at.into_option(),
             caps: LinkCaps {
-                expires_at: wire.expires_at.into_option(),
+                expires_at: wire
+                    .expires_in
+                    .into_option()
+                    .map(|seconds| shown_after(now, seconds)),
                 max_total_bytes: wire.max_total_bytes.into_option(),
                 max_file_count: wire.max_file_count.into_option(),
                 max_file_size: wire.max_file_size.into_option(),
@@ -162,13 +170,27 @@ impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
 /// The `POST /v1/drops/links` body for `link`.
 ///
 /// The Drop Key's public half and the passphrase salt are not in it: a server that had them could
-/// make drops of its own look like a guest's, or try passphrases.
-#[must_use]
-pub fn provision_request(link: &UploadLink) -> rest::types::ProvisionLinkRequest {
-    rest::types::ProvisionLinkRequest {
+/// make drops of its own look like a guest's, or try passphrases. The expiry goes as the seconds
+/// left at `now`, on the clock it was set on.
+///
+/// # Errors
+///
+/// [`DropLinkError::BadExpiry`] when the link's expiry is not RFC 3339.
+pub fn provision_request(
+    link: &UploadLink,
+    now: Timestamp,
+) -> Result<rest::types::ProvisionLinkRequest, DropLinkError> {
+    let expires_in = link
+        .caps
+        .expires_at
+        .as_deref()
+        .map(|expiry| seconds_until(expiry, now))
+        .transpose()
+        .map_err(|error| DropLinkError::BadExpiry(error.to_string()))?;
+    Ok(rest::types::ProvisionLinkRequest {
         opaque_id: link.link_id.to_hex(),
         crypto_suite_id: CRYPTO_SUITE_ID,
-        expires_at: absent_unless(link.caps.expires_at.clone()),
+        expires_in: absent_unless(expires_in),
         max_total_bytes: absent_unless(link.caps.max_total_bytes),
         max_file_count: absent_unless(link.caps.max_file_count),
         max_file_size: absent_unless(link.caps.max_file_size),
@@ -179,7 +201,7 @@ pub fn provision_request(link: &UploadLink) -> rest::types::ProvisionLinkRequest
                 .map(|gate| BASE64.encode(gate.verifier)),
         ),
         sealed_drop_key: BASE64.encode(link.sealed_drop_key.to_bytes()),
-    }
+    })
 }
 
 /// The URL a guest opens: `{origin}/u/{opaque_id}#{fragment}`.
@@ -232,7 +254,7 @@ impl DropLinkClient {
                 rest::ProvisionLinkParamsRequired {
                     x_capsule_protocol: PROTOCOL_VERSION.into(),
                 },
-                provision_request(link),
+                provision_request(link, Timestamp::now())?,
             )
             .await
             .map_err(|error| refusal(error, provision_problem))?
@@ -263,7 +285,11 @@ impl DropLinkClient {
             .into_inner()
             .links;
         tracing::debug!(links = links.len(), "upload links listed");
-        links.into_iter().map(ProvisionedLink::try_from).collect()
+        let now = Timestamp::now();
+        links
+            .into_iter()
+            .map(|link| ProvisionedLink::read(link, now))
+            .collect()
     }
 
     /// Revoke the caller's `link`. The server answers the same whether the link was the caller's,

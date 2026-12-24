@@ -212,7 +212,7 @@ pub struct ManifestCore {
     /// DSK produced [`AssetManifest::device_sig`], or step 8 of
     /// [`verify_asset`](crate::crypto::verify_asset::verify_asset) rejects the manifest. The
     /// server mirrors the resolvable half key-free as invariant 7 — the device must be in the
-    /// *calling* account's published directory, with `added_at` before the manifest's timestamp.
+    /// *calling* account's published directory, unrevoked, in the version in force at receipt.
     pub created_by_device: Uuid,
     /// Producing client version string.
     pub client_version: String,

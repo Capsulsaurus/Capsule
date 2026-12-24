@@ -13,7 +13,7 @@ use capsule_cli::session::SessionStore;
 use capsule_core::crypto::keys::{Account, HybridVerifyingKey, MasterKey, PersistedAlbum};
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_e2e::fixtures::synthetic_jpeg;
-use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::net::ConnectionClass;
@@ -53,7 +53,6 @@ impl Scene {
             sync_endpoint: server.base_url().to_owned(),
             upload_endpoint: server.upload_base(),
             albums_endpoint: server.albums_base(),
-            protocol_version: PROTOCOL_VERSION.to_owned(),
         };
         let mut secret = String::new();
         remote::auth_escrow(

@@ -31,9 +31,7 @@ halves. The server holds no key, so its checks are structural: sizes, hashes, ve
 signatures it can verify with public keys. The client holds the keys, so it alone can say whether a record was
 authorized and whether bytes open.
 
-Four limits are worth knowing before reading further. The server and the client both compare a device's enrolment time
-with a time the signer asserts and can choose ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)
-for the server; the client half is :rule[C2]). The server recomputes a content address with the client's own hasher, so a fault they share passes. No v1
+Three limits are worth knowing before reading further. The server recomputes a content address with the client's own hasher, so a fault they share passes. No v1
 client decodes in a sandbox. And no response body is capped after decoding.
 
 ```mermaid title="Where each group of checks runs on a write"
@@ -58,7 +56,7 @@ _Failed_ means the session ends as `FailedProcessing`. One test is named per che
 | 4   | size bounds                                 | 400, 413           | Built                                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_4_refuses_zero_and_the_over_large`                          |
 | 5   | content type                                | 400                | Built                                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_5_refuses_a_content_type_outside_the_closed_enum`           |
 | 6   | album, capability and pin                   | 403                | Built                                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_6_compares_the_request_against_the_albums_pin_not_its_own`  |
-| 7   | device in the directory in force            | 403                | Partly [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)                  | `capsule-server/tests/upload.rs::a_manifest_naming_a_revoked_device_is_refused`                                     |
+| 7   | device in the directory in force            | 403                | Built                                                                                | `capsule-server/tests/upload.rs::a_manifest_naming_a_revoked_device_is_refused`                                     |
 | 8   | gross clock drift                           | 400                | Built                                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_8_refuses_a_grossly_drifted_timestamp`                      |
 | 9   | chunk range admission                       | 409                | Built                                                                                | `capsule-server/src/upload/chunk/tests.rs::an_overlap_is_a_conflict_and_says_whether_it_is_in_flight`               |
 | 10  | chunk shape                                 | 400, 413, 415      | Built                                                                                | `capsule-server/src/upload/chunk/tests.rs::every_range_sits_on_the_grid_and_only_the_last_may_be_short`             |
@@ -177,13 +175,13 @@ A client runs these before it applies any received data. Skipping one makes a cl
 C1. `verify_asset` ([](/design/cryptography/write-authorization/)) runs on every asset manifest, and a failure
 quarantines the asset. This includes that the epoch is one the album's authority attests.
 
-C2 (planned #1533). No client check compares a self-asserted time with a device's enrolment or revocation. Today
-`verify_asset` and `verify_derivative` both compare one with `added_at`. That proves nothing, since the signer picks the
-time, and it refuses an honest record from a device whose clock runs behind.
+C2. No client check compares a self-asserted time with a device's enrolment or revocation. That would prove nothing,
+since the signer picks the time, and it would refuse an honest record from a device whose clock runs behind.
 
-C3 (planned #1634). A structure whose `sidecar_schema` is above the client's maximum, or whose `protocol_version` is above the one it
-implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema, which is
-shown as needing an update. An older or malformed one is refused. Today the schema halves hold, and the protocol date is read only from the unsigned feed entry, which refuses the whole page.
+C3. A structure whose `sidecar_schema` is above the client's maximum, or whose signed `protocol_version` is above the one it
+implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema. Each is
+shown as needing an update. An older schema or a malformed date is refused. Only the signed date is judged. The one beside a
+feed entry is the server's word and holds back nothing.
 
 C4. An unknown closed-enum value is refused, and the bytes are kept without the value being applied.
 
@@ -337,7 +335,8 @@ A6. A lifecycle manifest and its provenance are the same act, because the entry 
 
 The index names one test for each server check. For the rest:
 
-- :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
+- :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_of_a_later_protocol_date_is_held`, `capsule-cli/src/remote/tests.rs::an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
+- :rule[C2]: `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`.
 - :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
 - :rule[C6]: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. :rule[C7]: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
 - :rule[C10]: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. :rule[C11]: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
@@ -349,6 +348,5 @@ The index names one test for each server check. For the rest:
 
 ## Gaps
 
-- **7** reads `added_at` instead of the directory version in force at receipt ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 - **36** covers the original and the metadata blob. Derivative manifests are stored unread ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - Derivative manifests reach the index without their signer being checked ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).

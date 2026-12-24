@@ -159,11 +159,10 @@ impl MockServer {
         format!("http://{addr}")
     }
 
-    pub(crate) fn client(&self, protocol: &str) -> UploadClient {
+    pub(crate) fn client(&self) -> UploadClient {
         let transport = UploadTransport::with_static_token(
             reqwest::Client::new(),
             self.base_url(),
-            protocol,
             StaticToken("test-token".into()),
         );
         UploadClient::new(transport)

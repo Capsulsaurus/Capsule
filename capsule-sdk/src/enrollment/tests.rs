@@ -36,11 +36,11 @@ async fn relay(drains: Vec<MockResponse>) -> (MockServer, Arc<Mutex<Vec<String>>
                 "code": "full-code",
                 "text_fallback": "12345678",
                 "channel_id": "the-channel",
-                "expires_at": "2026-01-01T00:10:00Z",
+                "expires_in": 600,
             })),
             ("POST", "/v1/auth/devices/enroll/redeem") => created(json!({
                 "channel_id": "the-channel",
-                "expires_at": "2026-01-01T00:10:00Z",
+                "expires_in": 600,
             })),
             ("GET", _) => drains.lock().unwrap().pop_front().expect("an answer left"),
             _ => MockResponse::new(204, "No Content"),

@@ -60,6 +60,7 @@ use tracing::instrument;
 
 use crate::client::wire::{Failed, Pace, Screening, Wire, root_of};
 use crate::client::{EXPIRED_TOKEN_CODE, absent_unless, problem_code};
+use crate::deadline::instant_after;
 use crate::net::negotiation::UpgradeRequired;
 use crate::net::{ExchangeProgress, RequestBounds};
 use crate::rest;
@@ -362,7 +363,7 @@ impl Endpoint {
 
 /// What a sign-in, a registration or a refresh is answered with.
 ///
-/// `expires_by` is the **absolute** Unix-seconds expiry of the access token. Only a password
+/// `expires_in` is how many seconds the access token is honoured for. Only a password
 /// sign-in or a registration returns a device token.
 type TokenResponseBody = rest::types::TokenResponse;
 
@@ -373,23 +374,17 @@ type TokenResponseBody = rest::types::TokenResponse;
 struct TokenSet {
     access_token: SecretString,
     refresh_token: SecretString,
-    /// Absolute instant the access token expires (server `expires_by`).
+    /// When the access token expires on this device's clock: `expires_in` after its answer arrived.
     access_expires_at: Timestamp,
 }
 
 impl TokenSet {
-    fn from_wire(endpoint: Endpoint, body: TokenResponseBody) -> Result<Self, AuthError> {
-        let access_expires_at = Timestamp::from_second(body.expires_by as i64).map_err(|e| {
-            AuthError::MalformedResponse {
-                endpoint: endpoint.name(),
-                reason: format!("invalid expires_by {}: {e}", body.expires_by),
-            }
-        })?;
-        Ok(Self {
+    fn received(body: TokenResponseBody, now: Timestamp) -> Self {
+        Self {
             access_token: body.access_token.into(),
             refresh_token: body.refresh_token.into(),
-            access_expires_at,
-        })
+            access_expires_at: instant_after(now, body.expires_in),
+        }
     }
 }
 
@@ -402,7 +397,7 @@ pub struct PersistedSession {
     pub access_token: SecretString,
     /// The current refresh token.
     pub refresh_token: SecretString,
-    /// Absolute access-token expiry, Unix seconds (server `expires_by`).
+    /// When the access token expires on this device's clock, Unix seconds.
     pub access_expires_at_unix: i64,
 }
 
@@ -423,7 +418,7 @@ fn server_root(base_url: &str) -> Result<String, AuthError> {
 ///
 /// The platform sends the person to `authorization_url`, receives the provider's redirect at
 /// the `redirect_uri` it named, and hands this value with the redirect's `state` and `code` to
-/// [`AuthClient::complete_oidc_login`]. Good once, and until `expires_by`.
+/// [`AuthClient::complete_oidc_login`]. Good once, and for `expires_in`.
 ///
 /// It is the client's half of the ceremony, and the client must keep it — in memory, or in the
 /// platform's secure storage where the browser leg can outlive the process — because the
@@ -443,8 +438,8 @@ pub struct OidcAuthorization {
     /// secret itself, so a `state` and `code` that some other client began — an attacker's,
     /// carried to this one — cannot be completed here.
     pub binding: SecretString,
-    /// The absolute Unix-seconds instant the ceremony stops being redeemable.
-    pub expires_by: u64,
+    /// How long the ceremony can be redeemed, in seconds from when it began.
+    pub expires_in: u64,
 }
 
 /// How much a `slow_down` raises a device sign-in's polling interval by (RFC 8628 §3.5). The
@@ -457,7 +452,7 @@ pub const DEVICE_SLOW_DOWN_STEP_SECS: u64 = 5;
 /// `verification_uri_complete` as a link or QR code — and polls
 /// [`AuthClient::poll_oidc_device_login`] with this value, waiting `interval_secs` before the
 /// first poll and between every poll, until it answers something other than
-/// [`OidcDevicePoll::Pending`] or `expires_by` passes. On [`OidcDevicePoll::SlowDown`], call
+/// [`OidcDevicePoll::Pending`] or `expires_in` passes. On [`OidcDevicePoll::SlowDown`], call
 /// [`slow_down`](Self::slow_down) before waiting again.
 ///
 /// Keep it as an [`OidcAuthorization`] is kept: the `binding` is what the server checks on every
@@ -475,8 +470,8 @@ pub struct OidcDeviceAuthorization {
     pub verification_uri_complete: Option<String>,
     /// How many seconds to wait before each poll, raised by [`slow_down`](Self::slow_down).
     pub interval_secs: u64,
-    /// The absolute Unix-seconds instant the ceremony stops being honoured.
-    pub expires_by: u64,
+    /// How long the ceremony is honoured, in seconds from when it began.
+    pub expires_in: u64,
 }
 
 impl OidcDeviceAuthorization {
@@ -554,8 +549,8 @@ pub enum LoginOutcome {
         /// [`verify_second_factor`](AuthClient::verify_second_factor). Good once, and for five
         /// minutes.
         mfa_token: SecretString,
-        /// The absolute Unix-seconds instant the challenge stops being honoured.
-        expires_by: u64,
+        /// How long the challenge is honoured, in seconds from the sign-in.
+        expires_in: u64,
     },
 }
 
@@ -724,11 +719,11 @@ impl AuthClient {
                 tracing::info!("the sign-in needs a second factor");
                 LoginOutcome::SecondFactorRequired {
                     mfa_token: SecretString::from(challenge.mfa_token),
-                    expires_by: challenge.expires_by,
+                    expires_in: challenge.expires_in,
                 }
             }
             rest::LoginUserResponse::Status200(pair) => {
-                let session = self.signed_in(Endpoint::Login, *pair)?;
+                let session = self.signed_in(*pair);
                 tracing::info!("the sign-in succeeded; session established");
                 LoginOutcome::Session(session)
             }
@@ -824,7 +819,7 @@ impl AuthClient {
             authorization_url: body.authorization_url,
             state: SecretString::from(body.state),
             binding,
-            expires_by: body.expires_by,
+            expires_in: body.expires_in,
         })
     }
 
@@ -864,11 +859,11 @@ impl AuthClient {
                 tracing::info!("the identity provider sign-in needs a second factor");
                 Ok(LoginOutcome::SecondFactorRequired {
                     mfa_token: SecretString::from(challenge.mfa_token),
-                    expires_by: challenge.expires_by,
+                    expires_in: challenge.expires_in,
                 })
             }
             rest::CompleteOidcLoginResponse::Status200(pair) => {
-                let session = self.signed_in(Endpoint::OidcCallback, *pair)?;
+                let session = self.signed_in(*pair);
                 tracing::info!("the identity provider sign-in succeeded; session established");
                 Ok(LoginOutcome::Session(session))
             }
@@ -938,7 +933,7 @@ impl AuthClient {
             authorization_url: body.authorization_url,
             state: SecretString::from(body.state),
             binding,
-            expires_by: body.expires_by,
+            expires_in: body.expires_in,
         })
     }
 
@@ -1074,7 +1069,7 @@ impl AuthClient {
             verification_uri: body.verification_uri,
             verification_uri_complete: body.verification_uri_complete.into_option(),
             interval_secs: body.interval,
-            expires_by: body.expires_by,
+            expires_in: body.expires_in,
         })
     }
 
@@ -1144,11 +1139,11 @@ impl AuthClient {
                 tracing::info!("the device sign-in needs a second factor");
                 LoginOutcome::SecondFactorRequired {
                     mfa_token: SecretString::from(challenge.mfa_token),
-                    expires_by: challenge.expires_by,
+                    expires_in: challenge.expires_in,
                 }
             }
             rest::PollOidcDeviceLoginResponse::Status200(pair) => {
-                let session = self.signed_in(Endpoint::OidcDevicePoll, *pair)?;
+                let session = self.signed_in(*pair);
                 tracing::info!("the device sign-in succeeded; session established");
                 LoginOutcome::Session(session)
             }
@@ -1185,7 +1180,7 @@ impl AuthClient {
             )
             .await;
         let body = upkept(Endpoint::VerifyTotp, &wire, answer)?.into_inner();
-        let session = self.signed_in(Endpoint::VerifyTotp, body)?;
+        let session = self.signed_in(body);
         tracing::info!("second factor accepted; session established");
         Ok(session)
     }
@@ -1223,7 +1218,7 @@ impl AuthClient {
             )
             .await;
         let body = upkept(Endpoint::Register, &wire, answer)?.into_inner();
-        let session = self.signed_in(Endpoint::Register, body)?;
+        let session = self.signed_in(body);
         tracing::info!("registration succeeded; session established");
         Ok(session)
     }
@@ -1250,14 +1245,14 @@ impl AuthClient {
     }
 
     /// The session a sign-in opened, with the device token it came with.
-    fn signed_in(&self, endpoint: Endpoint, body: TokenResponseBody) -> Result<Session, AuthError> {
+    fn signed_in(&self, body: TokenResponseBody) -> Session {
         let device_token = body
             .device_token
             .as_option()
             .cloned()
             .map(SecretString::from);
-        let tokens = TokenSet::from_wire(endpoint, body)?;
-        Ok(self.session_with_tokens(tokens, device_token))
+        let tokens = TokenSet::received(body, self.clock.now());
+        self.session_with_tokens(tokens, device_token)
     }
 
     fn session_with_tokens(&self, tokens: TokenSet, device_token: Option<SecretString>) -> Session {
@@ -1554,7 +1549,7 @@ impl Session {
                     | rest::ChangeAccountIdError::Status503(problem) => Some(*problem),
                 })
             })?;
-        let tokens = TokenSet::from_wire(Endpoint::ChangeAccountId, answer.into_inner())?;
+        let tokens = TokenSet::received(answer.into_inner(), self.clock.now());
         // Under the gate, so no refresh of the spent pair overwrites the new one.
         let _gate = self.inner.refresh_gate.lock().await;
         *self.inner.tokens.write().await = Some(tokens);
@@ -1692,10 +1687,8 @@ impl Session {
                 refresh_token: refresh_token.expose_secret().to_owned(),
             })
             .await;
-        TokenSet::from_wire(
-            Endpoint::Refresh,
-            upkept(Endpoint::Refresh, &wire, answer)?.into_inner(),
-        )
+        let body = upkept(Endpoint::Refresh, &wire, answer)?.into_inner();
+        Ok(TokenSet::received(body, self.clock.now()))
     }
 }
 

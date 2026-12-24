@@ -332,9 +332,7 @@ impl fmt::Debug for RefreshRequest {
 
 /// A freshly issued token pair.
 ///
-/// The field names and `expires_by`'s meaning are a live client contract — `capsule-sdk`'s
-/// `TokenResponseBody` reads exactly these — so they are preserved verbatim from the Salvo
-/// surface. `Debug` is hand-written; both tokens are bearer credentials.
+/// `Debug` is hand-written; both tokens are bearer credentials.
 ///
 /// `Deserialize` is derived so the suite reads the pair back through the same type the server
 /// wrote — a test that pulled `access_token` out of a `serde_json::Value` would still pass if
@@ -350,11 +348,8 @@ pub struct TokenResponse {
     /// Always `Bearer`.
     pub token_type: String,
 
-    /// The **absolute** Unix-seconds instant `access_token` stops being honoured.
-    ///
-    /// Absolute rather than a duration, which is what the field has always carried despite its
-    /// name; the SDK depends on it.
-    pub expires_by: u64,
+    /// How long `access_token` is honoured, in seconds from this answer.
+    pub expires_in: u64,
 
     /// A token for this device to present at its next sign-in to this address.
     ///
@@ -382,7 +377,7 @@ impl fmt::Debug for TokenResponse {
             .field("access_token", &"<redacted>")
             .field("refresh_token", &"<redacted>")
             .field("token_type", &self.token_type)
-            .field("expires_by", &self.expires_by)
+            .field("expires_in", &self.expires_in)
             .field(
                 "device_token",
                 &self.device_token.as_ref().map(|_| "<redacted>"),
@@ -397,9 +392,7 @@ impl From<IssuedTokens> for TokenResponse {
             access_token: issued.access_token,
             refresh_token: issued.refresh_token,
             token_type: "Bearer".to_owned(),
-            // A pre-epoch deadline is not representable and would mean a token that expired
-            // before Unix time began; reporting `0` says "already expired", which is true.
-            expires_by: u64::try_from(issued.access_expires_at.as_second()).unwrap_or(0),
+            expires_in: issued.access_expires_in,
             device_token: None,
         }
     }
@@ -900,7 +893,7 @@ pub async fn login_user(
         return Ok(LoginReply::SecondFactorRequired(
             crate::routes::totp::SecondFactorChallenge {
                 mfa_token: issued.token,
-                expires_by: u64::try_from(issued.expires_at.as_second()).unwrap_or(0),
+                expires_in: issued.expires_in,
             },
         ));
     }
@@ -1476,8 +1469,8 @@ pub async fn reauthenticate(
 pub struct RevokeChallengeResponse {
     /// The single-use token. Burned on the first attempt, successful or not.
     pub challenge: String,
-    /// When it stops being redeemable, RFC 3339.
-    pub expires_at: String,
+    /// How long it can be redeemed, in seconds from this answer.
+    pub expires_in: u64,
 }
 
 /// A master-key proof over an issued challenge.
@@ -1631,7 +1624,7 @@ pub async fn revoke_all_challenge(
     tracing::info!(user_id = %user, "issued a revoke-all challenge");
     Ok(Json(RevokeChallengeResponse {
         challenge: token.as_str().to_owned(),
-        expires_at: crate::store::deadline(issued_at, auth.challenges().ttl()).to_string(),
+        expires_in: auth.challenges().ttl().as_secs().unsigned_abs(),
     }))
 }
 

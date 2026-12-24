@@ -18,8 +18,9 @@
 //!   caller's own devices signed;
 //! - the caller may write to the manifest's album, and the manifest carries the album's pin
 //!   (invariant 6);
-//! - `created_by_device` is in the caller's published directory, added no later than the
-//!   manifest's timestamp (invariant 7).
+//! - `created_by_device` is listed and unrevoked in the caller's directory in force now, because
+//!   now is when the server receives it (invariant 7). A manifest a since-revoked device signed is
+//!   refused: nothing it carries proves which came first.
 //!
 //! The clock-drift check (invariant 8) is deliberately not run: a manifest being re-announced is
 //! old by definition. Signatures are not checked, as they are not on an upload: the server is
@@ -253,7 +254,7 @@ pub async fn reannounce(
         return Ok(held(&row, &owner, &album, asset));
     }
 
-    let chain = match walk(context.upload, head, head_hash).await? {
+    let chain = match walk(context.upload, &owner, &album, head, head_hash).await? {
         Ok(chain) => chain,
         Err(Walk::Missing(address)) => {
             tracing::info!(%asset, %address, "a manifest the head chains onto is not in the store");
@@ -310,25 +311,18 @@ async fn authorize(
         tracing::debug!(%asset, %album, "the manifest's pin is not the album's");
         return Ok(None);
     }
-    let added_at = upload
+    let signer = upload
         .authority()
-        .device_added_at(caller, head.core.created_by_device)
+        .device_in_force(caller, head.core.created_by_device)
         .await
         .map_err(|error| Unavailable(error.to_string()))?;
-    let signed_at = head.core.timestamp.parse::<Timestamp>().ok();
-    match (added_at, signed_at) {
-        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(WritePrecondition {
-            uploader: caller.clone(),
-            device: head.core.created_by_device,
-            album: album.clone(),
-            owner: owner_id,
-            protocol_pin,
-        })),
-        _ => {
-            tracing::debug!(%asset, "the signing device is not in the caller's directory at the manifest's time");
-            Ok(None)
-        }
-    }
+    Ok(signer.map(|signer| WritePrecondition {
+        uploader: caller.clone(),
+        device: signer.device(),
+        album: album.clone(),
+        owner: owner_id,
+        protocol_pin,
+    }))
 }
 
 /// The answer for an asset the index already holds.
@@ -349,7 +343,9 @@ fn held(row: &AssetRow, owner: &OwnerId, album: &AlbumId, asset: AssetId) -> Ans
 
 /// Why a chain could not be walked.
 enum Walk {
-    /// A manifest the chain needs is not in the store.
+    /// A manifest the chain needs is not one this caller's asset has here: the store lacks it, or
+    /// holds something else at its address, or files it under somebody else. One answer for all of
+    /// them, because the address is only what the caller wrote down.
     Missing(ContentAddress),
     /// The chain is not one a client could have written.
     Malformed(&'static str),
@@ -394,8 +390,13 @@ impl Chain {
 /// superseded chain, which the scrub walks back to a `create` and the collector
 /// counts as referenced. A row restored with only part of it would read as a broken chain, and
 /// the manifests left out would be collected as orphans.
+///
+/// A predecessor's address is the caller's word, so the walk says of one only that this asset has
+/// no manifest there, never whether the store holds something else ([`Walk::Missing`]).
 async fn walk(
     upload: &UploadContext,
+    owner: &OwnerId,
+    album: &AlbumId,
     head: AssetManifest,
     head_hash: Hash32,
 ) -> Result<Result<Chain, Walk>, Unavailable> {
@@ -433,6 +434,9 @@ async fn walk(
             return Ok(Err(Walk::Malformed("a non-create names no predecessor")));
         };
         let address = address_of(prior)?;
+        if filed_elsewhere(upload, owner, album, &address).await? {
+            return Ok(Err(Walk::Missing(address)));
+        }
         let parsed = manifest::read(upload.blobs(), &address)
             .await
             .map_err(|error| Unavailable(format!("read a prior manifest: {error}")))?;
@@ -440,14 +444,13 @@ async fn walk(
             None => return Ok(Err(Walk::Missing(address))),
             Some(Err(fault)) => {
                 tracing::debug!(%address, fault = fault.as_str(), "a prior manifest is not usable");
-                return Ok(Err(Walk::Malformed("a prior manifest is not usable")));
+                return Ok(Err(Walk::Missing(address)));
             }
             Some(Ok(previous)) => previous,
         };
         if manifest::check_structure(&previous).is_err() || previous.core.file_id != file_id {
-            return Ok(Err(Walk::Malformed(
-                "a prior manifest belongs to another asset",
-            )));
+            tracing::debug!(%address, "a prior manifest is not one of this asset");
+            return Ok(Err(Walk::Missing(address)));
         }
         walked.push(Walked {
             manifest: previous,
@@ -496,12 +499,16 @@ async fn assemble(
         if sizes.contains_key(address) || missing.contains(address) {
             continue;
         }
-        match upload
-            .blobs()
-            .claim(address)
-            .await
-            .map_err(|error| Unavailable(format!("stat a named blob: {error}")))?
-        {
+        let stat = if filed_elsewhere(upload, owner, album, address).await? {
+            None
+        } else {
+            upload
+                .blobs()
+                .claim(address)
+                .await
+                .map_err(|error| Unavailable(format!("stat a named blob: {error}")))?
+        };
+        match stat {
             Some(stat) => {
                 sizes.insert(address.clone(), stat.size);
             }
@@ -579,6 +586,34 @@ async fn assemble(
     }))
 }
 
+/// Whether `address` is a blob of assets in other albums or of other owners, and of none in this
+/// album.
+///
+/// A manifest names blobs by address, which anyone who has seen one can write down. The receipts
+/// that would show who sent the bytes may be what the rebuild lost, so a re-announcement is held to
+/// what the index still knows: bytes filed under somebody else are answered as bytes the store
+/// lacks, and the client that really has them uploads them (#1785).
+async fn filed_elsewhere(
+    upload: &UploadContext,
+    owner: &OwnerId,
+    album: &AlbumId,
+    address: &ContentAddress,
+) -> Result<bool, Unavailable> {
+    let references = upload
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| Unavailable(format!("look up a named blob: {error}")))?;
+    let elsewhere = !references.is_empty()
+        && !references
+            .iter()
+            .any(|reference| &reference.owner_id == owner && &reference.album_id == album);
+    if elsewhere {
+        tracing::info!(%owner, %album, %address, "a re-announced manifest names a blob filed under another album");
+    }
+    Ok(elsewhere)
+}
+
 /// The retention floor a `delete` signed, when it signs a readable one. Absent is never purged.
 fn retention_floor(delete: &AssetManifest) -> Option<Timestamp> {
     delete
@@ -612,7 +647,8 @@ async fn advance(
     bytes: &[u8],
 ) -> Result<Answer, Unavailable> {
     let asset = row.asset_id.clone();
-    let chain = match walk(context.upload, head, hash_bytes(bytes)).await? {
+    let (owner, album) = (&authority.owner, &authority.album);
+    let chain = match walk(context.upload, owner, album, head, hash_bytes(bytes)).await? {
         Ok(chain) => chain,
         Err(Walk::Missing(address)) => {
             return Ok(Answer::MissingBlobs {
@@ -654,8 +690,16 @@ async fn advance(
         let metadata = match core.metadata_blob_hash {
             Some(hash) if action == OpAction::MetadataUpdate => {
                 let address = address_of(hash)?;
-                let stat = context.upload.blobs().claim(&address).await;
-                match stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))? {
+                let elsewhere =
+                    filed_elsewhere(context.upload, &authority.owner, &authority.album, &address)
+                        .await?;
+                let stat = if elsewhere {
+                    None
+                } else {
+                    let stat = context.upload.blobs().claim(&address).await;
+                    stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))?
+                };
+                match stat {
                     Some(stat) => Some(OpBlob {
                         address,
                         size: stat.size,

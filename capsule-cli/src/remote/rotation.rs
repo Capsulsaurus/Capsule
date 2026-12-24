@@ -3,11 +3,11 @@
 //!
 //! Closing an epoch fixes what it admitted, so the device that closes one must have read the
 //! account's feed to its head. The feed is read page by page, and every create of an album that is
-//! due and that the library does not hold is verified as it comes. The read ends with a page that
-//! holds nothing more, asked for after the last create was judged, so a create that arrives
-//! meanwhile is on a page of its own. Where the feed cannot be read, or holds a create that may
-//! still verify, the album stays at its epoch and the summary says so. The push itself has done its
-//! work by then and does not fail for it.
+//! due, or of a photo the library holds and cannot read, and that the library does not hold is
+//! verified as it comes. The read ends with a page that holds nothing more, asked for after the
+//! last create was judged, so a create that arrives meanwhile is on a page of its own. Where the
+//! feed cannot be read, or holds a create that may still verify, the album stays at its epoch and
+//! the summary says so. The push itself has done its work by then and does not fail for it.
 
 use std::collections::HashSet;
 
@@ -42,7 +42,7 @@ pub struct RotationWait {
 pub enum RotationWaitReason {
     /// The account's device list or its feed could not be read to the end.
     FeedUnread,
-    /// The feed holds photos of the album that this device could not verify yet.
+    /// The feed or the library holds photos of the album that this device could not verify yet.
     CreatesUnsettled,
     /// The album's keys do not let this device open an epoch.
     Refused,
@@ -95,7 +95,8 @@ impl PushSummary {
             .into_iter()
             .map(|(album_id, error)| {
                 let reason = match error {
-                    LifecycleError::CreatesUnsettled { .. } => RotationWaitReason::CreatesUnsettled,
+                    LifecycleError::CreatesUnsettled { .. }
+                    | LifecycleError::CreatesUnread { .. } => RotationWaitReason::CreatesUnsettled,
                     _ => RotationWaitReason::Refused,
                 };
                 RotationWait::new(album_id, reason, error)
@@ -124,7 +125,7 @@ async fn feed_creates(
     let chains = blob_source(remote, session.clone());
     let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
-    let mut state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), Vec::new());
+    let mut state = SyncState::restore(SyncCursor::start(), Vec::new());
     let mut feed = FeedCreates::default();
     loop {
         let page = consumer
@@ -134,7 +135,13 @@ async fn feed_creates(
             return Ok(Some(feed));
         }
         for entry in &page.entries {
-            let album = feed_asset_uuid(&entry.album_id).filter(|album| due.contains(album));
+            // A photo the library holds and cannot read keeps every album waiting that it may be of,
+            // so what the feed says of it counts whatever album the feed gives.
+            let unread = || {
+                feed_asset_uuid(&entry.asset_id).is_some_and(|asset| workspace.is_unread(&asset))
+            };
+            let album =
+                feed_asset_uuid(&entry.album_id).filter(|album| due.contains(album) || unread());
             if let Some(album) = album {
                 note_entry(workspace, &chains, &fetcher, &mut feed, album, entry).await?;
             }

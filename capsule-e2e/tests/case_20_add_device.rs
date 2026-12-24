@@ -11,7 +11,7 @@ use capsule_cli::remote::devices::{Comparison, DeviceAdded, JoinCode, device_add
 use capsule_cli::remote::{self, PushOptions, RemoteConfig, RemoteError};
 use capsule_cli::restore::{RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope};
 use capsule_cli::session::SessionStore;
-use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PROTOCOL_VERSION, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, Server};
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::net::ConnectionClass;
 use tempfile::TempDir;
@@ -47,7 +47,6 @@ impl Scene {
             sync_endpoint: server.base_url().to_owned(),
             upload_endpoint: server.upload_base(),
             albums_endpoint: server.albums_base(),
-            protocol_version: PROTOCOL_VERSION.to_owned(),
         };
         remote::push(
             &remote,

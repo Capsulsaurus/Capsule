@@ -21,7 +21,7 @@ fn the_callback_body_never_prints_its_credentials() {
     let response = OidcAuthorizationResponse {
         authorization_url: "https://idp/authorize?state=live-state".to_owned(),
         state: "live-state".to_owned(),
-        expires_by: 42,
+        expires_in: 42,
     };
     let printed = format!("{response:?}");
     assert!(!printed.contains("live-state"), "{printed}");

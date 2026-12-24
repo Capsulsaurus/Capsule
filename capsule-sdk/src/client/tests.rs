@@ -136,12 +136,12 @@ async fn serve_conn(
     Ok(())
 }
 
-fn token_json(access: &str, refresh: &str, expires_by: i64) -> String {
+fn token_json(access: &str, refresh: &str, expires_in: u64) -> String {
     serde_json::json!({
         "access_token": access,
         "refresh_token": refresh,
         "token_type": "Bearer",
-        "expires_by": expires_by,
+        "expires_in": expires_in,
     })
     .to_string()
 }
@@ -324,7 +324,7 @@ async fn a_401_is_refreshed_once_and_the_call_replayed() {
             match path.as_str() {
                 "/v1/auth/refresh" => MockResponse {
                     status: 200,
-                    body: token_json("access-2", "refresh-2", far_future()),
+                    body: token_json("access-2", "refresh-2", 3600),
                 },
                 // The first attempt is refused; the replay is honoured. A server that
                 // revoked the session mid-flight looks exactly like this.
@@ -386,7 +386,7 @@ async fn a_persistent_401_is_surfaced_after_exactly_one_replay() {
             match path.as_str() {
                 "/v1/auth/refresh" => MockResponse {
                     status: 200,
-                    body: token_json("access-2", "refresh-2", far_future()),
+                    body: token_json("access-2", "refresh-2", 3600),
                 },
                 "/v1/quota" => MockResponse {
                     status: 401,
@@ -490,7 +490,7 @@ async fn quota_answering_401(body: String) -> (MockServer, rest::Error<rest::Get
             match path.as_str() {
                 "/v1/auth/refresh" => MockResponse {
                     status: 200,
-                    body: token_json("access-2", "refresh-2", far_future()),
+                    body: token_json("access-2", "refresh-2", 3600),
                 },
                 "/v1/quota" => MockResponse { status: 401, body },
                 _ => MockResponse {
@@ -617,7 +617,7 @@ async fn an_unauthenticated_401_is_never_retried() {
             match path.as_str() {
                 "/v1/auth/refresh" => MockResponse {
                     status: 200,
-                    body: token_json("access-2", "refresh-2", far_future()),
+                    body: token_json("access-2", "refresh-2", 3600),
                 },
                 _ => MockResponse {
                     status: 401,
@@ -656,7 +656,7 @@ async fn preflight_refresh_fires_through_client() {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse {
                         status: 200,
-                        body: token_json("access-2", "refresh-2", far_future()),
+                        body: token_json("access-2", "refresh-2", 3600),
                     }
                 }
                 "/v1/quota" => MockResponse {

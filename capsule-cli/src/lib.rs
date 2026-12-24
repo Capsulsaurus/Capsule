@@ -24,6 +24,7 @@ use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, una
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
+use capsule_sdk::deadline::shown_after;
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
     EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
@@ -36,7 +37,7 @@ use eyre::{Result, eyre};
 
 use crate::i18n::error_message;
 use crate::utils::directories::{
-    get_cache_dir, get_config_dir, get_data_dir, get_session_file_path,
+    get_cache_dir, get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
 pub mod cache;
@@ -809,6 +810,14 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print!("{}", show::render(&view));
+                if ws.newer_assets().contains(&id) {
+                    let notice = format!(
+                        "This asset was {}. {}",
+                        show::MADE_BY_NEWER,
+                        show::NEWER_VERSION_ADVICE
+                    );
+                    println!("{}", notice.yellow());
+                }
             }
         }
 
@@ -1239,6 +1248,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             let ws = open_workspace(&library, passphrase_stdin)?;
             reannounce_workspace(&ws, dry_run, json).await?;
         }
+        Commands::Sync {
+            command: Some(SyncCommands::Forget { asset, entry, json }),
+            ..
+        } => sync_forget(&asset, entry.as_deref(), json).await?,
         Commands::Sync {
             command: None,
             force,
@@ -2627,6 +2640,29 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
     }
 }
 
+/// `capsule sync forget`: drop one held entry the feed served and nothing can settle.
+async fn sync_forget(asset: &str, entry: Option<&str>, json: bool) -> Result<()> {
+    let db = db::init_sqlite()
+        .await
+        .map_err(|error| eyre!("Failed to open local database: {error}"))?;
+    let forgotten = syncstore::forget(&db, asset, entry)
+        .await
+        .map_err(|error| eyre!("Forget failed: {error}"))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&forgotten)?);
+    } else {
+        println!(
+            "{}",
+            format!(
+                "{}: dropped the held entry {} ({}). {} more held. What verified stays as it was.",
+                forgotten.asset, forgotten.entry, forgotten.reason, forgotten.left
+            )
+            .yellow()
+        );
+    }
+    Ok(())
+}
+
 /// Say which assets are not listed and why, and what verifies them when no library was given.
 fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
     if !library_given {
@@ -2642,7 +2678,7 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
         "{}",
         format!(
             "{} asset(s) did not verify; `capsule list` does not show them.",
-            unverified.len()
+            syncstore::assets(unverified, |_| true)
         )
         .yellow()
     );
@@ -2657,6 +2693,7 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
     }
     for line in syncstore::server_behind_advice(unverified)
         .into_iter()
+        .chain(syncstore::newer_version_advice(unverified))
         .chain(syncstore::overdue_advice(unverified))
     {
         println!("{}", line.yellow());
@@ -2866,6 +2903,9 @@ fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
             .map_err(|e| eyre!("Failed to open signed workspace: {e}"))?,
     );
+    if let Some(store) = get_sqlite_db_path() {
+        ws.hold_newer(syncstore::newer_held(&store));
+    }
     let default_album = ws.default_album_id();
     ws.ensure_album(default_album, "Imports")
         .map_err(|e| eyre!("Failed to resolve the default album: {e}"))?;
@@ -3710,7 +3750,9 @@ async fn federation_subscribe(
     } else {
         format!(
             "Already subscribed to album {} on {}; its access now lasts until {}.",
-            entry.album_id, entry.peer, entry.expires_at
+            entry.album_id,
+            entry.peer,
+            shown_after(jiff::Timestamp::now(), entry.expires_in)
         )
     };
     println!("{}", line.green());
@@ -3745,7 +3787,11 @@ async fn federation_list(json: bool) -> Result<()> {
     }
     for entry in &subscriptions {
         let state = if entry.live {
-            format!("live until {}", entry.expires_at).green()
+            format!(
+                "live until {}",
+                shown_after(jiff::Timestamp::now(), entry.expires_in)
+            )
+            .green()
         } else {
             "lapsed: post a fresh invite to resume".yellow()
         };
@@ -4333,6 +4379,44 @@ async fn peer_pull(
     }
 }
 
+/// The line for each synced asset: those verified, and those a newer version wrote, which are held
+/// and listed all the same.
+fn listed_lines(
+    rows: &[syncstore::SyncedAssetView],
+    unverified: &[syncstore::Unverified],
+) -> Vec<String> {
+    let mut newer: std::collections::BTreeSet<&str> = unverified
+        .iter()
+        .filter(|held| held.newer_version)
+        .map(|held| held.asset.as_str())
+        .collect();
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let asset = String::from_utf8_lossy(&row.asset_id);
+            let state = if newer.remove(asset.as_ref()) {
+                "newer-version"
+            } else if row.original_held {
+                "active"
+            } else {
+                "awaiting-original"
+            };
+            format!(
+                "  {}  album={}  seq={}  {state}",
+                display_id(&row.asset_id),
+                display_id(&row.album_id),
+                row.sync_seq
+            )
+        })
+        .collect();
+    lines.extend(
+        newer
+            .into_iter()
+            .map(|asset| format!("  {}  newer-version", display_id(asset.as_bytes()))),
+    );
+    lines
+}
+
 /// `capsule list`: query the sync-fed local store and render it.
 async fn list(include_deleted: bool) -> Result<()> {
     let db = db::init_sqlite()
@@ -4355,7 +4439,8 @@ async fn list(include_deleted: bool) -> Result<()> {
     for line in syncstore::unverified_advice(&unverified) {
         println!("{}", line.yellow());
     }
-    if rows.is_empty() {
+    let lines = listed_lines(&rows, &unverified);
+    if lines.is_empty() {
         if unverified.is_empty() {
             println!("{}", "No assets have synced yet.".yellow());
         }
@@ -4364,20 +4449,10 @@ async fn list(include_deleted: bool) -> Result<()> {
 
     println!(
         "{}",
-        format!("Synced library ({} asset(s)):", rows.len()).green()
+        format!("Synced library ({} asset(s)):", lines.len()).green()
     );
-    for row in rows {
-        let state = if row.original_held {
-            "active"
-        } else {
-            "awaiting-original"
-        };
-        println!(
-            "  {}  album={}  seq={}  {state}",
-            display_id(&row.asset_id),
-            display_id(&row.album_id),
-            row.sync_seq
-        );
+    for line in lines {
+        println!("{line}");
     }
     Ok(())
 }

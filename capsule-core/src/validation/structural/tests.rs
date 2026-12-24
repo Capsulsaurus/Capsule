@@ -23,17 +23,7 @@ fn hash_length_and_size_and_content_type() {
 }
 
 #[test]
-fn timestamp_and_added_at_rules() {
-    assert_eq!(
-        device_added_before("2026-05-30T00:00:00Z", "2026-05-31T00:00:00Z"),
-        Some(true)
-    );
-    assert_eq!(
-        device_added_before("2026-06-01T00:00:00Z", "2026-05-31T00:00:00Z"),
-        Some(false)
-    );
-    assert_eq!(device_added_before("bogus", "2026-05-31T00:00:00Z"), None);
-
+fn the_drift_bound_is_days_either_way() {
     assert_eq!(
         timestamp_within_drift("2026-05-31T00:00:00Z", "2026-05-31T00:00:00Z", 30),
         Some(true)
@@ -99,7 +89,6 @@ fn core(action: Action, prior: Option<Hash32>, amk: u32) -> ManifestCore {
 fn ctx<'a>(head: Option<Hash32>, amk: Option<u32>) -> EnvelopeContext<'a> {
     EnvelopeContext {
         album_pin: PROTOCOL_VERSION,
-        device_added_at: "2026-05-30T00:00:00Z",
         server_clock: "2026-05-31T01:00:00Z",
         drift_days: 30,
         stored_chain_head: head,
@@ -150,15 +139,6 @@ fn envelope_rejects_each_invariant() {
     assert_eq!(
         check_manifest_envelope(&u, &ctx(Some(Hash32([2; 32])), Some(5))),
         Err(EnvelopeReject::AmkRegressed)
-    );
-
-    // Device added after the manifest timestamp.
-    let c = core(Action::Create, None, 1);
-    let mut bad = ctx(None, None);
-    bad.device_added_at = "2027-01-01T00:00:00Z";
-    assert_eq!(
-        check_manifest_envelope(&c, &bad),
-        Err(EnvelopeReject::DeviceAddedAfter)
     );
 }
 

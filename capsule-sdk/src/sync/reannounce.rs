@@ -26,9 +26,11 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::provenance::ProvenanceRecord;
+use capsule_library::lifecycle::{LifecycleError, Workspace};
 use tracing::instrument;
 
-use super::{SyncConsumer, SyncError};
+use super::{SyncConsumer, SyncError, SyncState, served_head};
 use crate::rest;
 
 /// The most manifests one request carries: half the server's per-request ceiling, so a server
@@ -226,6 +228,65 @@ pub async fn reannounce_behind<S: std::hash::BuildHasher>(
         answers.extend(batch.iter().map(|held| held.asset_id.clone()).zip(results));
     }
     Ok(answers)
+}
+
+/// Every asset `workspace` holds as a re-announcement sends it: its chain-head provenance record,
+/// deleted assets included, with the records its chain has moved past.
+///
+/// The record is the chain head in the canonical CBOR the feed serves back as `manifest_cbor`
+/// (the encoding an upload's `provenance` blob uses for the create, [`Workspace::upload_bundle`]),
+/// so the server's chain head is its hash. Re-announce sends manifests only, so it never reads
+/// an original.
+///
+/// # Errors
+///
+/// [`LifecycleError::Cbor`] when a record does not encode, which is a corrupt library.
+pub fn held_manifests(workspace: &Workspace) -> Result<Vec<HeldManifest>, LifecycleError> {
+    let mut held = Vec::new();
+    for asset_id in workspace.asset_ids() {
+        let Some(asset) = workspace.asset(&asset_id) else {
+            continue;
+        };
+        let Some((head, before)) = asset.chain.records().split_last() else {
+            continue;
+        };
+        let manifest = capsule_core::cbor::to_canonical_vec(head)
+            .map_err(|e| LifecycleError::Cbor(format!("encoding the provenance record: {e}")))?;
+        held.push(HeldManifest {
+            asset_id: asset_id.to_string(),
+            manifest,
+            earlier: before.iter().map(ProvenanceRecord::record_hash).collect(),
+        });
+    }
+    Ok(held)
+}
+
+/// What the whole feed lists, by asset: a **fresh** drain from the start through a scratch
+/// [`SyncState`]. Comparing with the server's truth must neither advance nor depend on the
+/// position a client's sync owns.
+///
+/// # Errors
+///
+/// The errors of [`SyncConsumer::pull_into`].
+#[instrument(skip(consumer))]
+pub async fn listed_heads(
+    consumer: &SyncConsumer,
+    page_size: u32,
+) -> Result<Listed<std::hash::RandomState>, SyncError> {
+    let mut state = SyncState::new();
+    let mut listed = Listed::default();
+    loop {
+        let page = consumer.pull_into(&mut state, page_size).await?;
+        if page.entries.is_empty() {
+            return Ok(listed);
+        }
+        listed.extend(page.entries.iter().map(|entry| {
+            (
+                String::from_utf8_lossy(&entry.asset_id).into_owned(),
+                served_head(entry),
+            )
+        }));
+    }
 }
 
 /// Whether the route refused the credential.

@@ -68,7 +68,7 @@ struct SettingsEnvironmentTests {
         #expect(info.marketingVersion == "0.1.0")
         #expect(info.buildNumber == "1")
         #expect(info.clientVersion == "capsule-ios/0.1.0+1")
-        #expect(info.protocolVersion == SettingsBuildInfo.defaultProtocolVersion)
+        #expect(info.protocolVersion == MockSidecarFactory.protocolVersion)
         #expect(info.cryptoSuiteID == SettingsBuildInfo.defaultCryptoSuiteID)
     }
 
@@ -76,11 +76,11 @@ struct SettingsEnvironmentTests {
     /// signs, so its grammar is a wire contract rather than a display detail.
     @Test("client_version is composed as capsule-<platform>/<marketing>+<build>")
     func clientVersionFollowsItsGrammar() {
-        let info = SettingsBuildInfo.current()
+        let info = SettingsBuildInfo.current(protocolVersion: "2001-02-03")
 
         #expect(info.clientVersion.hasPrefix("capsule-\(PlatformEnvironment.platformTag)/"))
         #expect(info.clientVersion.contains("+"))
         #expect(info.clientVersion == "capsule-\(info.platformTag)/\(info.marketingVersion)+\(info.buildNumber)")
-        #expect(info.protocolVersion == SettingsBuildInfo.defaultProtocolVersion)
+        #expect(info.protocolVersion == "2001-02-03")
     }
 }

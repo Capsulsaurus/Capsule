@@ -52,6 +52,8 @@ extension FFISyncDriverFixture {
         private var pages: [Result<FfiSyncPage, any Error>]
         private var pulledFrom: [Data] = []
         private var fetched: [String] = []
+        private var reannounceAnswers: [Result<FfiReannounceReport, any Error>] = []
+        private var reannounceCount = 0
         private var applyCalls: [ApplyCall] = []
         private var heldApplyCalls: [HeldApplyCall] = []
         private var openCalls: [ApplyCall] = []
@@ -139,11 +141,37 @@ extension FFISyncDriverFixture {
             lock.withLock { pages += more }
         }
 
-        func syncPull(cursor: Data, pageSize _: UInt32) throws -> FfiSyncPage {
+        func syncPull(state: Data, pageSize _: UInt32) throws -> FfiSyncPage {
             try lock.withLock {
-                pulledFrom.append(cursor)
-                guard !pages.isEmpty else { return page([], next: cursor) }
+                pulledFrom.append(state)
+                guard !pages.isEmpty else { return page([], next: state) }
                 return try pages.removeFirst().get()
+            }
+        }
+
+        var reannounces: Int {
+            lock.withLock { reannounceCount }
+        }
+
+        /// Script the answers of the next re-announcements; an unscripted one
+        /// finds nothing to send.
+        func enqueueReannounce(_ more: [Result<FfiReannounceReport, any Error>]) {
+            lock.withLock { reannounceAnswers += more }
+        }
+
+        func reannounce() throws -> FfiReannounceReport {
+            try lock.withLock {
+                reannounceCount += 1
+                guard !reannounceAnswers.isEmpty else {
+                    return FfiReannounceReport(
+                        reannounced: 0,
+                        restored: 0,
+                        alreadyIndexed: 0,
+                        missingBlobs: 0,
+                        refused: 0
+                    )
+                }
+                return try reannounceAnswers.removeFirst().get()
             }
         }
 
@@ -343,48 +371,6 @@ extension FFISyncDriverFixture {
 
         func record(_ drain: FFISyncDrain) {
             drains.append(drain)
-        }
-    }
-
-    /// One write the catalog double was handed, with what the staged plaintext
-    /// held at that moment.
-    struct CatalogCall: Equatable {
-        let action: String
-        let hasMetadata: Bool
-        /// The plaintext's bytes, `nil` when no original was handed over.
-        let original: Data?
-        let originalPath: URL?
-    }
-
-    /// A catalog writer double: records each write and answers it as scripted,
-    /// throwing for the asset ids it is told to.
-    final class RecordingCatalog: FFISyncCatalogWriting, @unchecked Sendable {
-        private let lock = NSLock()
-        private var calls: [CatalogCall] = []
-        private let failing: Set<String>
-
-        init(failing: Set<String> = []) {
-            self.failing = failing
-        }
-
-        var writes: [CatalogCall] {
-            lock.withLock { calls }
-        }
-
-        func write(_ facts: FfiAssetFacts, original: URL?) throws -> FFISyncCatalogWrite {
-            let bytes = try original.map { try Data(contentsOf: $0) }
-            lock.withLock {
-                calls.append(CatalogCall(
-                    action: facts.action,
-                    hasMetadata: facts.metadata != nil,
-                    original: bytes,
-                    originalPath: original
-                ))
-            }
-            if failing.contains(facts.assetId) {
-                throw FfiError.Workspace(detail: "catalog write refused")
-            }
-            return facts.metadata == nil ? .unwritten : .upserted(placedOriginal: original != nil)
         }
     }
 }

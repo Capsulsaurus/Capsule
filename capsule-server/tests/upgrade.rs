@@ -14,7 +14,7 @@
 mod support;
 
 use capsule_core::crypto::keys::HybridSigningKey;
-use capsule_server::store::{AlbumId, Clock as _};
+use capsule_server::store::AlbumId;
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use serde_json::Value;
@@ -122,7 +122,6 @@ async fn a_signed_proposal_quiesces_the_album_and_the_deadline_is_the_servers() 
     anchor(&fixture, &bearer, &ik, &dsk).await;
     provision(&fixture, &bearer).await;
 
-    let began = fixture.clock.now();
     let body: Value = propose(&fixture, &bearer, &dsk, intent_id(), 300)
         .await
         .assert_status(StatusCode::OK)
@@ -130,13 +129,8 @@ async fn a_signed_proposal_quiesces_the_album_and_the_deadline_is_the_servers() 
     assert_eq!(body["intent_id"], intent_id().to_string());
     assert_eq!(body["to_protocol_version"], "2030-01-01");
     assert_eq!(
-        body["expires_at"],
-        began
-            .checked_add(SignedDuration::from_secs(300))
-            .expect("a representable deadline")
-            .to_string(),
-        "the window is `received_at + deadline` on the server's own clock, which is the entire \
-         reason the deadline is a duration rather than an instant"
+        body["expires_in"], 300,
+        "the window is the deadline the proposer asked for, on the server's own clock"
     );
     assert_eq!(body["in_flight"], 0);
 

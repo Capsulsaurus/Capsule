@@ -83,6 +83,8 @@ E3. A device that cannot drain the feed, or has no server, does not purge on exp
 
 E4. A delete the server has not indexed never expires on the device, since no window is running for it. Only the user's own purge removes that asset.
 
+E5. An asset a newer version of Capsule wrote, in the library or in the feed, is never purged by an older one, whether its window has closed or the user asks. The delete the older one can read may not be the last word: the newer record may be the restore. The asset stays in the trash until an updated app has judged the newer record, or the user drops a held entry of the feed by name (:rule[design/sync#C11]), and a late purge loses nothing. For the same reason the command-line client records no purge from an elapsed window while it holds any entry of the asset that is not judged yet. The server's own purge still counts.
+
 :::
 
 ## Purging
@@ -162,7 +164,7 @@ A session that is already finalizing when the delete aborts it completes, and th
 ## Validation
 
 - States: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_survives_a_rebuild_still_trashed_with_its_window`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
-- Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`.
+- Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`, `capsule-library/src/lifecycle/newer/tests.rs::an_expired_delete_of_an_asset_a_newer_version_wrote_purges_nothing`, `capsule-library/src/lifecycle/newer/tests.rs::a_purge_begun_is_not_finished_on_an_asset_a_newer_version_wrote`, `capsule-cli/src/syncstore/tests.rs::an_elapsed_window_is_no_purge_while_a_newer_record_is_held`.
 - Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_interrupted_purge_is_finished_on_the_next_open`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_marker_for_another_chain_head_purges_nothing`.
 - Server: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`, `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`, `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`.
 - Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_undoing_a_held_delete_whose_window_closed_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.

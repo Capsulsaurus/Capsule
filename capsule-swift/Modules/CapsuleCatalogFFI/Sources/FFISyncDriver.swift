@@ -9,8 +9,8 @@ private let syncLog = Logger(subsystem: CapsuleLog.subsystem, category: "sync-dr
 // MARK: - FFISyncDriver
 
 /// The sync of the signed-in managed lane: drains `FfiSession.syncPull` from
-/// a persisted cursor, runs every entry through the sync chokepoint, writes
-/// each applied one into the managed catalog, and keeps the cursor only once
+/// a persisted position, runs every entry through the sync chokepoint, writes
+/// each applied one into the managed catalog, and keeps the position only once
 /// the whole page is applied and written.
 ///
 /// Each entry is judged against the head this device holds for its asset:
@@ -64,8 +64,13 @@ private let syncLog = Logger(subsystem: CapsuleLog.subsystem, category: "sync-dr
 /// does not hold yet is passed, writing nothing, since the feed lists the
 /// asset again once it lands; a pending one (its epoch key not
 /// here yet) stops the drain before its page is kept, so the next sync
-/// retries it. A page that fails for any reason keeps the cursor and heads
+/// retries it. A page that fails for any reason keeps the position and heads
 /// from before it, so nothing it applied halfway is trusted.
+///
+/// When the server moves the library to a new sync epoch the pull starts over
+/// by itself, and the heads stand: an entry that does not follow the head held
+/// for its asset is refused like any other. Once the feed ends, what the
+/// server no longer lists is re-announced (`FfiSession.syncReannounce`).
 ///
 /// After every drain, failed or not, `drained` is handed the tally of the
 /// pages it kept, whose ``FFISyncDrain/newlyIndexed`` lists the assets those
@@ -79,9 +84,6 @@ private let syncLog = Logger(subsystem: CapsuleLog.subsystem, category: "sync-dr
 public actor FFISyncDriver {
     /// Entries asked for per feed page.
     static let pageSize: UInt32 = 500
-    /// The code `FfiError.Sync` carries when the server moved the library to
-    /// a new sync epoch (`capsule_i18n::error_codes::SYNC_CURSOR_STALE`).
-    static let staleCursorCode = "error.sync.cursor_stale"
     /// The code `FfiError.Fetch` carries for a blob or record the server will
     /// never serve again: a `410` past a retention window or under a
     /// takedown, or a `404` (`capsule_i18n::error_codes::BLOB_GONE`).
@@ -197,22 +199,26 @@ public actor FFISyncDriver {
         while true {
             let page: FfiSyncPage
             do {
-                page = try await verbs.syncPull(cursor: kept.cursor, pageSize: Self.pageSize)
-            } catch let error where Self.isStaleCursor(error) && !tally.resynced {
-                syncLog.info("the server moved this library to a new sync epoch; resyncing from the start")
-                kept.cursor = Data()
-                tally.resynced = true
+                page = try await verbs.syncPull(state: kept.position, pageSize: Self.pageSize)
+            } catch let error where Self.isUnreadablePosition(error) && !kept.position.isEmpty {
+                syncLog.error("the kept sync position is unreadable; reading the feed again from its start")
+                kept.position = Data()
                 continue
             }
+            if page.resyncing, !tally.resynced {
+                syncLog.info("the server moved this library to a new sync epoch; resyncing from the start")
+                tally.resynced = true
+            }
             var fold = PageFold(state: kept, known: known)
+            fold.state.reannounceDue = kept.reannounceDue || page.resyncing
             for entry in page.entries {
                 try await apply(entry, into: &fold, heldIDs: &heldIDs)
             }
-            if page.hasMore, page.nextCursor == kept.cursor {
+            if page.hasMore, page.nextState == kept.position {
                 syncLog.error("sync drain stopped: a page claims more but did not advance the cursor")
                 throw FeedDrainError.cursorStalled
             }
-            fold.state.cursor = page.nextCursor
+            fold.state.position = page.nextState
             try store.save(fold.state)
             kept = fold.state
             state = fold.state
@@ -223,7 +229,26 @@ public actor FFISyncDriver {
             syncLog.debug(
                 "sync page \(pagesSoFar, privacy: .public) kept: \(page.entries.count, privacy: .public) entries, more=\(page.hasMore, privacy: .public)"
             )
-            guard page.hasMore else { return }
+            guard page.hasMore else { break }
+        }
+        await reannounceIfDue()
+    }
+
+    /// Give the server back what a resync found it had lost. A failure is
+    /// logged and kept due, so the next drain that reaches the feed's end
+    /// tries again: the drain itself is complete either way.
+    private func reannounceIfDue() async {
+        guard var kept = state, kept.reannounceDue else { return }
+        do {
+            let report = try await verbs.reannounce()
+            syncLog.info(
+                "re-announced \(report.reannounced, privacy: .public): restored=\(report.restored, privacy: .public) missing_blobs=\(report.missingBlobs, privacy: .public) refused=\(report.refused, privacy: .public)"
+            )
+            kept.reannounceDue = false
+            try store.save(kept)
+            state = kept
+        } catch {
+            syncLog.error("re-announcing after the resync failed: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -351,9 +376,11 @@ public actor FFISyncDriver {
         return String(bytes: address, encoding: .utf8)
     }
 
-    static func isStaleCursor(_ error: any Error) -> Bool {
-        guard let error = error as? FfiError, case let .Sync(code, _) = error else { return false }
-        return code == staleCursorCode
+    /// Whether `error` says the kept position is not one this build reads,
+    /// the one argument of a pull that is not a constant.
+    static func isUnreadablePosition(_ error: any Error) -> Bool {
+        guard let error = error as? FfiError, case .InvalidArgument = error else { return false }
+        return true
     }
 }
 

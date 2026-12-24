@@ -13,10 +13,11 @@
 //!   its own pin. Taking the pin from this port instead
 //!   makes the self-check unrepresentable — there is no value in scope to compare a request
 //!   with except the album's own.
-//! - **Invariant 7** — the `created_by_device` on the envelope must be a device in the
-//!   uploader's published directory, and its `added_at` must precede the manifest's
-//!   timestamp. The Salvo gate used the *account*-creation time as the floor;
-//!   the port asks for the directory row instead.
+//! - **Invariant 7** — the `created_by_device` on the envelope must be listed and unrevoked in
+//!   the uploader's device directory **in the version in force when the server receives the
+//!   write**. No time is compared: the manifest's `timestamp` is the signer's own claim, so a
+//!   floor on it would be passed by backdating and would refuse an honest device whose clock runs
+//!   behind.
 //!
 //! # No adapter here, deliberately
 //!
@@ -27,20 +28,25 @@
 //! binary. This slice declares what the gate needs and refuses by default without it; wiring
 //! the adapters is the work of the changes that own those tables.
 //!
-//! # Three methods, one question
+//! # One check for the device
 //!
-//! It is one port rather than several because it answers one question — *may this write
-//! happen, and from when was the writing device entitled to make it* — at one moment, ahead of
-//! one write. Splitting it would mean several collaborators on every handler for parts of a
-//! single decision. The third method, [`WriteAuthority::device_directory`], is the same
-//! directory invariant 7 reads, whole: finalization verifies a signed manifest's device
-//! signature under the key it publishes ([`super::signer`]).
+//! Upload create, finalization, drop adoption, a lifecycle op and a re-announcement all ask
+//! [`WriteAuthority::device_in_force`], and the index transaction asks the same
+//! [`DeviceInForce::judge`] again under the directory's lock. The answer is a value that only that
+//! function makes, and [`GateContext`](super::GateContext) cannot be built without one, so a new
+//! write path cannot forget the check or make a second version of it. An adapter supplies
+//! [`WriteAuthority::device_directory`] and nothing else.
+//!
+//! "In force at receipt" needs no stored history here: each check reads the current directory
+//! while it holds the write, so the version it reads is the one in force then. Only a rebuild
+//! judges a write received earlier, and it takes the version from the owner ledger
+//! ([`crate::ledger::directory`]).
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
-use jiff::Timestamp;
+use capsule_core::crypto::keys::DeviceDirectory;
 use uuid::Uuid;
 
 use crate::store::{AlbumId, OwnerId, UserId};
@@ -120,6 +126,61 @@ pub enum AlbumWriteAccess {
     Denied,
 }
 
+/// A device that the directory version in force lists and has not revoked (invariant 7).
+///
+/// Made only by [`Self::judge`], so holding one is holding the verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeviceInForce {
+    device: Uuid,
+    directory_version: u64,
+}
+
+/// Why a device may not sign what the server is receiving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DeviceFault {
+    /// The account has published no directory, or the stored one does not decode.
+    #[error("the account has no device directory in force")]
+    NoDirectory,
+    /// The version in force does not list the device.
+    #[error("the directory in force does not list the device")]
+    Unlisted,
+    /// The version in force lists the device as revoked. The entry is kept so that what it signed
+    /// before stays verifiable, and it admits nothing new.
+    #[error("the device is revoked in the directory in force")]
+    Revoked,
+}
+
+impl DeviceInForce {
+    /// Judge `device` by `directory`, the version in force when the write was received.
+    ///
+    /// # Errors
+    ///
+    /// The [`DeviceFault`] that keeps the device from signing it.
+    pub fn judge(directory: Option<&DeviceDirectory>, device: Uuid) -> Result<Self, DeviceFault> {
+        let directory = directory.ok_or(DeviceFault::NoDirectory)?;
+        let entry = directory.device(&device).ok_or(DeviceFault::Unlisted)?;
+        if entry.revoked_at.is_some() {
+            return Err(DeviceFault::Revoked);
+        }
+        Ok(Self {
+            device,
+            directory_version: directory.core.directory_version,
+        })
+    }
+
+    /// The device.
+    #[must_use]
+    pub fn device(&self) -> Uuid {
+        self.device
+    }
+
+    /// The directory version it was judged by.
+    #[must_use]
+    pub fn directory_version(&self) -> u64 {
+        self.directory_version
+    }
+}
+
 /// The durable facts invariants 6 and 7 are decided against.
 pub trait WriteAuthority: fmt::Debug + Send + Sync {
     /// Whether `caller` may add a blob to `album`, under whose namespace, and the album's
@@ -134,18 +195,36 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
         album: &'a AlbumId,
     ) -> AuthorityFuture<'a, AlbumWriteAccess>;
 
-    /// When `device` was added to `user`'s published device directory, or `None` when it is
-    /// not in it.
+    /// `device`, when `user`'s directory in force now lists it unrevoked, or `None` when it may
+    /// not sign what the server is receiving.
     ///
-    /// `None` is a refusal, not an absence to work around: an upload whose manifest names a
-    /// device the directory does not carry is invariant 7's rejecting case. An adapter for an
-    /// account with no directory yet may answer with the documented account-creation floor, which
-    /// is a decision about *that adapter*, not about this contract.
-    fn device_added_at<'a>(
+    /// `None` is a refusal, not an absence to work around, and an account that has published no
+    /// directory has no device. Which [`DeviceFault`] it was is logged and not returned: the wire
+    /// answers all of them alike.
+    fn device_in_force<'a>(
         &'a self,
         user: &'a UserId,
         device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>>;
+    ) -> AuthorityFuture<'a, Option<DeviceInForce>> {
+        Box::pin(async move {
+            let directory = self.device_directory(user).await?;
+            match DeviceInForce::judge(directory.as_ref(), device) {
+                Ok(judged) => {
+                    tracing::debug!(
+                        %user,
+                        %device,
+                        directory_version = judged.directory_version,
+                        "a write's device is in the directory in force"
+                    );
+                    Ok(Some(judged))
+                }
+                Err(fault) => {
+                    tracing::info!(%user, %device, %fault, "a write's device may not sign it");
+                    Ok(None)
+                }
+            }
+        })
+    }
 
     /// `user`'s published device directory as it is in force now, or `None` when the account
     /// has published none (or the stored one does not decode).
@@ -157,5 +236,8 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
     fn device_directory<'a>(
         &'a self,
         user: &'a UserId,
-    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>>;
+    ) -> AuthorityFuture<'a, Option<DeviceDirectory>>;
 }
+
+#[cfg(test)]
+mod tests;

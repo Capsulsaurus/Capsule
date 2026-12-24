@@ -62,9 +62,9 @@ async fn login_issues_a_pair_and_opens_the_session_it_names() {
 
     assert_eq!(body.token_type, "Bearer");
     assert_eq!(
-        body.expires_by,
-        u64::try_from((fixture.clock.now() + ACCESS_TOKEN_TTL).as_second()).expect("positive"),
-        "`expires_by` is the absolute instant the access token dies, which is what the SDK reads"
+        body.expires_in,
+        ACCESS_TOKEN_TTL.as_secs().unsigned_abs(),
+        "the access token's lifetime, which no clock but the server's judges"
     );
 
     // The token names a session, and the session exists — asserted against the store the server

@@ -131,6 +131,38 @@ fn accept_valid_create() {
     assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
+/// The signed protocol date is judged before anything it could change the meaning of: a later one
+/// is held, however well or badly the rest of the manifest reads, and one that is no date is refused.
+#[test]
+fn a_manifest_of_a_later_protocol_date_is_held() {
+    let f = Fixture::new();
+    let manifest = |date: &str| {
+        let mut core = f.core(Action::Create, None);
+        core.protocol_version = date.into();
+        core.sign(&f.device, &f.write1).unwrap()
+    };
+    let held = VerifyOutcome::Pending(PendingReason::NewerProtocolVersion);
+    assert_eq!(f.verify(&manifest("2999-01-01"), None), held);
+    let mut unverifiable = manifest("2999-01-01");
+    unverifiable.device_sig = f.valid_create().device_sig;
+    assert_eq!(f.verify(&unverifiable, None), held);
+
+    for implemented in [PROTOCOL_VERSION, "2026-01-01"] {
+        assert_eq!(
+            f.verify(&manifest(implemented), None),
+            VerifyOutcome::Accept,
+            "{implemented}"
+        );
+    }
+    for malformed in ["", "2026-5-31", "2026-13-01", "29990101", "later"] {
+        assert_eq!(
+            f.verify(&manifest(malformed), None),
+            VerifyOutcome::TerminalReject(RejectReason::Structural),
+            "{malformed:?}"
+        );
+    }
+}
+
 /// The signed schema version is part of what this build understands: a later one is held, and
 /// an older, foreign or misspelled one is refused, however well it is signed.
 #[test]
@@ -291,17 +323,17 @@ fn reject_unknown_device() {
     );
 }
 
+/// The manifest's time is its signer's claim. One from before the device was enrolled is what a
+/// slow clock writes, and refusing it would stop nobody who chooses the time (#1533).
 #[test]
-fn reject_device_added_after_manifest() {
+fn a_manifest_dated_before_its_device_was_added_is_accepted() {
     let f = Fixture::new();
-    let mut core = f.core(Action::Create, None);
-    // Manifest claims a time before the device was added to the directory.
-    core.timestamp = "2026-05-29T00:00:00Z".into();
-    let m = core.sign(&f.device, &f.write1).unwrap();
-    assert_eq!(
-        f.verify(&m, None),
-        VerifyOutcome::TerminalReject(RejectReason::DeviceAddedAfter)
-    );
+    for timestamp in ["2026-05-29T00:00:00Z", "1999-01-01T00:00:00Z"] {
+        let mut core = f.core(Action::Create, None);
+        core.timestamp = timestamp.into();
+        let m = core.sign(&f.device, &f.write1).unwrap();
+        assert_eq!(f.verify(&m, None), VerifyOutcome::Accept, "{timestamp}");
+    }
 }
 
 /// Another account's directory never speaks for the manifest's author, even when it lists a
@@ -318,17 +350,7 @@ fn reject_a_directory_of_another_user() {
     );
 }
 
-/// A device added at the instant it signs is in time: the refusal is for a later one only.
-#[test]
-fn accept_a_device_added_at_the_signing_instant() {
-    let mut f = Fixture::new();
-    let mut core = f.directory.core.clone();
-    core.devices[0].added_at = "2026-05-31T12:00:00Z".into();
-    f.directory = core.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
-    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
-}
-
-/// An instant that does not parse proves no order, on either side of the comparison.
+/// The signer's time must be an instant. The directory's `added_at` is not read at all.
 #[test]
 fn reject_a_timestamp_that_does_not_parse() {
     let mut f = Fixture::new();
@@ -343,10 +365,7 @@ fn reject_a_timestamp_that_does_not_parse() {
     let mut directory = f.directory.core.clone();
     directory.devices[0].added_at = "yesterday".into();
     f.directory = directory.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
-    assert_eq!(
-        f.verify(&f.valid_create(), None),
-        VerifyOutcome::TerminalReject(RejectReason::BadTimestamp)
-    );
+    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
 #[test]
@@ -874,11 +893,10 @@ fn a_forged_device_sig_is_not_diagnosed_as_legacy() {
     assert_eq!(diagnose(&f, &m, Some(head)), None);
 }
 
-/// A device published after the record's timestamp cannot have written it: its
-/// signature is not diagnosed as the legacy defect, even though it verifies and every
-/// other step holds.
+/// The diagnosis compares no time either: the true signer may have entered the directory after
+/// the time the record states (#1533).
 #[test]
-fn a_signer_added_after_the_record_is_not_diagnosed() {
+fn a_signer_added_after_the_records_time_is_still_diagnosed() {
     let mut f = Fixture::new();
     // The record is stamped 2026-05-31T12:00:00Z; the second device arrives a day later.
     let second = with_second_device_added_at(&mut f, "2026-06-01T00:00:00Z");
@@ -891,7 +909,10 @@ fn a_signer_added_after_the_record_is_not_diagnosed() {
         f.verify(&m, Some(head)),
         VerifyOutcome::TerminalReject(RejectReason::BadDeviceSig)
     );
-    assert_eq!(diagnose(&f, &m, Some(head)), None);
+    assert_eq!(
+        diagnose(&f, &m, Some(head)),
+        Some(Uuid::from_u128(SECOND_DEVICE))
+    );
 }
 
 /// The diagnosis holds the true signer to every other step: a misattributed record that

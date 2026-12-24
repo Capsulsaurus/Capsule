@@ -114,7 +114,7 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 | `custody_lost`                                          | Verdict, feed        | S→X   | The next push re-uploads it    | `capsule verify`, `capsule push` | Built                                           |
 | `not_durable`                                           | `capsule verify`     | U     | Release refused                | `capsule push`                   | Built                                           |
 | `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce  | `capsule sync reannounce`        | Built                                           |
-| `cursor_rewind`                                         | High-water mark      | A     | Page refused                   | Contact the operator             | Built in the CLI; :rule[design/sync#C8]         |
+| `cursor_rewind`                                         | High-water mark      | A     | Page refused                   | Contact the operator             | Built                                           |
 | `stale_revival`                                         | Chain                | U     | Quarantined                    | Review                           | Built                                           |
 | `sync_unverified`                                       | `verify_asset`       | U     | Kept, not listed, judged again | `capsule sync --library`         | Built                                           |
 | `sync_server_behind`                                    | Resync               | U     | Kept, not listed               | `capsule sync reannounce`        | Built                                           |

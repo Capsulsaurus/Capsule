@@ -456,7 +456,8 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::CreatesUnsettled`] when `feed` holds a create of the album that may still
-    /// verify, [`LifecycleError::AlbumReadOnly`] without the admin key, [`LifecycleError::Group`]
+    /// verify, [`LifecycleError::CreatesUnread`] when this library holds one that only a newer
+    /// version can read, [`LifecycleError::AlbumReadOnly`] without the admin key, [`LifecycleError::Group`]
     /// when the group does not open or move on, and [`LifecycleError::AlbumStore`] when a signing
     /// seed of the album does not decode or the keystore cannot be written. The album stays at its
     /// epoch, here as on disk.
@@ -489,6 +490,14 @@ impl Workspace {
                 "the feed holds creates that do not verify yet; the epoch stays open"
             );
             return Err(LifecycleError::CreatesUnsettled { album_id, creates });
+        }
+        let creates = self.unread_creates(&album_id, feed);
+        if creates > 0 {
+            tracing::warn!(
+                creates,
+                "a newer version wrote photos whose creates are not known here; the epoch stays open"
+            );
+            return Err(LifecycleError::CreatesUnread { album_id, creates });
         }
         // Everything is made beside what the workspace holds, and takes its place at the end.
         ledger.record_creates(self.creates_to_close(&album_id, feed)?);

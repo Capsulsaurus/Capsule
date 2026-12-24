@@ -69,14 +69,18 @@ private final class GatedVerbs: FFISyncDriverVerbs, @unchecked Sendable {
         lock.withLock { applyCount }
     }
 
-    func syncPull(cursor: Data, pageSize _: UInt32) async throws -> FfiSyncPage {
+    func syncPull(state: Data, pageSize _: UInt32) async throws -> FfiSyncPage {
         await entered.open()
         await release.wait()
         return lock.withLock {
-            pulledFrom.append(cursor)
-            guard !pages.isEmpty else { return FfiSyncPage(entries: [], nextCursor: cursor, hasMore: false) }
+            pulledFrom.append(state)
+            guard !pages.isEmpty else { return FfiSyncPage(entries: [], nextState: state, hasMore: false, resyncing: false) }
             return pages.removeFirst()
         }
+    }
+
+    func reannounce() throws -> FfiReannounceReport {
+        FfiReannounceReport(reannounced: 0, restored: 0, alreadyIndexed: 0, missingBlobs: 0, refused: 0)
     }
 
     func fetchBlob(hash: String, size _: UInt64, to path: URL) throws {
@@ -210,8 +214,8 @@ private func entry(_ asset: String, record: Data, metadata: Bool = false) -> Ffi
 /// `secondAsset` and ends the feed.
 private func twoPages() -> [FfiSyncPage] {
     [
-        FfiSyncPage(entries: [entry(firstAsset, record: Data([1]))], nextCursor: Data([1]), hasMore: true),
-        FfiSyncPage(entries: [entry(secondAsset, record: Data([2]))], nextCursor: Data([2]), hasMore: false),
+        FfiSyncPage(entries: [entry(firstAsset, record: Data([1]))], nextState: Data([1]), hasMore: true, resyncing: false),
+        FfiSyncPage(entries: [entry(secondAsset, record: Data([2]))], nextState: Data([2]), hasMore: false, resyncing: false),
     ]
 }
 
@@ -277,8 +281,8 @@ struct FFISyncDriverDrainTests {
         let staging = stagingDirectory()
         let verbs = GatedVerbs(
             pages: [
-                FfiSyncPage(entries: [entry(firstAsset, record: Data([3]), metadata: true)], nextCursor: Data([1]), hasMore: true),
-                FfiSyncPage(entries: [entry(secondAsset, record: Data([4]), metadata: true)], nextCursor: Data([2]), hasMore: false),
+                FfiSyncPage(entries: [entry(firstAsset, record: Data([3]), metadata: true)], nextState: Data([1]), hasMore: true, resyncing: false),
+                FfiSyncPage(entries: [entry(secondAsset, record: Data([4]), metadata: true)], nextState: Data([2]), hasMore: false, resyncing: false),
             ],
             history: [Data([1]), Data([2])]
         )

@@ -198,6 +198,7 @@ impl Workspace {
         retention_until: Option<String>,
         mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
     ) -> Result<AssetState> {
+        self.ensure_editable(asset_id)?;
         let mut asset = self
             .assets
             .get(asset_id)

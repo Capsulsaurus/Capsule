@@ -25,7 +25,7 @@ Three limits remain:
 
 - **Withholding is undetectable.** An asset the server never serves, and a `delete` made elsewhere that it drops, look like ones never made. Nothing on this page detects that, and no gap will close it.
 - **An album page discloses index facts.** A member who cannot decrypt older epochs still sees how many entries there are, their sizes, types, times, author devices and action history. The history policy bounds what they can decrypt, never what the feed lists.
-- **Two clients keep less.** The native bindings' feed pull and the web client hold a cursor but no epoch and no chain heads (:rule[C8]). The library still refuses what is older than what it holds.
+- **The web client verifies no signature.** It holds no keys, so it can tell that a record is older than the one it holds, and not that nobody signed it.
 
 ## Discovering What Changed
 
@@ -82,19 +82,23 @@ C1. The cursor is authenticated by a server-only key over its own bytes, the rea
 
 C2. Each album has its own strictly increasing sequence, minted in the transaction that publishes a change. An owner's feed uses a separate one, and no answer to a member or peer contains an owner's number, so it does not reveal activity in other albums. The two are not comparable.
 
-C3 (planned #1604). A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it. The FFI pull keeps no high-water mark.
+C3. A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it. The cursor, the marks and the epoch are kept together, so a client cannot hold one without the others. The native bindings hand them over as one opaque value.
 
-C4 (planned #1604). A page with an entry above the client's maximum protocol version is kept and not applied, in whole.
+C4. An entry whose signed record is of a later protocol date or schema than the client implements is kept byte for byte and not applied. The rest of its page applies. The date the feed gives beside the record is signed by nobody and decides nothing, because a server could stop a whole feed by raising it on one entry. What is kept outlasts a resync and every other entry of the asset, another newer one included, because a server that lost it may serve what came before. While the client cannot read it, only a verified entry that follows it, the server's purge or the user (:rule[C11]) ends it. Once an update can read it, it is judged like any other. The Swift app does not keep the entry yet: it counts it, moves on, and needs a newer entry or a resync to see it again ([#1793](https://github.com/Capsulsaurus/Capsule/issues/1793)).
 
 C5. The cursor carries the owner's sync epoch. After a rebuild changes it, an older cursor is refused `error.sync.cursor_stale`, and the client drops its cursor and marks, resyncs from zero and keeps everything it holds.
 
 C6. A client resyncs only to an epoch above the one it persisted. The number is the server's word and proves nothing by itself, so an epoch that does not increase resets nothing.
 
-C7. Across a resync the client keeps each asset's chain head. An entry that is that head is a no-op, one that descends from it applies, and anything else is kept as held, shown and re-announced, deletions included ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)). A purge ends an asset already deleted here and takes back nothing else.
+C7. Across a resync the client keeps each asset's chain head. An entry that is that head is a no-op, one that descends from it applies, and anything else leaves what is held, which is shown and re-announced, deletions included ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)). The command-line client also keeps one whose history the server could not give, to judge it again (:rule[C9]). A purge ends an asset already deleted here and takes back nothing else.
 
-C8 (planned #1604). :rule[C6] and :rule[C7] hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
+C8. :rule[C6] and :rule[C7] hold in every client, by one implementation of each: the SDK's position for the epoch, and the core's judgement of where an entry stands in its asset's chain, which the web client reaches through the wasm module. The web client keeps the head of every asset it was served, deleted ones too, and re-announces nothing, because it holds no library. It keeps its cursor, epoch, marks and heads once per account that signed in to the browser, and signing out clears none of them: one account's epoch would read as a rewind to another, and an account that comes back is still held to its own.
 
-C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at. An entry that does not verify is kept with its reason and judged again, and what was verified before it stands.
+C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at. An entry that does not verify is kept with its reason and judged again, and what was verified before it stands. One that could not be judged yet, because a key, its history, the library or a newer version of Capsule is missing, is kept beside whatever else is held for the asset, since the cursor has moved past it. One that was refused gives way to the next entry of the asset.
+
+C10. A held entry that the client can read is let go once a later entry of the asset has verified and the held one does not follow it, or the server cannot show that it does. Otherwise an entry whose history is lost would keep the asset closed for good. Later is by the order of the feed. During a resync an entry that was not served again has no place in that order and stays. The verified head never moves back by this, so a server gains nothing that it could not have by never serving the entry.
+
+C11. The user can drop a held entry by name, in the command-line client with `capsule sync forget`. It is the way out of an entry that no version will ever read, such as one a server forged. It never drops what verified and lowers no high-water mark.
 
 :::
 
@@ -137,10 +141,11 @@ S2 (planned #1387). New remote content is fetched per library setting: metadata 
 ## Validation
 
 - Cursor: `capsule-server/src/sync/cursor/tests.rs::another_owners_cursor_does_not_authenticate`, `capsule-server/src/sync/cursor/tests.rs::an_album_cursor_and_a_feed_cursor_do_not_cross`, `capsule-server/src/sync/cursor/tests.rs::every_mutation_of_an_epoch_cursor_is_refused`.
-- Anti-rewind: `capsule-sdk/src/sync/tests.rs::older_valid_cursor_is_refused_by_the_high_water_mark`, `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-sdk/src/sync/tests.rs::an_epoch_that_does_not_increase_resets_nothing`, `capsule-sdk/src/sync/tests.rs::a_resynced_entry_is_judged_by_its_chain`.
+- Anti-rewind: `capsule-sdk/src/sync/tests.rs::older_valid_cursor_is_refused_by_the_high_water_mark`, `capsule-sdk/src/sync/tests.rs::an_epoch_that_does_not_increase_resets_nothing`, `capsule-sdk/src/sync/tests.rs::a_resynced_entry_is_judged_by_its_chain`, `capsule-sdk/src/sync/position/tests.rs::an_older_page_or_epoch_is_refused_after_a_restart`, `capsule-wasm/src/sync/tests.rs::an_entry_stands_only_when_its_chain_holds_the_held_head`, and `the feed is read again and only what follows the held heads applies` in `capsule-web/src/data/server/server-gateway.test.ts`.
 - Disclosure: `capsule-server/tests/sync.rs::a_members_page_does_not_count_the_owners_other_albums`, `capsule-server/tests/sync.rs::a_members_cursor_does_not_state_the_owners_position`, `capsule-server/tests/sync.rs::a_non_member_a_former_member_and_an_unknown_album_get_one_refusal`.
 - Deletes: `capsule-server/tests/sync.rs::a_tombstone_carries_its_delete_record_and_names_what_a_restore_needs`, `capsule-server/tests/sync.rs::a_purged_tombstone_carries_no_manifest_and_the_purge_signal`.
 - Verification: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies`, `an_entry_that_does_not_verify_replaces_nothing` and `an_unverified_store_is_judged_when_the_library_opens`.
+- Held entries: `capsule-cli/src/syncstore/tests/model.rs::no_order_of_events_loses_an_entry_or_takes_the_head_back`, `capsule-cli/src/remote/tests.rs::an_entry_served_beside_a_newer_versions_is_judged_later`, `capsule-cli/src/remote/tests.rs::a_newer_versions_entry_gives_way_only_where_it_is_read_and_unproven`, `capsule-cli/src/remote/tests.rs::a_resynced_entry_with_no_history_is_judged_again`, `capsule-cli/src/syncstore/tests.rs::a_held_entry_is_dropped_by_name_and_nothing_else_is`.
 - Not tested: withholding, which cannot be, and rewind against the native bindings and the web client.
 
 ## Gaps

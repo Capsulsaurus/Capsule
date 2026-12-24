@@ -658,12 +658,9 @@ impl Fault {
         match self {
             Self::SessionStore => fixture.uploads.set_unavailable(false),
             Self::Envelope => {
-                use capsule_server::store::Clock as _;
-                fixture.authority.add_device(
-                    &support::user(),
-                    support::device(),
-                    fixture.clock.now(),
-                );
+                fixture
+                    .authority
+                    .add_device(&support::user(), support::device());
             }
             Self::StagedBytes | Self::BeforeCommit | Self::AfterCommit => {}
         }

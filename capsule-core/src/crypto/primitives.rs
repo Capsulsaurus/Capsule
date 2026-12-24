@@ -13,6 +13,43 @@ pub const CRYPTO_SUITE_ID: u16 = 0x0001;
 /// The date-based wire `protocol_version` this build writes. Pinned per album at creation.
 pub const PROTOCOL_VERSION: &str = "2026-05-31";
 
+/// What a protocol date is to this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolDate {
+    /// [`PROTOCOL_VERSION`] or an earlier date: what it promises, this build implements.
+    Implemented,
+    /// A later date. What a structure of it means is not known here.
+    Newer(jiff::civil::Date),
+    /// Not a `YYYY-MM-DD` date.
+    Malformed,
+}
+
+impl ProtocolDate {
+    /// Judge `date` against [`PROTOCOL_VERSION`].
+    pub fn of(date: &str) -> Self {
+        // The grammar first: the parser below also takes other spellings, and one date has one name.
+        if !is_protocol_date(date) {
+            return Self::Malformed;
+        }
+        match date.parse() {
+            Ok(newer) if date > PROTOCOL_VERSION => Self::Newer(newer),
+            Ok(_) => Self::Implemented,
+            Err(_) => Self::Malformed,
+        }
+    }
+}
+
+/// Whether `date` is spelled `YYYY-MM-DD`, the only grammar a protocol date has. Two dates so
+/// spelled order as their text does.
+pub fn is_protocol_date(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
 /// Identifies a complete bundle of cryptographic primitives.
 ///
 /// A structure declaring a `crypto_suite_id` outside this closed set is rejected

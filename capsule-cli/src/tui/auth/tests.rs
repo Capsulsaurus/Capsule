@@ -825,7 +825,6 @@ const PLAIN_DEVICE_TEXT: DeviceText = DeviceText {
 
 impl DeviceCeremony for ScriptedDevice {
     async fn begin_device(&self) -> Result<OidcDeviceAuthorization, RemoteError> {
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(OidcDeviceAuthorization {
             handle: SecretString::from("handle"),
             binding: SecretString::from("binding"),
@@ -833,7 +832,7 @@ impl DeviceCeremony for ScriptedDevice {
             verification_uri: self.text.verification_uri.to_owned(),
             verification_uri_complete: self.text.verification_uri_complete.map(str::to_owned),
             interval_secs: 5,
-            expires_by: now + 600,
+            expires_in: 600,
         })
     }
 
@@ -1068,14 +1067,13 @@ impl crate::oidc::Ceremony for EscapingBrowser {
         &self,
         redirect_uri: &str,
     ) -> Result<capsule_sdk::auth::OidcAuthorization, RemoteError> {
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
         Ok(capsule_sdk::auth::OidcAuthorization {
             authorization_url: format!(
                 "https://idp.test/authorize\u{1b}[2J?redirect_uri={redirect_uri}"
             ),
             state: SecretString::from("state"),
             binding: SecretString::from("binding"),
-            expires_by: now + 600,
+            expires_in: 600,
         })
     }
 

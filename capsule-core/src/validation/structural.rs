@@ -32,14 +32,6 @@ pub fn album_pin_matches(request_protocol: &str, album_pin: &str) -> bool {
     request_protocol == album_pin
 }
 
-/// Invariant 7 (time half): the device's directory `added_at` precedes the manifest
-/// `timestamp`. `None` on an unparseable timestamp (the caller rejects with `400`).
-pub fn device_added_before(added_at: &str, timestamp: &str) -> Option<bool> {
-    let a = added_at.parse::<jiff::Timestamp>().ok()?;
-    let t = timestamp.parse::<jiff::Timestamp>().ok()?;
-    Some(a <= t)
-}
-
 /// Invariant 8: the self-asserted `timestamp` is within `±drift_days` of the server clock.
 /// A non-security gross-drift guard. `None` on an unparseable timestamp.
 pub fn timestamp_within_drift(
@@ -97,8 +89,6 @@ pub enum EnvelopeReject {
     UnknownSuite,
     /// Album pin mismatch (invariant 6).
     AlbumPinMismatch,
-    /// Device `added_at` postdates the manifest timestamp (invariant 7).
-    DeviceAddedAfter,
     /// Timestamp unparseable or beyond the drift bound (invariant 8).
     TimestampUnsane,
     /// `prior_provenance_hash` does not match the stored chain head (invariant 17).
@@ -114,8 +104,6 @@ pub enum EnvelopeReject {
 pub struct EnvelopeContext<'a> {
     /// The album's immutable protocol pin.
     pub album_pin: &'a str,
-    /// The device's `added_at` from the published directory.
-    pub device_added_at: &'a str,
     /// The server's trusted clock (RFC3339).
     pub server_clock: &'a str,
     /// Allowed timestamp drift in days.
@@ -126,7 +114,9 @@ pub struct EnvelopeContext<'a> {
     pub stored_amk_version: Option<u32>,
 }
 
-/// Run the keyless envelope checks (2, 6, 7, 8, 17, 18) over a lifecycle manifest core.
+/// Run the keyless envelope checks (2, 6, 8, 17, 18) over a lifecycle manifest core.
+/// Invariant 7 is not among them: it is a fact of the signer's device directory, which only the
+/// server holding that directory can answer.
 /// Returns the first invariant violated, or `Ok(())`.
 pub fn check_manifest_envelope(
     core: &ManifestCore,
@@ -137,11 +127,6 @@ pub fn check_manifest_envelope(
     }
     if !album_pin_matches(&core.protocol_version, ctx.album_pin) {
         return Err(EnvelopeReject::AlbumPinMismatch);
-    }
-    match device_added_before(ctx.device_added_at, &core.timestamp) {
-        None => return Err(EnvelopeReject::TimestampUnsane),
-        Some(false) => return Err(EnvelopeReject::DeviceAddedAfter),
-        Some(true) => {}
     }
     match timestamp_within_drift(&core.timestamp, ctx.server_clock, ctx.drift_days) {
         None | Some(false) => return Err(EnvelopeReject::TimestampUnsane),

@@ -582,7 +582,6 @@ async fn an_unreadable_tombstone_store_refuses_the_pull() {
         sync_endpoint: "http://127.0.0.1:9".to_owned(),
         upload_endpoint: "http://127.0.0.1:9/v1/upload".to_owned(),
         albums_endpoint: "http://127.0.0.1:9/v1/albums".to_owned(),
-        protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
     };
     let store = SessionStore::new(scratch.path().join("no-session.json"));
     let versions = DbDirectoryVersions::open(scratch.db().await, workspace.device_id())

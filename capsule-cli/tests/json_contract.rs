@@ -10,7 +10,7 @@
 //! part of the contract.
 //!
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share open`,
+//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `sync forget`, `share create`, `share open`,
 //! `share revoke`,
 //! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
@@ -42,6 +42,9 @@
 //! - `sync_reannounce_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
 //!   for push: non-zero exit, empty stdout, the reason on stderr.
 //! - `sync_reannounce_json_without_a_library_is_a_usage_error` — the parser's exit status 2.
+//! - `sync_forget_json_drops_the_named_entry` — exit 0, one JSON document: the entry dropped.
+//! - `sync_forget_json_of_an_asset_with_nothing_held_prints_nothing_on_stdout` — a local refusal:
+//!   non-zero exit, empty stdout, the reason on stderr.
 //! - `import_json_reports_every_file_and_its_deferred_derivatives` — exit 0, one JSON document:
 //!   a HEIC, a video, a document and a zero-byte file all imported, with each one's
 //!   derivative status and the run's deferred count.
@@ -450,6 +453,53 @@ fn sync_reannounce_json_without_a_library_is_a_usage_error() {
 }
 
 #[test]
+fn sync_forget_json_drops_the_named_entry() {
+    let scratch = Scratch::new();
+    let asset = "01234567-89ab-7def-8123-456789abcdef";
+    let entry = "0000000000000000000000000000000000000000000000000000000000000000";
+    let forget = ["sync", "forget", asset, "--json"];
+    // The first run creates the store and finds nothing in it.
+    assert!(!spawn(&scratch, &forget, "off").status.success());
+    let store = std::fs::read_dir(scratch.home().join("data"))
+        .expect("the data directory")
+        .flatten()
+        .map(|dir| dir.path().join("capsule.sqlite"))
+        .find(|path| path.is_file())
+        .expect("the store");
+    let conn = rusqlite::Connection::open(store).expect("opens");
+    let id = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, asset);
+    for (seq, record) in [(1, "one"), (2, "two")] {
+        conn.execute(
+            "INSERT INTO synced_held VALUES (?1, 'YQ==', ?2, 'created', 1, NULL, ?3, 'pending', \
+             'newer_version', 'protocol 2999-01-01', NULL, 1, 0)",
+            rusqlite::params![id, seq, record.as_bytes()],
+        )
+        .expect("writes");
+    }
+    // Two are held: the run without a name and the one with a wrong one drop neither.
+    insta::assert_snapshot!("sync_forget_json_needs_a_name", run(&scratch, &forget));
+    let wrong = ["sync", "forget", asset, "--entry", entry, "--json"];
+    assert!(!spawn(&scratch, &wrong, "off").status.success());
+    let two = capsule_core::crypto::hash::hash_bytes(b"two").to_hex();
+    let named = ["sync", "forget", asset, "--entry", &two, "--json"];
+    insta::assert_snapshot!(run(&scratch, &named));
+}
+
+#[test]
+fn sync_forget_json_of_an_asset_with_nothing_held_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "sync",
+            "forget",
+            "01234567-89ab-7def-8123-456789abcdef",
+            "--json"
+        ],
+    ));
+}
+
+#[test]
 fn restore_json_without_a_session_prints_nothing_on_stdout() {
     let scratch = Scratch::new();
     library(&scratch, 0);
@@ -800,7 +850,7 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
         "access_token": "access",
         "refresh_token": "refresh",
         "token_type": "Bearer",
-        "expires_by": jiff::Timestamp::now().as_second() + 3600,
+        "expires_in": 3600,
     })
     .to_string();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");

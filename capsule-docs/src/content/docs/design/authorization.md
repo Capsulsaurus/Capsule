@@ -22,12 +22,11 @@ Adding a photo, editing its metadata, deleting it and bringing it back are all c
 
 ## Threat
 
-The server stores the data and is not trusted to decide what may change. A hostile server, a removed member, a reader, or a thief with a session token must not be able to change or destroy an asset. Four limits are real and stay:
+The server stores the data and is not trusted to decide what may change. A hostile server, a removed member, a reader, or a thief with a session token must not be able to change or destroy an asset. Three limits are real and stay:
 
 - The server holds no keys and cannot verify a manifest's signatures. It checks the caller, the claimed device and the structure. Whether a record is authentic is decided by each client in `verify_asset`.
 - The server's roster controls who may move bytes. It is not confidentiality, which comes from keys.
 - Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. Until :rule[D4] is built, a writer can shorten another member's retention.
-- The device check compares two times asserted by clients, so a backdated manifest can pass it ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 
 ## Design
 
@@ -192,4 +191,4 @@ Nothing tests the planned rules.
 
 ## Gaps
 
-The planned rules above, and [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483).
+The planned rules above.

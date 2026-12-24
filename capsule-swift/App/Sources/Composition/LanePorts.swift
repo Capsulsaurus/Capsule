@@ -37,6 +37,9 @@ struct LanePorts {
     /// What names a photo's coordinate: the core's offline geocoder in the FFI
     /// lane, nothing otherwise.
     var placeNames: any PlaceNameResolver = NoPlaceNameResolver()
+    /// The protocol date new albums are pinned to and the settings screen
+    /// shows: the core's constant in the FFI lane, the mock world's otherwise.
+    var protocolVersion: String = MockSidecarFactory.protocolVersion
 
     /// The mock world's own adapters.
     static func mock(_ mock: MockEnvironment) -> LanePorts {

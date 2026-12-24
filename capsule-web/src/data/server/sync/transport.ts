@@ -76,7 +76,7 @@ export class RestSyncTransport implements SyncTransport {
  * {@link SyncTransportError}, and a success that is not the page the contract describes is a
  * {@link SyncDecodeError}.
  */
-function syncError(error: unknown): unknown {
+export function syncError(error: unknown): unknown {
     const failure = apiFailure(error);
     if (failure === null) return error;
     return failure.status >= 200 && failure.status < 300

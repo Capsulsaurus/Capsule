@@ -35,7 +35,7 @@ use capsule_core::cbor;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{DeviceDirectory, HybridSigningKey, HybridVerifyingKey};
 use capsule_core::crypto::provenance::{
-    PROVENANCE_RECORD_VERSION, ProvenanceRecord, RecordDecodeError,
+    NewerVersion, PROVENANCE_RECORD_VERSION, ProvenanceRecord, RecordDecodeError,
 };
 use capsule_core::crypto::receipts::CustodyReceipt;
 use capsule_core::crypto::registration::RegistrationProof;
@@ -621,11 +621,10 @@ fn a_golden_record_from_a_newer_writer_is_refused_not_misread() {
         stamped.extend_from_slice(&bytes[at + old.len()..]);
 
         match ProvenanceRecord::decode(&stamped) {
-            Err(RecordDecodeError::UnsupportedVersion { found, max_known }) => {
+            Err(RecordDecodeError::Newer(NewerVersion::Record(found))) => {
                 assert_eq!(found, newer, "{version}");
-                assert_eq!(max_known, PROVENANCE_RECORD_VERSION, "{version}");
             }
-            other => panic!("{version}: expected UnsupportedVersion, got {other:?}"),
+            other => panic!("{version}: expected a newer record, got {other:?}"),
         }
         assert!(
             cbor::from_slice::<ProvenanceRecord>(&stamped).is_err(),
