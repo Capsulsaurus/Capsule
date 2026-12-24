@@ -80,8 +80,9 @@ pub use self::decode::{
     decode_embedded_preview, decode_guarded, extract_embedded_preview,
 };
 pub use self::derivative::{
-    DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, SealedDerivative,
-    StillDerivatives, generate_still_derivatives,
+    DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, GeneratorStanding,
+    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, generate_still_derivatives,
+    still_generator, still_standing,
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};

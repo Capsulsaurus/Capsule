@@ -80,6 +80,7 @@ impl Fixture {
             generated_by_client: "capsule-cli/0.1.0".into(),
             model_id: None,
             model_version: None,
+            generator: None,
             generated_at: "2026-05-31T12:00:00Z".into(),
             prior_provenance_hash: prior,
             unknown: Default::default(),

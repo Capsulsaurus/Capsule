@@ -188,6 +188,7 @@ fn derivative(adjust: impl FnOnce(&mut DerivativeCore)) -> Vec<u8> {
         generated_by_client: "capsule-cli/0.1.0".to_owned(),
         model_id: None,
         model_version: None,
+        generator: None,
         generated_at: "2026-01-01T00:00:00Z".to_owned(),
         prior_provenance_hash: None,
         unknown: Default::default(),

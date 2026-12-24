@@ -242,7 +242,7 @@ K5. `nonce_prefix` is 7 bytes drawn fresh for every encryption.
 
 :::
 
-Whether derivatives get a label of their own is undecided ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)). Today they share the original's label and id, and differ by prefix.
+Derivatives share the original's label and id. The prefix in the salt already gives each encryption a key of its own, so a label for each role would separate nothing more, and a derivative names no other id to derive from.
 
 ### Encryption Workflow
 

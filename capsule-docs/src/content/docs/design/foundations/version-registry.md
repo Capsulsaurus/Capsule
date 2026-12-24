@@ -157,22 +157,22 @@ today: each refuses a blob of another kind.
 
 <!-- table:tooling:start -->
 
-| Scheme                  | Declared as                                                                                       | Bump rule                                | Class |
-| ----------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----- |
-| Workspace               | `Cargo.toml`                                                                                      | Semver at release                        | —     |
-| Web and docs packages   | their `package.json`                                                                              | With the workspace                       | —     |
-| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json` | Rename or removal in the document format | G     |
-| CLI `--json`            | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))                        | Undefined                                | —     |
-| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`      | Reader would misread                     | G     |
-| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                  | None stated                              | —     |
-| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`       | Reader would misread                     | G     |
-| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                      | Reader would misread                     | G     |
-| Model version           | the ML registry, per task                                                                         | New weights or pipeline                  | F     |
-| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                            | Record format change                     | R     |
-| Derivative generator    | planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362))                            | Output change                            | F     |
-| Android `versionCode`   | `gradle.properties`                                                                               | Every upload, strictly up                | —     |
-| Apple build number      | `capsule-swift/Project.swift`                                                                     | Every upload, strictly up                | —     |
-| Docs versions           | `capsule-docs/public/versions.json`                                                               | One per minor release                    | F     |
+| Scheme                  | Declared as                                                                                                           | Bump rule                                | Class |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----- |
+| Workspace               | `Cargo.toml`                                                                                                          | Semver at release                        | —     |
+| Web and docs packages   | their `package.json`                                                                                                  | With the workspace                       | —     |
+| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json`                     | Rename or removal in the document format | G     |
+| CLI `--json`            | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))                                            | Undefined                                | —     |
+| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`                          | Reader would misread                     | G     |
+| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                                      | None stated                              | —     |
+| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`                           | Reader would misread                     | G     |
+| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                                          | Reader would misread                     | G     |
+| Model version           | the ML registry, per task                                                                                             | New weights or pipeline                  | F     |
+| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                                                | Record format change                     | R     |
+| Derivative generator    | :source[STILL_GENERATOR_VERSION]{file="capsule-core/src/media/derivative.rs"}, with a number for each row of settings | Output change                            | F     |
+| Android `versionCode`   | `gradle.properties`                                                                                                   | Every upload, strictly up                | —     |
+| Apple build number      | `capsule-swift/Project.swift`                                                                                         | Every upload, strictly up                | —     |
+| Docs versions           | `capsule-docs/public/versions.json`                                                                                   | One per minor release                    | F     |
 
 <!-- table:tooling:end -->
 

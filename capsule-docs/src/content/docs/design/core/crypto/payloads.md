@@ -137,10 +137,6 @@ T4. A share record that does not open is shown as unavailable, like a missing li
 
 Authorship comes from the inner signature and the manifest. Order comes from the provenance chain for sidecars and from the merge rules for documents. The AEAD gives neither.
 
-## Open Decisions
-
-1. Whether derivatives get a label of their own ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)).
-
 ## Validation
 
 - `capsule-library/src/lifecycle/sync_apply/tests.rs::an_entry_that_does_not_apply_is_refused_without_decrypting`, `a_stream_that_is_not_the_named_ciphertext_is_refused`, `a_head_naming_other_bytes_is_refused_before_reading`, `a_streamed_original_opens_one_chunk_at_a_time`.

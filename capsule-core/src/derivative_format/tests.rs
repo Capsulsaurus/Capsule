@@ -84,6 +84,7 @@ fn a_video_format_is_a_previews_and_a_segment_has_no_manifest() {
             generated_by_client: String::new(),
             model_id: None,
             model_version: None,
+            generator: None,
             generated_at: String::new(),
             prior_provenance_hash: None,
             unknown: Default::default(),

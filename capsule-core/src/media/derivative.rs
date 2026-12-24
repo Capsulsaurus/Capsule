@@ -77,7 +77,8 @@ use crate::crypto::encryption::{AssetEncryption, NONCE_PREFIX_LEN};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, Signer};
 use crate::crypto::provenance::{
-    DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole,
+    DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole, Generator,
+    GeneratorFamily,
 };
 use crate::derivative_format::DerivativeFormat;
 use crate::lqip::RgbaImage;
@@ -138,6 +139,75 @@ impl DerivativeTier {
             Self::Preview => 70.0,
         }
     }
+}
+
+/// The version of the code that makes still derivatives: the decode, the resize, the colour
+/// handling and the encoders at the builds this one pins.
+///
+/// Raise it when any of them changes what comes out, which `each_derivative_is_its_golden` notices.
+/// A change of [`still_params`] alone does not raise it.
+pub const STILL_GENERATOR_VERSION: u16 = 1;
+
+/// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
+/// quality and the encoder's effort.
+///
+/// A row is never changed. New settings take the next number of their own `(tier, format)`.
+const fn still_params(tier: DerivativeTier, format: DerivativeFormat) -> Option<u16> {
+    match (tier, format) {
+        (
+            DerivativeTier::Thumbnail | DerivativeTier::Preview,
+            DerivativeFormat::Jxl | DerivativeFormat::Avif | DerivativeFormat::WebP,
+        ) => Some(1),
+        _ => None,
+    }
+}
+
+/// What this build signs as the generator of a still derivative; `None` where it generates nothing.
+#[must_use]
+pub fn still_generator(tier: DerivativeTier, format: DerivativeFormat) -> Option<Generator> {
+    Some(Generator {
+        family: GeneratorFamily::Still,
+        version: STILL_GENERATOR_VERSION,
+        params: still_params(tier, format)?,
+    })
+}
+
+/// How the generator a derivative's manifest names stands to this build's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratorStanding {
+    /// This build would make it the same way.
+    Current,
+    /// An earlier version or settings this build knows, or none recorded. The user may be offered a
+    /// new one; nothing replaces it unasked.
+    Outdated,
+    /// A generator this build does not list, such as a newer build's. It is never outdated, so an
+    /// older client does not replace a newer one's work.
+    Unknown,
+}
+
+/// Judge the generator of the still derivative `core` describes. `None` for one this build makes no
+/// such derivative of: an embedding, a video preview, or the `original` marker.
+#[must_use]
+pub fn still_standing(core: &DerivativeCore) -> Option<GeneratorStanding> {
+    let tier = match core.role {
+        DerivativeRole::Thumbnail => DerivativeTier::Thumbnail,
+        DerivativeRole::Preview => DerivativeTier::Preview,
+        DerivativeRole::Embedding => return None,
+    };
+    let current = still_generator(tier, DerivativeFormat::parse(&core.format)?)?;
+    let Some(made_by) = core.generator else {
+        return Some(GeneratorStanding::Outdated);
+    };
+    let listed = made_by.family == current.family
+        && (1..=current.version).contains(&made_by.version)
+        && (1..=current.params).contains(&made_by.params);
+    Some(if made_by == current {
+        GeneratorStanding::Current
+    } else if listed {
+        GeneratorStanding::Outdated
+    } else {
+        GeneratorStanding::Unknown
+    })
 }
 
 impl fmt::Display for DerivativeTier {
@@ -595,6 +665,7 @@ pub(super) fn sign_derivative(
         generated_by_client: ctx.generated_by_client.clone(),
         model_id: None,
         model_version: None,
+        generator: still_generator(tier, format),
         generated_at: ctx.generated_at.clone(),
         prior_provenance_hash: *prior,
         unknown: Default::default(),

@@ -468,7 +468,38 @@ impl AssetManifest {
     }
 }
 
+/// Which kind of code made a derivative. Closed, like every signed enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GeneratorFamily {
+    /// A still image: decode, resize, encode.
+    Still,
+    /// A video transcode.
+    Video,
+    /// A model's embedding.
+    Embedding,
+}
+
+/// What made a derivative, so that a later build can tell its work from an earlier one's
+/// (design/core/media/derivative-versions.md).
+///
+/// Two are compared only for one role and format. It holds these three keys and no other: a reader
+/// refuses a fourth, so what is added later goes beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Generator {
+    /// The kind of code.
+    pub family: GeneratorFamily,
+    /// Counts the changes to that code that affect its output, from 1.
+    pub version: u16,
+    /// The number of a row of settings, from 1. It says nothing to a build that does not list it.
+    pub params: u16,
+}
+
 /// The signed core of a derivative manifest (thumbnail / preview / embedding).
+///
+/// The key `cuts` is reserved for the signed lengths at which a partly fetched preview may be shown.
+/// Nothing writes it, and a reader keeps it unread among [`unknown`](Self::unknown).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DerivativeCore {
     /// Schema version string (`derivative-manifest/v1`).
@@ -544,6 +575,10 @@ pub struct DerivativeCore {
     pub model_id: Option<String>,
     /// Model version (embeddings only).
     pub model_version: Option<String>,
+    /// The code and settings that made the derivative. Wire-absent on a manifest older than the
+    /// field, which reads as outdated, and on the local `original` marker, which nothing generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<Generator>,
     /// RFC3339 generation time.
     pub generated_at: String,
     /// Chain link per `(source_asset_id, role)`; null for the first of that role.
@@ -577,6 +612,7 @@ impl<'de> Deserialize<'de> for DerivativeCore {
             generated_by_client: m.take("generated_by_client")?,
             model_id: m.take_opt("model_id")?,
             model_version: m.take_opt("model_version")?,
+            generator: m.take_opt("generator")?,
             generated_at: m.take("generated_at")?,
             prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
             unknown: m.into_unknown(),

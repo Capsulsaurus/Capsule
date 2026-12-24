@@ -358,6 +358,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
         generated_by_client: "capsule-cli/0.1.0".into(),
         model_id: None,
         model_version: None,
+        generator: None,
         generated_at: fixture.bundle.timestamp.clone(),
         prior_provenance_hash: None,
         unknown: Default::default(),

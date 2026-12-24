@@ -54,6 +54,7 @@ fn existing_derivatives_reports_every_persisted_sealing() {
             generated_by_client: "capsule-core/test".into(),
             model_id: None,
             model_version: None,
+            generator: None,
             generated_at: "2026-09-02T00:00:00Z".into(),
             prior_provenance_hash: None,
             unknown: Default::default(),

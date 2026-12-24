@@ -226,11 +226,8 @@ fn structural_rule_metadata_blob_hash_present_iff_action_binds() {
     }
 }
 
-#[test]
-fn derivative_chain_is_independent() {
-    let device = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
-    let write = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
-    let dm = DerivativeCore {
+fn derivative_core() -> DerivativeCore {
+    DerivativeCore {
         version: DERIVATIVE_MANIFEST_VERSION.into(),
         crypto_suite_id: CRYPTO_SUITE_ID,
         protocol_version: Some(PROTOCOL_VERSION.into()),
@@ -247,12 +244,18 @@ fn derivative_chain_is_independent() {
         generated_by_client: "capsule-cli/0.1.0".into(),
         model_id: None,
         model_version: None,
+        generator: None,
         generated_at: "2026-05-31T12:00:00Z".into(),
         prior_provenance_hash: None,
         unknown: Default::default(),
     }
-    .sign(&device, &write)
-    .unwrap();
+}
+
+#[test]
+fn derivative_chain_is_independent() {
+    let device = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
+    let dm = derivative_core().sign(&device, &write).unwrap();
     assert!(write.verifying_key().verify(
         SignedKind::DerivativeManifest,
         &dm.core.signing_bytes(),
@@ -335,7 +338,7 @@ fn an_absent_lineage_is_wire_absent_and_does_not_move_the_signature() {
     let encoded = core.signing_bytes();
     let decoded: ciborium::Value =
         ciborium::from_reader(encoded.as_slice()).expect("canonical CBOR decodes");
-    let ciborium::Value::Map(entries) = decoded else {
+    let Value::Map(entries) = decoded else {
         panic!("a manifest core encodes as a map")
     };
     assert!(
@@ -400,4 +403,37 @@ fn a_derivative_manifest_names_its_newer_version_before_anything_else() {
         ManifestSchema::of(DERIVATIVE_MANIFEST_VERSION),
         ManifestSchema::Unsupported
     );
+}
+
+/// What made a derivative is under its signature, a manifest from before the field reads as it did,
+/// and the reserved `cuts` survive a reader that does not know them.
+#[test]
+fn a_derivative_signs_its_generator_and_reads_without_one() {
+    let mut core = derivative_core();
+    let without = core.signing_bytes();
+    let read: DerivativeCore = crate::cbor::from_slice(&without).unwrap();
+    assert_eq!(read.generator, None);
+    assert!(
+        !without.windows(9).any(|w| w == b"generator"),
+        "an absent generator is absent on the wire"
+    );
+
+    core.generator = Some(Generator {
+        family: GeneratorFamily::Still,
+        version: 3,
+        params: 7,
+    });
+    let with = core.signing_bytes();
+    assert_ne!(with, without);
+    let read: DerivativeCore = crate::cbor::from_slice(&with).unwrap();
+    assert_eq!(read, core);
+
+    let Value::Map(mut keys) = crate::cbor::from_slice(&with).unwrap() else {
+        panic!("a core is a map");
+    };
+    keys.push(("cuts".into(), Value::Array(vec![1.into()])));
+    let later = crate::cbor::to_canonical_vec(&Value::Map(keys)).unwrap();
+    let read: DerivativeCore = crate::cbor::from_slice(&later).unwrap();
+    assert!(read.unknown.contains_key("cuts"));
+    assert_eq!(read.signing_bytes(), later);
 }

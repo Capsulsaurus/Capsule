@@ -12,7 +12,7 @@ governs:
   - capsule-core/src/ml/regen.rs
 ---
 
-Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. Almost none of it is built.
+Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. The generator is recorded; no client replaces anything yet.
 
 ## Risk
 
@@ -24,7 +24,7 @@ The tuple is `(family, version, params)`, a signed map in the derivative manifes
 
 The server sees the tuple in plaintext. It reveals the age of the client build, as `generated_by_client` already does.
 
-:::rules[Generator tuple]{planned="#1362" complete}
+:::rules[Generator tuple]{complete}
 
 T1. Every derivative written after the freeze ([](/design/foundations/version-registry/#the-freeze)) carries the tuple. A manifest without one reads as outdated. `generated_by_client` is audit-only and never compared.
 
@@ -34,11 +34,13 @@ T3. `version` and `params` are constants beside the code they describe. A golden
 
 T4. For `embedding`, `version` is the pipeline version, and `model_id` and `model_version` keep their meaning ([](/design/ai/#embedding-provenance)).
 
-T5. The tuple is an additive key: an older reader keeps it under both signatures, as it does any unknown key.
+T5. The tuple is an additive key: an older reader keeps it under both signatures, as it does any unknown key. Inside, it holds those three keys and no other, so what is added later goes beside it.
+
+T6. `cuts` is reserved beside the tuple, for the signed lengths at which a partly fetched preview may be shown ([](/design/protocol/transfer/image-latency/#progressive-preview)). Nothing writes it, and a reader keeps it unread.
 
 :::
 
-Derivatives already keep unknown keys, so :rule[T5] holds for readers today.
+Only the still generator exists. The local `original` marker carries no tuple, because nothing generated it.
 
 ## What Can Be Re-Optimised
 
@@ -126,8 +128,10 @@ R7. A federated peer receives the replacement as a new manifest, inside its pull
 
 The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`. It starts from staleness alone, which :rule[P1] refuses.
 
-Not tested, because unbuilt: the golden outputs; that nothing starts a run by itself; a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep; a newer tuple on an older reader.
+The tuple: `capsule-core/src/media/tests.rs::each_derivative_is_its_golden`, `a_generator_is_outdated_only_when_this_build_lists_it`, `capsule-core/src/crypto/provenance/manifest/tests.rs::a_derivative_signs_its_generator_and_reads_without_one`.
+
+Not tested, because unbuilt: that nothing starts a run by itself; a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep.
 
 ## Gaps
 
-Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.
+Metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.

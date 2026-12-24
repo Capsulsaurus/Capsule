@@ -61,7 +61,7 @@ A key that is present and null signs differently from one that is absent. The ru
 
 W1. `prior_provenance_hash` and `retention_until` encode as a present `null` when unset. So do a derivative's `model_id` and `model_version`, and its `prior_provenance_hash`.
 
-W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version` and `protocol_version`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
+W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version`, `protocol_version` and `generator`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
 
 W3. A key the reader does not know is kept verbatim, re-emitted canonically beside the known ones, and covered by both signatures. A record that only adds a key verifies on an older reader, and stripping the key breaks it ([](/design/versioning/#system-invariants), 2).
 
