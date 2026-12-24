@@ -56,7 +56,7 @@ F2 (planned #1464, #1432). Every still tier is delivered as JXL and AVIF, with W
 
 F3. A source no larger than a tier's long edge is not re-encoded. The tier's local manifest carries `format = "original"`, which differs from a missing derivative.
 
-F4 (planned #1499). The `original` marker is local: it is never sent, and a receiver refuses it. A receiver reads from the sidecar's `dimensions` that the original satisfies the tier, and does not regenerate it. Today a push ships the marker, the server admits it and the client acts on it.
+F4. The `original` marker is local: it is never sent, no chain link names it, and a receiver refuses it. A receiver reads from the sidecar's `dimensions` that the original satisfies the tier, and does not regenerate it. A marker stored before this rule stays where it is: a device keeps the one in its library, a server keeps and serves the one it admitted, and what reads it from there leaves it out.
 
 F5. The set holds the video formats too, before any build writes one, so that no reader has to learn them later ([](/design/threat-model/schema-rules/#closed-enums)): `video/mp4` is a whole preview, `application/vnd.capsule.segments` a segment index and `video/iso.segment` one segment. They are formats of a `preview`; a video's `thumbnail` is a still. A segment is named by its index, so its blob may declare that format and a manifest that names it is refused.
 
@@ -164,7 +164,7 @@ D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `
 
 ## Validation
 
-- Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`, `capsule-core/src/derivative_format/tests.rs::a_video_format_is_a_previews_and_a_segment_has_no_manifest`.
+- Formats: `capsule-core/src/media/tests.rs::the_closed_format_set_round_trips_and_admits_nothing_else`, `capsule-sdk/src/fetch/tests.rs::unrecognised_still_format_is_rejected_before_fetching`, `capsule-core/src/media/tests.rs::a_source_within_the_cap_signs_the_original_sentinel`, `capsule-library/src/lifecycle/upload/tests.rs::the_original_sentinel_is_never_shipped`, `capsule-sdk/src/fetch/tests.rs::an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch`, `a_received_original_marker_is_refused_before_fetching`, `capsule-core/src/derivative_format/tests.rs::a_video_format_is_a_previews_and_a_segment_has_no_manifest`.
 - Every file kept: `capsule-library/src/lifecycle/derivatives/tests.rs::an_undecodable_original_still_imports_with_the_reason_recorded`, `capsule-library/src/lifecycle/derivatives/tests.rs::a_codec_panic_is_caught_and_the_import_still_commits`.
 - Bounds: `capsule-core/src/media/tests.rs::an_oversized_header_is_refused_before_decoding`, `capsule-core/src/media/tests.rs::a_child_pointer_loop_is_refused_as_too_deep`, `capsule-core/src/media/tests.rs::a_dng_named_arw_is_held_to_the_dng_bounds`, `capsule-core/src/media/tests.rs::a_dng_is_held_to_the_budget_across_every_image_it_decodes`.
 - Metadata: `capsule-core/src/media/tests.rs::a_thumbnail_carries_no_exif_and_no_gps`.
@@ -175,4 +175,4 @@ D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `
 
 ## Gaps
 
-Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499).
+Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464).

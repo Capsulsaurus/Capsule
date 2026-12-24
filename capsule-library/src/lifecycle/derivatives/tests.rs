@@ -409,8 +409,8 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     );
     assert_eq!(
         verify_derivative_format(&manifests[0]),
-        Ok(Some(DerivativeFormat::Original)),
-        "the sentinel is inside the closed set"
+        Err(DerivativeFormat::Original.mime().to_owned()),
+        "the sentinel is local: a receiver refuses it"
     );
 }
 

@@ -4225,7 +4225,8 @@ fn verification_rejects_an_unrecognised_still_format() {
     );
     assert_eq!(
         verify_derivative_format(&sign(DerivativeRole::Preview, "original")),
-        Ok(Some(DerivativeFormat::Original))
+        Err("original".to_string()),
+        "the marker is local"
     );
     assert_eq!(
         verify_derivative_format(&sign(DerivativeRole::Thumbnail, "image/future-codec")),

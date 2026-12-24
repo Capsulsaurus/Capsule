@@ -149,6 +149,10 @@ impl fmt::Display for DerivativeFormat {
 /// **not** rejected: its `format` is `embedding/{model_id}/{task}`, which this set deliberately does
 /// not model, so it is reported as [`None`].
 ///
+/// The local [`DerivativeFormat::Original`] marker is refused with the rest: a sender leaves it out
+/// and a receiver does not act on it. The one reader that may meet it, on its own disk, asks
+/// [`is_original_marker`] first.
+///
 /// # Errors
 /// The format, when the role may not carry it.
 pub fn verify_derivative_format(
@@ -160,13 +164,33 @@ pub fn verify_derivative_format(
     }
 }
 
+/// Whether `manifest` is the local marker that a tier is the original itself, which is never sent.
+#[must_use]
+pub fn is_original_marker(manifest: &DerivativeManifest) -> bool {
+    manifest.core.role != DerivativeRole::Embedding
+        && manifest.core.format == DerivativeFormat::Original.mime()
+}
+
+/// The long edge of a thumbnail, in pixels.
+pub const THUMBNAIL_LONG_EDGE: u32 = 256;
+
+/// Whether an original of these dimensions, as its signed sidecar states them, is `role`'s tier
+/// already, so that no derivative of that role is made or missing.
+///
+/// Only a thumbnail has a cap. A still preview keeps the source's resolution and is always made.
+#[must_use]
+pub const fn original_satisfies(role: DerivativeRole, width: u32, height: u32) -> bool {
+    let long_edge = if width > height { width } else { height };
+    matches!(role, DerivativeRole::Thumbnail) && 0 < long_edge && long_edge <= THUMBNAIL_LONG_EDGE
+}
+
 /// The closed-set check over the `(role, format)` pair a derivative **blob** declares — the
 /// **key-free** entry point.
 ///
 /// A receiver that has not got the signed [`DerivativeManifest`] yet (the server's upload gate)
 /// sees the unencrypted envelope projection, which declares the derivative's role and format as two
 /// plain fields. A thumbnail is a still, a video's first frame included; a preview is a still, a
-/// whole video, or a segment index or one of its segments.
+/// whole video, or a segment index or one of its segments. The original marker has no blob.
 ///
 /// # Errors
 /// The format, when it is outside the set or not one of the role's.
@@ -174,12 +198,12 @@ pub fn verify_blob_format(
     role: DerivativeRole,
     format: &str,
 ) -> Result<Option<DerivativeFormat>, String> {
-    use DerivativeFormat::{Avif, Jxl, Mp4, Original, Segment, SegmentIndex, WebP};
+    use DerivativeFormat::{Avif, Jxl, Mp4, Segment, SegmentIndex, WebP};
 
     match (role, DerivativeFormat::parse(format)) {
         (
             DerivativeRole::Thumbnail | DerivativeRole::Preview,
-            Some(format @ (Jxl | Avif | WebP | Original)),
+            Some(format @ (Jxl | Avif | WebP)),
         )
         | (DerivativeRole::Preview, Some(format @ (Mp4 | SegmentIndex | Segment))) => {
             Ok(Some(format))

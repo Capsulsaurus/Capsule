@@ -69,6 +69,7 @@ use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_core::crypto::provenance::{DerivativeManifest, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::verify_device_signature;
+use capsule_core::derivative_format::verify_derivative_format;
 use capsule_library::import::UploadTier;
 use capsule_library::library::{
     BlobRole as CoreBlobRole, ReceiptExpectations, ReleaseDecision, ReleaseGate, RetainReason,
@@ -1050,6 +1051,12 @@ pub fn verify_hand_off(
             return Err(tampered(
                 "a derivative manifest is not the origin's for this asset".into(),
             ));
+        }
+        if verify_derivative_format(&derivative).is_err() {
+            return Err(tampered(format!(
+                "a derivative manifest names the format {:?}",
+                derivative.core.format
+            )));
         }
         signed_derivatives.insert((derivative.core.ciphertext_hash, derivative.core.format));
     }

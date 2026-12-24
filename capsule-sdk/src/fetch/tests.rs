@@ -905,6 +905,7 @@ async fn preview_opens_through_the_preview_manifest() {
             manifest(DerivativeRole::Thumbnail, "image/jxl", &thumb),
             manifest(DerivativeRole::Preview, "image/avif", &preview),
         ],
+        dimensions: None,
     };
     let source = serving(&preview);
     let held = BTreeSet::from([Representation::Lqip]);
@@ -999,55 +1000,70 @@ async fn corrupt_after_resync_is_reported_as_corrupt() {
     ));
 }
 
-/// **The `original` sentinel is not a fetch.** A tier whose signed manifest carries
-/// `format = "original"` is satisfied by the original, and no request is made.
+/// **A small original is its own thumbnail.** The sidecar's dimensions say so, and no request is
+/// made. A thumbnail the feed does list is opened all the same, and a preview is never the original.
 #[tokio::test]
-async fn original_sentinel_is_satisfied_without_a_fetch() {
-    let original_ciphertext = seal(&album_key(), b"the original");
-    let asset = AssetBlobs {
-        derivative_manifests: vec![manifest(
-            DerivativeRole::Thumbnail,
-            "original",
-            &original_ciphertext,
-        )],
+async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
+    let small = AssetBlobs {
+        dimensions: Some((256, 8)),
         ..AssetBlobs::default()
     };
     let source = serving(b"never served");
-
-    let resolution = open_thumbnail(&source, &asset, &no_keys()).await;
-
-    assert_eq!(
-        resolution,
-        FetchResolution::ReferencesOriginal {
-            representation: Representation::Thumbnail,
-        }
-    );
+    let satisfied = FetchResolution::ReferencesOriginal {
+        representation: Representation::Thumbnail,
+    };
+    assert_eq!(open_thumbnail(&source, &small, &no_keys()).await, satisfied);
     assert!(source.requested_starts.lock().unwrap().is_empty());
+
+    let missing = FetchResolution::Degraded {
+        shown: Representation::Lqip,
+        reason: DegradeReason::PermanentlyGone,
+    };
+    let large = AssetBlobs {
+        dimensions: Some((257, 8)),
+        ..AssetBlobs::default()
+    };
+    assert_eq!(open_thumbnail(&source, &large, &no_keys()).await, missing);
+    let preview = open_representation(
+        &source,
+        &small,
+        Representation::Preview,
+        &BTreeSet::from([Representation::Lqip]),
+        &no_keys(),
+        async || {},
+    )
+    .await;
+    assert_eq!(preview, missing);
+
+    let sealed = seal(&album_key(), b"a thumbnail all the same");
+    let listed = AssetBlobs {
+        dimensions: Some((8, 8)),
+        ..thumbnail_asset(
+            &sealed,
+            vec![manifest(DerivativeRole::Thumbnail, "image/jxl", &sealed)],
+        )
+    };
+    assert!(matches!(
+        open_thumbnail(&serving(&sealed), &listed, &reader_keys()).await,
+        FetchResolution::Opened { .. }
+    ));
 }
 
-/// The sentinel is found even when the feed lists a blob for the tier and a same-role
-/// manifest committing to other bytes comes first: the sentinel outranks an arbitrary
-/// manifest of the role, so the tier references the original rather than degrading.
+/// **The `original` marker is never acted on.** A peer that sends one has its tier refused.
 #[tokio::test]
-async fn original_sentinel_outranks_a_manifest_for_other_bytes() {
-    let listed = seal(&album_key(), b"listed thumbnail");
-    let other = seal(&album_key(), b"some other thumbnail");
-    let original_ciphertext = seal(&album_key(), b"the original");
+async fn a_received_original_marker_is_refused_before_fetching() {
+    let ciphertext = seal(&album_key(), b"the original");
     let asset = thumbnail_asset(
-        &listed,
-        vec![
-            manifest(DerivativeRole::Thumbnail, "image/jxl", &other),
-            manifest(DerivativeRole::Thumbnail, "original", &original_ciphertext),
-        ],
+        &ciphertext,
+        vec![manifest(DerivativeRole::Thumbnail, "original", &ciphertext)],
     );
-    let source = serving(&listed);
-
-    let resolution = open_thumbnail(&source, &asset, &reader_keys()).await;
+    let source = serving(&ciphertext);
 
     assert_eq!(
-        resolution,
-        FetchResolution::ReferencesOriginal {
-            representation: Representation::Thumbnail,
+        open_thumbnail(&source, &asset, &reader_keys()).await,
+        FetchResolution::Degraded {
+            shown: Representation::Lqip,
+            reason: DegradeReason::ManifestRejected,
         }
     );
     assert!(source.requested_starts.lock().unwrap().is_empty());
@@ -1334,6 +1350,37 @@ mod admission {
             verified.quarantined,
             vec![rejected(&poison, RejectReason::ForgedChain)]
         );
+    }
+
+    /// A marker an older build sent is quarantined under its own name, and the derivative made
+    /// after it is still reached.
+    #[test]
+    fn a_local_marker_is_quarantined_and_the_chain_goes_on_behind_it() {
+        let marker = sign(DerivativeCore {
+            format: "original".into(),
+            ..core(DerivativeRole::Thumbnail, None, b"the original")
+        });
+        let made = sign(core(
+            DerivativeRole::Thumbnail,
+            Some(marker.link_hash()),
+            b"jxl",
+        ));
+        for amk_present in [true, false] {
+            let verified = admit(&[wire(&made), wire(&marker)], amk_present);
+            let reached = if amk_present {
+                verified.accepted
+            } else {
+                verified.pending
+            };
+            assert_eq!(reached, vec![made.clone()]);
+            assert_eq!(
+                verified.quarantined,
+                vec![QuarantinedDerivative {
+                    address: sha(&wire(&marker)),
+                    reason: DerivativeQuarantine::LocalMarker,
+                }]
+            );
+        }
     }
 
     /// Two replaces naming the same predecessor: the receiver cannot tell which is real, so

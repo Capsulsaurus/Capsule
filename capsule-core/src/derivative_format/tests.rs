@@ -36,11 +36,16 @@ fn the_key_free_pair_check_accepts_the_closed_set_and_names_the_rest() {
             DerivativeFormat::Jxl,
             DerivativeFormat::Avif,
             DerivativeFormat::WebP,
-            DerivativeFormat::Original,
         ] {
             assert_eq!(verify_blob_format(role, format.mime()), Ok(Some(format)));
         }
-        for unknown in ["image/future-codec", "image/jpeg", "IMAGE/JXL", ""] {
+        for unknown in [
+            "image/future-codec",
+            "image/jpeg",
+            "IMAGE/JXL",
+            "original",
+            "",
+        ] {
             assert_eq!(
                 verify_blob_format(role, unknown),
                 Err(unknown.to_owned()),
@@ -117,4 +122,20 @@ fn a_video_format_is_a_previews_and_a_segment_has_no_manifest() {
             }
         );
     }
+}
+
+/// The tier an original already is follows from its dimensions, and only a thumbnail has a cap.
+#[test]
+fn an_original_within_the_cap_is_its_own_thumbnail() {
+    let thumbnail = |w, h| original_satisfies(DerivativeRole::Thumbnail, w, h);
+    assert!(thumbnail(256, 256));
+    assert!(thumbnail(1, 256));
+    assert!(!thumbnail(257, 1));
+    assert!(!thumbnail(1, 257));
+    assert!(!thumbnail(0, 0), "no dimensions say nothing");
+    assert!(!original_satisfies(DerivativeRole::Preview, 8, 8));
+    assert_eq!(
+        verify_blob_format(DerivativeRole::Thumbnail, "original"),
+        Err("original".to_owned())
+    );
 }

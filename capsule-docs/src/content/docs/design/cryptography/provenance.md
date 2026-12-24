@@ -164,7 +164,7 @@ A thumbnail is what people look at, so replacing one is as good as replacing the
 
 D1. A derivative manifest is signed like an asset manifest, with both signatures, and names the source asset and the role. A valid one for another asset is refused.
 
-D2 (planned #1499). `role` is `thumbnail`, `preview` or `embedding`, and `format` is a closed set. The format `original` means that the tier is the original itself. It is local, has no blob, and is never sent and never accepted from a peer ([](/design/thumbnails/#derivative-provenance)). The role set is enforced today, and the refusal of `original` is not.
+D2. `role` is `thumbnail`, `preview` or `embedding`, and `format` is a closed set. The format `original` means that the tier is the original itself. It is local, has no blob, and is never sent and never accepted from a peer ([](/design/thumbnails/#derivative-provenance)).
 
 D3. Every real write carries `amk_version` and `protocol_version`. They are absent only in fixtures older than the fields.
 

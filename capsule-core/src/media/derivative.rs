@@ -80,7 +80,7 @@ use crate::crypto::provenance::{
     DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole, Generator,
     GeneratorFamily,
 };
-use crate::derivative_format::DerivativeFormat;
+use crate::derivative_format::{DerivativeFormat, THUMBNAIL_LONG_EDGE};
 use crate::lqip::RgbaImage;
 
 /// A derivative tier from the tier table.
@@ -127,7 +127,7 @@ impl DerivativeTier {
     /// tier table governs the *video* preview transcode, not the still preview.
     pub const fn max_long_edge(self) -> Option<u32> {
         match self {
-            Self::Thumbnail => Some(256),
+            Self::Thumbnail => Some(THUMBNAIL_LONG_EDGE),
             Self::Preview => None,
         }
     }

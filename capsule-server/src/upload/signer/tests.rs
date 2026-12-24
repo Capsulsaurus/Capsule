@@ -465,7 +465,7 @@ fn a_derivative_manifest_is_refused_by_the_first_thing_that_is_wrong() {
     );
 
     type Mutation = fn(&mut DerivativeCore);
-    let cases: [(SignerReject, Mutation); 5] = [
+    let cases: [(SignerReject, Mutation); 6] = [
         (SignerReject::EnvelopeDisagrees("file_id"), |core| {
             core.source_asset_id = id(DELEGATE);
         }),
@@ -485,6 +485,10 @@ fn a_derivative_manifest_is_refused_by_the_first_thing_that_is_wrong() {
         (
             SignerReject::NotAManifest(ManifestFault::UnknownFormat),
             |core| core.format = "image/jpeg".into(),
+        ),
+        (
+            SignerReject::NotAManifest(ManifestFault::UnknownFormat),
+            |core| core.format = "original".into(),
         ),
     ];
     for (reject, mutate) in cases {

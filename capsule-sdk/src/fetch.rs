@@ -63,7 +63,9 @@ use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
 use capsule_core::crypto::verify_derivative::verify_derivative;
-use capsule_core::derivative_format::{DerivativeFormat, verify_derivative_format};
+use capsule_core::derivative_format::{
+    is_original_marker, original_satisfies, verify_derivative_format,
+};
 use capsule_i18n::error_codes;
 use tracing::instrument;
 
@@ -161,13 +163,15 @@ pub struct AssetBlobs {
     /// [`FeedEntry::derivative_manifests`](crate::sync::FeedEntry::derivative_manifests); they
     /// are decoded and verified before they are put here.
     pub derivative_manifests: Vec<DerivativeManifest>,
+    /// The original's width and height, from the signed sidecar's `dimensions`. They are how a
+    /// reader knows that a small original is its own thumbnail and that none is missing.
+    pub dimensions: Option<(u32, u32)>,
 }
 
 impl AssetBlobs {
     /// The manifest that describes `role`'s tier: the one committing to the blob the feed
-    /// names, else a `format = "original"` sentinel, else whichever manifest of that role
-    /// comes first (which the caller's [`open_representation`] then rejects as not describing
-    /// the blob).
+    /// names, else whichever manifest of that role comes first (which the caller's
+    /// [`open_representation`] then rejects as not describing the blob).
     fn manifest_for(
         &self,
         role: DerivativeRole,
@@ -180,9 +184,6 @@ impl AssetBlobs {
         };
         blob.and_then(|blob| {
             of_role().find(|manifest| manifest.core.ciphertext_hash.to_hex() == blob.hash)
-        })
-        .or_else(|| {
-            of_role().find(|manifest| manifest.core.format == DerivativeFormat::Original.mime())
         })
         .or_else(|| of_role().next())
     }
@@ -211,6 +212,10 @@ pub enum DerivativeQuarantine {
     /// manifest no chain from its role's start reaches, and every manifest at a fork — two
     /// that name the same predecessor, which a receiver cannot choose between.
     Rejected(RejectReason),
+    /// It is the `original` marker, which its writer keeps to itself. It verifies, so the role's
+    /// chain goes on behind it, and nothing acts on it: the sidecar's `dimensions` say that the
+    /// original is the tier.
+    LocalMarker,
 }
 
 /// One quarantined derivative manifest: surfaced with its reason, never silently dropped.
@@ -340,6 +345,14 @@ fn walk_role_chain(
             }
         };
         match verify_derivative(&manifest, asset_id, directory, authority, head) {
+            VerifyOutcome::Accept | VerifyOutcome::Pending(_) if is_original_marker(&manifest) => {
+                tracing::info!(%address, "a derivative manifest is a local marker; quarantined");
+                head = Some(manifest.link_hash());
+                out.quarantined.push(QuarantinedDerivative {
+                    address,
+                    reason: DerivativeQuarantine::LocalMarker,
+                });
+            }
             VerifyOutcome::Accept => {
                 head = Some(manifest.link_hash());
                 out.accepted.push(manifest);
@@ -1414,9 +1427,8 @@ pub enum FetchResolution {
         /// The ciphertext bytes (integrity-verified).
         bytes: Vec<u8>,
     },
-    /// The tier's signed manifest carries the `format = "original"` sentinel: the tier
-    /// *references* the original rather than holding bytes of its own, so it is satisfied by
-    /// the original and nothing was fetched. Never a missing derivative.
+    /// The original's dimensions are within the tier's cap, so the original is the tier and
+    /// nothing was fetched. Never a missing derivative.
     ReferencesOriginal {
         /// The representation that the original satisfies.
         representation: Representation,
@@ -1443,7 +1455,8 @@ pub enum FetchResolution {
 /// Before any byte moves, a thumbnail or preview is resolved against its signed manifest
 /// in [`AssetBlobs::derivative_manifests`]:
 ///
-/// - `format = "original"` → [`FetchResolution::ReferencesOriginal`], no fetch.
+/// - no blob, and an original within the tier's cap →
+///   [`FetchResolution::ReferencesOriginal`], no fetch.
 /// - a format outside the closed still set, or no AMK epoch →
 ///   [`DegradeReason::ManifestRejected`], no fetch (the receiver half of the tier table's
 ///   "every receiver compares `DerivativeManifest.format` against this list").
@@ -1487,7 +1500,7 @@ where
     let opening = match plan_opening(asset, desired, keys) {
         Ok(opening) => opening,
         Err(PreFetch::ReferencesOriginal) => {
-            tracing::debug!("tier carries the `original` sentinel; satisfied without a fetch");
+            tracing::debug!("the original is this tier; satisfied without a fetch");
             return FetchResolution::ReferencesOriginal {
                 representation: desired,
             };
@@ -1529,7 +1542,7 @@ struct Opening {
 
 /// An open that resolves before any byte is fetched.
 enum PreFetch {
-    /// The tier's manifest is the `original` sentinel.
+    /// The original is the tier.
     ReferencesOriginal,
     /// The tier cannot be opened; degrade for this reason.
     Degrade(DegradeReason),
@@ -1556,6 +1569,12 @@ fn plan_opening<K: AmkSource>(
         return Ok(None);
     };
     let blob = asset.blob_for(desired);
+    if blob.is_none()
+        && let Some((width, height)) = asset.dimensions
+        && original_satisfies(role, width, height)
+    {
+        return Err(PreFetch::ReferencesOriginal);
+    }
     let Some(manifest) = asset.manifest_for(role, blob) else {
         // No manifest and no blob is the absent derivative it always was: the fetch answers
         // `Gone` and the ladder degrades. A blob nobody describes cannot be opened.
@@ -1571,10 +1590,10 @@ fn plan_opening<K: AmkSource>(
     };
     let core = &manifest.core;
     match verify_derivative_format(manifest) {
-        Ok(Some(DerivativeFormat::Original)) => return Err(PreFetch::ReferencesOriginal),
         Ok(Some(format)) if format.is_still() => {}
-        // A video preview is in the set, and this path opens stills only. `None` is an embedding-role manifest, which `manifest_for` never returns for a
-        // still rung; reject it rather than guess.
+        // A video preview is in the set, and this path opens stills only. `None` is an
+        // embedding-role manifest, which `manifest_for` never returns for a still rung; reject it
+        // rather than guess.
         Ok(_) | Err(_) => {
             tracing::warn!(?role, format = %core.format, "not a still format this path opens");
             return Err(PreFetch::Degrade(DegradeReason::ManifestRejected));
