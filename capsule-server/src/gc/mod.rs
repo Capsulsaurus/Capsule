@@ -78,11 +78,11 @@
 //! that holds no attestation key cannot say that a signed ledger verifies, so it collects nothing
 //! either. The housekeeping below still runs.
 //!
-//! # The retention floor is the client's, not the server's
+//! # The retention window is the client's, its start the server's
 //!
-//! `retention_until` is signed into the `delete` manifest, so the purge worker reads it from
-//! the asset row rather than from a local policy. A hostile server cannot accelerate a purge by
-//! editing a config, and a buggy one cannot retain past the window the user chose. A tombstone
+//! How long a deleted asset is kept is signed into the `delete` manifest. The index counts it
+//! from when the server received the delete ([`crate::index::retention`]) and keeps the end on the
+//! asset row, and the purge worker reads that rather than a local policy. A tombstone
 //! whose row carries **no** retention is never purged: absent is not "immediately", and reading
 //! it that way would purge exactly the assets whose delete manifest the server failed to
 //! project a field out of.
@@ -981,7 +981,7 @@ pub async fn purge_expired(
             continue;
         }
         // A moderation hold does **not** stop the purge, and that is a decision rather than an
-        // omission. The retention floor is *signed by the user's own delete
+        // omission. The retention window is *signed by the user's own delete
         // manifest*, so honoring it is honoring a deletion the user asked for; a server that
         // kept the bytes anyway would be retaining data against an explicit request, which is
         // the promise this whole path exists to keep. The competing reading — that a legal hold
@@ -1061,8 +1061,8 @@ pub async fn purge_expired(
 /// pass. With `confirms: Some(seq)` it is the [`PURGED_ACTION`] entry confirming the purge
 /// entry at `seq`, appended once the index answered that the purge committed.
 ///
-/// Neither carries a manifest hash: the purge is authorised by the retention floor the delete
-/// manifest already signed, and it mints no sequence number. The confirmation carries the
+/// Neither carries a manifest hash: the purge is authorised by the retention window the delete
+/// manifest signed, and it mints no sequence number. The confirmation carries the
 /// purge entry's ledger position in `sync_seq` (see [`crate::ledger::rebuild::PURGED`]). If the
 /// index answers that the row is no longer purgeable, no confirmation follows, and rebuild
 /// keeps the asset's references.
@@ -1078,6 +1078,7 @@ async fn ledger_purge(
         PURGE_ACTION
     };
     let event = LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: row.asset_id.as_str().to_owned(),
         action: action.to_owned(),
         manifest_hash: None,

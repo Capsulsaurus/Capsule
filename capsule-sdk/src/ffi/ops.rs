@@ -43,7 +43,7 @@
 //! and held there until the feed lists the asset. [`FfiSession::deliver_lifecycle_at_hash`]
 //! sends the stretch after the head the server holds, by the same rule as a purge and as the
 //! CLI ([`plan_delivery`](crate::albums::plan_delivery)): held while the asset is not indexed, and never a `trash-restore`
-//! that undoes a held `delete` whose window has closed, which answers
+//! that undoes a held `delete` that asks for no window, which answers
 //! [`FfiLifecycleOpOutcome::RestoreTooLate`].
 
 use std::sync::Arc;
@@ -58,7 +58,7 @@ use super::workspace::{parse_uuid, trash_error};
 use super::{FfiError, FfiSession, FfiWorkspace};
 use crate::albums::{
     AlbumClient, AlbumTransport, AppliedOp, HeldDelivery, HoldReason, LifecycleOpError,
-    judging_clock, op_envelope, plan_delivery,
+    op_envelope, plan_delivery,
 };
 
 /// The largest record [`FfiSession::apply_lifecycle_op`] decodes. A lifecycle record is one
@@ -86,13 +86,13 @@ pub enum FfiLifecycleOpOutcome {
     /// stays on the asset's chain; deliver it once a sync lists the asset.
     NotIndexed,
     /// Nothing was sent: a `trash-restore` in the stretch undoes a `delete` the server has not
-    /// seen, and that delete's window closed at `retention_until`. Sent, the server would apply
-    /// the delete, refuse the restore and purge an asset the user restored in time. Withheld
+    /// seen, and that delete asks for no window at all. Sent, the server would apply
+    /// the delete, refuse the restore and purge an asset the user restored. Withheld
     /// for good: the server keeps the asset live at the head it holds, the workspace keeps
     /// every record, and nothing after the pair can be sent either, since the chain is
     /// hash-linked. A later delivery judges it the same way, so it never needs retrying.
     RestoreTooLate {
-        /// The withheld `delete`'s signed window (RFC 3339), which had closed.
+        /// The withheld `delete`'s signed `retention_until` (RFC 3339).
         retention_until: String,
     },
     /// The server refused the op, or could not be reached. `permanent` says whether sending
@@ -357,9 +357,9 @@ impl FfiSession {
     /// applied, whose `Failed` stops the stretch.
     ///
     /// The held rules are a live asset's
-    /// ([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)), judged by this
-    /// device's clock: a kept chain whose stretch holds a `trash-restore` undoing a `delete` the server never saw, whose window has
-    /// closed, is withheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].
+    /// ([`deliver_lifecycle_at_hash`](Self::deliver_lifecycle_at_hash)): a kept chain whose stretch
+    /// holds a `trash-restore` undoing a `delete` the server never saw, which asks for no window, is
+    /// withheld and answers [`FfiLifecycleOpOutcome::RestoreTooLate`].
     ///
     /// # Errors
     ///
@@ -382,7 +382,6 @@ impl FfiSession {
             &asset_id,
             head,
             ChainSource::Kept,
-            jiff::Timestamp::now(),
         )
         .await
     }
@@ -411,7 +410,6 @@ impl FfiSession {
             &asset_id,
             head,
             ChainSource::Kept,
-            jiff::Timestamp::now(),
         )
         .await
     }
@@ -428,9 +426,9 @@ impl FfiSession {
     /// feed does not list, sends nothing and answers [`FfiLifecycleOpOutcome::NotIndexed`].
     ///
     /// `latest_changed_at` is the latest `changed_at` (RFC 3339) the caller's feed drain saw,
-    /// on the server's clock, or `None` when it saw none. It floors this device's clock
-    /// ([`judging_clock`]), and a stretch in which a `trash-restore` undoes a `delete` whose
-    /// window had closed by that clock is withheld and answers
+    /// on the server's clock, or `None` when it saw none. It is logged and decides nothing: a held
+    /// `delete`'s window starts when the server receives it, so a `trash-restore` sent after it is
+    /// in time. Only one that undoes a `delete` which asks for no window is withheld and answers
     /// [`FfiLifecycleOpOutcome::RestoreTooLate`]: sent, the server would apply the delete and
     /// refuse the restore.
     ///
@@ -473,14 +471,13 @@ impl FfiSession {
                     })
             })
             .transpose()?;
-        let judge = judging_clock(jiff::Timestamp::now(), seen);
+        tracing::debug!(%asset_id, latest_changed_at = ?seen, "ffi: delivering an asset's held records");
         self.deliver_chain(
             &api_base_url,
             &workspace,
             &asset_id,
             head,
             ChainSource::Held,
-            judge,
         )
         .await
     }
@@ -521,7 +518,7 @@ impl ChainSource {
 impl FfiSession {
     /// The body of every delivery verb, given what the feed lists for the asset (`None` when it
     /// does not list it, otherwise the hash of the head it holds, `None` for an entry that
-    /// carries no record), the chain to read, and the clock the held rules judge by.
+    /// carries no record), and the chain to read.
     async fn deliver_chain(
         &self,
         api_base_url: &str,
@@ -529,7 +526,6 @@ impl FfiSession {
         asset_id: &str,
         head: Option<Option<Hash32>>,
         source: ChainSource,
-        judge: jiff::Timestamp,
     ) -> Result<FfiLifecycleOpOutcome, FfiError> {
         let asset = parse_uuid("asset_id", asset_id)?;
         let client = self.album_client(api_base_url)?;
@@ -537,7 +533,7 @@ impl FfiSession {
         let planned: Result<Vec<(ProvenanceRecord, Vec<u8>)>, FfiLifecycleOpOutcome> =
             workspace.with(|ws| {
                 let chain = source.read(ws, &asset)?;
-                let stretch = match plan_delivery(chain, head, judge) {
+                let stretch = match plan_delivery(chain, head) {
                     HeldDelivery::Held {
                         reason: HoldReason::NotIndexed,
                         ..
@@ -574,7 +570,7 @@ impl FfiSession {
         let stretch = match planned {
             Ok(stretch) => stretch,
             Err(held) => {
-                tracing::info!(%asset, chain = chain_name, outcome = ?held, %judge, "ffi: nothing of the asset's chain is sent; its records are held");
+                tracing::info!(%asset, chain = chain_name, outcome = ?held, "ffi: nothing of the asset's chain is sent; its records are held");
                 return Ok(held);
             }
         };

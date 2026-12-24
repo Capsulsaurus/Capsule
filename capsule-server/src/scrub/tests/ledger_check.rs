@@ -120,6 +120,7 @@ async fn a_broken_ledger_is_reported_and_nothing_after_the_break_is_trusted() {
     let ledger = Arc::new(InMemoryLedger::new());
     append(&ledger, &signer, custody("u1", &first)).await;
     let forged = LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: first.as_str().to_owned(),
         action: crate::gc::PURGE_ACTION.to_owned(),
         manifest_hash: None,

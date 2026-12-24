@@ -182,7 +182,7 @@ E4. The server verifies a re-announced manifest with the write authority an uplo
 
 E5. The head is walked back through the store to its `create`. A manifest or blob the store lacks is answered as missing and nothing is restored, so the client re-uploads normally. A blob filed only under other owners or albums is answered the same way, and so is a predecessor's address that holds anything but a manifest of this asset, because a manifest can name an address its signer never held.
 
-E6. A held deletion is re-announced like any other head and restores a tombstone under the retention floor it signed. It is never refused for bytes nobody needs any more.
+E6. A held deletion is re-announced like any other head and restores a tombstone. Its window starts at the re-announcement, since the time the lost server received it is gone, which can only keep the photo longer. It is never refused for bytes nobody needs any more.
 
 E7. A row behind the announced head is advanced record by record. A row whose head the chain does not contain is left alone, and a stretch holding a `replace` is answered as missing, because a replace is an upload. Derivatives are not restored; the next push re-attaches them.
 

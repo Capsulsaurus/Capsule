@@ -132,6 +132,9 @@ walk are in the library; once they are gone, so is that context.
   library. An asset already in the trash, for example after `capsule cull --sweep`, keeps the
   retention window it was trashed with: `--retain-days` applies only to a fresh delete, and
   `--json` reports the window sent as `retention_until`.
+- The window starts when the server receives the delete, so a photo deleted offline still has all of
+  it. In an album someone shared with you, another member's photo stays recoverable for at least as
+  long as the album keeps deleted photos, whatever `--retain-days` says.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.

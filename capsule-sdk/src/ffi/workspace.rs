@@ -1060,6 +1060,12 @@ pub struct FfiFeedDrain {
     /// never expires, and the trash grows until the user empties it. That loses nothing, but
     /// the sweep stops working.
     pub server_heads: HashMap<String, Vec<u8>>,
+    /// When the server purges each asset in its trash (RFC 3339, on its clock), keyed as
+    /// `server_heads` is and covering as much: an entry's `changed_at` and its `retention_secs`
+    /// after it. The server counts the window from when it received the delete, so a deadline is
+    /// read here and never from the record. An asset with none here does not expire.
+    #[uniffi(default)]
+    pub deadlines: HashMap<String, String>,
 }
 
 impl FfiFeedDrain {
@@ -1081,9 +1087,23 @@ impl FfiFeedDrain {
                 Some((asset_id, head))
             })
             .collect();
+        let deadlines = self
+            .deadlines
+            .iter()
+            .filter_map(|(asset_id, at)| Some((Uuid::parse_str(asset_id).ok()?, at)))
+            .map(|(asset_id, at)| {
+                let at = at
+                    .parse::<Timestamp>()
+                    .map_err(|e| FfiError::InvalidArgument {
+                        detail: format!("deadlines: not an RFC 3339 timestamp ({e})"),
+                    })?;
+                Ok((asset_id, at))
+            })
+            .collect::<Result<_, FfiError>>()?;
         Ok(FeedDrain {
             latest_changed_at,
             server_heads,
+            deadlines,
         })
     }
 }
@@ -2374,20 +2394,20 @@ impl FfiWorkspace {
         })
     }
 
-    /// The trash entries whose signed retention window has closed: the retention sweep's
+    /// The trash entries whose retention window has closed on the server: the retention sweep's
     /// input, each one ready for [`purge_asset`](Self::purge_asset).
     ///
     /// A deadline is judged only after a sync drained the feed to its head, so a restore on a
     /// later page lands first: pass that drain as `drain`, its `server_heads` covering the whole
-    /// feed as [`FfiFeedDrain::server_heads`] requires. The deadline is judged by the
-    /// drain's latest server `changed_at` alone, never by this device's clock, and an asset
+    /// feed as [`FfiFeedDrain::server_heads`] requires. A deadline is the one the server
+    /// gave ([`FfiFeedDrain::deadlines`]), judged by the drain's latest server `changed_at` alone, never by this device's clock, and an asset
     /// whose `delete` the server has not indexed (a held delete) never expires. With no drain
     /// (`None`: the sync failed, or this device has no server), or a drain that saw no entry,
     /// nothing has expired, and the trash keeps every asset until the user empties it.
     ///
     /// # Errors
     ///
-    /// [`FfiError::InvalidArgument`] for a `latest_changed_at` that is not RFC 3339.
+    /// [`FfiError::InvalidArgument`] for a `latest_changed_at` or a deadline that is not RFC 3339.
     pub fn expired_trash(
         &self,
         drain: Option<FfiFeedDrain>,

@@ -1259,6 +1259,7 @@ fn listed_at(
         derivative_manifests: Vec::new(),
         original_held: true,
         purged: false,
+        retention_secs: None,
         changed_at: changed_at.to_owned(),
     }
 }
@@ -1292,61 +1293,43 @@ async fn a_released_stretch_the_server_could_not_take_is_kept_for_the_next_run()
     let pending = released(&ws, deleted, sealed);
     assert_eq!(pending.len(), 2, "the delete and the restore");
     let (remote, session) = unreachable_server();
-    let now = jiff::Timestamp::now();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Err("unreachable"),
-        now,
-        pending.clone(),
-    )
-    .await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
     assert_eq!(kept, pending, "both are kept, in order");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "one line for the asset");
 
     let unlisted = remote::held::ServerChains::default();
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&unlisted), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&unlisted), pending.clone()).await;
     assert_eq!(kept, pending);
     assert_eq!(views[0].outcome, "held", "the feed does not list it yet");
 
     let at_create =
         remote::held::ServerChains::from_feed(&[listed(&ws, &deleted, 0, "2026-10-01T00:00:00Z")]);
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&at_create), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "the server could not be reached");
     assert_eq!(views[0].outcome, "failed");
 }
 
 /// **The delegation path never sends a restore too late.** The ledger released a delete and the
-/// restore that undoes it, and the server's clock is past the delete's window: sent, the server
+/// restore that undoes it, and the delete asks for no window: sent, the server
 /// would apply the delete, refuse the restore and purge an asset restored in time. Nothing is
 /// sent (the server here answers nothing, so a send would fail), the line says `withheld`, and
 /// the outbox drops the stretch.
 #[tokio::test]
-async fn a_released_restore_of_a_delete_past_its_window_is_withheld() {
+async fn a_released_restore_of_a_delete_with_no_window_is_withheld() {
     let scratch = Scratch::new();
     let (mut ws, asset, _) = two_assets(&scratch);
     let sealed = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
-    ws.soft_delete(&asset, 1).expect("deletes");
-    ws.restore(&asset).expect("restores in time");
+    ws.soft_delete(&asset, 0).expect("deletes");
+    ws.restore_judged(&asset).expect("restores");
     let pending = released(&ws, asset, sealed);
     let chains =
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 0, "2999-01-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty(), "withheld for good");
     assert_eq!(views.len(), 1);
@@ -1375,15 +1358,7 @@ async fn a_released_stretch_the_server_already_holds_is_not_sent_again() {
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 1, "2026-10-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty());
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
@@ -1409,7 +1384,6 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
     let pending = released(&ws, asset, sealed);
     assert_eq!(pending.len(), 2, "the delete and the re-issue");
     let (remote, session) = unreachable_server();
-    let now = jiff::Timestamp::now();
 
     let at_tombstone_head = remote::held::ServerChains::from_feed(&[listed_at(
         album_id,
@@ -1422,7 +1396,6 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
         &session,
         &ws,
         Ok(&at_tombstone_head),
-        now,
         pending.clone(),
     )
     .await;
@@ -1436,8 +1409,7 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
         &tombstone[0],
         "2026-10-01T00:00:00Z",
     )]);
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&at_create), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "not level: sent, unreachable, kept whole");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "{views:?}");
@@ -1487,15 +1459,7 @@ async fn a_stretch_refused_for_good_is_dropped_and_one_with_no_chain_is_kept() {
             .await;
     let (remote, session) = remote::tests::remote_at(&origin);
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert_eq!(
         kept, chainless,
@@ -1553,15 +1517,8 @@ async fn a_chainless_entry_is_kept_even_when_the_feed_is_unreadable() {
         op: b"op".to_vec(),
     }];
     let (remote, session) = remote::tests::remote_at("http://127.0.0.1:9");
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Err("unreachable"),
-        jiff::Timestamp::now(),
-        pending.clone(),
-    )
-    .await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
     assert_eq!(kept, pending);
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].outcome, "failed");

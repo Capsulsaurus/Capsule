@@ -70,7 +70,7 @@ B4. Share-link and drop paths serve from their own capabilities and never use me
 
 :::rules[Trashed blobs]{complete}
 
-R1. Until the `retention_until` its signed `delete` fixed, a trashed asset's blobs serve as the live asset's did, superseded records included, so a device that first sees the asset at its `delete` can adopt and restore it ([](/design/organization/#retention-window)).
+R1. Until its `delete`'s deadline (:rule[design/organization/deletion#T1]), a trashed asset's blobs serve as the live asset's did, superseded records included, so a device that first sees the asset at its `delete` can adopt and restore it ([](/design/organization/#retention-window)).
 
 R2. The window that serves the blobs is the window that admits the restore, judged on the server's clock. A delete that signed no `retention_until` never closes its window, as it never becomes purgeable.
 

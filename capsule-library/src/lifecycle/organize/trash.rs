@@ -81,6 +81,10 @@ pub struct FeedDrain {
     /// changed after it, so an asset whose `delete` an earlier sync indexed would be missing,
     /// judged held, and never expire.
     pub server_heads: BTreeMap<Uuid, Option<Hash32>>,
+    /// When the server purges each asset in its trash, on its clock. It counts a window from when it
+    /// received the delete, so the date the record signs is not the deadline. An asset with none
+    /// here never expires. It covers as much of the feed as [`Self::server_heads`].
+    pub deadlines: BTreeMap<Uuid, Timestamp>,
 }
 
 impl FeedDrain {
@@ -350,7 +354,9 @@ impl Workspace {
         self.restore_at(asset_id, Timestamp::now())
     }
 
-    /// Restore a soft-deleted asset: emit a `trash-restore` record, judged at `now`.
+    /// Restore a soft-deleted asset: emit a `trash-restore` record, judged at `now` by the window its
+    /// own record signs. The server's may close later, because it starts when the delete reaches
+    /// the server; a caller that has asked it uses [`restore_judged`](Self::restore_judged).
     ///
     /// # Errors
     ///
@@ -368,8 +374,20 @@ impl Workspace {
                 retention_until: until,
             });
         }
+        self.restore_judged(asset_id)
+    }
+
+    /// Restore a soft-deleted asset whose window the caller has already judged by the server's
+    /// deadline.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] for an unknown asset and [`LifecycleError::NotInTrash`] for one
+    /// that is not in the trash. A refusal signs nothing.
+    pub fn restore_judged(&mut self, asset_id: &Uuid) -> Result<()> {
+        self.require_trashed(asset_id)?;
         self.append_lifecycle(asset_id, Action::TrashRestore, None, |_, _| {})?;
-        tracing::info!("trash: restored");
+        tracing::info!(%asset_id, "trash: restored");
         Ok(())
     }
 
@@ -417,8 +435,9 @@ impl Workspace {
             .collect()
     }
 
-    /// The retention sweep's input after a sync: [`expired_trash`](Self::expired_trash) judged
-    /// at the instant [`FeedDrain::judged_at`] gives, less every held delete. Nothing at all
+    /// The retention sweep's input after a sync: the entries past the deadline the server gave
+    /// ([`FeedDrain::deadlines`]) at the instant [`FeedDrain::judged_at`] gives, less every held
+    /// delete. Nothing at all
     /// when no sync drained the feed to its head (`drain` is `None`) or the drain saw no
     /// entry, which leaves no reading of the server's clock to judge by.
     ///
@@ -440,8 +459,13 @@ impl Workspace {
         };
         let mut held = 0usize;
         let expired: Vec<TrashEntry> = self
-            .expired_trash(now)
+            .trash()
             .into_iter()
+            .filter(|entry| !self.newer.contains(&entry.asset_id))
+            .filter(|entry| {
+                let deadline = drain.deadlines.get(&entry.asset_id);
+                deadline.is_some_and(|deadline| now >= *deadline)
+            })
             .filter(|entry| {
                 let indexed = self.assets.get(&entry.asset_id).is_some_and(|asset| {
                     drain.indexes_delete_of(&entry.asset_id, asset.chain.records())

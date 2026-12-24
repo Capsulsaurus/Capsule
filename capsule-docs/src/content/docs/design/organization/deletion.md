@@ -19,7 +19,7 @@ Deleting a photo is the one ordinary act that ends in destroyed bytes. It must b
 
 A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore.
 
-The deadline is therefore signed by the user's device, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
+The length of the window is therefore signed by the user's device, the server counts it from its own receipt of the delete, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
 
 ## States
 
@@ -28,16 +28,16 @@ stateDiagram-v2
   direction LR
   [*] --> Live
   Live --> Trashed: delete
-  Trashed --> Live: restore, before retention_until
+  Trashed --> Live: restore, before the deadline
   Trashed --> Purged: purge (emptied, expired or immediate)
   Purged --> [*]
 ```
 
 | From    | Verb    | To      | Record                                                              | Refused when                                                             |
 | ------- | ------- | ------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| live    | delete  | trashed | a signed `delete` carrying `retention_until`                        | never; deleting a trashed asset again signs nothing and keeps its window |
-| trashed | restore | live    | a signed `trash-restore`                                            | it is `retention_until` or later                                         |
-| trashed | purge   | purged  | before `retention_until`, first a `delete` with a shorter retention | the asset is not in the trash                                            |
+| live    | delete  | trashed | a signed `delete` carrying its window                               | never; deleting a trashed asset again signs nothing and keeps its window |
+| trashed | restore | live    | a signed `trash-restore`                                            | it is the deadline or later                                              |
+| trashed | purge   | purged  | before the deadline, first a `delete` with a shorter window        | the asset is not in the trash                                            |
 
 :::rules[States]{complete}
 
@@ -55,21 +55,21 @@ S4. A hard delete happens only when the user empties the trash, the window close
 
 ## Retention
 
-The server holds no keys, so the deadline travels in the part of the manifest it can read, and it enforces the deadline by its own trusted clock.
+The server holds no keys, so the window travels in the part of the manifest it can read. The **deadline** is the moment the server received the delete plus that window, all by the server's own trusted clock.
 
 :::rules[Retention window]{complete}
 
-T1. `retention_until` is signed into the `delete` manifest, in its server-visible envelope. Each delete states its own window, and one that asks for none has its album's (:rule[T2]).
+T1. The window is the time from a `delete` manifest's `timestamp` to its `retention_until`, both signed and visible to the server. It starts when the server receives the delete, so a photo deleted offline, or by a device whose clock is wrong, still has its whole window. Each delete states its own, and one that asks for none has its album's (:rule[T2]). A device date ahead of the server's changes nothing.
 
 T2. An album keeps deleted photos for 30 days by default, or for the longer time it was made with. That is fixed when the album is made, signed into its label record ([](/design/organization/#labels)) and told to the server when it is told of the album. The first answer the server is given stands for the album's life, and one under 30 days is kept as 30.
 
-T3. The server refuses a hard purge before `retention_until`, whatever its configuration, and never purges a delete that carries none.
+T3. The server refuses a hard purge before the deadline, whatever its configuration, and never purges a delete that carries none.
 
-T4. Only a `trash-restore` or a signed `delete` with a shorter window changes when a purge is due.
+T4. Only a `trash-restore`, or a signed `delete` of the asset's creator or the album's owner that ends sooner, changes when a purge is due. A delete by anyone else has at least its album's window (:rule[design/authorization#D4]).
 
-T5. A restore before `retention_until` recovers the asset and appends a record. The delete stays in the chain.
+T5. A restore before the deadline recovers the asset and appends a record. The delete stays in the chain.
 
-T6. A restore the server accepts at or after `retention_until`, by its trusted clock, is refused `409 error.upload.retention_elapsed` and writes nothing, whether or not the purge has run.
+T6. A restore that reaches the server at or after the deadline is refused `409 error.upload.retention_elapsed` and writes nothing, whether or not the purge has run.
 
 T7. A purged asset cannot be restored. A restore that meets a committed purge is refused as in :rule[T6] even if it was accepted in time, and one refused earlier leaves the asset in the trash until the purge.
 
@@ -77,7 +77,7 @@ T7. A purged asset cannot be restored. A restore that meets a committed purge is
 
 :::rules[Expiry on the device]{complete}
 
-E1. Every expiry and restore decision reads the `retention_until` of the latest `delete` record. A window that cannot be read never expires: a late purge loses nothing, and an early one can.
+E1. Every expiry decision reads the deadline the server gave with the asset's latest `delete`: the feed carries the receipt time and the window in seconds. A device that has no deadline from the server judges a restore by the date in the record, and leaves the last word to the server. A deadline that is missing or cannot be read never expires: a late purge loses nothing, and an early one can.
 
 E2. A device judges expiry only once a sync has drained the feed to its head, so a restore made elsewhere is applied first, and by the server's clock as that drain saw it, never its own. A clock running ahead would purge early, and the tombstone would then refuse a restore the server had accepted.
 
@@ -93,7 +93,7 @@ E5. An asset a newer version of Capsule wrote, in the library or in the feed, is
 
 :::rules[Purge]{complete}
 
-P1. A purge before `retention_until` first appends the signed shorter-retention `delete`, so the server agrees that the purge is due.
+P1. A purge before the deadline first appends the signed shorter-retention `delete`, so the server agrees that the purge is due.
 
 P2. A purge removes the original, the sidecar, every derivative and cache entry, whatever a fetch of the original left decrypted in `.library/fetch/`, and the index row with its stack memberships. The original goes first, so a failure part way leaves the asset in the trash and not its bytes behind a missing row.
 
@@ -130,7 +130,7 @@ flowchart TB
     drain["Drain the feed"]:::server --> listed{"Asset listed?"}
     listed -->|no| hold["Hold"]:::store
     listed -->|yes| diff["Records after<br/>the server's head"]:::client
-    diff --> late{"A restore of a delete<br/>whose window closed?"}
+    diff --> late{"A restore of a delete<br/>with no window?"}
     late -->|yes| hold
     late -->|no| send["Send in chain order"]:::accent
 ```
@@ -153,9 +153,9 @@ H5. A purge keeps the held records in its tombstone, and they are sent from ther
 
 H6. A restore made while its delete is held follows the delete in the same delivery.
 
-H7. A restore of a held delete whose window has passed is never sent, nor is that delete or anything after it. Whether it has passed is judged by the later of the device's clock and the latest server time the drain saw. The server then keeps the asset live, the library keeps every record, and a later delete of it never reaches the server either, because the chain is linked by hash.
+H7. A held delete has no window running, however long it is held: the window starts when the server receives it (:rule[T1]). The one exception is a delete that asks for no time at all, which a purge signs. A restore of it is never sent, nor is that delete or anything after it, because the server would refuse the restore and purge the asset. The server then keeps the asset live, the library keeps every record, and a later delete of it never reaches the server either, because the chain is linked by hash.
 
-H8. Held delivery never loses a restore made before `retention_until` by the device's clock: the original stays in the library even when the records arrive too late to send.
+H8. Held delivery never loses a restore: one made while its delete is held is in time whenever the two are sent, and the original stays in the library even when the records cannot be sent.
 
 :::
 
@@ -166,11 +166,12 @@ A session that is already finalizing when the delete aborts it completes, and th
 ## Validation
 
 - States: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_survives_a_rebuild_still_trashed_with_its_window`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
-- Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`, `capsule-library/src/lifecycle/newer/tests.rs::an_expired_delete_of_an_asset_a_newer_version_wrote_purges_nothing`, `capsule-library/src/lifecycle/newer/tests.rs::a_purge_begun_is_not_finished_on_an_asset_a_newer_version_wrote`, `capsule-cli/src/syncstore/tests.rs::an_elapsed_window_is_no_purge_while_a_newer_record_is_held`.
+- Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_waits_for_the_servers_deadline`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`, `capsule-library/src/lifecycle/newer/tests.rs::an_expired_delete_of_an_asset_a_newer_version_wrote_purges_nothing`, `capsule-library/src/lifecycle/newer/tests.rs::a_purge_begun_is_not_finished_on_an_asset_a_newer_version_wrote`, `capsule-cli/src/syncstore/tests.rs::an_elapsed_window_is_no_purge_while_a_newer_record_is_held`.
 - Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_interrupted_purge_is_finished_on_the_next_open`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_marker_for_another_chain_head_purges_nothing`.
 - An album's window: :rule[T2]: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_without_a_window_has_the_albums`, `capsule-core/src/sidecar/album_doc/tests.rs::the_retention_window_is_signed_and_never_under_thirty_days`, `capsule-server/tests/albums.rs::an_albums_retention_window_is_fixed_at_creation_and_never_under_thirty_days`.
+- The window from receipt, and who may shorten it: `capsule-server/tests/ops.rs::a_window_runs_from_the_receipt_whatever_the_devices_clock_says`, `capsule-server/tests/ops.rs::a_members_short_window_is_the_albums_at_least`, `capsule-server/src/ledger/rebuild/tests.rs::a_rebuild_counts_a_members_window_as_the_index_did`.
 - Server: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`, `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`, `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`.
-- Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_undoing_a_held_delete_whose_window_closed_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.
+- Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::only_a_restore_of_a_held_delete_that_asks_for_no_time_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.
 - Not tested: a real power cut. The interrupted purge is an injected failure after the original is removed.
 
 ## Gaps

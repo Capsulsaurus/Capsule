@@ -3769,6 +3769,7 @@ impl WriteAuthority for TestAuthority {
             };
             let owner_id = OwnerId::new(owner);
             Ok(AlbumWriteAccess::Writable {
+                retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                 protocol_pin: pin,
                 quiescing_under: self.quiescing_under(&owner_id, album),
                 owner_id,

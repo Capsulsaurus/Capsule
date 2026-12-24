@@ -865,12 +865,11 @@ async fn a_live_assets_held_stretch_is_sent_after_the_listed_head() {
     );
 }
 
-/// **A restore of a held delete is never sent too late.** When the server's clock (the latest
-/// `changed_at` the drain saw) is past the held delete's window, the pair is withheld, the
-/// outcome names the closed window, and nothing reaches the server. Once the server holds the
-/// delete, the restore alone goes, and the server's clock judges it.
+/// **A held delete and the restore that undoes it go together, however long they were held.** The
+/// server starts the window when it receives the delete, so its clock being far past the date the
+/// record signs withholds nothing. Once the server holds the delete, the restore alone goes.
 #[tokio::test]
-async fn a_restore_undoing_a_held_delete_whose_window_closed_is_withheld() {
+async fn a_held_delete_and_its_restore_are_sent_whatever_the_servers_clock() {
     let (server, seen) = ops_server(|req| applied(req, 3)).await;
     let session = login(&server).await;
     let root = tempfile::TempDir::new().unwrap();
@@ -878,50 +877,27 @@ async fn a_restore_undoing_a_held_delete_whose_window_closed_is_withheld() {
     let create = create_head(&workspace, &asset);
     workspace.delete_asset(asset.clone(), 1).unwrap();
     let delete = workspace.provenance_head(asset.clone()).unwrap();
-    let until = decode_op_record(&delete)
-        .unwrap()
-        .manifest
-        .core
-        .retention_until
-        .expect("a delete signs its window");
     workspace.restore_asset(asset.clone()).unwrap();
 
-    let outcome = session
-        .deliver_lifecycle_at_hash(
-            server.base_url(),
-            workspace.clone(),
-            asset.clone(),
-            listed(&create),
-            Some("2999-01-01T00:00:00Z".into()),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        outcome,
-        FfiLifecycleOpOutcome::RestoreTooLate {
-            retention_until: until
-        }
-    );
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "nothing reached the server"
-    );
-
-    let outcome = session
-        .deliver_lifecycle_at_hash(
-            server.base_url(),
-            workspace.clone(),
-            asset,
-            listed(&delete),
-            Some("2999-01-01T00:00:00Z".into()),
-        )
-        .await
-        .unwrap();
-    assert!(
-        matches!(outcome, FfiLifecycleOpOutcome::Applied { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(sent_actions(&seen), vec![Action::TrashRestore]);
+    let both = vec![Action::Delete, Action::TrashRestore];
+    for (head, sent) in [(&create, both), (&delete, vec![Action::TrashRestore])] {
+        seen.lock().unwrap().clear();
+        let outcome = session
+            .deliver_lifecycle_at_hash(
+                server.base_url(),
+                workspace.clone(),
+                asset.clone(),
+                listed(head),
+                Some("2999-01-01T00:00:00Z".into()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, FfiLifecycleOpOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(sent_actions(&seen), sent);
+    }
 }
 
 /// The verb reads only a chain the workspace still holds: a purged asset is refused as not

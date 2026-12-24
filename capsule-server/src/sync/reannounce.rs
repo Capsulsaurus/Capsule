@@ -70,7 +70,7 @@
 //! [Server Filesystem § Sync Epoch and Client Re-Announce]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#sync-epoch-and-client-re-announce
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::crypto::provenance::{Action, AssetManifest};
+use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore};
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -79,8 +79,8 @@ use crate::attestation::AttestationContext;
 use crate::blob::ContentAddress;
 use crate::index::authority::WritePrecondition;
 use crate::index::{
-    AssetRow, AssetState, BlobRef, FeedPosition, LifecycleOp, NamedBlobs, OpAction, OpBlob,
-    OpOutcome, RestoreOutcome,
+    AssetRow, AssetState, BlobRef, DeleteTerms, FeedPosition, LifecycleOp, NamedBlobs, OpAction,
+    OpBlob, OpOutcome, RestoreOutcome,
 };
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
@@ -235,7 +235,9 @@ pub async fn reannounce(
             "another account signed it",
         ));
     }
-    let Some(authority) = authorize(context.upload, caller, &album, &head, &asset).await? else {
+    let Some((authority, album_retention_secs)) =
+        authorize(context.upload, caller, &album, &head, &asset).await?
+    else {
         return Ok(refuse(Some(&asset), Refusal::Denied, "no write authority"));
     };
     let owner = authority.owner.clone();
@@ -249,7 +251,7 @@ pub async fn reannounce(
         .map_err(|error| Unavailable(format!("read the asset row: {error}")))?
     {
         if row.chain_head != Some(head_hash) && row.owner_id == owner && row.album_id == album {
-            return advance(context, &authority, &row, head, bytes).await;
+            return advance(context, &authority, album_retention_secs, &row, head, bytes).await;
         }
         return Ok(held(&row, &owner, &album, asset));
     }
@@ -271,7 +273,15 @@ pub async fn reannounce(
     if chain.head().manifest.core.action == Action::Delete {
         store_manifest(context.upload, &chain.head().address, bytes).await?;
     }
-    let restore = match assemble(context.upload, &owner, &album, &asset, &chain).await? {
+    let restore = match assemble(
+        context.upload,
+        &authority,
+        album_retention_secs,
+        &asset,
+        &chain,
+    )
+    .await?
+    {
         Ok(restore) => restore,
         Err(missing) => {
             tracing::info!(%asset, missing = missing.len(), "a re-announced manifest names blobs the store lacks");
@@ -279,11 +289,19 @@ pub async fn reannounce(
         }
     };
 
-    commit(context, &authority, &asset, &chain, restore).await
+    commit(
+        context,
+        &authority,
+        album_retention_secs,
+        &asset,
+        &chain,
+        restore,
+    )
+    .await
 }
 
 /// Invariants 6 and 7 for the caller: the authority the restore's transaction decides again,
-/// which names the namespace the row files under.
+/// which names the namespace the row files under, and how long the album keeps a deleted asset.
 ///
 /// `None` is a refusal.
 async fn authorize(
@@ -292,7 +310,7 @@ async fn authorize(
     album: &AlbumId,
     head: &AssetManifest,
     asset: &AssetId,
-) -> Result<Option<WritePrecondition>, Unavailable> {
+) -> Result<Option<(WritePrecondition, u64)>, Unavailable> {
     let access = upload
         .authority()
         .album_write_access(caller, album)
@@ -301,6 +319,7 @@ async fn authorize(
     let AlbumWriteAccess::Writable {
         owner_id,
         protocol_pin,
+        retention_secs,
         ..
     } = access
     else {
@@ -316,14 +335,15 @@ async fn authorize(
         .device_in_force(caller, head.core.created_by_device)
         .await
         .map_err(|error| Unavailable(error.to_string()))?;
-    Ok(signer.map(|signer| WritePrecondition {
+    let authority = signer.map(|signer| WritePrecondition {
         uploader: caller.clone(),
         device: signer.device(),
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
         owners_delete: false,
-    }))
+    });
+    Ok(authority.map(|authority| (authority, retention_secs)))
 }
 
 /// The answer for an asset the index already holds.
@@ -365,6 +385,11 @@ impl Chain {
     /// The chain head: the manifest the client sent.
     fn head(&self) -> &Walked {
         &self.walked[0]
+    }
+
+    /// The manifest the asset was made under.
+    fn create(&self) -> &Walked {
+        &self.walked[self.walked.len() - 1]
     }
 
     /// The newest manifest naming a metadata blob.
@@ -473,11 +498,12 @@ struct Restore {
 /// Assemble the row, after checking the store holds every blob it names.
 async fn assemble(
     upload: &UploadContext,
-    owner: &OwnerId,
-    album: &AlbumId,
+    authority: &WritePrecondition,
+    album_retention_secs: u64,
     asset: &AssetId,
     chain: &Chain,
 ) -> Result<Result<Restore, Vec<ContentAddress>>, Unavailable> {
+    let (owner, album) = (&authority.owner, &authority.album);
     let head = chain.head();
     let metadata = address_of(chain.metadata)?;
     let original = address_of(head.manifest.core.ciphertext_hash)?;
@@ -489,11 +515,6 @@ async fn assemble(
         .collect();
     // A tombstone needs none of the bytes its live asset did.
     let deleted = head.manifest.core.action == Action::Delete;
-    let retention_until = if deleted {
-        retention_floor(&head.manifest)
-    } else {
-        None
-    };
     let mut missing = Vec::new();
     let mut sizes = std::collections::BTreeMap::new();
     for address in wanted {
@@ -537,12 +558,17 @@ async fn assemble(
     blobs.sort_by(|a, b| (a.role, a.address.as_str()).cmp(&(b.role, b.address.as_str())));
     let now = upload.clock().now();
     let core = &head.manifest.core;
+    let first = &chain.create().manifest.core;
+    let created_by = UserId::new(first.created_by_user.to_string());
+    let retention_until =
+        deadline_after(chain, authority, album_retention_secs, &created_by, now).flatten();
     let row = AssetRow {
         asset_id: asset.clone(),
         owner_id: owner.clone(),
         album_id: album.clone(),
         protocol_version: core.protocol_version.clone(),
         crypto_suite_id: core.crypto_suite_id,
+        created_by: Some(created_by),
         state: if deleted {
             AssetState::Tombstoned
         } else {
@@ -615,13 +641,57 @@ async fn filed_elsewhere(
     Ok(elsewhere)
 }
 
-/// The retention floor a `delete` signed, when it signs a readable one. Absent is never purged.
-fn retention_floor(delete: &AssetManifest) -> Option<Timestamp> {
-    delete
-        .core
-        .retention_until
-        .as_deref()
-        .and_then(|until| until.parse().ok())
+/// The end of the window a `delete` asks for, counted from `now`, when it signs a readable one.
+/// Absent is never purged.
+fn asked_until(delete: &ManifestCore, now: Timestamp) -> Option<Timestamp> {
+    let asked = delete.retention_window()?;
+    Some(crate::store::deadline(now, asked))
+}
+
+/// The deadline the records after the base leave on the asset, all received at `now`: `None` when it
+/// ends live, as a rebuild of what [`commit`] ledgers finds it.
+fn deadline_after(
+    chain: &Chain,
+    authority: &WritePrecondition,
+    album_retention_secs: u64,
+    created_by: &UserId,
+    now: Timestamp,
+) -> Option<Option<Timestamp>> {
+    let mut running = None;
+    for walked in chain.after_base() {
+        let core = &walked.manifest.core;
+        match core.action {
+            Action::Delete => {
+                let terms = terms_of(authority, album_retention_secs, core);
+                let asked = asked_until(core, now);
+                let owner = &authority.owner;
+                running = Some(terms.deadline(owner, Some(created_by), running, asked, now));
+            }
+            Action::TrashRestore => running = None,
+            _ => {}
+        }
+    }
+    running
+}
+
+/// What the window of a re-announced record is judged with. The server verifies the head's signer
+/// and not those before it, so a record another account signed is taken as neither the creator's
+/// nor the owner's, which can only lengthen the window.
+fn terms_of(
+    authority: &WritePrecondition,
+    album_retention_secs: u64,
+    record: &ManifestCore,
+) -> DeleteTerms {
+    let signer = record.created_by_user.to_string();
+    let vouched = signer == authority.uploader.as_str() || signer != authority.owner.as_str();
+    DeleteTerms {
+        by: if vouched {
+            UserId::new(signer)
+        } else {
+            authority.uploader.clone()
+        },
+        album_retention_secs,
+    }
 }
 
 /// Put the manifest the client sent at its address, as the ops route does: unreferenced bytes
@@ -643,6 +713,7 @@ async fn store_manifest(
 async fn advance(
     context: Reannounce<'_>,
     authority: &WritePrecondition,
+    album_retention_secs: u64,
     row: &AssetRow,
     head: AssetManifest,
     bytes: &[u8],
@@ -724,7 +795,9 @@ async fn advance(
     let mut position = row.position();
     for (walked, action, metadata) in ops {
         let core = &walked.manifest.core;
+        let terms = terms_of(authority, album_retention_secs, core);
         let event = |position: Option<FeedPosition>| LedgerEvent::Lifecycle {
+            terms: (action == OpAction::Delete).then(|| terms.clone()),
             asset_id: asset.as_str().to_owned(),
             action: action.as_str().to_owned(),
             manifest_hash: Some(walked.hash),
@@ -757,7 +830,8 @@ async fn advance(
             },
             metadata,
             original: None,
-            retention_until: retention_floor(&walked.manifest),
+            retention_until: asked_until(core, now),
+            terms: terms.clone(),
             at: now,
         };
         let outcome = context
@@ -815,6 +889,7 @@ fn op_token(action: Action) -> Option<&'static str> {
 async fn commit(
     context: Reannounce<'_>,
     authority: &WritePrecondition,
+    album_retention_secs: u64,
     asset: &AssetId,
     chain: &Chain,
     restore: Restore,
@@ -851,9 +926,11 @@ async fn commit(
             .await
             .map_err(|error| Unavailable(format!("ledger custody: {error}")))?;
     }
-    for event in lifecycle_events(chain, None) {
+    // At the instant the row was judged at, which is what a rebuild counts a window from.
+    let judged_at = restore.row.updated_at;
+    for event in lifecycle_events(chain, authority, album_retention_secs, None) {
         ledger
-            .append(owner, event, clock.now(), signer)
+            .append(owner, event, judged_at, signer)
             .await
             .map_err(|error| Unavailable(format!("ledger a lifecycle op: {error}")))?;
     }
@@ -914,7 +991,7 @@ async fn commit(
         },
     )
     .await;
-    for event in lifecycle_events(chain, position) {
+    for event in lifecycle_events(chain, authority, album_retention_secs, position) {
         append_best_effort(context, owner, event).await;
     }
     attribute(context, caller, &restore.row).await;
@@ -930,12 +1007,20 @@ async fn commit(
 ///
 /// A manifest's hash is the next one's `prior_provenance_hash`, which is how the walk read it;
 /// the head's is the hash of the bytes the client sent.
-fn lifecycle_events(chain: &Chain, position: Option<FeedPosition>) -> Vec<LedgerEvent> {
+fn lifecycle_events(
+    chain: &Chain,
+    authority: &WritePrecondition,
+    album_retention_secs: u64,
+    position: Option<FeedPosition>,
+) -> Vec<LedgerEvent> {
     chain
         .after_base()
         .filter_map(|walked| {
-            op_token(walked.manifest.core.action).map(|action| LedgerEvent::Lifecycle {
-                asset_id: walked.manifest.core.file_id.to_string(),
+            let core = &walked.manifest.core;
+            op_token(core.action).map(|action| LedgerEvent::Lifecycle {
+                terms: (core.action == Action::Delete)
+                    .then(|| terms_of(authority, album_retention_secs, core)),
+                asset_id: core.file_id.to_string(),
                 action: action.to_owned(),
                 manifest_hash: Some(walked.hash),
                 sync_seq: position.map(|position| position.owner),

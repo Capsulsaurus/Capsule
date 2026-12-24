@@ -141,6 +141,7 @@ impl WriteAuthority for ProvisionedAuthority {
                     .filter(|quiescence| !quiescence.is_expired(now))
                     .map(|quiescence| quiescence.intent.intent_id),
                 protocol_pin: record.protocol_version,
+                retention_secs: record.retention_secs,
             })
         })
     }

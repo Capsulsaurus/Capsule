@@ -1322,6 +1322,7 @@ async fn walk_every_declared_response() {
     fixture
         .index
         .reserve(capsule_server::index::PendingAsset {
+            created_by: capsule_server::store::UserId::new(support::owner().as_str()),
             asset_id: asset.clone(),
             owner_id: support::owner(),
             album_id: support::album(),
@@ -1560,6 +1561,7 @@ async fn walk_every_declared_response() {
         let outcome = fixture
             .index
             .apply_op(LifecycleOp {
+                terms: capsule_server::index::DeleteTerms::by_owner(&row.owner_id),
                 asset_id: asset.clone(),
                 owner_id: row.owner_id.clone(),
                 album_id: row.album_id.clone(),
@@ -2462,6 +2464,7 @@ async fn walk_every_declared_response() {
     fixture
         .index
         .reserve(capsule_server::index::PendingAsset {
+            created_by: capsule_server::store::UserId::new(support::owner().as_str()),
             asset_id: asset.clone(),
             owner_id: support::owner(),
             album_id: support::album(),

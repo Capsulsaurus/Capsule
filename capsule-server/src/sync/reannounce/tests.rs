@@ -77,6 +77,7 @@ impl WriteAuthority for Authority {
             Ok(
                 match writable.get(&(caller.as_str().to_owned(), album.as_str().to_owned())) {
                     Some(pin) => AlbumWriteAccess::Writable {
+                        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                         owner_id: OwnerId::new(caller.as_str()),
                         role: WriteRole::Owner,
                         protocol_pin: pin.clone(),
@@ -1005,6 +1006,7 @@ async fn an_asset_id_filed_under_another_album_is_refused() {
     server
         .index
         .reserve(crate::index::PendingAsset {
+            created_by: crate::store::UserId::new(OwnerId::new(alice().to_string()).as_str()),
             asset_id: asset.asset_id(),
             owner_id: OwnerId::new(alice().to_string()),
             album_id: AlbumId::new(OTHER_ALBUM),

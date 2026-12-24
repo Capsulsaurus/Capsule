@@ -881,8 +881,8 @@ pub fn synced_history_sources(
 }
 
 /// **Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed
-/// entry's own): `manifest_cbor` is a `delete` record and `changed_at` is at or after the
-/// `retention_until` signed into it.
+/// entry's own): `manifest_cbor` is a `delete` record that asks for no time after the server
+/// received it. The server counts the window from then, not from the date in the record.
 ///
 /// A device that first sees an asset at an album page's tombstone reads this before it calls
 /// [`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the
@@ -935,6 +935,11 @@ pub struct FfiFeedEntry {
     pub original_held: bool,
     /// When the change happened, RFC 3339, on the server's clock.
     pub changed_at: String,
+    /// For a delete in the trash, how long after `changed_at` the server still takes a restore, in
+    /// seconds: the window counted from when it received the delete. The deadline a retention sweep
+    /// reads ([`FfiFeedDrain::deadlines`]). `None` for one that never closes.
+    #[uniffi(default = None)]
+    pub retention_secs: Option<u64>,
 }
 
 impl From<FeedEntry> for FfiFeedEntry {
@@ -949,6 +954,7 @@ impl From<FeedEntry> for FfiFeedEntry {
             metadata_blob: entry.metadata_blob,
             blobs: entry.blobs.into(),
             original_held: entry.original_held,
+            retention_secs: entry.retention_secs,
             changed_at: entry.changed_at,
         }
     }

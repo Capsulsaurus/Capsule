@@ -1028,20 +1028,36 @@ async fn apply_lifecycle(
         }
     }
     if op.action == OpAction::Delete.as_str() {
+        facts.retention_until = Some(deadline_of(replay.owner, op, facts, &parsed.core));
         facts.state = Some(AssetState::Tombstoned);
-        facts.retention_until = Some(
-            parsed
-                .core
-                .retention_until
-                .as_deref()
-                .and_then(|at| at.parse::<Timestamp>().ok()),
-        );
     } else if op.action == OpAction::TrashRestore.as_str() {
         facts.state = Some(AssetState::Visible);
         facts.retention_until = Some(None);
     }
     facts.head = Some((address, Some(manifest_hash), parsed.core));
     Ok(())
+}
+
+/// The deadline a replayed `delete` leaves on its asset, by the rule the index applied it under
+/// ([`crate::index::retention`]).
+fn deadline_of(
+    owner: &OwnerId,
+    op: &replay::Lifecycle,
+    facts: &Accumulated,
+    delete: &ManifestCore,
+) -> Option<Timestamp> {
+    let (Some(terms), Ok(at)) = (&op.terms, op.recorded_at.parse::<Timestamp>()) else {
+        return delete.retention_until.as_deref()?.parse().ok();
+    };
+    let first = facts.first.as_ref()?;
+    let asked = delete.retention_window();
+    terms.deadline(
+        owner,
+        Some(&UserId::new(first.created_by_user.to_string())),
+        (facts.state == Some(AssetState::Tombstoned)).then(|| facts.retention_until.flatten()),
+        asked.map(|asked| crate::store::deadline(at, asked)),
+        at,
+    )
 }
 
 /// Record a provenance blob that is not a usable manifest, and under `--apply` move it to
@@ -1097,6 +1113,10 @@ fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<Ass
         album_id: AlbumId::new(first.album_id.to_string()),
         protocol_version: first.protocol_version.clone(),
         crypto_suite_id: first.crypto_suite_id,
+        created_by: facts
+            .first
+            .as_ref()
+            .map(|first| UserId::new(first.created_by_user.to_string())),
         state: facts.state.unwrap_or(AssetState::Visible),
         blobs,
         first_seq: facts.proven.iter().copied().min(),

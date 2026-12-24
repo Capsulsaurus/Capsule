@@ -573,6 +573,11 @@ fn drain_at(ws: &Workspace, changed_at: Timestamp, heads: &[(Uuid, usize)]) -> F
                 (*asset, Some(head))
             })
             .collect(),
+        // The server received each delete as it was signed.
+        deadlines: heads
+            .iter()
+            .filter_map(|(asset, _)| Some((*asset, ws.trash_entry(asset)?.retention_until?)))
+            .collect(),
     }
 }
 
@@ -618,6 +623,27 @@ fn a_retention_sweep_judges_by_the_latest_changed_at_alone() {
         ids_of(&ws.expired_trash_after_drain(Some(&at_until))),
         vec![ids[0]]
     );
+}
+
+/// **The server's deadline decides, not the date the record signs.** It counted the window from its
+/// receipt of a delete that was held for days, or lengthened a member's, and an asset it gave no
+/// deadline for never expires.
+#[test]
+fn a_retention_sweep_waits_for_the_servers_deadline() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 1);
+    ws.soft_delete(&ids[0], 1).unwrap();
+    let signed = until_of(&ws, &ids[0]);
+    let received_late = signed + SignedDuration::from_hours(24 * 5);
+    let at = |now, deadline: Option<Timestamp>| {
+        let mut drain = drain_at(&ws, now, &[(ids[0], chain_len(&ws, &ids[0]) - 1)]);
+        drain.deadlines = deadline.map(|at| (ids[0], at)).into_iter().collect();
+        ids_of(&ws.expired_trash_after_drain(Some(&drain)))
+    };
+    let past_signed = signed + SignedDuration::from_hours(1);
+    assert!(at(past_signed, Some(received_late)).is_empty());
+    assert!(at(received_late, None).is_empty());
+    assert_eq!(at(received_late, Some(received_late)), vec![ids[0]]);
 }
 
 /// **A held delete never expires.** The server has no window running for a `delete` it has not

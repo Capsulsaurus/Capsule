@@ -302,7 +302,7 @@ impl Inner {
             return OpOutcome::AmkRegressed { stored };
         }
 
-        // The retention window: a restore at or past the signed floor is refused.
+        // The retention window: a restore at or past the deadline is refused.
         if let Some(refusal) = super::restore_refusal(&row, &op) {
             tracing::info!(
                 asset = %op.asset_id,
@@ -313,6 +313,7 @@ impl Inner {
             return refusal;
         }
 
+        let before = row.clone();
         let mut row = row;
         row.state = match op.action {
             OpAction::Delete => AssetState::Tombstoned,
@@ -343,7 +344,7 @@ impl Inner {
         row.chain_head = Some(op.manifest_hash);
         row.amk_version = op.amk_version;
         row.retention_until = match op.action {
-            OpAction::Delete => op.retention_until,
+            OpAction::Delete => super::retention::after_delete(&before, &op),
             // Back in the live set: there is no window left to run out.
             OpAction::TrashRestore => None,
             OpAction::MetadataUpdate | OpAction::Derivative | OpAction::Replace => {
@@ -501,6 +502,7 @@ impl AssetIndex for InMemoryAssetIndex {
                 album_id: asset.album_id,
                 protocol_version: asset.protocol_version,
                 crypto_suite_id: asset.crypto_suite_id,
+                created_by: Some(asset.created_by),
                 state: AssetState::Pending,
                 blobs: Vec::new(),
                 first_seq: None,

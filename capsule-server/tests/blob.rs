@@ -57,6 +57,7 @@ async fn publish_in(fixture: &Fixture, asset: &str, owner: &OwnerId, album: &Alb
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner.as_str()),
             asset_id: id.clone(),
             owner_id: owner.clone(),
             album_id: album.clone(),
@@ -147,6 +148,7 @@ async fn trash(
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&row.owner_id),
             asset_id: asset.clone(),
             owner_id: row.owner_id.clone(),
             album_id: row.album_id.clone(),
@@ -354,6 +356,7 @@ async fn an_unpublished_assets_blob_is_unknown() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -1563,6 +1566,7 @@ async fn a_superseded_record_is_served_to_whoever_reads_the_live_one() {
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&owner()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),

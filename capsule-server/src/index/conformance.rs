@@ -89,6 +89,7 @@ fn sized(seed: &str) -> OpBlob {
 /// A pending row for `case`'s asset `n`, under `case`'s own owner and album.
 pub(crate) fn pending(case: &str, n: u32) -> PendingAsset {
     PendingAsset {
+        created_by: crate::store::UserId::new(OwnerId::new(format!("{case}-owner")).as_str()),
         asset_id: AssetId::new(format!("{case}-asset-{n}")),
         owner_id: OwnerId::new(format!("{case}-owner")),
         album_id: AlbumId::new(format!("{case}-album")),
@@ -817,6 +818,7 @@ pub async fn the_duplicate_lookup_is_scoped_to_owner_and_album(index: &dyn Asset
     ok(
         index
             .reserve(PendingAsset {
+                created_by: crate::store::UserId::new(mine.as_str()),
                 asset_id: second.clone(),
                 owner_id: mine.clone(),
                 album_id: elsewhere.clone(),
@@ -1075,6 +1077,7 @@ pub(crate) fn op(
     hash: Hash32,
 ) -> LifecycleOp {
     LifecycleOp {
+        terms: crate::index::DeleteTerms::by_owner(&OwnerId::new(format!("{case}-owner"))),
         asset_id: AssetId::new(format!("{case}-asset-{n}")),
         owner_id: OwnerId::new(format!("{case}-owner")),
         album_id: AlbumId::new(format!("{case}-album")),
@@ -2148,7 +2151,7 @@ pub async fn a_superseded_manifest_is_served_as_a_provenance_reference(index: &d
     );
     assert!(
         !reference.readable_at(Timestamp::UNIX_EPOCH),
-        "at the signed floor the window has closed"
+        "at the deadline the window has closed"
     );
 
     // The purge closes the retention window, and the records stop being references with it.
@@ -2293,14 +2296,14 @@ pub async fn purging_drops_the_references_and_keeps_the_tombstone(index: &dyn As
             .find(|row| row.asset_id == asset)
             .and_then(|row| row.retention_until),
         Some(Timestamp::UNIX_EPOCH),
-        "the signed retention floor rides on the row, because the purge reads it from there \
+        "the retention deadline rides on the row, because the purge reads it from there \
          rather than from a server policy",
     );
 
     let PurgeOutcome::Purged(purged) =
         ok(index.purge(&asset, Timestamp::UNIX_EPOCH).await, "purge")
     else {
-        panic!("a tombstone past its signed floor is purged");
+        panic!("a tombstone past its deadline is purged");
     };
     assert!(purged.blobs.is_empty());
     assert_eq!(
@@ -2334,7 +2337,7 @@ pub async fn purging_drops_the_references_and_keeps_the_tombstone(index: &dyn As
 ///
 /// The worker lists tombstones from a snapshot and purges them one at a time. A restore that
 /// commits in between must keep its bytes, so the index — not the listing — decides; and a
-/// tombstone whose signed floor is absent or not yet reached is never purged at all.
+/// tombstone whose deadline is absent or not yet reached is never purged at all.
 ///
 /// The restore that races is one the server accepted *before* the window closed (its `at` is
 /// inside the floor), applied after the listing of a purge whose `now` is past it: the only
@@ -2434,6 +2437,44 @@ pub async fn a_purge_rechecks_state_and_retention_under_the_lock(index: &dyn Ass
     );
 }
 
+/// The row keeps who made the asset, and the window of a delete by anybody but them and the owner
+/// is at least the album's. A second one moves nothing (#1578).
+pub async fn only_the_creator_and_the_owner_shorten_a_window(index: &dyn AssetIndex) {
+    let (asset, _) = publish(index, "windows", 1).await;
+    let row = ok(index.read(&asset).await, "read").expect("the row exists");
+    let creator = row.created_by.clone().expect("the creator is kept");
+    let hour = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1);
+    let days = 40;
+    let terms = |by: UserId| super::DeleteTerms {
+        by,
+        album_retention_secs: days * 24 * 60 * 60,
+    };
+    let delete = |by: UserId, head, seed| {
+        let mut delete = op("windows", 1, OpAction::Delete, head, manifest(seed));
+        delete.retention_until = Some(hour);
+        delete.terms = terms(by);
+        delete
+    };
+    let albums = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(40 * 24);
+
+    let member = UserId::new("a member who made nothing");
+    let mut head = row.chain_head;
+    for seed in [24, 25] {
+        let member = delete(member.clone(), head, seed);
+        ok(index.apply_op(member).await, "delete");
+        let row = ok(index.read(&asset).await, "read").expect("the row exists");
+        assert_eq!(row.retention_until, Some(albums));
+        head = row.chain_head;
+    }
+    ok(index.apply_op(delete(creator, head, 26)).await, "delete");
+    let row = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(
+        row.retention_until,
+        Some(hour),
+        "the creator ends it sooner"
+    );
+}
+
 /// A restore clears the retention floor.
 pub async fn a_restore_clears_the_retention_floor(index: &dyn AssetIndex) {
     let (asset, _) = publish(index, "restore-floor", 1).await;
@@ -2468,7 +2509,7 @@ pub async fn a_restore_clears_the_retention_floor(index: &dyn AssetIndex) {
     );
 }
 
-/// A `trash-restore` the server accepts at or after the tombstone's signed retention floor is
+/// A `trash-restore` the server accepts at or after the tombstone's retention deadline is
 /// refused, writing nothing and minting no number; and once a purge has committed, every
 /// restore is refused, whenever it was stamped.
 ///
@@ -2857,6 +2898,7 @@ pub async fn an_album_page_carries_the_albums_own_sequence(index: &dyn AssetInde
     let mut in_shared = Vec::new();
     for (n, album) in [(1_u32, &shared), (2, &private), (3, &shared), (4, &private)] {
         let row = PendingAsset {
+            created_by: crate::store::UserId::new(owner.as_str()),
             asset_id: AssetId::new(format!("albumpage-asset-{n}")),
             owner_id: owner.clone(),
             album_id: album.clone(),
@@ -2930,6 +2972,7 @@ pub async fn an_album_page_carries_the_albums_own_sequence(index: &dyn AssetInde
     // bound to the owner the album record names, which is what the index is keyed on.
     let squatter = OwnerId::new("albumpage-squatter");
     let row = PendingAsset {
+        created_by: crate::store::UserId::new(squatter.as_str()),
         asset_id: AssetId::new("albumpage-asset-squat"),
         owner_id: squatter.clone(),
         album_id: shared.clone(),
@@ -2971,6 +3014,7 @@ pub async fn an_album_page_carries_the_albums_own_sequence(index: &dyn AssetInde
     // the album's numbers: a reader past the first publication sees an update.
     let first = AssetId::new("albumpage-asset-1");
     let update = LifecycleOp {
+        terms: crate::index::DeleteTerms::by_owner(&owner),
         asset_id: first.clone(),
         owner_id: owner.clone(),
         album_id: shared.clone(),
@@ -3941,6 +3985,7 @@ fn rebuilt(case: &str, n: u32, sync_seq: u64) -> AssetRow {
     ];
     blobs.sort();
     AssetRow {
+        created_by: Some(crate::store::UserId::new(pending.owner_id.as_str())),
         asset_id: pending.asset_id,
         owner_id: pending.owner_id,
         album_id: pending.album_id,
@@ -4118,6 +4163,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_purge_records_what_it_let_go(index).await;
     a_purge_rechecks_state_and_retention_under_the_lock(index).await;
     a_restore_clears_the_retention_floor(index).await;
+    only_the_creator_and_the_owner_shorten_a_window(index).await;
     a_restore_after_the_retention_window_is_refused(index).await;
     a_serving_hold_is_placed_reported_and_lifted(index).await;
     holding_an_unknown_asset_is_not_found(index).await;

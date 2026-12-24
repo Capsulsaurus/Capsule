@@ -182,6 +182,7 @@ pub async fn entries_read_back_as_signed_and_verify_in_order(harness: &dyn Harne
             document_hash: Hash32::from_bytes([9; 32]),
         },
         LedgerEvent::Lifecycle {
+            terms: None,
             asset_id: "asset-1".to_owned(),
             action: "purge".to_owned(),
             manifest_hash: Some(Hash32::from_bytes([4; 32])),
@@ -325,6 +326,7 @@ pub async fn a_signature_covers_the_entries_before_it(harness: &dyn Harness) {
     );
 
     let purge = LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: "asset-1".to_owned(),
         action: "purge".to_owned(),
         manifest_hash: None,

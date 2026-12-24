@@ -1192,6 +1192,8 @@ async fn apply_replace(
                 metadata: Some(metadata),
                 original: Some(original),
                 retention_until: None,
+                // A replace ends no window, so the album's is not asked for.
+                terms: crate::index::DeleteTerms::by_owner(&record.owner_id),
                 at: context.clock().now(),
             },
             custody,

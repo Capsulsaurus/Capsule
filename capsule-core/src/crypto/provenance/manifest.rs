@@ -259,6 +259,36 @@ pub struct ManifestCore {
     pub unknown: BTreeMap<String, Value>,
 }
 
+/// How long a `delete` asks for: from `timestamp` to `retention_until`, both RFC 3339, and zero when
+/// the second is the earlier. Only the length means anything outside the device that signed the
+/// two, because its clock may be wrong and the length is not.
+///
+/// # Errors
+///
+/// [`jiff::Error`] for either one that is not an instant.
+pub fn retention_window(
+    timestamp: &str,
+    retention_until: &str,
+) -> Result<jiff::SignedDuration, jiff::Error> {
+    let until: jiff::Timestamp = retention_until.parse()?;
+    let asked = until.duration_since(timestamp.parse()?);
+    Ok(asked.max(jiff::SignedDuration::ZERO))
+}
+
+impl ManifestCore {
+    /// The window this record asks to stay recoverable for ([`retention_window`]), or `None` when
+    /// it asks for none that can be read, which never closes.
+    #[must_use]
+    pub fn retention_window(&self) -> Option<jiff::SignedDuration> {
+        let until = self.retention_until.as_deref()?;
+        retention_window(&self.timestamp, until)
+            .inspect_err(|error| {
+                tracing::warn!(asset_id = %self.file_id, retention_until = %until, %error, "a delete's retention window cannot be read; it never closes");
+            })
+            .ok()
+    }
+}
+
 // `Value` holds floats, so it is only `PartialEq`. Every known field is `Eq`; the one exception
 // is a core whose unknown map holds a NaN, which compares unequal to itself. Equality is never
 // how a manifest is trusted (signatures over the canonical bytes are), so `Eq` stays.

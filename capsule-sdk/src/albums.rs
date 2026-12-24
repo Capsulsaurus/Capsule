@@ -35,7 +35,7 @@ use crate::client::wire::{Caller, Failed};
 mod op_wire;
 
 pub use op_wire::{
-    HeldDelivery, HoldReason, chain_after, judging_clock, op_envelope, plan_delivery, stretch_after,
+    HeldDelivery, HoldReason, chain_after, op_envelope, plan_delivery, stretch_after,
 };
 
 pub use crate::upload::StaticToken;

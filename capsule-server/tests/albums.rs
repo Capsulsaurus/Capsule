@@ -115,6 +115,7 @@ async fn provisioning_makes_an_album_writable() {
             .await
             .expect("the authority answers"),
         AlbumWriteAccess::Writable {
+            retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
             owner_id: owner(),
             role: WriteRole::Owner,
             quiescing_under: None,

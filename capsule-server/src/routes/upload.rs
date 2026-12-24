@@ -1114,6 +1114,7 @@ async fn open_session(
         role,
         protocol_pin,
         quiescing_under,
+        ..
     } = upload
         .authority()
         .album_write_access(uploader, &album)
@@ -1397,6 +1398,7 @@ async fn open_session(
             album_id: album.clone(),
             protocol_version: protocol_pin.clone(),
             crypto_suite_id: request.crypto_suite_id,
+            created_by: UserId::new(uploader.as_str()),
             created_at: now,
         })
         .await

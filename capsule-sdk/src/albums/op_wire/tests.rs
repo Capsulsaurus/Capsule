@@ -65,15 +65,6 @@ fn delivery_actions(delivery: &HeldDelivery<'_>) -> Option<Vec<Action>> {
     }
 }
 
-fn now() -> jiff::Timestamp {
-    jiff::Timestamp::now()
-}
-
-/// Far past any window a test signs.
-fn much_later() -> jiff::Timestamp {
-    now() + jiff::SignedDuration::from_hours(24 * 365)
-}
-
 #[test]
 fn chain_after_is_the_records_the_server_lacks() {
     let root = tempfile::TempDir::new().unwrap();
@@ -168,7 +159,7 @@ fn an_asset_the_server_has_not_indexed_is_held() {
     let chain = records(&ws, &asset);
 
     assert_eq!(
-        plan_delivery(&chain, None, now()),
+        plan_delivery(&chain, None),
         HeldDelivery::Held {
             reason: HoldReason::NotIndexed,
             retention_until: None,
@@ -187,14 +178,14 @@ fn an_indexed_asset_is_sent_the_stretch_after_the_servers_head() {
 
     let chain = records(&ws, &asset);
     assert_eq!(
-        delivery_actions(&plan_delivery(&chain, Some(Some(create)), now())),
+        delivery_actions(&plan_delivery(&chain, Some(Some(create)))),
         Some(vec![Action::Delete])
     );
 
     ws.restore(&asset).expect("restored");
     let chain = records(&ws, &asset);
     assert_eq!(
-        delivery_actions(&plan_delivery(&chain, Some(Some(create)), now())),
+        delivery_actions(&plan_delivery(&chain, Some(Some(create)))),
         Some(vec![Action::Delete, Action::TrashRestore]),
         "a restore inside the window goes after the delete it undoes"
     );
@@ -213,56 +204,45 @@ fn a_level_or_unknown_server_head_is_sent_the_local_head_alone() {
 
     for server in [Some(head), Some(hash_bytes(b"elsewhere")), None] {
         assert_eq!(
-            delivery_actions(&plan_delivery(&chain, Some(server), now())),
+            delivery_actions(&plan_delivery(&chain, Some(server))),
             Some(vec![Action::Delete]),
             "server head {server:?}"
         );
     }
 }
 
-/// **A restore of a held delete is never sent too late.** Sent after the delete's window has
-/// closed, the server would apply the delete, refuse the restore and purge an asset the user
-/// restored in time; the pair is withheld and the closed window reported.
+/// **A window starts when the server receives the delete**, so a restore of a held one is in time
+/// however long both were held. Only one that undoes a delete which asks for no time is withheld:
+/// the server would purge what the user restored.
 #[test]
-fn a_restore_undoing_a_held_delete_whose_window_closed_is_withheld() {
-    let root = tempfile::TempDir::new().unwrap();
-    let (mut ws, asset) = library(root.path());
-    let create = records(&ws, &asset)[0].record_hash();
-    ws.soft_delete(&asset, 1).expect("deleted");
-    let until = records(&ws, &asset)
-        .last()
-        .and_then(|r| r.manifest.core.retention_until.clone())
-        .expect("a window");
-    ws.restore(&asset).expect("restored");
-    let chain = records(&ws, &asset);
+fn only_a_restore_of_a_held_delete_that_asks_for_no_time_is_withheld() {
+    for (days, sent) in [(1, true), (0, false)] {
+        let root = tempfile::TempDir::new().unwrap();
+        let (mut ws, asset) = library(root.path());
+        let create = records(&ws, &asset)[0].record_hash();
+        ws.soft_delete(&asset, days).expect("deleted");
+        let until = records(&ws, &asset)
+            .last()
+            .and_then(|r| r.manifest.core.retention_until.clone());
+        ws.restore_judged(&asset).expect("restored");
+        let chain = records(&ws, &asset);
 
-    assert_eq!(
-        plan_delivery(&chain, Some(Some(create)), much_later()),
-        HeldDelivery::Held {
-            reason: HoldReason::RestoreTooLate,
-            retention_until: Some(until.clone()),
-        }
-    );
-    let at_close: jiff::Timestamp = until.parse().expect("a timestamp");
-    assert!(
-        matches!(
-            plan_delivery(&chain, Some(Some(create)), at_close),
-            HeldDelivery::Held {
+        let plan = plan_delivery(&chain, Some(Some(create)));
+        if sent {
+            let both = vec![Action::Delete, Action::TrashRestore];
+            assert_eq!(delivery_actions(&plan), Some(both));
+        } else {
+            let held = HeldDelivery::Held {
                 reason: HoldReason::RestoreTooLate,
-                ..
-            }
-        ),
-        "a window is closed at its own instant"
-    );
-    assert_eq!(
-        delivery_actions(&plan_delivery(&chain, Some(Some(create)), now())),
-        Some(vec![Action::Delete, Action::TrashRestore]),
-        "inside the window the pair goes"
-    );
+                retention_until: until,
+            };
+            assert_eq!(plan, held);
+        }
+    }
 }
 
-/// A restore is judged against the delete right before it: a later delete whose window has
-/// closed, with no restore after it, withholds nothing.
+/// A restore is judged against the delete right before it: a later delete that asks for
+/// no time, with no restore after it, withholds nothing.
 #[test]
 fn a_restore_is_judged_against_the_delete_it_undoes() {
     let root = tempfile::TempDir::new().unwrap();
@@ -270,50 +250,29 @@ fn a_restore_is_judged_against_the_delete_it_undoes() {
     let create = records(&ws, &asset)[0].record_hash();
     ws.soft_delete(&asset, 30).expect("deleted");
     ws.restore(&asset).expect("restored");
-    ws.soft_delete(&asset, 1).expect("deleted again");
+    ws.soft_delete(&asset, 0).expect("deleted again");
     let chain = records(&ws, &asset);
-    // Past the second delete's one-day window, inside the first's thirty days.
-    let judge = now() + jiff::SignedDuration::from_hours(24 * 2);
 
     assert_eq!(
-        delivery_actions(&plan_delivery(&chain, Some(Some(create)), judge)),
+        delivery_actions(&plan_delivery(&chain, Some(Some(create)))),
         Some(vec![Action::Delete, Action::TrashRestore, Action::Delete]),
-        "no restore undoes the closed delete, so nothing is withheld"
+        "no restore undoes the second delete, so nothing is withheld"
     );
 }
 
 /// The withholding covers only a delete the server has not seen. One already applied leaves
-/// the restore alone in the stretch, and the server's own clock judges it.
+/// the restore alone in the stretch, and the server judges it.
 #[test]
-fn a_restore_of_a_delete_the_server_holds_is_sent_whatever_the_clock() {
+fn a_restore_of_a_delete_the_server_holds_is_sent() {
     let root = tempfile::TempDir::new().unwrap();
     let (mut ws, asset) = library(root.path());
-    ws.soft_delete(&asset, 1).expect("deleted");
+    ws.soft_delete(&asset, 0).expect("deleted");
     let delete = records(&ws, &asset).last().expect("a delete").record_hash();
-    ws.restore(&asset).expect("restored");
+    ws.restore_judged(&asset).expect("restored");
     let chain = records(&ws, &asset);
 
     assert_eq!(
-        delivery_actions(&plan_delivery(&chain, Some(Some(delete)), much_later())),
+        delivery_actions(&plan_delivery(&chain, Some(Some(delete)))),
         Some(vec![Action::TrashRestore])
     );
-}
-
-/// The judging clock is the device's, floored by the latest server `changed_at` a drain saw.
-#[test]
-fn the_judging_clock_is_floored_by_the_servers() {
-    let seen: jiff::Timestamp = "2026-10-03T00:00:00Z".parse().expect("a timestamp");
-    let behind: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
-    assert_eq!(
-        judging_clock(behind, Some(seen)),
-        seen,
-        "a lagging clock is floored"
-    );
-    let ahead = much_later();
-    assert_eq!(
-        judging_clock(ahead, Some(seen)),
-        ahead,
-        "a clock past the floor is kept"
-    );
-    assert_eq!(judging_clock(behind, None), behind, "no drain, no floor");
 }

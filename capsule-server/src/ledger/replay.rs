@@ -16,7 +16,7 @@ use super::{
     ChainReport, LedgerEntry, LedgerEvent, LedgerHead, LedgerScan, verify_chain, verify_links,
 };
 use crate::attestation::PublishedKey;
-use crate::index::OpAction;
+use crate::index::{DeleteTerms, OpAction};
 use crate::store::OwnerId;
 
 /// How a custody entry was resolved.
@@ -227,6 +227,8 @@ pub struct Lifecycle {
     pub sync_seq: Option<u64>,
     /// The album position recorded with it.
     pub album_seq: Option<u64>,
+    /// What a `delete`'s retention window was judged with.
+    pub terms: Option<DeleteTerms>,
     /// The server's clock when the first entry was written: when the op was accepted.
     pub recorded_at: String,
     /// For a retention purge ([`PURGE`]), whether a [`PURGED`] entry confirmed the index applied
@@ -250,6 +252,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
             manifest_hash,
             sync_seq,
             album_seq,
+            terms,
         } = &entry.core.event
         else {
             continue;
@@ -282,6 +285,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
             manifest_hash: *manifest_hash,
             sync_seq: *sync_seq,
             album_seq: *album_seq,
+            terms: terms.clone(),
             recorded_at: entry.core.recorded_at.clone(),
             confirmed: false,
         });

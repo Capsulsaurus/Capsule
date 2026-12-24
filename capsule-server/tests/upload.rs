@@ -689,6 +689,7 @@ async fn a_create_below_the_albums_epoch_is_refused_at_finalization() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: sibling.clone(),
             owner_id: owner(),
             album_id: album(),

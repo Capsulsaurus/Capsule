@@ -274,7 +274,7 @@ Live, trashed and purged, and the one signed record behind each move: [](/design
 
 ### Retention Window
 
-The signed `retention_until`, which no server setting can shorten: [](/design/organization/deletion/#retention).
+The signed window, counted from the server's receipt of the delete, which no server setting can shorten: [](/design/organization/deletion/#retention).
 
 ## Validation
 

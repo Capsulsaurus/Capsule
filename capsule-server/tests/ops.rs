@@ -48,6 +48,7 @@ async fn publish(fixture: &Fixture) -> AssetId {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -423,6 +424,55 @@ async fn a_restore_after_the_retention_window_is_refused() {
     );
 }
 
+/// Ask for a window of `hours`, on a device whose clock is `ahead` of the server's.
+fn asking(fixture: &Fixture, mut delete: Value, hours: i64, ahead: jiff::SignedDuration) -> Value {
+    let signed = fixture.clock.now() + ahead;
+    let until = signed + jiff::SignedDuration::from_hours(hours);
+    delete["manifest_envelope"]["timestamp"] = signed.to_string().into();
+    delete["manifest_envelope"]["retention_until"] = until.to_string().into();
+    delete
+}
+
+/// A window is as long as the owner asked, counted from when the server received the delete: a
+/// device's clock, ahead or behind, moves its end by nothing, and the feed says what is left as a
+/// length (#1578).
+#[tokio::test]
+async fn a_window_runs_from_the_receipt_whatever_the_devices_clock_says() {
+    for minutes in [-2, 0, 2] {
+        let fixture = Fixture::working();
+        let bearer = token(&fixture).await;
+        publish(&fixture).await;
+        let delete = bundle(&fixture, "delete", "d1", Some(&created_head()), None);
+        let skew = jiff::SignedDuration::from_mins(minutes);
+        let delete = asking(&fixture, delete, 1, skew);
+        apply(&fixture, &bearer, &delete, StatusCode::OK).await;
+
+        let entry = feed(&fixture, &bearer).await["entries"][0].clone();
+        assert_eq!(entry["retention_secs"], 3600, "{minutes}");
+        assert_eq!(entry["changed_at"], fixture.clock.now().to_string());
+    }
+}
+
+/// A member who did not add the photo cannot have it purged sooner than the album says (#1578).
+/// One who asks for longer, or who made it, has what they ask for.
+#[tokio::test]
+async fn a_members_short_window_is_the_albums_at_least() {
+    use capsule_server::membership::MemberRole;
+
+    const ALBUMS: u64 = capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS;
+    let hours = i64::try_from(ALBUMS / 3600).expect("small");
+    for (asked, kept) in [(1, ALBUMS), (hours + 1, ALBUMS + 3600)] {
+        let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
+        let delete = bobs_delete(&fixture);
+        let delete = asking(&fixture, delete, asked, jiff::SignedDuration::ZERO);
+        apply(&fixture, &bob, &delete, StatusCode::OK).await;
+
+        let owner = token(&fixture).await;
+        let entry = feed(&fixture, &owner).await["entries"][0].clone();
+        assert_eq!(entry["retention_secs"], kept, "asked for {asked} hours");
+    }
+}
+
 /// A lifecycle manifest with no predecessor is malformed, not stale.
 ///
 /// The distinction matters to a client: `409` says "re-read and rebase", and this cannot be
@@ -605,6 +655,7 @@ async fn an_asset_that_is_not_the_callers_is_refused_without_disclosure() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(OwnerId::new("somebody-else").as_str()),
             asset_id: AssetId::new(ASSET),
             owner_id: OwnerId::new("somebody-else"),
             album_id: album(),
@@ -952,6 +1003,7 @@ async fn ledger_kinds(fixture: &Fixture) -> Vec<&'static str> {
 /// An op is ledgered before the index applies it, and the sequence number it took after.
 #[tokio::test]
 async fn an_op_is_ledgered_before_the_index_and_its_sequence_after() {
+    use capsule_server::index::DeleteTerms;
     use capsule_server::ledger::LedgerEvent;
 
     let fixture = Fixture::working();
@@ -971,6 +1023,7 @@ async fn an_op_is_ledgered_before_the_index_and_its_sequence_after() {
         panic!("two lifecycle entries, got {entries:?}");
     };
     let expected = |sync_seq| LedgerEvent::Lifecycle {
+        terms: Some(DeleteTerms::by_owner(&owner())),
         asset_id: ASSET.to_owned(),
         action: "delete".to_owned(),
         manifest_hash: Some(Hash32::from_hex(&manifest_hash("d1")).expect("a digest")),
@@ -1208,6 +1261,7 @@ async fn a_member_is_told_an_ops_position_in_the_albums_numbers() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: elsewhere.clone(),
             owner_id: owner(),
             album_id: second_album(),

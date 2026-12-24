@@ -58,7 +58,7 @@ use crate::ledger::LedgerHead;
 use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, stored, to_micros};
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreError};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreError, UserId};
 
 /// Which port is speaking, for every error this adapter raises.
 const PORT: Port = Port {
@@ -182,7 +182,7 @@ fn size_from(value: i64) -> Result<u64, StoreError> {
 const ASSET_COLUMNS: &str = "asset_id, owner_id, album_id, protocol_version, crypto_suite_id, \
                              state, hold, sync_seq, first_seq, album_seq, album_first_seq, chain_head, amk_version, \
                              named_original, named_metadata, \
-                             retention_until, created_at, updated_at";
+                             retention_until, created_by, created_at, updated_at";
 
 /// Every holder of the address `$1`, for [`PostgresAssetIndex::find_references`].
 ///
@@ -238,6 +238,7 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
     let named_metadata: Option<ContentAddress> =
         row.try_get("", "named_metadata").map_err(&column)?;
     let retention_until: Option<i64> = row.try_get("", "retention_until").map_err(&column)?;
+    let created_by: Option<String> = row.try_get("", "created_by").map_err(&column)?;
     let created_at: i64 = row.try_get("", "created_at").map_err(&column)?;
     let updated_at: i64 = row.try_get("", "updated_at").map_err(&column)?;
 
@@ -248,6 +249,7 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
         protocol_version,
         crypto_suite_id: u16::try_from(crypto_suite_id)
             .map_err(|_| PORT.undecodable(format!("{crypto_suite_id} is not a crypto suite id")))?,
+        created_by: created_by.map(UserId::new),
         state: state_from(&state)?,
         blobs: Vec::new(),
         first_seq: first_seq.map(sequence_from).transpose()?,
@@ -1065,6 +1067,7 @@ async fn apply_in(
         return Ok(refusal);
     }
 
+    let before = row.clone();
     let mut row = row;
     row.state = match op.action {
         OpAction::Delete => AssetState::Tombstoned,
@@ -1089,7 +1092,7 @@ async fn apply_in(
     row.chain_head = Some(op.manifest_hash);
     row.amk_version = op.amk_version;
     row.retention_until = match op.action {
-        OpAction::Delete => op.retention_until.map(stored),
+        OpAction::Delete => super::retention::after_delete(&before, op).map(stored),
         // Back in the live set: there is no window left to run out.
         OpAction::TrashRestore => None,
         OpAction::MetadataUpdate | OpAction::Derivative | OpAction::Replace => row.retention_until,
@@ -1167,8 +1170,8 @@ async fn restore_row(
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO assets (asset_id, owner_id, album_id, protocol_version, \
-             crypto_suite_id, state, amk_version, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             crypto_suite_id, state, amk_version, created_at, updated_at, created_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              ON CONFLICT (asset_id) DO NOTHING RETURNING asset_id",
             [
                 Value::from(row.asset_id.as_str().to_owned()),
@@ -1180,6 +1183,7 @@ async fn restore_row(
                 Value::from(row.amk_version as i64),
                 Value::from(to_micros(row.created_at)),
                 Value::from(to_micros(row.updated_at)),
+                Value::from(row.created_by.as_ref().map(|by| by.as_str().to_owned())),
             ],
         ))
         .await
@@ -1243,8 +1247,8 @@ impl AssetIndex for PostgresAssetIndex {
                     DbBackend::Postgres,
                     format!(
                         "INSERT INTO assets (asset_id, owner_id, album_id, protocol_version, \
-                         crypto_suite_id, state, amk_version, created_at, updated_at) \
-                         VALUES ($1, $2, $3, $4, $5, 'pending', 0, $6, $6) \
+                         crypto_suite_id, state, amk_version, created_at, updated_at, created_by) \
+                         VALUES ($1, $2, $3, $4, $5, 'pending', 0, $6, $6, $7) \
                          ON CONFLICT (asset_id) DO NOTHING \
                          RETURNING {ASSET_COLUMNS}"
                     ),
@@ -1255,6 +1259,7 @@ impl AssetIndex for PostgresAssetIndex {
                         Value::from(asset.protocol_version.clone()),
                         Value::from(i32::from(asset.crypto_suite_id)),
                         Value::from(to_micros(asset.created_at)),
+                        Value::from(asset.created_by.as_str().to_owned()),
                     ],
                 ))
                 .await

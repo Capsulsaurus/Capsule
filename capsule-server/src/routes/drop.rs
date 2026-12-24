@@ -1905,6 +1905,7 @@ async fn adopt_claimed(
             album_id: authority.album.clone(),
             protocol_version: authority.protocol_pin.clone(),
             crypto_suite_id: request.crypto_suite_id,
+            created_by: UserId::new(owner.as_str()),
             created_at: now,
         })
         .await

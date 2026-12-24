@@ -121,6 +121,8 @@ pub enum AlbumWriteAccess {
         /// passed" — an expired quiescence aborts the upgrade, so it is indistinguishable from
         /// none by design.
         quiescing_under: Option<uuid::Uuid>,
+        /// How long the album keeps a deleted asset, in seconds, fixed when it was provisioned.
+        retention_secs: u64,
     },
     /// The album does not exist, or the caller may not write to it.
     Denied,

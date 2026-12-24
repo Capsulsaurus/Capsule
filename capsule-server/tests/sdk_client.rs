@@ -75,6 +75,7 @@ async fn publish(fixture: &Fixture, asset: &str) -> Vec<u8> {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),

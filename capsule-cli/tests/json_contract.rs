@@ -495,7 +495,7 @@ fn sync_forget_json_drops_the_named_entry() {
     for (seq, record) in [(1, "one"), (2, "two")] {
         conn.execute(
             "INSERT INTO synced_held VALUES (?1, 'YQ==', ?2, 'created', 1, NULL, ?3, 'pending', \
-             'newer_version', 'protocol 2999-01-01', NULL, 1, 0)",
+             'newer_version', 'protocol 2999-01-01', NULL, 1, 0, NULL)",
             rusqlite::params![id, seq, record.as_bytes()],
         )
         .expect("writes");

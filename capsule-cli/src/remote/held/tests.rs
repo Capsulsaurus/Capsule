@@ -1,6 +1,7 @@
 //! Tests for the CLI's reading of the library and the feed a held delivery is judged on. The
 //! held rules themselves are the SDK's and tested there (`capsule_sdk::albums::plan_delivery`);
-//! these pin that the CLI judges them on the heads and the clock floor its feed drain names.
+//! these pin that the CLI judges them on the heads its feed drain names, and a restore on
+//! the deadlines it gives.
 
 use std::path::PathBuf;
 
@@ -73,62 +74,31 @@ fn delivery_actions(delivery: &Delivery<'_>) -> Option<Vec<Action>> {
     }
 }
 
-fn now() -> jiff::Timestamp {
-    jiff::Timestamp::now()
-}
-
-/// Far past any window a test signs.
-fn much_later() -> jiff::Timestamp {
-    now() + jiff::SignedDuration::from_hours(24 * 365)
-}
-
 /// The CLI judges the shared rule on what its drain read: an asset the feed does not list is
-/// held, a listed one is sent the stretch after its head, and a server `changed_at` past a held
-/// delete's window floors a lagging device clock, so the restore that undoes it is withheld.
+/// held, and a listed one is sent the stretch after its head.
 #[test]
-fn the_shared_rule_is_judged_on_the_feeds_heads_and_clock_floor() {
+fn the_shared_rule_is_judged_on_the_feeds_heads() {
     let scratch = Scratch::new();
     let (mut ws, asset) = library(&scratch);
     let create = records(&ws, &asset)[0].record_hash();
     ws.soft_delete(&asset, 1).expect("deleted");
-    let until = records(&ws, &asset)
-        .last()
-        .and_then(|r| r.manifest.core.retention_until.clone())
-        .expect("a window");
     ws.restore(&asset).expect("restored");
     let chain = records(&ws, &asset);
 
-    let unlisted = ServerChains::default();
     assert_eq!(
-        plan(&chain, unlisted.head(&asset), unlisted.judging_clock(now())),
+        plan(&chain, ServerChains::default().head(&asset)),
         Delivery::Held {
             reason: HoldReason::NotIndexed,
             retention_until: None,
         }
     );
-
-    let listed = |changed_at: &str| ServerChains {
+    let listed = ServerChains {
         heads: HashMap::from([(asset, Some(create))]),
-        latest_changed_at: Some(changed_at.parse().expect("a timestamp")),
+        ..ServerChains::default()
     };
-    let early = listed("2026-01-01T00:00:00Z");
     assert_eq!(
-        delivery_actions(&plan(
-            &chain,
-            early.head(&asset),
-            early.judging_clock(now())
-        )),
+        delivery_actions(&plan(&chain, listed.head(&asset))),
         Some(vec![Action::Delete, Action::TrashRestore]),
-        "inside the window by both clocks"
-    );
-    let late = listed("2999-01-01T00:00:00Z");
-    assert_eq!(
-        plan(&chain, late.head(&asset), late.judging_clock(now())),
-        Delivery::Held {
-            reason: HoldReason::RestoreTooLate,
-            retention_until: Some(until),
-        },
-        "the server's clock says the window closed"
     );
 }
 
@@ -159,7 +129,7 @@ fn after_head_is_the_records_the_server_lacks() {
 
     let chains = ServerChains {
         heads: HashMap::from([(asset, Some(head))]),
-        latest_changed_at: None,
+        ..ServerChains::default()
     };
     assert!(chains.is_level(&asset, &chain));
     assert!(!chains.is_level(&asset, &chain[..1]));
@@ -179,15 +149,16 @@ fn entry(asset_id: &str, manifest_cbor: Vec<u8>, changed_at: &str) -> FeedEntry 
         derivative_manifests: Vec::new(),
         original_held: true,
         purged: false,
+        retention_secs: None,
         changed_at: changed_at.to_owned(),
     }
 }
 
 /// The feed fold: an asset's latest entry names its head (the digest of the record bytes it
-/// carries), an entry with no record still marks the asset indexed, an id this library does
-/// not use is skipped, and the latest `changed_at` floors the judging clock.
+/// carries), an entry with no record still marks the asset indexed, and an id this library does
+/// not use is skipped.
 #[test]
-fn the_feed_names_each_indexed_assets_head_and_floors_the_clock() {
+fn the_feed_names_each_indexed_assets_head() {
     let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
     let chains = ServerChains::from_feed(&[
         entry(&a.to_string(), b"first".to_vec(), "2026-10-01T00:00:00Z"),
@@ -199,23 +170,33 @@ fn the_feed_names_each_indexed_assets_head_and_floors_the_clock() {
     assert_eq!(chains.head(&a), Some(Some(hash_bytes(b"second"))));
     assert_eq!(chains.head(&b), Some(None), "indexed, head unknown");
     assert_eq!(chains.head(&Uuid::now_v7()), None, "not indexed");
+}
 
-    let seen: jiff::Timestamp = "2026-10-03T00:00:00Z".parse().expect("a timestamp");
-    let behind: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
-    assert_eq!(
-        chains.judging_clock(behind),
-        seen,
-        "a lagging clock is floored"
-    );
-    let ahead = much_later();
-    assert_eq!(
-        chains.judging_clock(ahead),
-        ahead,
-        "a clock past the floor is kept"
-    );
-    assert_eq!(
-        ServerChains::default().judging_clock(behind),
-        behind,
-        "no drain, no floor"
-    );
+/// A restore is judged by the window the server counts from its receipt of the delete, and by the
+/// latest entry alone.
+#[test]
+fn a_restore_is_too_late_once_the_servers_window_closed_or_it_purged() {
+    let asset = Uuid::now_v7();
+    let id = asset.to_string();
+    let tombstone = FeedEntry {
+        kind: ChangeKind::Deleted,
+        retention_secs: Some(60),
+        ..entry(&id, Vec::new(), "2026-10-01T00:00:00Z")
+    };
+    let at = |text: &str| text.parse::<jiff::Timestamp>().expect("a timestamp");
+    let (inside, closed) = (at("2026-10-01T00:00:59Z"), at("2026-10-01T00:01:00Z"));
+
+    let chains = ServerChains::from_feed(std::slice::from_ref(&tombstone));
+    assert!(!chains.past_restore(&asset, inside));
+    assert!(chains.past_restore(&asset, closed));
+
+    let purged = FeedEntry {
+        purged: true,
+        retention_secs: None,
+        ..tombstone.clone()
+    };
+    assert!(ServerChains::from_feed(&[purged]).past_restore(&asset, inside));
+    let live = entry(&id, Vec::new(), "2026-10-01T00:00:30Z");
+    assert!(!ServerChains::from_feed(&[tombstone, live]).past_restore(&asset, closed));
+    assert!(!ServerChains::default().past_restore(&asset, closed));
 }

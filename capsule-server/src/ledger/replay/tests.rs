@@ -130,6 +130,7 @@ async fn a_retried_custody_entry_is_resolved_by_the_one_resolution_after_both() 
 
 fn op(asset: &str, manifest: &[u8], sync_seq: Option<u64>) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.to_owned(),
         action: "delete".to_owned(),
         manifest_hash: Some(hash_bytes(manifest)),
@@ -167,6 +168,7 @@ async fn each_lifecycle_op_is_paired_with_the_entry_that_recorded_its_position()
 
 fn purge(asset: &str) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.to_owned(),
         action: crate::ledger::rebuild::PURGE.to_owned(),
         manifest_hash: None,
@@ -177,6 +179,7 @@ fn purge(asset: &str) -> LedgerEvent {
 
 fn purged(asset: &str, purge_seq: Option<u64>) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.to_owned(),
         action: crate::ledger::rebuild::PURGED.to_owned(),
         manifest_hash: None,
@@ -359,6 +362,7 @@ async fn an_anchor_exposes_a_rewritten_position_with_or_without_keys() {
 async fn an_unvouched_entry_restores_and_never_removes() {
     let key = signer(1);
     let lifecycle = |asset: &str, action: &str| LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.to_owned(),
         action: action.to_owned(),
         manifest_hash: Some(hash_bytes(action.as_bytes())),
