@@ -485,7 +485,7 @@ fn an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited() {
     };
     assert_eq!((flagged(fx.ids[0]), flagged(fx.ids[1])), (true, false));
     assert_eq!(newer_version, &[unreadable]);
-    assert_eq!(render_listing(&timeline).matches(NEWER_VERSION).count(), 2);
+    assert_eq!(render_listing(&timeline).matches(MADE_BY_NEWER).count(), 2);
 
     let refused = |fx: &mut Fixture, id: Uuid| {
         let error = crate::show::resolve(&fx.ws, &id.to_string())
@@ -499,7 +499,7 @@ fn an_asset_of_a_newer_version_is_listed_with_the_notice_and_not_edited() {
     };
     for id in [fx.ids[0], unreadable] {
         let message = refused(&mut fx, id);
-        assert!(message.contains(NEWER_VERSION), "{message}");
+        assert!(message.contains(MADE_BY_NEWER), "{message}");
     }
 }
 

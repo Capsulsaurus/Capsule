@@ -3532,7 +3532,7 @@ async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies()
         [(
             asset.to_string(),
             HoldState::Pending,
-            Hold::NEWER_VERSION.to_owned()
+            Hold::NEWER.to_owned()
         )]
     );
     let rows = syncstore::list_assets(&db, true).await.expect("rows");
@@ -3556,7 +3556,7 @@ async fn an_entry_of_a_later_protocol_is_kept_and_the_rest_of_the_page_applies()
     }
     assert!(line_of(crate::listed_lines(&rows, &unverified), other).ends_with("active"));
     let advice = syncstore::unverified_advice(&unverified).join("\n");
-    assert!(advice.contains(crate::show::NEWER_VERSION), "{advice}");
+    assert!(advice.contains(crate::show::MADE_BY_NEWER), "{advice}");
     assert!(!advice.contains("did not verify"), "{advice}");
 
     // The library beside it still has the state before it, and refuses to edit that.

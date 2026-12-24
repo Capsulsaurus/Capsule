@@ -88,11 +88,11 @@ impl Hold {
     /// The hold of an entry a newer version of Capsule made. It is kept as it was served and judged
     /// again after an update.
     fn newer_version(newer: NewerVersion) -> Self {
-        Self::pending(Self::NEWER_VERSION, newer.to_string())
+        Self::pending(Self::NEWER, newer.to_string())
     }
 
     /// The reason of an entry a newer version of Capsule made.
-    pub(crate) const NEWER_VERSION: &'static str = "newer_version";
+    pub(crate) const NEWER: &'static str = "newer_version";
 
     /// The hold of an asset synced by a build that verified nothing, until the feed has been drained
     /// again.

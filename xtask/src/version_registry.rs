@@ -445,6 +445,13 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Sync position",
+        declared: "{POSITION_VERSION}, kept by an app; another version starts the feed over",
+        constants: &[("POSITION_VERSION", "capsule-sdk/src/sync/position.rs")],
+        bump: "Encoding change",
+        class: "F",
+    },
+    Row {
         scheme: "Rewrite commit record",
         declared: "{RECORD_VERSION}",
         constants: &[("RECORD_VERSION", "capsule-library/src/lifecycle/commit.rs")],

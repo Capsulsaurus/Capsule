@@ -711,7 +711,7 @@ impl Unverified {
     /// Whether a newer version of Capsule wrote it: it is listed, with a notice, and not edited.
     #[must_use]
     pub fn is_newer_version(&self) -> bool {
-        self.reason == Hold::NEWER_VERSION
+        self.reason == Hold::NEWER
     }
 }
 
@@ -742,7 +742,7 @@ pub fn newer_version_advice(unverified: &[Unverified]) -> Option<String> {
         format!(
             "{newer} synced asset(s) were {}. They are kept as they are, and this version cannot \
              edit them. Update Capsule, then sync again.",
-            crate::show::NEWER_VERSION
+            crate::show::MADE_BY_NEWER
         )
     })
 }
@@ -761,7 +761,7 @@ pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         conn.prepare("SELECT asset_id FROM synced_held WHERE reason = ?1")?
-            .query_map([Hold::NEWER_VERSION], |row| row.get(0))?
+            .query_map([Hold::NEWER], |row| row.get(0))?
             .collect()
     };
     if !path.is_file() {

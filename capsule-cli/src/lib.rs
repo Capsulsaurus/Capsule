@@ -773,7 +773,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if ws.newer_assets().contains(&id) {
                     let notice = format!(
                         "This asset was {}. {}",
-                        show::NEWER_VERSION,
+                        show::MADE_BY_NEWER,
                         show::NEWER_VERSION_ADVICE
                     );
                     println!("{}", notice.yellow());

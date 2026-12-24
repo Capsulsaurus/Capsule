@@ -24,7 +24,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 pub use crate::show::HistoryEntry;
-use crate::show::{Fix, NEWER_VERSION, NEWER_VERSION_ADVICE, StackReport, stack_role_name};
+use crate::show::{Fix, MADE_BY_NEWER, NEWER_VERSION_ADVICE, StackReport, stack_role_name};
 
 /// One library as the browser shows it.
 ///
@@ -588,11 +588,11 @@ pub fn render_listing(listing: &Listing) -> String {
                     labels_column(Some(&asset.labels), None)
                 );
                 if asset.newer_version {
-                    let _ = writeln!(out, "  {NEWER_VERSION}. {NEWER_VERSION_ADVICE}");
+                    let _ = writeln!(out, "  {MADE_BY_NEWER}. {NEWER_VERSION_ADVICE}");
                 }
             }
             for asset_id in newer_version {
-                let _ = writeln!(out, "{asset_id}  {NEWER_VERSION}. {NEWER_VERSION_ADVICE}");
+                let _ = writeln!(out, "{asset_id}  {MADE_BY_NEWER}. {NEWER_VERSION_ADVICE}");
             }
         }
         Listing::Albums { albums } if albums.is_empty() => out.push_str("No albums.\n"),

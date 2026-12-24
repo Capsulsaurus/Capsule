@@ -49,7 +49,7 @@ pub use self::catalogue::{
 };
 use super::form::{Field, Form, FormKey, FormOutcome, Secret};
 use super::state::{Effect, Loadable};
-use crate::show::{NEWER_VERSION, NEWER_VERSION_ADVICE};
+use crate::show::{MADE_BY_NEWER, NEWER_VERSION_ADVICE};
 use crate::utils::ids::short_id as short;
 
 /// How long the start-up query waits for the terminal to say which image protocol it speaks.
@@ -1080,7 +1080,7 @@ fn asset_lines(catalogue: &Catalogue, asset: &AssetEntry) -> Vec<Line<'static>> 
     let mut lines = vec![Line::from(format!("Asset {}", asset.asset_id).bold())];
     if catalogue.is_newer(asset.asset_id) {
         lines.push(Line::from(
-            format!("This asset was {NEWER_VERSION}. {NEWER_VERSION_ADVICE}").fg(Color::Yellow),
+            format!("This asset was {MADE_BY_NEWER}. {NEWER_VERSION_ADVICE}").fg(Color::Yellow),
         ));
     }
     let row = |label: &str, value: String| Line::from(format!("{label:<17}{value}"));
@@ -1255,7 +1255,7 @@ fn render_browser(
     let unreadable = catalogue.unreadable().count();
     if unreadable > 0 {
         spans
-            .push(format!("  · {unreadable} {NEWER_VERSION}, not readable here").fg(Color::Yellow));
+            .push(format!("  · {unreadable} {MADE_BY_NEWER}, not readable here").fg(Color::Yellow));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), tabs);
 

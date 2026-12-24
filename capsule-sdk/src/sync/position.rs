@@ -12,7 +12,7 @@ use super::{SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState};
 
 /// The version of the encoding. A position is local state: another version is not read, and the
 /// client starts over, judging what it is served by the heads it holds.
-const VERSION: u8 = 1;
+const POSITION_VERSION: u8 = 1;
 
 /// The encoding of a position.
 #[derive(Serialize, Deserialize)]
@@ -59,7 +59,7 @@ impl SyncPosition {
         }
         let held: Encoded = capsule_core::cbor::from_slice(bytes)
             .map_err(|error| PositionError(error.to_string()))?;
-        if held.version != VERSION {
+        if held.version != POSITION_VERSION {
             return Err(PositionError(format!("version {}", held.version)));
         }
         Ok(Self {
@@ -83,7 +83,7 @@ impl SyncPosition {
             .collect();
         marks.sort_unstable();
         capsule_core::cbor::to_canonical_vec(&Encoded {
-            version: VERSION,
+            version: POSITION_VERSION,
             cursor: self.state.cursor().as_bytes().to_vec(),
             epoch: self.state.epoch(),
             marks,

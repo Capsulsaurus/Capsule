@@ -141,7 +141,7 @@ async fn a_higher_epoch_resyncs_from_the_start_to_the_end_of_the_feed() {
 fn bytes_that_are_not_a_position_are_refused() {
     let mut other = capsule_core::cbor::from_slice::<Encoded>(&SyncPosition::default().encode())
         .expect("encodes");
-    other.version = VERSION + 1;
+    other.version = POSITION_VERSION + 1;
     let other = capsule_core::cbor::to_canonical_vec(&other).unwrap();
     for bytes in [b"a server cursor".as_slice(), &other] {
         SyncPosition::decode(bytes).expect_err("refused");

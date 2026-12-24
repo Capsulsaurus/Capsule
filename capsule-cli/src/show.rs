@@ -58,9 +58,9 @@ use crate::places::PlaceReport;
 pub const MIN_HASH_PREFIX: usize = 8;
 
 /// What is said beside an asset a newer version wrote. It is not damaged, and no text says so.
-pub const NEWER_VERSION: &str = "made by a newer version of Capsule";
+pub const MADE_BY_NEWER: &str = "made by a newer version of Capsule";
 
-/// What follows [`NEWER_VERSION`]: what this version does with the asset, and the way out.
+/// What follows [`MADE_BY_NEWER`]: what this version does with the asset, and the way out.
 pub const NEWER_VERSION_ADVICE: &str =
     "It is kept as it is, and this version cannot edit it. Update Capsule to edit it.";
 
@@ -550,7 +550,7 @@ pub fn describe_error(error: &ShowError) -> String {
             "{selector} matches {count} assets; give more of the hash, or the full asset id."
         ),
         ShowError::NewerVersion(id) => {
-            format!("Asset {id} was {NEWER_VERSION}. {NEWER_VERSION_ADVICE}")
+            format!("Asset {id} was {MADE_BY_NEWER}. {NEWER_VERSION_ADVICE}")
         }
         ShowError::InvalidSelector(selector) => format!(
             "{selector} is neither an asset id nor a hex prefix of at least {MIN_HASH_PREFIX} \
