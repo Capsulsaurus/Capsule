@@ -31,7 +31,7 @@ use uuid::Uuid;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
-use super::hybrid_sig::HybridSigningKey;
+use super::hybrid_sig::{HybridSigningKey, HybridVerifyingKey};
 use super::kem::DekKeypair;
 use super::kem_p256::P256HybridDek;
 use super::master::{MasterKey, SealPurpose};
@@ -150,12 +150,45 @@ pub struct DeviceKeys {
 ///
 /// Sealed twice, for two places: in the [`AccountFile`] and, for a recovered device, beside the
 /// master-key escrow.
+#[derive(Clone)]
 pub struct AccountIdentity {
     /// The user identity key.
     pub key: HybridSigningKey,
     /// The default album's id. Derived from the account's **first** master key, so an account
     /// whose master key is replaced finds its album only here.
     pub default_album: Uuid,
+    /// The keys that were in force before these.
+    pub replaced: ReplacedKeys,
+}
+
+/// What an account keeps of the keys it replaced.
+#[derive(Clone, Default)]
+pub struct ReplacedKeys {
+    /// The identity key replaced, while the replacement is not finished: a directory under it may
+    /// still be the published one, and some of what the server stores may still be sealed under
+    /// the last of [`masters`](Self::masters).
+    pub unfinished: Option<HybridVerifyingKey>,
+    /// Every master key the account had before, oldest first. They seal nothing. They open the
+    /// drop keys of upload links made under them, which the server never lets change.
+    pub masters: Vec<MasterKey>,
+}
+
+/// An account's two root secrets: what its recovery backup holds, or will.
+#[derive(Clone)]
+pub struct AccountKeys {
+    /// The master key.
+    pub master: MasterKey,
+    /// What is sealed under it.
+    pub identity: AccountIdentity,
+}
+
+impl AccountKeys {
+    /// The identity in the form of [`Account::sealed_identity`].
+    #[must_use]
+    pub fn sealed_identity(&self, user_id: Uuid) -> Vec<u8> {
+        self.identity
+            .seal(&self.master, SealPurpose::IdentityEscrow { user_id })
+    }
 }
 
 /// The sealed form of an [`AccountIdentity`], as canonical CBOR.
@@ -165,6 +198,13 @@ struct AccountIdentityFile {
     default_album: Uuid,
     #[serde(with = "serde_bytes")]
     identity_key: Vec<u8>,
+    /// [`ReplacedKeys::unfinished`], or empty.
+    #[zeroize(skip)]
+    #[serde(with = "serde_bytes", default, skip_serializing_if = "Vec::is_empty")]
+    replaced_identity: Vec<u8>,
+    /// [`ReplacedKeys::masters`], one after another.
+    #[serde(with = "serde_bytes", default, skip_serializing_if = "Vec::is_empty")]
+    replaced_masters: Vec<u8>,
 }
 
 impl AccountIdentity {
@@ -173,6 +213,7 @@ impl AccountIdentity {
         Self {
             key: HybridSigningKey::generate(),
             default_album: master.derive_default_album_id(),
+            replaced: ReplacedKeys::default(),
         }
     }
 
@@ -181,6 +222,17 @@ impl AccountIdentity {
             cbor::to_canonical_vec(&AccountIdentityFile {
                 default_album: self.default_album,
                 identity_key: self.key.to_seed_bytes().to_vec(),
+                replaced_identity: self
+                    .replaced
+                    .unfinished
+                    .as_ref()
+                    .map_or_else(Vec::new, HybridVerifyingKey::to_bytes),
+                replaced_masters: self
+                    .replaced
+                    .masters
+                    .iter()
+                    .flat_map(|master| *master.as_bytes())
+                    .collect(),
             })
             .expect("an account identity serializes"),
         );
@@ -197,13 +249,30 @@ impl AccountIdentity {
             return Ok(Self {
                 key: HybridSigningKey::from_seed64(&*seed64(plain.as_slice())?),
                 default_album: master.derive_default_album_id(),
+                replaced: ReplacedKeys::default(),
             });
         }
         let file: AccountIdentityFile = cbor::from_slice(&plain)
             .map_err(|_| CryptoError::Malformed("sealed identity is not a known form"))?;
+        let (masters, rest) = file.replaced_masters.as_chunks::<32>();
+        if !rest.is_empty() {
+            return Err(CryptoError::Malformed(
+                "replaced master keys of a wrong length",
+            ));
+        }
+        let unfinished = (!file.replaced_identity.is_empty())
+            .then(|| HybridVerifyingKey::from_bytes(&file.replaced_identity))
+            .transpose()?;
         Ok(Self {
             key: HybridSigningKey::from_seed64(&*seed64(file.identity_key.as_slice())?),
             default_album: file.default_album,
+            replaced: ReplacedKeys {
+                unfinished,
+                masters: masters
+                    .iter()
+                    .map(|key| MasterKey::from_bytes(*key))
+                    .collect(),
+            },
         })
     }
 }
@@ -218,6 +287,8 @@ pub struct Account {
     pub user_ik: HybridSigningKey,
     /// The default album's id, derived once and kept ([`AccountIdentity::default_album`]).
     pub default_album: Uuid,
+    /// The keys that were in force before these ([`AccountIdentity::replaced`]).
+    pub replaced: ReplacedKeys,
     /// This device's keys.
     pub device: DeviceKeys,
 }
@@ -307,6 +378,7 @@ impl Account {
             master,
             user_ik: identity.key,
             default_album: identity.default_album,
+            replaced: identity.replaced,
             device: DeviceKeys {
                 device_id: ids.uuid_v7(),
                 dsk: HybridSigningKey::generate(),
@@ -337,7 +409,57 @@ impl Account {
         AccountIdentity {
             key: self.user_ik.clone(),
             default_album: self.default_album,
+            replaced: self.replaced.clone(),
         }
+    }
+
+    /// The account's root secrets as they stand.
+    #[must_use]
+    pub fn keys(&self) -> AccountKeys {
+        AccountKeys {
+            master: self.master.clone(),
+            identity: self.identity(),
+        }
+    }
+
+    /// New root secrets for this account, which name the present ones as replaced. Nothing changes
+    /// until [`take_keys`](Self::take_keys).
+    #[must_use]
+    pub fn new_keys(&self) -> AccountKeys {
+        let mut masters = self.replaced.masters.clone();
+        masters.push(self.master.clone());
+        AccountKeys {
+            master: MasterKey::generate(),
+            identity: AccountIdentity {
+                key: HybridSigningKey::generate(),
+                default_album: self.default_album,
+                replaced: ReplacedKeys {
+                    unfinished: Some(self.user_ik.verifying_key()),
+                    masters,
+                },
+            },
+        }
+    }
+
+    /// Put `keys` in force in this account.
+    pub fn take_keys(&mut self, keys: AccountKeys) {
+        self.master = keys.master;
+        self.user_ik = keys.identity.key;
+        self.default_album = keys.identity.default_album;
+        self.replaced = keys.identity.replaced;
+    }
+
+    /// What `open` makes of the master key in force, or, until a replacement of it is
+    /// [finished](ReplacedKeys::unfinished), of the one before.
+    ///
+    /// # Errors
+    ///
+    /// What `open` returned for the key in force, when neither works.
+    pub fn open_either<T, E>(&self, open: impl Fn(&MasterKey) -> Result<T, E>) -> Result<T, E> {
+        open(&self.master).or_else(|error| match self.replaced.masters.last() {
+            Some(before) if self.replaced.unfinished.is_some() => open(before).map_err(|_| error),
+            _ => Err(error),
+        })
     }
 
     /// Open the [`sealed_identity`](Self::sealed_identity) blob of the account `user_id` under
@@ -421,6 +543,25 @@ impl AccountFile {
         self.sealed_ik = account.sealed_account_identity(user_id);
     }
 
+    /// Seal the identity of `account`, this file's own under an unchanged master key, again.
+    pub fn reseal_identity(&mut self, account: &Account) {
+        self.sealed_ik = account.sealed_account_identity(self.user_id);
+    }
+
+    /// Whether `passphrase` opens this file.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::PasswordCost`] when the file declares a refused cost.
+    pub fn opens_with(&self, passphrase: &[u8]) -> Result<bool, CryptoError> {
+        let purpose = pwkdf::WrapPurpose::LibraryPassphrase;
+        match pwkdf::unwrap(purpose, &self.wrapped_master, passphrase) {
+            Ok(_) => Ok(true),
+            Err(error @ CryptoError::PasswordCost { .. }) => Err(error),
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Decrypt the account with `passphrase`. Returns [`CryptoError::Auth`] on a wrong
     /// passphrase (master unwrap fails) or tampering.
     ///
@@ -490,6 +631,7 @@ impl AccountFile {
             master,
             user_ik: identity.key,
             default_album: identity.default_album,
+            replaced: identity.replaced,
             device: DeviceKeys {
                 device_id: self.device_id,
                 dsk,

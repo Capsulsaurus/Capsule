@@ -43,11 +43,18 @@ record. A change that the identity key alone signs waits 7 days in the same slot
 - The server cannot tell whether an album escrow is worse than the one it replaces. A stolen device
   that is not revoked can spoil those slots until another device pushes.
 
+Replacing the keys builds on the one record. The new keys go into the escrow first, and everything
+else follows from there. Keeping them sealed under the old master key while the change is under way
+would have been simpler to resume without the recovery secret, and it would have handed them to the
+thief the change is meant to shut out.
+
 Roads not taken:
 
 - **Letting a session cancel a waiting change.** A thief with the session would cancel the owner's.
   Only the recovery secret in force does.
 - **Signing album escrows with the recovery key.** Every push writes them, and the secret is not
   there.
+- **Replacing the master key alone.** Its holder has the identity key, and could enroll a device and
+  be given the new one.
 - **Judging the lock when the change is read by a job.** The time it takes effect is stored with it
   and judged on every read, so no job has to run for the lock to end.

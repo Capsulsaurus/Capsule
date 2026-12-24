@@ -360,6 +360,61 @@
           "name": "register"
         },
         {
+          "about": "Replace the account's keys, after somebody copied or took one of your devices",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Replace the account's keys, after somebody copied or took one of your devices\n\nEvery other device is removed from the account and signed out, and its copy of the keys opens nothing that is stored from then on. Photos it could already read stay readable to it. Push what your other devices hold first: they come back only with 'capsule auth recover', into a new library. The recovery secret stays the same. A run that stops is finished by running it again.",
+          "name": "rotate-keys"
+        },
+        {
           "about": "Show authentication status",
           "args": [
             {

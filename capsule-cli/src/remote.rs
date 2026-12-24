@@ -249,6 +249,10 @@ pub enum RemoteError {
     /// `capsule auth recovery --cancel` found no change that waits.
     #[error("no change to the account's recovery backup is waiting")]
     NoRecoveryChange,
+    /// `capsule auth rotate-keys` found a recovery backup from before backups were signed, which
+    /// names no recovery key.
+    #[error("the account has no recovery key yet")]
+    NoRecoveryKey,
     /// The user did not type the minted recovery secret back, so nothing was stored.
     #[error("the recovery secret was not confirmed")]
     RecoverySecretNotConfirmed,
@@ -803,7 +807,7 @@ async fn recover_with(
                 unopenable = adopted.unopenable,
                 "recover: the account's albums are held before anything resolves one"
             );
-            join_account_directory(&directory, &mut workspace).await
+            join_recovered(&directory, &mut workspace, escrow.escrow(), recovery_secret).await
         }
         Err(error) => Err(error.into()),
     };
@@ -838,6 +842,26 @@ async fn recover_with(
             discard_new_library(library, existed);
             Err(error)
         }
+    }
+}
+
+/// Join the directory of a recovered account. When the recovery backup was made by a replacement of
+/// the account's keys that stopped before its directory was published, this publishes it.
+async fn join_recovered(
+    directory: &DirectoryClient,
+    workspace: &mut Workspace,
+    escrow: &RootEscrow,
+    recovery_secret: &str,
+) -> Result<u64, RemoteError> {
+    match join_account_directory(directory, workspace).await {
+        Err(RemoteError::Directory(DirectoryError::UntrustedSignature))
+            if workspace.key_replacement_unfinished() =>
+        {
+            let (_, key) = open_recovery_key(workspace, escrow, recovery_secret)?
+                .ok_or(RemoteError::NoRecoveryKey)?;
+            new_keys::publish_own(directory, workspace, &key).await
+        }
+        joined => joined,
     }
 }
 
@@ -989,6 +1013,8 @@ pub struct RecoveryReport {
     pub change: Option<RecoveryChange>,
     /// The seconds until a change that waits takes effect.
     pub change_effective_in: Option<u64>,
+    /// Whether `capsule auth rotate-keys` was begun on this library's account and not finished.
+    pub keys_unfinished: bool,
 }
 
 /// The recovery backup in force.
@@ -1029,6 +1055,7 @@ impl RecoveryReport {
                 Some(EscrowChange::First | EscrowChange::Unchanged) | None => None,
             },
             change_effective_in: standing.pending.as_ref().map(|(_, seconds)| *seconds),
+            keys_unfinished: false,
         }
     }
 
@@ -1038,6 +1065,7 @@ impl RecoveryReport {
             backup: None,
             change: removed.then_some(RecoveryChange::Removed),
             change_effective_in: None,
+            keys_unfinished: false,
         }
     }
 
@@ -1070,9 +1098,16 @@ impl RecoveryReport {
                 approximate_wait(seconds)
             ));
         }
+        if self.keys_unfinished {
+            lines.push(KEYS_UNFINISHED.to_owned());
+        }
         lines
     }
 }
+
+/// What is said wherever a replacement of the account's keys is found half done.
+pub const KEYS_UNFINISHED: &str = "Replacing the account's keys is not finished. Run 'capsule \
+                                   auth rotate-keys' with your recovery secret to finish it.";
 
 /// `seconds` in the largest whole unit a person plans by, rounded up.
 #[must_use]
@@ -1407,14 +1442,16 @@ async fn watch_recovery(
 ) -> Result<RecoveryReport, RemoteError> {
     let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
     let Some(standing) = recovery.standing().await? else {
-        let report = RecoveryReport::none(library.seen_escrow()?.is_some());
+        let mut report = RecoveryReport::none(library.seen_escrow()?.is_some());
+        report.keys_unfinished = library.key_replacement_unfinished();
         for warning in report.warnings() {
             tracing::warn!("{warning}");
         }
         return Ok(report);
     };
     let change = library.compare_escrow(&standing.current.seen)?;
-    let report = RecoveryReport::of(&standing, Some(change));
+    let mut report = RecoveryReport::of(&standing, Some(change));
+    report.keys_unfinished = library.key_replacement_unfinished();
     for warning in report.warnings() {
         tracing::warn!(generation = standing.current.seen.generation, "{warning}");
     }
@@ -4591,6 +4628,7 @@ pub async fn list(
 }
 
 pub(crate) mod held;
+pub mod new_keys;
 mod rotation;
 
 pub use held::HoldReason;

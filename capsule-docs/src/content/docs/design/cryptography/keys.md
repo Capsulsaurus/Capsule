@@ -202,12 +202,12 @@ An account whose keys a sponsor holds is a draft with open flaws, and nothing of
 | Album key       | A new epoch ([](/design/cryptography/album-keys/#rotation))                                           |
 | Device          | Revoked in the directory, then removed from its groups ([](/design/cryptography/devices/#revocation)) |
 | Recovery secret | The escrow is wrapped again under the new secret. The master key is unchanged                         |
-| Master key      | :rule[T1]                                                                                             |
+| Master key      | [](#replacing-the-accounts-keys)                                                                      |
 | Identity key    | [](#identity-rotation)                                                                                |
 
-:::rules[Master-key rotation]{complete planned="#1583"}
+:::rules[Master-key rotation]{complete}
 
-T1. Rotation wraps and seals everything the master key protects again (device wraps, the sealed identity and the ids stored with it, every album escrow, live library settings) and discards the old key only then. Signed-in sessions are unaffected.
+T1. Rotation wraps and seals again everything the master key protects: the device's own files, the sealed identity and the ids stored with it, and every album escrow, the ones of albums this device does not hold included. The one exception is the drop key of an upload link, which the server never lets change. The old key is therefore kept, sealed under the new one, and after the rotation it opens those and nothing else.
 
 :::
 
@@ -262,6 +262,45 @@ What this does not stop:
 - **A server that sides with the thief.** It can skip the lock, and keep serving a peer the old directory. A peer that saw the rotation is not turned back, and one that did not sees nothing.
 - **A crash between the escrow and the directory.** Another device then names the new key, without the old one's signature. Peers get the warning of :rule[Z7] though the owner did nothing wrong.
 
+### Replacing the Account's Keys
+
+The master key opens the identity key, so replacing one of the two alone gains nothing. `capsule auth rotate-keys` replaces both. It needs the recovery secret, which stays the same, and a device that may stop at any moment. Two things must therefore never happen: that new keys are in force and nobody holds them, and that the old keys open the new ones.
+
+So the recovery backup changes first. It then holds both new keys under the recovery secret, and the public half of the identity key they replace. Whoever has the secret can finish from there.
+
+```mermaid title="Replacing both keys"
+sequenceDiagram
+    participant D as Trusted device
+    participant S as Server
+    D->>S: escrow with the new keys, signed by the recovery key
+    D->>S: directory under the new identity key, every other device revoked
+    S->>S: end every other session
+    D->>D: the library takes the new keys, in one write
+    D->>S: every album escrow, sealed under the new master key
+    D->>S: escrow that no longer names the replaced identity key
+    D->>S: next push: a new epoch in every album
+```
+
+:::rules[Replacing the keys]{complete}
+
+Y1. New keys are stored in the escrow before anything is signed or sealed with them, and nothing sealed under the old master key ever holds them.
+
+Y2. A run that stopped is finished by another, on the same library with the recovery secret, or by a recovery onto a new device. Both read how far it got from the escrow, the directory and the library, and neither makes new keys again.
+
+Y3. Two devices cannot both begin. The second finds the generation of the escrow taken, and when it runs again it finishes what the first began.
+
+Y4. Until the end, what does not open under the new master key is opened under the one before it. The end is stored in the escrow and in the library, and from then on it is not.
+
+Y5. A device finishes only from an escrow whose keys name its own as replaced. A device that the account went on without is told to recover.
+
+Y6. At the end every album is due a new epoch, which the next push of the whole library opens.
+
+:::
+
+The other devices are out, with whatever they had not pushed. Each comes back by a recovery into a new library.
+
+What this does not stop: a thief who also has the recovery secret, who can do all of this first. Files that guests send through an upload link made before, which the old master key opens, so those links have to be revoked. And album keys: until the epoch of :rule[Y6], what is written stays readable to whoever had the old ones and can get the ciphertext.
+
 ### Taking the Root Off the Devices
 
 Everything above still leaves the worst case in place: one compromised device is the account. The planned answer is to stop keeping the root there (:adr[0050], [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)). The master key and the identity key will be opened only with the recovery secret, while it is needed. A device will hold its own keys and the album keys it uses.
@@ -280,9 +319,9 @@ Any device may then suspend another at once, and only the root removes or reinst
 
 Whoever has the master key can open the identity key, so a compromised master key and a compromised enrolled device are one event.
 
-:::rules[Response to compromise]{complete planned="#1361, #1583"}
+:::rules[Response to compromise]{complete}
 
-C1. From a device the user trusts, with the recovery secret, in this order: rotate the identity key and publish a directory that revokes every device not enrolled again since; rotate the master key; open a new epoch in every album the account belongs to ([](/design/mls-resilience/#group-re-keying-ceremony)).
+C1. From a device the user trusts, with the recovery secret: replace the identity key and the master key, which revokes every other device, and then push, which opens a new epoch in every album the account owns. An album of another account is that owner's to re-key ([](/design/mls-resilience/#group-re-keying-ceremony)).
 
 C2. A user who has lost the recovery secret as well can only reset the account.
 
@@ -340,11 +379,9 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
 - The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
-
-Not tested, because unbuilt: master-key rotation.
+- Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
 
 ## Gaps
 
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
-- [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): no command rotates an identity key yet. The server and peers follow one.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

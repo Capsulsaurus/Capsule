@@ -43,6 +43,7 @@ mod enrollment;
 mod groups;
 mod import;
 mod integrity;
+mod key_rotation;
 mod locate;
 mod metadata;
 mod mls_group;
@@ -102,6 +103,7 @@ pub use self::enrollment::{
 };
 pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
+pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{

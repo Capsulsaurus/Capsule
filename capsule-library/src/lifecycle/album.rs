@@ -296,7 +296,7 @@ impl Workspace {
             if let Some(refused) = self.refused_capabilities.get(&album.album_id) {
                 refused.strip_from(&mut usable);
             }
-            match usable.escrow_coverage(blob, &self.account.master) {
+            match self.escrow_coverage(&usable, blob) {
                 EscrowCoverage::Current => plan.current += 1,
                 EscrowCoverage::Behind => {
                     tracing::info!(
@@ -327,6 +327,24 @@ impl Workspace {
             "album key escrows compared against what the server holds"
         );
         Ok(plan)
+    }
+
+    /// How the escrow `blob` stands against `album`. One still sealed under a master key that is
+    /// being replaced is [`Superseded`](EscrowCoverage::Superseded) at best.
+    pub(super) fn escrow_coverage(&self, album: &PersistedAlbum, blob: &[u8]) -> EscrowCoverage {
+        let replaced = &self.account.replaced;
+        match (
+            album.escrow_coverage(blob, &self.account.master),
+            replaced.masters.last(),
+        ) {
+            (EscrowCoverage::Unreadable, Some(before)) if replaced.unfinished.is_some() => {
+                match album.escrow_coverage(blob, before) {
+                    EscrowCoverage::Current => EscrowCoverage::Superseded,
+                    other => other,
+                }
+            }
+            (coverage, _) => coverage,
+        }
     }
 
     /// Adopt the account's escrowed albums into this library — the step `capsule auth recover`
@@ -367,7 +385,10 @@ impl Workspace {
         let mut already_held = 0;
         let mut unopenable = 0;
         for (album_id, blob) in escrowed {
-            let album = match PersistedAlbum::open_escrow(blob, &self.account.master, *album_id) {
+            let album = match self
+                .account
+                .open_either(|master| PersistedAlbum::open_escrow(blob, master, *album_id))
+            {
                 Ok(album) => album,
                 Err(AlbumStoreError::Crypto(error)) => {
                     tracing::warn!(

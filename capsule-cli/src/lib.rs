@@ -137,10 +137,19 @@ fn describe_remote_error(error: &remote::RemoteError) -> String {
     match error.error_code() {
         // The one refusal whose remedy is another command.
         Some(capsule_i18n::error_codes::AUTH_CREDENTIAL_STALE) => CREDENTIAL_STALE.to_owned(),
+        Some(capsule_i18n::error_codes::DIRECTORY_UNTRUSTED_SIGNATURE) => format!(
+            "{} {OTHER_IDENTITY}",
+            error_message(capsule_i18n::error_codes::DIRECTORY_UNTRUSTED_SIGNATURE)
+        ),
         Some(code) => error_message(code),
         None => error.to_string(),
     }
 }
+
+/// What to do when the account's directory is under another identity key than the library's.
+const OTHER_IDENTITY: &str = "If you replaced the account's keys on another device, run 'capsule \
+                              auth recover' into a new library here. If you were replacing them on \
+                              this one, run 'capsule auth rotate-keys' again.";
 
 /// Render an opaque feed id for display: UTF-8 when the bytes are valid text
 /// (nanoids), else base64 (raw UUIDs).
@@ -305,6 +314,16 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let library = library.as_deref();
                 let cancel = cancel.then_some(recovery_secret_stdin);
                 auth_recovery(library, passphrase_stdin, cancel, json).await?;
+            }
+            AuthCommands::RotateKeys {
+                library,
+                passphrase_stdin,
+                recovery_secret_stdin,
+                yes,
+                json,
+            } => {
+                let stdin = (passphrase_stdin, recovery_secret_stdin);
+                auth_rotate_keys(&library, stdin, yes, json).await?;
             }
             AuthCommands::Recover {
                 library,
@@ -2225,6 +2244,84 @@ async fn auth_recovery(
     Ok(())
 }
 
+/// `capsule auth rotate-keys`: replace the account's identity key and master key
+/// ([`remote::new_keys`]). `stdin` says whether the library passphrase and the recovery secret are
+/// read from there.
+async fn auth_rotate_keys(
+    library: &Path,
+    stdin: (bool, bool),
+    yes: bool,
+    json: bool,
+) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let passphrase = zeroize::Zeroizing::new(read_password(
+        stdin.0.then_some("--passphrase-stdin"),
+        "Library passphrase".to_owned(),
+    )?);
+    let mut workspace = open_workspace_with(library, &passphrase)?;
+    let secret = zeroize::Zeroizing::new(read_password(
+        stdin.1.then_some("--recovery-secret-stdin"),
+        "Recovery secret".to_owned(),
+    )?);
+    let confirmed = yes
+        || Confirm::new()
+            .with_prompt(
+                "Every other device is removed from the account, and what it has not pushed stays \
+                 only there. Replace the account's keys?",
+            )
+            .default(false)
+            .interact()?;
+    if !confirmed {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    let done = remote::new_keys::auth_rotate_keys(
+        &remote,
+        &store,
+        &mut workspace,
+        &secret,
+        passphrase.as_bytes(),
+        DeviceTier::Normal.params(),
+    )
+    .await
+    .map_err(|error| {
+        let reason = match error {
+            remote::RemoteError::NotAuthenticated => return eyre!(NOT_AUTHENTICATED),
+            remote::RemoteError::WrongRecoverySecret => {
+                "That recovery secret does not open this account's recovery backup.".to_owned()
+            }
+            remote::RemoteError::NoRecoveryKey => {
+                "This account's recovery backup is from an earlier version. Run 'capsule auth \
+                 escrow --replace' first."
+                    .to_owned()
+            }
+            other => describe_remote_error(&other),
+        };
+        eyre!("Replacing the account's keys stopped: {reason} Run the command again to finish it.")
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&done)?);
+        return Ok(());
+    }
+    println!("{}", keys_replaced(&done).green());
+    println!("{}", OLD_UPLOAD_LINKS.yellow());
+    Ok(())
+}
+
+/// The line `capsule auth rotate-keys` ends with.
+fn keys_replaced(done: &remote::new_keys::KeysReplaced) -> String {
+    format!(
+        "The account has new keys. Devices removed: {}. Album keys sealed again: {}. Your recovery \
+         secret still works.",
+        done.devices_removed, done.albums_resealed
+    )
+}
+
+/// What replacing the account's keys cannot do for upload links.
+const OLD_UPLOAD_LINKS: &str = "Upload links made before this still use the old keys. Revoke them \
+                                and make new ones.";
+
 /// The warning `capsule auth escrow --replace` prints once it has replaced an earlier backup.
 const ESCROW_REPLACED: &str = "This replaced the account's earlier recovery backup: the previous \
                                recovery secret no longer works. Re-export or destroy any backup \
@@ -2316,6 +2413,9 @@ async fn auth_recover(
                 )
                 .green()
             );
+            if workspace.key_replacement_unfinished() {
+                println!("{}", remote::KEYS_UNFINISHED.yellow());
+            }
             Ok(())
         }
         Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),

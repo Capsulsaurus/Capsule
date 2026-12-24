@@ -1521,6 +1521,30 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Replace the account's keys, after somebody copied or took one of your devices
+    ///
+    /// Every other device is removed from the account and signed out, and its copy of the keys
+    /// opens nothing that is stored from then on. Photos it could already read stay readable to
+    /// it. Push what your other devices hold first: they come back only with 'capsule auth
+    /// recover', into a new library. The recovery secret stays the same. A run that stops is
+    /// finished by running it again.
+    RotateKeys {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Read the recovery secret from the next line of stdin instead of prompting
+        #[arg(long)]
+        recovery_secret_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
     /// Recover the signed-in account onto this machine from its recovery backup
     Recover {
         /// Directory for the recovered library; it must not hold a library yet

@@ -140,3 +140,7 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
   Without it the new secret works after 7 days, and the old one can stop it until then.
 - `capsule auth recovery` shows how recovery stands and whether a change is waiting.
+- `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
+  copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
+  they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives
+  every album new keys, and make new upload links in the place of old ones.

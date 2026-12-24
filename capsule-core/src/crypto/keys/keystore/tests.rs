@@ -339,3 +339,50 @@ fn account_file_serializes_canonically() {
     assert_eq!(back.user_id, file.user_id);
     assert_eq!(back.sealed_dek, file.sealed_dek);
 }
+
+/// A replacement survives the account file and the sealed identity, and the master key it replaced
+/// opens something only until it is finished.
+#[test]
+fn replaced_keys_survive_a_restart_and_open_nothing_once_finished() {
+    let mut account = Account::create(TestIds::new(160).ids());
+    let (user_id, album) = (account.user_id, account.default_album);
+    let old = account.keys();
+    let purpose = SealPurpose::AlbumEscrow { album_id: album };
+    let sealed = account.master.seal(purpose, b"an album");
+    let reopen = |account: &Account| {
+        let recovered =
+            Account::open_sealed_identity(&account.master, user_id, &account.sealed_identity())
+                .unwrap();
+        assert_eq!(recovered.default_album, album);
+        assert_eq!(recovered.replaced.unfinished, account.replaced.unfinished);
+        let file = account.to_file_with(b"pass", fast()).unwrap();
+        assert!(file.opens_with(b"pass").unwrap());
+        assert!(!file.opens_with(b"other").unwrap());
+        file.unlock(b"pass").unwrap()
+    };
+
+    let new = account.new_keys();
+    assert_eq!(account.master.as_bytes(), old.master.as_bytes());
+    account.take_keys(new.clone());
+    let mut account = reopen(&account);
+    assert_eq!(account.master.as_bytes(), new.master.as_bytes());
+    assert_eq!(
+        account.user_ik.verifying_key(),
+        new.identity.key.verifying_key()
+    );
+    assert_eq!(
+        account.replaced.unfinished,
+        Some(old.identity.key.verifying_key())
+    );
+    let open = |key: &MasterKey| key.open(purpose, &sealed);
+    assert!(open(&account.master).is_err());
+    assert!(account.open_either(open).is_ok());
+
+    account.replaced.unfinished = None;
+    let account = reopen(&account);
+    assert_eq!(
+        account.replaced.masters[0].as_bytes(),
+        old.master.as_bytes()
+    );
+    assert!(account.open_either(open).is_err());
+}

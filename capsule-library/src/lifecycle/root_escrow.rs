@@ -120,10 +120,18 @@ impl Workspace {
     /// [`album_key_escrow`](Self::album_key_escrow)'s, and [`LifecycleError::Crypto`] when the
     /// device's signer refuses.
     pub fn sign_album_key_escrow(&self, album_id: &Uuid, generation: u64) -> Result<Vec<u8>> {
-        let sealed = self.album_key_escrow(album_id)?;
+        self.sign_album_escrow(self.album_key_escrow(album_id)?, *album_id, generation)
+    }
+
+    pub(super) fn sign_album_escrow(
+        &self,
+        sealed: Vec<u8>,
+        album_id: Uuid,
+        generation: u64,
+    ) -> Result<Vec<u8>> {
         let escrow = AlbumEscrow::sign(
             sealed,
-            *album_id,
+            album_id,
             generation,
             &self.author(),
             self.device_signer(),
@@ -209,7 +217,7 @@ impl Workspace {
         Ok(Some(self.directory.clone()))
     }
 
-    fn untrusted_escrow(&self, reason: &str) -> LifecycleError {
+    pub(super) fn untrusted_escrow(&self, reason: &str) -> LifecycleError {
         tracing::warn!(user_id = %self.account.user_id, reason, "the recovery backup in force is not trusted");
         LifecycleError::UntrustedEscrow(reason.to_owned())
     }
