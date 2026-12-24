@@ -45,6 +45,7 @@ pub mod camera_discovery;
 pub mod camera_import;
 pub mod camera_pairing;
 pub mod cli;
+mod contact;
 pub mod cull;
 pub mod db;
 pub mod demo;
@@ -1058,6 +1059,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
         Commands::Drop {
             command: DropCommands::Link { command },

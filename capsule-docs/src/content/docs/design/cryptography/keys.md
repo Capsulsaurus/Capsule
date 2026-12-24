@@ -120,7 +120,7 @@ I1. An account has one hybrid signing key, drawn at account creation and indepen
 
 I2. Its private half is stored only sealed under the master key, for that account's id.
 
-I3 (planned #1581). Contacts compare identity keys by safety numbers. The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
+I3. Contacts compare identity keys by safety numbers ([](/design/cryptography/devices/#safety-numbers)). The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
 
 I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
@@ -247,7 +247,7 @@ Z5. The recovery key and the escrow change in one write ([](/design/backup-recov
 
 Z6. An account with no recovery key takes its first one under the identity key alone, at once. A client stores it only after the user typed the secret back, so an account never names a secret nobody is known to hold.
 
-Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the identity key alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change.
+Z7. A peer accepts a new recovery key only if the one it pinned signed the change. A change the identity key alone signed, the locked one included, gets a warning of first-contact grade, and the old pin stays until the user verifies again. The server's lock is no evidence to a peer that the user made the change. A peer that compared the safety number takes neither kind of change until its user compares again (:rule[design/cryptography/devices#N3]).
 
 Z8. The directory's signed core carries the recovery key in force, so a peer can follow a later rotation without trusting anew. A publish may keep the key the last one named or take the one in force, and may neither drop it nor name another. A device names a key only after it checked that the account's own keys signed the escrow it comes from, never on the server's word.
 

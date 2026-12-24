@@ -131,6 +131,16 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - No client can open what arrives yet
   ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 
+## Check who you share with
+
+The server tells you which key belongs to whom. To make sure it does not lie, compare the safety number:
+
+- `capsule contact show <user id> --library ./photos` shows the number that you and the other person have in
+  common. They see the same one when they run it with your id. It works for people you share an album with.
+- Have them read it to you, in person or on a call, and run
+  `capsule contact verify <user id> "<number>" --library ./photos`. From then on this library refuses any
+  other key of theirs until you compare again. Do it on each of your devices.
+
 ## Sync another machine
 
 - `capsule sync --library <path>` pulls the library's change feed from the server and verifies each

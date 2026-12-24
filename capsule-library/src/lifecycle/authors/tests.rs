@@ -269,3 +269,97 @@ fn an_endorsed_recovery_key_replaces_the_pin() {
     let change = alice.trust_author(id, &ik, &again).unwrap();
     assert_eq!(change.recovery, RecoveryStanding::Unchanged);
 }
+
+/// Bob gives himself a new identity key, which his recovery key signs.
+fn bob_replaces_his_key(
+    bob: &Workspace,
+    named: &DeviceDirectory,
+    recovery: &HybridSigningKey,
+) -> (HybridSigningKey, DeviceDirectory) {
+    let next = HybridSigningKey::generate();
+    let mut core = named.core.clone();
+    core.directory_version += 1;
+    let version = core.directory_version;
+    core.recovery
+        .as_mut()
+        .unwrap()
+        .changes
+        .push(KeyChange::sign(
+            recovery,
+            bob.user_id(),
+            ChangedKey::Identity,
+            bob.user_ik_public(),
+            next.verifying_key(),
+            version,
+        ));
+    let directory = core.sign(&next);
+    (next, directory)
+}
+
+/// A key the person compared is held to more than one the server gave: every other one is refused
+/// until they compare it, the change the recovery key signed included, and across a restart.
+#[test]
+fn a_verified_persons_changed_key_is_refused_until_it_is_compared_again() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let bob = fast_workspace(bob_lib.path());
+    let (id, first) = (bob.user_id(), bob.user_ik_public());
+    let (recovery, anchor) = RecoveryAnchor::mint(b"secret", FAST_PARAMS, id).unwrap();
+    let mut core = bob.device_directory().core.clone();
+    core.recovery = Some(DirectoryRecovery {
+        anchor,
+        changes: Vec::new(),
+    });
+    let named = core.sign(&bob.account.user_ik);
+    let standing =
+        |alice: &Workspace, key: &HybridVerifyingKey| alice.contact_standing(&id, key).unwrap();
+    assert_eq!(standing(&alice, &first), ContactStanding::Unknown);
+    alice.trust_author(id, &first, &named).unwrap();
+    assert_eq!(standing(&alice, &first), ContactStanding::Unverified);
+
+    let number = bob.safety_number(alice.user_id(), &alice.user_ik_public());
+    assert_eq!(number, alice.safety_number(id, &first));
+    assert!(matches!(
+        alice.verify_contact(id, &first, &named, "12345"),
+        Err(LifecycleError::SafetyNumberDiffers)
+    ));
+    assert_eq!(standing(&alice, &first), ContactStanding::Unverified);
+    alice.verify_contact(id, &first, &named, &number).unwrap();
+    assert_eq!(standing(&alice, &first), ContactStanding::Verified);
+
+    let (next, rotated) = bob_replaces_his_key(&bob, &named, &recovery);
+    let next = next.verifying_key();
+    drop(alice);
+    let mut alice = Workspace::open(alice_lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(
+        refused(alice.trust_author(id, &next, &rotated)),
+        AuthorRefusal::VerifiedKeyChanged
+    );
+    assert_eq!(standing(&alice, &next), ContactStanding::Changed);
+    assert_eq!(alice.author_directory(&id).unwrap(), named);
+
+    let number = alice.safety_number(id, &next);
+    alice.verify_contact(id, &next, &rotated, &number).unwrap();
+    assert_eq!(standing(&alice, &next), ContactStanding::Verified);
+    alice.trust_author(id, &next, &rotated).unwrap();
+    assert_eq!(
+        refused(alice.trust_author(id, &first, &named)),
+        AuthorRefusal::VerifiedKeyChanged
+    );
+}
+
+/// Comparing says whose key it is. It does not excuse an older list of devices under that key.
+#[test]
+fn comparing_a_number_does_not_bring_back_an_older_directory() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let bob = fast_workspace(bob_lib.path());
+    let (id, key) = (bob.user_id(), bob.user_ik_public());
+    alice.trust_author(id, &key, &at_version(&bob, 5)).unwrap();
+    let number = alice.safety_number(id, &key);
+    let old = at_version(&bob, 4);
+    assert!(matches!(
+        refused(alice.verify_contact(id, &key, &old, &number)),
+        AuthorRefusal::RolledBack { .. }
+    ));
+}

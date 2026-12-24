@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use capsule_core::cbor;
-use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey, safety_number};
 use capsule_core::crypto::recovery_key::{Followed, RecoveryStanding, follow};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -31,6 +31,23 @@ struct KnownAuthor {
     recovery: Option<HybridVerifyingKey>,
     /// The newest directory seen under it.
     directory: DeviceDirectory,
+    /// The identity key the person confirmed by its safety number, if they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verified: Option<HybridVerifyingKey>,
+}
+
+/// How sure this device is of another account's identity key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactStanding {
+    /// Never seen here.
+    Unknown,
+    /// Pinned as the server first gave it, or followed from there. Nobody compared it.
+    Unverified,
+    /// The person compared its safety number.
+    Verified,
+    /// The person compared another one, and this one is refused until they compare it.
+    Changed,
 }
 
 /// Why another account's identity key or device directory was not taken.
@@ -39,6 +56,10 @@ pub enum AuthorRefusal {
     /// The account is known under another identity key, and its recovery key signed no change.
     #[error("its identity key is not the one this device pinned")]
     IdentityChanged,
+    /// The person confirmed this account's identity key, and it is another one now. Even a change
+    /// its recovery key signed waits until they compare the new safety number.
+    #[error("its identity key changed since you compared its safety number")]
+    VerifiedKeyChanged,
     /// The directory does not verify under the identity key sent with it.
     #[error("its device directory does not verify under its identity key")]
     Unsigned,
@@ -74,7 +95,8 @@ impl Workspace {
     ///
     /// The first key seen for an account is pinned, on trust. From then on another key is
     /// refused unless the account's pinned recovery key signed it into place, and so is a
-    /// directory older than the newest one seen. Both survive a restart.
+    /// directory older than the newest one seen. Both survive a restart. Once the person
+    /// [compared](Self::verify_contact) the key, any other is refused until they compare that too.
     ///
     /// # Errors
     ///
@@ -114,29 +136,25 @@ impl Workspace {
         {
             return Ok(change);
         }
+        let verified = known.as_ref().and_then(|known| known.verified.clone());
         let named = directory
             .core
             .recovery
             .as_ref()
             .map(|recovery| recovery.anchor.key.clone());
         let recovery = match change.recovery {
-            RecoveryStanding::Unendorsed => known.and_then(|known| known.recovery),
+            RecoveryStanding::Unendorsed => known.as_ref().and_then(|known| known.recovery.clone()),
             RecoveryStanding::Unchanged | RecoveryStanding::First | RecoveryStanding::Endorsed => {
                 named
             }
         };
-        let bytes = cbor::to_canonical_vec(&KnownAuthor {
+        let author = KnownAuthor {
             identity: followed.identity,
             recovery,
             directory: directory.clone(),
-        })
-        .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        let path = self.author_path(&user_id);
-        let io = |e: std::io::Error| LifecycleError::Io(e.to_string());
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(io)?;
-        }
-        write_durable(&path, &bytes).map_err(io)?;
+            verified,
+        };
+        self.write_author(&user_id, &author)?;
         tracing::info!(
             first_contact = change.first_contact,
             rotated = change.rotated,
@@ -144,6 +162,97 @@ impl Workspace {
             "author's device directory adopted"
         );
         Ok(change)
+    }
+
+    /// The number that this account and `user_id` compare, were `identity` the other's key.
+    #[must_use]
+    pub fn safety_number(&self, user_id: Uuid, identity: &HybridVerifyingKey) -> String {
+        safety_number(
+            (self.account.user_id, &self.account.user_ik.verifying_key()),
+            (user_id, identity),
+        )
+    }
+
+    /// How sure this device is that `identity` is the key of `user_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Cbor`] or [`LifecycleError::Io`] when what it holds does not read.
+    pub fn contact_standing(
+        &self,
+        user_id: &Uuid,
+        identity: &HybridVerifyingKey,
+    ) -> Result<ContactStanding> {
+        Ok(match self.known_author(user_id)? {
+            None => ContactStanding::Unknown,
+            Some(known) => match known.verified {
+                Some(verified) if verified == *identity => ContactStanding::Verified,
+                Some(_) => ContactStanding::Changed,
+                None => ContactStanding::Unverified,
+            },
+        })
+    }
+
+    /// Pin `identity` as the key of `user_id`, because the person compared its safety number:
+    /// `number` is the one the other person reads out. With it goes the recovery key `directory`
+    /// names. Both replace whatever was pinned, since no key vouches for a person as well as the
+    /// person does.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::SafetyNumberDiffers`] when `number` is another one, and
+    /// [`LifecycleError::UntrustedAuthor`] when `directory` is not signed by `identity`, is another
+    /// account's or older than one seen under the same key. Nothing changes then.
+    #[tracing::instrument(skip(self, identity, directory, number))]
+    pub fn verify_contact(
+        &mut self,
+        user_id: Uuid,
+        identity: &HybridVerifyingKey,
+        directory: &DeviceDirectory,
+        number: &str,
+    ) -> Result<()> {
+        let digits = |text: &str| -> String { text.split_whitespace().collect() };
+        if digits(number) != digits(&self.safety_number(user_id, identity)) {
+            tracing::warn!("the safety number compared is another one; nothing is pinned");
+            return Err(LifecycleError::SafetyNumberDiffers);
+        }
+        // Judged as a first contact, but for a rollback under the key already held.
+        let known = self
+            .known_author(&user_id)?
+            .filter(|known| known.identity == *identity)
+            .map(|known| KnownAuthor {
+                recovery: None,
+                verified: None,
+                ..known
+            });
+        judge(&user_id, known.as_ref(), identity, directory)
+            .map_err(|reason| LifecycleError::UntrustedAuthor { user_id, reason })?;
+        self.write_author(
+            &user_id,
+            &KnownAuthor {
+                identity: identity.clone(),
+                recovery: directory
+                    .core
+                    .recovery
+                    .as_ref()
+                    .map(|recovery| recovery.anchor.key.clone()),
+                directory: directory.clone(),
+                verified: Some(identity.clone()),
+            },
+        )?;
+        tracing::info!("the person confirmed this account's identity key");
+        Ok(())
+    }
+
+    fn write_author(&self, user_id: &Uuid, author: &KnownAuthor) -> Result<()> {
+        let bytes =
+            cbor::to_canonical_vec(author).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+        let path = self.author_path(user_id);
+        let io = |e: std::io::Error| LifecycleError::Io(e.to_string());
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(io)?;
+        }
+        write_durable(&path, &bytes).map_err(io)
     }
 
     /// The devices of the account `user_id`: this account's own, or those
@@ -171,6 +280,8 @@ impl Workspace {
                     .as_ref()
                     .map(|recovery| recovery.anchor.key.clone()),
                 directory: self.directory.clone(),
+                // Nobody compares a number with themselves.
+                verified: None,
             }));
         }
         match fs::read(self.author_path(user_id)) {
@@ -207,8 +318,21 @@ fn judge(
     let followed = match followed {
         Some(followed) if followed.identity == *identity => followed,
         None if pinned == identity => return Err(AuthorRefusal::Unsigned),
-        Some(_) | None => return Err(AuthorRefusal::IdentityChanged),
+        Some(_) | None => {
+            let compared = known.is_some_and(|known| known.verified.is_some());
+            return Err(if compared {
+                AuthorRefusal::VerifiedKeyChanged
+            } else {
+                AuthorRefusal::IdentityChanged
+            });
+        }
     };
+    if known
+        .and_then(|known| known.verified.as_ref())
+        .is_some_and(|verified| *verified != followed.identity)
+    {
+        return Err(AuthorRefusal::VerifiedKeyChanged);
+    }
     if directory.core.user_id != *user_id {
         return Err(AuthorRefusal::AnotherAccount);
     }

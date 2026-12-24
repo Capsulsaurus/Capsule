@@ -101,6 +101,7 @@ fn every_label_matches_the_independent_vectors() {
         Label::KeyHistory,
         Label::AmkCommitment,
         Label::SafetyCode,
+        Label::ContactNumber,
         Label::KeyCommitment,
         Label::PeerAdvert,
         Label::DeviceCohort,

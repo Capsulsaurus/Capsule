@@ -4640,6 +4640,7 @@ pub async fn list(
     Ok(syncstore::list_assets(db, include_tombstoned).await?)
 }
 
+pub mod contacts;
 pub mod devices;
 pub(crate) mod held;
 pub mod new_keys;

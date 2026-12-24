@@ -120,6 +120,9 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
 - **A command says the server's list of your devices is older than one this library has seen.** Either the
   server was restored from an old backup, or it is showing you a device you removed. Ask who runs it. If it
   was restored, run `capsule push` from the library you used last.
+- **Somebody's identity key changed since you compared their safety number.** They may have replaced their
+  keys, or somebody may be between you. Ask them outside Capsule, and compare the new number
+  ([](/guides/user-guide/#check-who-you-share-with)).
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was

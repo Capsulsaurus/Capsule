@@ -45,6 +45,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Make sure that the people you share with are who they seem to be
+    Contact {
+        #[command(subcommand)]
+        command: ContactCommands,
+    },
     /// Add, list and remove the devices of this account
     Device {
         #[command(subcommand)]
@@ -1688,6 +1693,45 @@ pub(crate) enum DeviceCommands {
         /// Print each step as one JSON document per line, and read the safety code the other
         /// device shows from the next line of stdin
         #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum ContactCommands {
+    /// Show the safety number you and another person have in common, and whether you compared it
+    ///
+    /// Works for people you share an album with.
+    Show {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Confirm another person's key with the safety number they read to you
+    ///
+    /// Compare in person or on a call, never through the server you both use. From then on this
+    /// library refuses any other key of theirs until you compare again.
+    Verify {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// The safety number the other person sees, in quotes or without spaces
+        number: String,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
         json: bool,
     },
 }

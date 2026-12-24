@@ -96,7 +96,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::authors::{AuthorChange, AuthorRefusal};
+pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
@@ -293,6 +293,9 @@ pub enum LifecycleError {
         /// The version refused.
         offered: u64,
     },
+    /// The safety number the person compared is not the one of the key at hand.
+    #[error("the safety number is another one")]
+    SafetyNumberDiffers,
     /// This library's own device cannot be removed from the account here.
     #[error("a device cannot remove itself")]
     OwnDevice,

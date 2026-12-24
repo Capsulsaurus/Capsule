@@ -1,0 +1,118 @@
+//! Case 22: two people who share an album make sure of each other's keys (#1581), over the booted
+//! server and the commands' own flows.
+#![cfg(test)]
+
+use capsule_cli::remote::contacts::{self, Contact};
+use capsule_cli::remote::{RemoteConfig, RemoteError};
+use capsule_cli::session::SessionStore;
+use capsule_core::crypto::keys::AmkVersion;
+use capsule_core::crypto::membership::{AlbumRoster, MemberRole, RosterMember, SignedAlbumRoster};
+use capsule_e2e::push::push_asset;
+use capsule_e2e::{Device, Server};
+use capsule_library::lifecycle::{ContactStanding, LifecycleError};
+use capsule_sdk::albums::{AlbumClient, AlbumTransport};
+use capsule_sdk::directory::DirectoryError;
+use tempfile::TempDir;
+
+/// One person's machine.
+struct Person {
+    device: Device,
+    store: SessionStore,
+    _home: TempDir,
+}
+
+impl Person {
+    async fn new(server: &Server, name: &str) -> Self {
+        let device = Box::pin(Device::register(server, name)).await;
+        let home = tempfile::tempdir().expect("the CLI home");
+        let store = SessionStore::new(home.path().join("session.json"));
+        let session = device.session.export().await.expect("a live session");
+        store.save(&session).expect("the session persists");
+        Self {
+            device,
+            store,
+            _home: home,
+        }
+    }
+
+    async fn look_up(
+        &mut self,
+        remote: &RemoteConfig,
+        other: &Self,
+        number: Option<&str>,
+    ) -> Result<Contact, RemoteError> {
+        let id = other.device.user_id;
+        contacts::contact(remote, &self.store, &mut self.device.workspace, id, number).await
+    }
+}
+
+fn remote(server: &Server) -> RemoteConfig {
+    RemoteConfig {
+        auth_endpoint: server.auth_base(),
+        sync_endpoint: server.base_url().to_owned(),
+        upload_endpoint: server.upload_base(),
+        albums_endpoint: server.albums_base(),
+    }
+}
+
+/// Alice shares her default album with Bob.
+async fn share(server: &Server, alice: &mut Device, bob: &Device) {
+    let asset = alice.import_jpeg("shared.jpg");
+    Box::pin(push_asset(alice, server, &asset)).await;
+    let roster = AlbumRoster {
+        album_id: alice.workspace.default_album_id(),
+        roster_version: 1,
+        amk_epoch: AmkVersion(1),
+        attested_by_user: alice.user_id,
+        attested_by_device: alice.proposer_id,
+        attested_at: jiff::Timestamp::now().to_string(),
+        members: vec![RosterMember {
+            user_id: bob.user_id,
+            role: MemberRole::Reader,
+            unknown: Default::default(),
+        }],
+        unknown: Default::default(),
+    };
+    let signed = SignedAlbumRoster::sign(roster, &alice.proposer).expect("the roster signs");
+    let albums = AlbumTransport::with_session(alice.session.clone(), server.albums_base());
+    AlbumClient::new(albums)
+        .publish_roster(&signed)
+        .await
+        .expect("the roster is accepted");
+}
+
+#[tokio::test]
+async fn e2e_case_22_two_people_compare_one_number() {
+    let server = Box::pin(Server::boot()).await;
+    let remote = remote(&server);
+    let mut alice = Box::pin(Person::new(&server, "alice")).await;
+    let mut bob = Box::pin(Person::new(&server, "bob")).await;
+    let stranger = bob.look_up(&remote, &alice, None).await;
+    assert!(
+        matches!(
+            stranger,
+            Err(RemoteError::Directory(DirectoryError::NotPublished))
+        ),
+        "nothing is shared yet: {stranger:?}"
+    );
+    Box::pin(share(&server, &mut alice.device, &bob.device)).await;
+
+    let seen_by_bob = bob.look_up(&remote, &alice, None).await.expect("Alice");
+    let seen_by_alice = alice.look_up(&remote, &bob, None).await.expect("Bob");
+    assert_eq!(seen_by_bob.safety_number, seen_by_alice.safety_number);
+    assert_eq!(seen_by_bob.standing, ContactStanding::Unknown);
+
+    let wrong = bob.look_up(&remote, &alice, Some("12345 12345")).await;
+    assert!(matches!(
+        wrong,
+        Err(RemoteError::Lifecycle(LifecycleError::SafetyNumberDiffers))
+    ));
+    let read_out = seen_by_alice.safety_number.replace(' ', "");
+    let compared = bob
+        .look_up(&remote, &alice, Some(&read_out))
+        .await
+        .expect("the numbers are the same");
+    assert_eq!(compared.standing, ContactStanding::Verified);
+    let again = bob.look_up(&remote, &alice, None).await.expect("Alice");
+    assert_eq!(again.standing, ContactStanding::Verified);
+}

@@ -174,6 +174,8 @@ labels! {
         AmkCommitment = "capsule amk commitment v1",
         /// The safety code two devices show during enrollment.
         SafetyCode = "capsule/enrollment/safety-code/v1",
+        /// The safety number two accounts compare.
+        ContactNumber = "capsule/contact/safety-number/v1",
         /// The enrollee's commitment to its keys.
         KeyCommitment = "capsule/enrollment/key-commitment/v1",
         /// The rotating name a device advertises on the local network.

@@ -16,6 +16,9 @@ governs:
   - capsule-core/src/crypto/keys/p256/**
   - capsule-core/src/crypto/keys/safety_code.rs
   - capsule-core/src/crypto/keys/safety_code/**
+  - capsule-core/src/crypto/keys/safety_number.rs
+  - capsule-core/src/crypto/keys/safety_number/**
+  - capsule-cli/src/remote/contacts.rs
   - capsule-library/src/lifecycle/authors.rs
   - capsule-library/src/lifecycle/own_directory.rs
   - capsule-core/src/crypto/keys/signer.rs
@@ -30,7 +33,7 @@ A photo's authorship is a device's signature. For that to mean anything, the peo
 
 The server can serve an old directory, hide a revocation, or offer a device key of its own. An enrollment relay can swap the keys that two devices show each other. A thief can copy what a device's storage holds. Six limits:
 
-- **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
+- **First contact is trust on first use.** Until two people compare their safety number, the server can put a key of its own between them, and nothing shows (:rule[D6]).
 - **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
 - **Removing a device does not cut off a thief.** It had the account's root keys, and removal takes none back (:rule[V5]).
 - **A first look cannot tell an old directory.** A device that never saw a newer one takes what the server serves (:rule[D4]).
@@ -98,7 +101,7 @@ D4. Every reader keeps the highest version it has verified for a user, across re
 
 D5. Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
-D6 (planned #1581). With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers, and an account's own by the enrollment ceremony.
+D6. With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers ([](#safety-numbers)), and an account's own by the enrollment ceremony.
 
 D7. An unset `dek_public` or `revoked_at` is an absent key, never a `null`. Presence is inside the signed bytes, so a directory signed before a field existed still verifies.
 
@@ -148,6 +151,30 @@ E4. The account's keys cross the channel sealed to the new device's encryption k
 
 ::source{file="capsule-core/src/crypto/keys/safety_code.rs" symbol="safety_code"}
 
+## Safety Numbers
+
+Two people who share an album can make sure that no key between them is the server's. Each sees a number computed from both accounts' ids and identity keys, and one reads it to the other in person or on a call.
+
+There is no ceremony here with fresh randomness, because the two are not online together. Whoever makes keys can therefore search for ones that give a wanted number, at leisure. So the number is long: 60 digits, about 199 bits. A server that stands between two people needs a key for each side that gives both the same number, a search of about 2^99.
+
+:::rules[Safety numbers]{complete}
+
+N1. The number covers both accounts' ids and identity keys, length-prefixed and ordered by id, under a domain separator of its own. Both people see the same one: twelve groups of five digits.
+
+N2. A client takes a comparison by having the person enter the number the other one reads out, and computes its own. A wrong number confirms nothing.
+
+N3. A key the person compared is verified, across restarts. Any other key of that account is refused until the person compares again, one that the recovery key signed included. The key held before stays in force meanwhile.
+
+N4. A client shows whether a key is unverified, verified or changed since it was compared, and says of a changed one that somebody may be between the two.
+
+N5. Comparing pins the identity key and the recovery key of the directory at hand. It does not excuse a directory older than one seen under the same key.
+
+:::
+
+::source{file="capsule-core/src/crypto/keys/safety_number.rs" symbol="safety_number"}
+
+What it does not show: that the other person's device is sound, or that the album's owner put only people they meant on it. Each device keeps its own list of who was compared, and another device of the same account starts from nothing.
+
 ## Revocation
 
 :::rules[Removing a device]{complete}
@@ -187,6 +214,7 @@ An operator who restores the server from an old backup brings an old directory b
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`.
 - Removing a device: `capsule-e2e/tests/case_20_add_device.rs::e2e_case_20_a_removed_device_adds_nothing_more`.
+- Safety number: `capsule-core/src/crypto/keys/safety_number/tests.rs::the_number_is_pinned`, `capsule-library/src/lifecycle/authors/tests.rs::a_verified_persons_changed_key_is_refused_until_it_is_compared_again`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
 - What a directory says about a manifest: `capsule-server/src/upload/authority/tests.rs`, `capsule-server/src/album/tests.rs::a_revoked_device_may_not_sign_new_manifests`, `capsule-core/src/crypto/verify_asset/tests.rs::a_manifest_dated_before_its_device_was_added_is_accepted`, `capsule-core/src/crypto/verify_derivative/tests.rs::accepts_a_derivative_dated_before_its_device_was_added`.
 - Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.
