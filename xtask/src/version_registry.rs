@@ -523,9 +523,9 @@ const TOOLING: &[Row] = &[
     },
     Row {
         scheme: "CLI `--json`",
-        declared: "unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))",
-        constants: &[],
-        bump: "Undefined",
+        declared: "{SCHEMA} (CLI), one number for every command",
+        constants: &[("SCHEMA", "capsule-cli/src/output.rs")],
+        bump: "A member removed, renamed or given another meaning",
         class: "—",
     },
     Row {
