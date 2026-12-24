@@ -309,36 +309,25 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "Sponsorship grant and release",
-        kinds: &[],
-        cells: &[
-            "Sponsor IK",
-            ":rule[design/protocol/identity/sponsored-accounts#I2]",
-            "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
-        ],
-    },
-    Row {
         object: "Sponsorship record",
-        kinds: &[],
+        kinds: &[SignedKind::SponsorshipRecord],
         cells: &[
             "Sponsor IK",
             ":rule[design/protocol/identity/sponsored-accounts#F8]",
+            "The chain it has",
             "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+            "Records only",
         ],
     },
     Row {
-        object: "Graduation request",
-        kinds: &[],
+        object: "Release request",
+        kinds: &[SignedKind::ReleaseRequest],
         cells: &[
             "New IK and device key",
             ":rule[design/protocol/identity/sponsored-accounts#F4]",
+            "The hash the release names",
             "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+            "Records only",
         ],
     },
     Row {

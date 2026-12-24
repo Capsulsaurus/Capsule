@@ -90,6 +90,11 @@ signed_kinds! {
         AccountRevocation = "capsule/account-revocation/v1",
         /// A store of the wrapped master key, or of one album's sealed keys.
         EscrowWrite = "capsule/escrow-write/v1",
+        /// One step of a sponsorship, by the sponsor's identity key.
+        SponsorshipRecord = "capsule/sponsorship-record/v1",
+        /// A sponsored account's request to be released, by its new identity key and by the device
+        /// that asks.
+        ReleaseRequest = "capsule/release-request/v1",
         /// An album's roster of members.
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.

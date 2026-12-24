@@ -38,6 +38,7 @@ pub mod registration;
 pub mod revoke;
 pub mod rng;
 pub mod signed_kind;
+pub mod sponsorship;
 pub mod storage_attestation;
 pub mod upgrade;
 pub mod verify_asset;

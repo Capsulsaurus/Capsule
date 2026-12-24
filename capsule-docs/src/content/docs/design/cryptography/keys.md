@@ -193,7 +193,7 @@ The record says what it is sealed under because that will change. When the maste
 
 ### Delegated/Sponsored accounts
 
-An account whose keys a sponsor holds is a draft with open flaws, and nothing of it is built. It is designed, and its damage bound stated, in [](/design/protocol/identity/sponsored-accounts/).
+An account whose keys a sponsor holds is a draft. Only its signed records are built, and nothing uses them. It is designed, and its damage bound stated, in [](/design/protocol/identity/sponsored-accounts/).
 
 ## Key Rotation and Revocation
 
