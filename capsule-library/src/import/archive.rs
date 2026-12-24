@@ -128,6 +128,21 @@ pub(crate) fn list(archive: &Path) -> io::Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// Whether the first entry of the archive at `path` is inside `folder`, read from its first bytes
+/// alone. That is all a download that was cut short still says about what it is.
+pub(crate) fn starts_inside(path: &Path, folder: &str) -> bool {
+    let first = || -> io::Result<bool> {
+        let mut file = File::open(path)?;
+        let mut header = [0u8; 30];
+        file.read_exact(&mut header)?;
+        let mut name = vec![0u8; folder.len() + 1];
+        file.read_exact(&mut name)?;
+        Ok(header[..4] == *b"PK\x03\x04"
+            && name.strip_prefix(folder.as_bytes()) == Some(b"/".as_slice()))
+    };
+    first().unwrap_or(false)
+}
+
 /// Drop every cached archive directory. The next access reads them again.
 pub(crate) fn forget() {
     cache().clear();
@@ -354,7 +369,7 @@ impl EntryReader {
         let field = |at: usize| u64::from(u16::from_le_bytes([header[at], header[at + 1]]));
         let data_start = entry.header_start + 30 + field(26) + field(28);
         let body = body_at(file, data_start, &entry)?;
-        Ok(Self {
+        let mut reader = Self {
             archive: archive.to_path_buf(),
             entry,
             data_start,
@@ -362,7 +377,23 @@ impl EntryReader {
             read_to: 0,
             position: 0,
             crc: Crc::new(),
-        })
+        };
+        // No read reaches the end of an entry that has no bytes, so it is held to them here.
+        if reader.entry.size == 0 {
+            reader.finish()?;
+        }
+        Ok(reader)
+    }
+
+    /// Refuse an entry whose declared bytes were all read and are not what it declares.
+    fn finish(&mut self) -> io::Result<()> {
+        if self.body.read(&mut [0u8; 1])? != 0 {
+            return Err(invalid("the archive entry is longer than it declares"));
+        }
+        if self.crc.sum() != self.entry.crc {
+            return Err(invalid("the archive entry fails its checksum"));
+        }
+        Ok(())
     }
 
     /// Read on from `read_to`, holding the entry to its declared size and checksum.
@@ -382,12 +413,7 @@ impl EntryReader {
         self.crc.update(&buf[..n]);
         let reached = self.read_to + n as u64;
         if reached == self.entry.size {
-            if self.body.read(&mut [0u8; 1])? != 0 {
-                return Err(invalid("the archive entry is longer than it declares"));
-            }
-            if self.crc.sum() != self.entry.crc {
-                return Err(invalid("the archive entry fails its checksum"));
-            }
+            self.finish()?;
         }
         self.read_to = reached;
         Ok(n)

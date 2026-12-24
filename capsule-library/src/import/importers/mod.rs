@@ -73,6 +73,18 @@ pub enum AdapterError {
         /// What is wrong with it.
         reason: String,
     },
+    /// The numbers of the export's archives leave one out.
+    #[error(
+        "part {part} of {export} is missing. Put it beside the others, because it may hold the \
+         captions, times and places of their photos; if it is lost, extract the parts you have \
+         and import that folder"
+    )]
+    MissingPart {
+        /// The export, as its archives name it.
+        export: String,
+        /// The number of the missing one.
+        part: String,
+    },
 }
 
 /// Which side a folded field was ultimately taken from, per the precedence rule.

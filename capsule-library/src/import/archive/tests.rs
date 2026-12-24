@@ -111,6 +111,29 @@ fn an_entry_that_is_not_what_it_declares_is_refused() {
     assert!(damage(central + 10, 99).contains("cannot be read"));
 }
 
+/// An entry declared empty that holds bytes, or a checksum, would import as an empty file.
+#[test]
+fn an_entry_declared_empty_is_held_to_it() {
+    let tmp = TempDir::new().unwrap();
+    let zip = archive(
+        &tmp,
+        &[("photo.jpg", b"the photo's bytes", CompressionMethod::Stored)],
+    );
+    let mut bytes = std::fs::read(&zip).unwrap();
+    let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    bytes[central + 24] = 0;
+    std::fs::write(&zip, &bytes).unwrap();
+    forget();
+    let refused = read(&zip.join("photo.jpg")).unwrap_err().to_string();
+    assert!(refused.contains("longer"), "{refused}");
+    // Nothing stored either, but the checksum of something.
+    bytes[central + 20] = 0;
+    std::fs::write(&zip, &bytes).unwrap();
+    forget();
+    let refused = read(&zip.join("photo.jpg")).unwrap_err().to_string();
+    assert!(refused.contains("checksum"), "{refused}");
+}
+
 #[test]
 fn a_changed_archive_is_read_again() {
     let tmp = TempDir::new().unwrap();

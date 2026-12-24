@@ -33,8 +33,9 @@ CLI. The archives are read as they are; you do not extract them.
 ## Step 2: Download every part
 
 Download **every** part into one folder of its own; a media file and its JSON sidecar can land in
-different parts. A part that was cut short stops the import before it starts, so download that one
-again.
+different parts. A part that was cut short, or a gap in their numbers, stops the import before it
+starts, so download that one again. Nothing can tell that the **last** part is missing: compare the
+number of files with what Google's email says.
 
 If you have already extracted the parts, name the extracted folders in step 3 instead. Do not
 rename or reorganize anything in them: the importer relies on Google's layout.
@@ -87,7 +88,7 @@ The importer also handles Takeout's quirks, with deterministic results across ru
 - truncated sidecar names;
 - `photo(1).jpg` and `photo.jpg(1).json` duplicates, kept as distinct assets;
 - `-edited` copies, including localized suffixes, stacked with their original;
-- sidecars split across parts.
+- sidecars split across parts, paired by folder so that two `IMG_0001.jpg` never swap captions.
 
 ## What the importer cannot guarantee
 
@@ -99,9 +100,9 @@ the import, which is why the verification below is not optional.
 - **A sidecar can fail to pair or parse.** The report names each one, as a metadata sidecar with
   no file to pair or as unreadable (`--json` calls them `sidecar_without_pair` and `failed`). The
   photo still imports, but without that JSON's caption, favorite or fallback time and location.
-  Pairing tries the exact
-  name, then the JSON's recorded title, then a shared name prefix of at least 16 characters, so a
-  renamed file or a shorter truncated name can leave its sidecar unpaired.
+  Pairing looks only in the photo's own folder of the export, and tries the exact name, then the
+  JSON's recorded title, then a shared name prefix of at least 16 characters, so a renamed file or
+  a shorter truncated name can leave its sidecar unpaired.
 - **Edited copies are recognized by a fixed set of localized suffixes** (`-edited`, `-bearbeitet`,
   `-modifié` and a few others). An edited copy in a language outside that set imports as its own
   asset instead of stacking with its original.

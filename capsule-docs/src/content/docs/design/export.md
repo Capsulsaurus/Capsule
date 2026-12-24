@@ -213,7 +213,7 @@ L4. The exit status is non-zero when anything was refused or failed. A resumed j
 
 :::rules[Hostile archives]{complete}
 
-D1. A reader treats every archive as hostile. Names are cleaned, are only compared and shown, and never reach the file system. An entry must inflate to exactly the size and checksum the directory declares. Entries are streamed and never extracted to disk by the archive library. An encrypted entry, a link and an unknown compression method are reported, and an archive that names two entries alike is refused. The Takeout importer reads parts in place this way.
+D1. A reader treats every archive as hostile. Names are cleaned, are only compared and shown, and never reach the file system. An entry must inflate to exactly the size and checksum the directory declares, one declared empty included. Entries are streamed and never extracted to disk by the archive library. An encrypted entry, a link and an unknown compression method are reported, and an archive that names two entries alike is refused. The Takeout importer reads parts in place this way.
 
 :::
 

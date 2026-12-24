@@ -24,7 +24,8 @@
 //! - **Edited / original pairs.** `photo.jpg` (original) and `photo-edited.jpg` (Google's edit)
 //!   collapse into one stacked candidate — the edited rendition never becomes a separate asset.
 //! - **Split archives.** A media file and its JSON sidecar can land in different export parts; all
-//!   parts are walked into one pool before pairing, so the pair is reunited.
+//!   parts are walked into one pool before pairing, and a file is known by its folder below the
+//!   export's own `Takeout` folder, so the pair is reunited and every layout gives one plan.
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
@@ -92,6 +93,7 @@ impl SourceAdapter for TakeoutAdapter {
         for root in parts {
             walk.absorb_root(root)?;
         }
+        walk.refuse_missing_parts()?;
         Ok(walk.into_extracted())
     }
 }
@@ -359,11 +361,89 @@ fn parent_dir_name_lower(path: &Path) -> Option<String> {
         .map(|n| n.to_string_lossy().to_lowercase())
 }
 
+/// Which part of which export a name says it is: `takeout-20260101T000000Z-002.zip` is part 2 of
+/// the export of that instant, and `…-1-002.zip` is numbered twice. A browser's `(1)` is dropped. A
+/// name without the instant is somebody's own, and says nothing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct PartName {
+    export: String,
+    numbers: Vec<u32>,
+}
+
+impl PartName {
+    fn parse(path: &Path) -> Option<Self> {
+        let name = file_name_lower(path);
+        let stem = name.strip_suffix(".zip").unwrap_or(&name);
+        let stem = split_trailing_dup(stem).0;
+        let mut fields = stem.trim_end().strip_prefix("takeout-")?.split('-');
+        let export = fields.next()?;
+        jiff::civil::DateTime::strptime("%Y%m%dt%H%M%Sz", export).ok()?;
+        let numbers: Vec<u32> = fields.map(str::parse).collect::<Result<_, _>>().ok()?;
+        (!numbers.is_empty()).then(|| Self {
+            export: export.to_owned(),
+            numbers,
+        })
+    }
+}
+
+/// The first number that no part of an export has and a later one shows there must be, as the
+/// name spells it. Which of two numbers counts the parts is not documented, so each may.
+fn missing_part(parts: &BTreeSet<Vec<u32>>) -> Option<String> {
+    let mut following: BTreeMap<u32, BTreeSet<Vec<u32>>> = BTreeMap::new();
+    for part in parts {
+        if let Some((first, rest)) = part.split_first() {
+            following.entry(*first).or_default().insert(rest.to_vec());
+        }
+    }
+    let gap = (1..)
+        .zip(following.keys())
+        .find(|(due, found)| *found > due);
+    if let Some((due, _)) = gap {
+        return Some(due.to_string());
+    }
+    following
+        .iter()
+        .find_map(|(first, rest)| missing_part(rest).map(|part| format!("{first}-{part}")))
+}
+
 // ── The walk ─────────────────────────────────────────────────────────────────
+
+/// The folder of an export a file is in, however its parts are laid out on disk: parts share
+/// folders, and a photo's record is in the same folder as the photo, often in another part.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Folder {
+    /// The export the part's name gives, or `None` for a tree that has no such name.
+    export: Option<String>,
+    /// The folder below the export's `Takeout` folder, or below the root where there is none.
+    path: PathBuf,
+}
+
+impl Folder {
+    fn of(root: &Path, file: &Path) -> Self {
+        let inside = file.strip_prefix(root).unwrap_or(file);
+        let parent = inside.parent().unwrap_or(Path::new(""));
+        let mut below = parent.components();
+        let mut export = PartName::parse(root).map(|part| part.export);
+        let path = loop {
+            match below.next() {
+                Some(part) if part.as_os_str() == "Takeout" => break below.as_path(),
+                Some(part) => {
+                    let name = PartName::parse(Path::new(part.as_os_str()));
+                    export = name.map(|part| part.export).or(export);
+                }
+                None => break parent,
+            }
+        };
+        Self {
+            export,
+            path: path.to_path_buf(),
+        }
+    }
+}
 
 struct MediaFile {
     path: PathBuf,
-    parent: PathBuf,
+    folder: Folder,
     file_name: String,
     ext: String,
     key: MediaKey,
@@ -371,7 +451,8 @@ struct MediaFile {
 
 struct SidecarFile {
     path: PathBuf,
-    parent: PathBuf,
+    folder: Folder,
+    file_name: String,
     target_key: MediaKey,
     target_raw: String,
     title: Option<String>,
@@ -387,6 +468,10 @@ struct ExportWalk {
     sidecars: Vec<SidecarFile>,
     /// Album folder name (lowercase) → display title.
     album_titles: BTreeMap<String, String>,
+    /// The archives read, by what their names say they are.
+    parts: BTreeSet<PartName>,
+    /// The folders that are named for a part, which was extracted into them.
+    extracted: BTreeSet<PartName>,
 }
 
 impl ExportWalk {
@@ -403,6 +488,9 @@ impl ExportWalk {
                 root: root.display().to_string(),
                 reason: e.to_string(),
             })?;
+            if entry.file_type().is_dir() {
+                self.extracted.extend(PartName::parse(entry.path()));
+            }
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -410,7 +498,28 @@ impl ExportWalk {
             if is_zip(&path) && self.absorb_found_archive(&path)? {
                 continue;
             }
-            self.absorb_file(path);
+            self.absorb_file(root, path);
+        }
+        Ok(())
+    }
+
+    /// Refuse an export with a gap in the numbers of its archives, since a missing part takes the
+    /// records of photos in the others with it. A missing last part leaves no gap to see.
+    fn refuse_missing_parts(&self) -> Result<(), AdapterError> {
+        let mut exports: BTreeMap<&str, BTreeSet<Vec<u32>>> = BTreeMap::new();
+        for part in &self.parts {
+            let numbers = exports.entry(&part.export).or_default();
+            numbers.insert(part.numbers.clone());
+        }
+        for (export, mut numbers) in exports {
+            let extracted = self.extracted.iter().filter(|part| part.export == export);
+            numbers.extend(extracted.map(|part| part.numbers.clone()));
+            if let Some(part) = missing_part(&numbers) {
+                return Err(AdapterError::MissingPart {
+                    export: format!("takeout-{}", export.to_uppercase()),
+                    part,
+                });
+            }
         }
         Ok(())
     }
@@ -428,13 +537,20 @@ impl ExportWalk {
             });
         }
         if is_zip(path) {
-            for file in list_archive(path)? {
-                self.absorb_file(file);
-            }
+            let files = list_archive(path)?;
+            self.absorb_part(path, files);
         } else {
-            self.absorb_file(path.to_path_buf());
+            // Its whole path says where it is, since no root does.
+            self.absorb_file(Path::new(""), path.to_path_buf());
         }
         Ok(())
+    }
+
+    fn absorb_part(&mut self, archive: &Path, files: Vec<PathBuf>) {
+        self.parts.extend(PartName::parse(archive));
+        for file in files {
+            self.absorb_file(archive, file);
+        }
     }
 
     /// Absorb a `.zip` found while walking a directory, and say whether it was a part of the
@@ -444,7 +560,12 @@ impl ExportWalk {
         let files = match list_archive(path) {
             Ok(files) => files,
             // A part cut short in the download must not pass for a file the user kept.
-            Err(error) if file_name_lower(path).starts_with("takeout-") => return Err(error),
+            Err(error)
+                if file_name_lower(path).starts_with("takeout-")
+                    || archive::starts_inside(path, "Takeout") =>
+            {
+                return Err(error);
+            }
             Err(_) => return Ok(false),
         };
         let is_part = !files.is_empty()
@@ -453,15 +574,13 @@ impl ExportWalk {
                     .is_ok_and(|name| name.starts_with("Takeout"))
             });
         if is_part {
-            for file in files {
-                self.absorb_file(file);
-            }
+            self.absorb_part(path, files);
         }
         Ok(is_part)
     }
 
-    /// Sort one file of the export into the media or the metadata channel, or leave it out.
-    fn absorb_file(&mut self, path: PathBuf) {
+    /// Sort one file of the export at `root` into the media or the metadata channel, or leave it out.
+    fn absorb_file(&mut self, root: &Path, path: PathBuf) {
         if is_os_folder_metadata(&path) {
             tracing::debug!(
                 path = %path.display(),
@@ -488,7 +607,7 @@ impl ExportWalk {
                 );
                 return;
             }
-            self.absorb_sidecar(path, &name);
+            self.absorb_sidecar(root, path, name);
             return;
         }
         if is_takeout_artefact(&name) {
@@ -501,10 +620,9 @@ impl ExportWalk {
         }
         tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
         let key = media_key_from_name(&name);
-        let parent = path.parent().map_or_default(Path::to_path_buf);
         self.media.push(MediaFile {
+            folder: Folder::of(root, &path),
             path,
-            parent,
             file_name: name,
             ext,
             key,
@@ -535,8 +653,8 @@ impl ExportWalk {
         self.album_titles.insert(folder, title);
     }
 
-    fn absorb_sidecar(&mut self, path: PathBuf, name: &str) {
-        let Some((target_key, target_raw)) = parse_sidecar_target(name) else {
+    fn absorb_sidecar(&mut self, root: &Path, path: PathBuf, file_name: String) {
+        let Some((target_key, target_raw)) = parse_sidecar_target(&file_name) else {
             return;
         };
         // A malformed sidecar degrades to an empty record rather than aborting the import. It
@@ -550,10 +668,10 @@ impl ExportWalk {
             Err(reason) => (TakeoutSidecar::default(), Some(reason)),
         };
         let title = sidecar.title.as_ref().map(|t| t.to_lowercase());
-        let parent = path.parent().map_or_default(Path::to_path_buf);
         self.sidecars.push(SidecarFile {
+            folder: Folder::of(root, &path),
             path,
-            parent,
+            file_name,
             target_key,
             target_raw,
             title,
@@ -563,14 +681,37 @@ impl ExportWalk {
     }
 
     fn into_extracted(mut self) -> ExtractedImport {
-        // Deterministic processing order regardless of filesystem walk order.
-        self.media.sort_by(|a, b| a.path.cmp(&b.path));
+        self.settle_exports();
+        // One processing order whatever the walk order and the layout of the parts.
+        self.media.sort_by(|a, b| {
+            (&a.folder, &a.file_name, &a.path).cmp(&(&b.folder, &b.file_name, &b.path))
+        });
+        self.sidecars.sort_by(|a, b| {
+            (&a.folder, &a.file_name, &a.path).cmp(&(&b.folder, &b.file_name, &b.path))
+        });
 
         let paired = self.pair_sidecars();
         let mut entries = self.build_entries(&paired);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
         let notes = self.sidecar_notes(&paired);
         ExtractedImport { entries, notes }
+    }
+
+    /// Where the parts are all of one export, a tree that has no part's name is of it too. Between
+    /// several, only the name tells whose a folder is.
+    fn settle_exports(&mut self) {
+        let folders = || {
+            let media = self.media.iter().map(|m| &m.folder);
+            media.chain(self.sidecars.iter().map(|s| &s.folder))
+        };
+        let exports: BTreeSet<&String> = folders().filter_map(|f| f.export.as_ref()).collect();
+        if exports.len() != 1 {
+            return;
+        }
+        let media = self.media.iter_mut().map(|m| &mut m.folder);
+        for folder in media.chain(self.sidecars.iter_mut().map(|s| &mut s.folder)) {
+            folder.export = None;
+        }
     }
 
     /// Every sidecar whose metadata reached no media file, with why: it could not be parsed, or
@@ -599,69 +740,52 @@ impl ExportWalk {
         notes
     }
 
-    /// Pair each media file with at most one sidecar, in ordered passes: exact key, `title`, then a
-    /// truncation-prefix fallback. Each sidecar is consumed once. Returns `paired[i]` = the sidecar
-    /// index for `media[i]`.
+    /// Pair each media file with at most one sidecar of its own folder, in ordered passes over all
+    /// of them: exact key, `title`, then a truncation-prefix fallback. Each sidecar is consumed
+    /// once. Returns `paired[i]` = the sidecar index for `media[i]`.
+    ///
+    /// A record in another folder is never taken: a same-named photo there is another photo, and
+    /// its caption, time and place would be signed onto this one.
     fn pair_sidecars(&self) -> Vec<Option<usize>> {
+        let mut beside: BTreeMap<&Folder, Vec<usize>> = BTreeMap::new();
+        for (i, sidecar) in self.sidecars.iter().enumerate() {
+            beside.entry(&sidecar.folder).or_default().push(i);
+        }
         let mut used = vec![false; self.sidecars.len()];
         let mut paired = vec![None; self.media.len()];
-        for (mi, m) in self.media.iter().enumerate() {
-            let chosen = self
-                .pick(&used, m, |s| s.target_key == m.key)
-                .or_else(|| {
-                    self.pick(&used, m, |s| {
-                        s.title.as_deref() == Some(m.file_name.as_str())
-                    })
-                })
-                .or_else(|| self.pick(&used, m, |s| truncation_match(&s.target_raw, &m.file_name)));
-            if let Some(si) = chosen {
-                used[si] = true;
-                paired[mi] = Some(si);
+        let passes: [fn(&SidecarFile, &MediaFile) -> bool; 3] = [
+            |s, m| s.target_key == m.key,
+            |s, m| s.title.as_deref() == Some(m.file_name.as_str()),
+            |s, m| truncation_match(&s.target_raw, &m.file_name),
+        ];
+        for matches in passes {
+            for (m, pair) in self.media.iter().zip(&mut paired) {
+                if pair.is_some() {
+                    continue;
+                }
+                let folder = beside.get(&m.folder).map_or(&[][..], Vec::as_slice);
+                let chosen = folder
+                    .iter()
+                    .copied()
+                    .find(|&i| !used[i] && matches(&self.sidecars[i], m));
+                if let Some(i) = chosen {
+                    used[i] = true;
+                    *pair = Some(i);
+                }
             }
         }
         paired
     }
 
-    /// The best unconsumed sidecar matching `pred`: same-directory sidecars win, then lowest path.
-    fn pick(
-        &self,
-        used: &[bool],
-        m: &MediaFile,
-        pred: impl Fn(&SidecarFile) -> bool,
-    ) -> Option<usize> {
-        let mut best: Option<usize> = None;
-        for (i, s) in self.sidecars.iter().enumerate() {
-            if used[i] || !pred(s) {
-                continue;
-            }
-            let better = match best {
-                None => true,
-                Some(b) => {
-                    let cur_same = s.parent == m.parent;
-                    let best_same = self.sidecars[b].parent == m.parent;
-                    match (cur_same, best_same) {
-                        (true, false) => true,
-                        (false, true) => false,
-                        _ => s.path < self.sidecars[b].path,
-                    }
-                }
-            };
-            if better {
-                best = Some(i);
-            }
-        }
-        best
-    }
-
     /// Group media into candidates (collapsing edited/original pairs) and fold each entry.
     fn build_entries(&self, paired: &[Option<usize>]) -> Vec<SourceEntry> {
-        // Group by (parent, original-stem, ext, dup): an edited rendition shares its original's key.
-        type GroupKey = (PathBuf, String, String, u32);
-        let mut groups: BTreeMap<GroupKey, Vec<usize>> = BTreeMap::new();
+        // Group by (folder, original-stem, ext, dup): an edited rendition shares its original's key.
+        type GroupKey<'a> = (&'a Folder, String, String, u32);
+        let mut groups: BTreeMap<GroupKey<'_>, Vec<usize>> = BTreeMap::new();
         for (mi, m) in self.media.iter().enumerate() {
             let base = strip_edited_marker(&m.key.base).unwrap_or_else(|| m.key.base.clone());
             groups
-                .entry((m.parent.clone(), base, m.key.ext.clone(), m.key.dup))
+                .entry((&m.folder, base, m.key.ext.clone(), m.key.dup))
                 .or_default()
                 .push(mi);
         }
