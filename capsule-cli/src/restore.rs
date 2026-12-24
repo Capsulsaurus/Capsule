@@ -156,6 +156,7 @@ impl AssetRestoreFailure {
                 FetchError::Transient(_)
                     | FetchError::Exhausted(_)
                     | FetchError::Unauthenticated { .. }
+                    | FetchError::Rejected { status: 429, .. }
             ),
         }
     }

@@ -181,7 +181,7 @@ R4. An entry that fails midway cannot be taken back from a streamed archive, so 
 
 R5. An asset that changed since planning is written as it is, with that head in the manifest. One deleted since is skipped and reported.
 
-R6. A remote original is verified in a staging file before its entry starts. The cost is one asset of disk, and a failed fetch touches no archive. A lost connection or sign-in, which would fail every later fetch too, stops the run in a resumable state.
+R6. A remote original is verified in a staging file before its entry starts. The cost is one asset of disk, and a failed fetch touches no archive. A lost connection or sign-in, or a server that is down or limits the rate, would fail every later fetch too and stops the run in a resumable state. A server that is there and fails on one original, with a `500`, fails that asset alone.
 
 R7. No original is held in memory unless it is decoded for a rendition. Beside that, memory holds the plan, which grows with the number of files, and one part's directory.
 

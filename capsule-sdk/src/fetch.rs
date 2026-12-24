@@ -607,9 +607,19 @@ pub enum FetchError {
     /// the feed flips `original_held`. Explicitly distinct from `410 Gone`.
     #[error("blob pending upload (awaiting-original)")]
     PendingUpload,
-    /// A transient failure (network drop, `5xx`): retry with backoff and resume.
+    /// A transient failure of the link or of the whole server (network drop, `502`, `503`, `504`):
+    /// retry with backoff and resume.
     #[error("transient fetch failure: {0}")]
     Transient(String),
+    /// The server is there and failed on this request (`500` and any `5xx` that does not say it is
+    /// out of reach). Trying again may help, and the next blob may be fine.
+    #[error("the server failed to serve the blob (status {status})")]
+    ServerFailed {
+        /// HTTP status.
+        status: u16,
+        /// Stable `error.*` code, when present.
+        code: Option<String>,
+    },
     /// A structural server rejection the client does not model.
     #[error("blob fetch rejected (status {status}, code {code:?})")]
     Rejected {
@@ -685,6 +695,7 @@ impl FetchError {
             // caller telling a permanent refusal from a transient one needs to read.
             Self::Gone => Some(error_codes::BLOB_GONE),
             Self::AuthorizationChanged { code }
+            | Self::ServerFailed { code, .. }
             | Self::Rejected { code, .. }
             | Self::Unauthenticated { code, .. } => code.as_deref(),
             _ => None,
@@ -713,7 +724,9 @@ fn classify_status(status: u16, code: Option<String>) -> FetchError {
         403 => FetchError::AuthorizationChanged { code },
         404 | 410 => FetchError::Gone,
         0 => FetchError::Transient("transport error".to_string()),
-        s if (500..600).contains(&s) => FetchError::Transient(format!("server status {s}")),
+        // What stands before a server answers for it: it is down, starting or overloaded.
+        502..=504 => FetchError::Transient(format!("server status {status}")),
+        500..600 => FetchError::ServerFailed { status, code },
         s => FetchError::Rejected { status: s, code },
     }
 }

@@ -126,6 +126,8 @@ struct MockSource {
     /// When set, a request for this blob that starts below the cut answers only up to it, and
     /// the next one fails on the wire: the connection drops mid-blob.
     cut: Option<(String, u64)>,
+    /// The blobs it answers for with a status alone.
+    refused: HashMap<String, u16>,
 }
 
 impl MockSource {
@@ -134,6 +136,7 @@ impl MockSource {
             blobs,
             requests: Mutex::new(Vec::new()),
             cut: None,
+            refused: HashMap::new(),
         }
     }
 
@@ -158,6 +161,12 @@ impl BlobSource for MockSource {
             .lock()
             .expect("the request log")
             .push((hash.to_owned(), start));
+        if let Some(status) = self.refused.get(hash) {
+            return RangeOutcome::Status {
+                status: *status,
+                code: None,
+            };
+        }
         let Some(blob) = self.blobs.get(hash) else {
             return RangeOutcome::Status {
                 status: 404,
@@ -1516,4 +1525,73 @@ async fn an_archive_written_again_still_has_its_fetched_originals() {
     let failed: Vec<Uuid> = report.failed.iter().map(|failure| failure.asset).collect();
     assert_eq!(failed, order[2..], "{report:#?}");
     assert_eq!(report.files, 2);
+}
+
+/// A server that fails on one original costs that photo, and one that is down stops the export
+/// where it can go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_error_on_one_original_does_not_stop_the_export() {
+    use capsule_library::export::{ExportOptions, RunError, Selection};
+
+    let fx = fixture("export-refused", 2);
+    let languages = capsule_library::places::Languages::new(["en"]).unwrap();
+    for id in &fx.assets {
+        std::fs::remove_file(fx.workspace.original_path(id).unwrap()).unwrap();
+    }
+    let original = |id: &Uuid| {
+        let entry = fx
+            .entries
+            .iter()
+            .find(|e| e.asset_id == id.to_string().into_bytes());
+        entry
+            .unwrap()
+            .blobs
+            .original
+            .as_ref()
+            .unwrap()
+            .ciphertext_hash
+            .clone()
+    };
+    for (status, stops) in [
+        (500, false),
+        (507, false),
+        (429, true),
+        (503, true),
+        (0, true),
+    ] {
+        let out = Scratch::new("export-refused-out");
+        let staging = Scratch::new("export-refused-staging");
+        let places = capsule_library::lifecycle::Places {
+            finder: &(),
+            languages: &languages,
+        };
+        let options_of = ExportOptions::share(Selection::Library);
+        let plan = fx
+            .workspace
+            .plan_export(options_of, out.path().join("to"), places)
+            .unwrap();
+        let mut source = MockSource::new(fx.blobs.clone());
+        source.refused.insert(original(&fx.assets[0]), status);
+        let mut originals = crate::export::FromServer::new(
+            &source,
+            fx.entries.clone(),
+            &fx.assets,
+            options(staging.path(), RestoreScope::Library),
+        );
+        let ended = tokio::task::block_in_place(|| {
+            fx.workspace.export(&plan, &mut originals, &mut |_| {
+                std::ops::ControlFlow::Continue(())
+            })
+        });
+        match ended {
+            Err(RunError::Unreachable(_)) => assert!(stops, "{status}"),
+            Ok(report) => {
+                assert!(!stops, "{status}");
+                assert_eq!(report.failed.len(), 1, "{status}: {report:?}");
+                assert_eq!(report.failed[0].asset, fx.assets[0]);
+                assert_eq!(report.files, 1);
+            }
+            other => panic!("{status}: {other:?}"),
+        }
+    }
 }
