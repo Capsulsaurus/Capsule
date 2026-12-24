@@ -782,10 +782,14 @@ fn an_operator_pins_blocks_unblocks_and_shows_a_peer() {
     // `federation::postgres` asserts. What this pins is the command surface: the parse, the
     // assembly without key material, and the line each act prints.
     let root = tempfile::tempdir().expect("a scratch directory");
-    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let key = base64::engine::general_purpose::STANDARD.encode(
+        capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[7; 32], &[8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
     for (args, expected) in [
         (
-            vec!["peer", "pin", "Other.Test.", key],
+            vec!["peer", "pin", "Other.Test.", &key],
             "peer key pinned: other.test",
         ),
         (

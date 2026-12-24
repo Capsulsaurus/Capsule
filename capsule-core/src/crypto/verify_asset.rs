@@ -18,7 +18,7 @@
 
 use uuid::Uuid;
 
-use crate::crypto::authority::AlbumAuthority;
+use crate::crypto::authority::{Admission, AlbumAuthority};
 use crate::crypto::encryption::{
     AddressCheck, BlobHeader, Unreadable, blob_ciphertext_hash, open_blob,
 };
@@ -68,6 +68,9 @@ pub enum RejectReason {
 pub enum PendingReason {
     /// The epoch is attested but its AMK content key has not arrived locally yet.
     AmkNotYetLocal,
+    /// A create of a closed epoch that the epoch did not admit and no later admission names. Both
+    /// signatures verify. A current writer may admit it.
+    NotAdmitted,
     /// The manifest is of a later schema than this build implements. Held verbatim and checked no
     /// further, until the user updates.
     NewerManifestVersion,
@@ -189,7 +192,22 @@ pub fn verify_asset_hashed(
     {
         return Reject(reason);
     }
-    // 12. Everything authorizes; accept iff the AMK is locally held, else hold as pending.
+    // 12. Whoever held a closed epoch's write key can still sign with it, so a create of one must
+    //     be among those the album admitted. Any later action is held in place by its chain.
+    if core.action.is_create() {
+        let hash = manifest.statement_hash();
+        match authority.admission(core.amk_version, &core.file_id, &hash) {
+            Admission::Open | Admission::Admitted => {}
+            Admission::Late => {
+                tracing::warn!(asset_id = %core.file_id, epoch = core.amk_version.0, by = %core.created_by_device, "verify_asset: a create came after its epoch closed; held");
+                return VerifyOutcome::Pending(PendingReason::NotAdmitted);
+            }
+            Admission::Unknown => {
+                tracing::info!(asset_id = %core.file_id, epoch = core.amk_version.0, "verify_asset: this device cannot tell whether the closed epoch admitted the create");
+            }
+        }
+    }
+    // 13. Everything authorizes; accept iff the AMK is locally held, else hold as pending.
     if authority.has_amk(core.amk_version) {
         VerifyOutcome::Accept
     } else {

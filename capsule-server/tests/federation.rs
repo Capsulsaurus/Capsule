@@ -14,8 +14,9 @@
 mod support;
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use capsule_server::activity::ActivityStore as _;
+use capsule_server::auth::OperationalKey;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::counter::{CounterKey, CounterStore as _, budgets};
 use capsule_server::federation::scheme::REQUEST_FRESHNESS;
@@ -898,19 +899,14 @@ fn resign_with_nonce(
     bearer: &str,
     nonce: &str,
 ) -> String {
-    use capsule_server::federation::scheme::{RequestClaim, RequestSignature};
+    use capsule_server::federation::scheme::RequestClaim;
 
     let token = bearer.strip_prefix("Bearer ").unwrap_or(bearer);
     let claim = RequestClaim::new(method, path, token, fixture.clock.now().as_second(), nonce);
-    let signature = support::request_keypair()
-        .0
-        .sign(&claim.signing_bytes().expect("a claim encodes"));
-    RequestSignature {
-        signed_at: claim.signed_at,
-        nonce: nonce.to_owned(),
-        signature: signature.as_ref().try_into().expect("64 bytes"),
-    }
-    .to_header_value()
+    claim
+        .sign(&support::request_keypair().0)
+        .expect("a claim encodes")
+        .to_header_value()
 }
 
 #[tokio::test]
@@ -2025,7 +2021,7 @@ async fn a_deployment_that_does_not_federate_answers_404_before_any_work() {
 // ===========================================================================================
 
 /// Pin `key` as `PEER`'s operational key, as an operator does.
-async fn pin(fixture: &Fixture, key: [u8; 32]) {
+async fn pin(fixture: &Fixture, key: HybridVerifyingKey) {
     fixture
         .peers
         .pin(&PeerId::new(PEER), key, fixture.clock.now())
@@ -2054,7 +2050,7 @@ fn reported() -> String {
 }
 
 /// A report from `PEER` about the seeded account's copy of `hash`, signed by `pair`.
-fn report(pair: &ring::signature::Ed25519KeyPair, hash: &str, reason: Option<&str>) -> Value {
+fn report(pair: &OperationalKey, hash: &str, reason: Option<&str>) -> Value {
     support::signed_report(
         pair,
         PEER,
@@ -2141,7 +2137,7 @@ async fn a_filed_reports_signature_re_verifies_against_the_row_that_was_stored()
     // the exact signed bytes are kept beside it. This case is the round trip an operator does.
     let (fixture, _) = shared().await;
     let (signer, public) = support::peer_keypair();
-    pin(&fixture, public).await;
+    pin(&fixture, public.clone()).await;
     let hash = support::checksum(b"the reported bytes");
 
     // Sent the way a real peer might: a trailing dot and mixed case on the origin, and padding
@@ -2550,7 +2546,7 @@ async fn every_report_field_is_bounded_before_any_store_is_touched() {
         ("signature", "signature"),
     ] {
         let mut body = report(&signer, &hash, Some("csam"));
-        body[mutate] = Value::from("x".repeat(4096));
+        body[mutate] = Value::from("x".repeat(8192));
         let refused = file(&fixture, body).await;
         refused.assert_status(StatusCode::BAD_REQUEST);
         let refused: Value = refused.json();

@@ -4,7 +4,7 @@
 //!
 //! A peer filing a report holds no capability on this server — it is reporting *this* server's
 //! content, not pulling it — so there is no bearer to present and nothing to check a bearer
-//! against. What there is, is the peer's operational Ed25519 key, which an operator has pinned
+//! against. What there is, is the peer's operational key, which an operator has pinned
 //! ([`PeerStore::pin`](super::PeerStore::pin)). So the report carries its own signature and the
 //! route verifies it against that pinned key: intake is unauthenticated in the HTTP sense and
 //! attributed in every sense that matters.
@@ -34,8 +34,12 @@
 //! A replayed report is not the duplicate row it once was argued to be harmless as: it spends the
 //! real peer's report budgets, and a false-flag campaign is made of repetition.
 
+use capsule_core::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+
+use crate::auth::operational::{self, OperationalKey};
 
 /// How far a report's `reported_at` may sit from this server's clock, either way.
 ///
@@ -126,13 +130,22 @@ impl ReportClaim {
         })
     }
 
+    /// The signature the sending server puts beside this claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReportError::Unencodable`], as [`signing_bytes`](Self::signing_bytes) does.
+    pub fn sign(&self, key: &OperationalKey) -> Result<HybridSignature, ReportError> {
+        Ok(key.sign(SignedKind::FederationReport, &self.signing_bytes()?))
+    }
+
     /// Whether `signature` is this claim's, under `key`.
     ///
     /// # Errors
     ///
     /// Returns [`ReportError::NotAuthentic`] when it is not. No part of the signature or the key
     /// is logged: which check failed is the whole of what is safe to say.
-    pub fn verify(&self, signature: &[u8], key: &[u8; 32]) -> Result<(), ReportError> {
+    pub fn verify(&self, signature: &[u8], key: &HybridVerifyingKey) -> Result<(), ReportError> {
         let bytes = self.signing_bytes()?;
         verify_signed_report(&bytes, signature, key).inspect_err(|_| {
             tracing::info!(
@@ -156,11 +169,13 @@ impl ReportClaim {
 pub fn verify_signed_report(
     signed: &[u8],
     signature: &[u8],
-    key: &[u8; 32],
+    key: &HybridVerifyingKey,
 ) -> Result<(), ReportError> {
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice())
-        .verify(signed, signature)
-        .map_err(|_| ReportError::NotAuthentic)
+    if operational::verifies(key, SignedKind::FederationReport, signed, signature) {
+        Ok(())
+    } else {
+        Err(ReportError::NotAuthentic)
+    }
 }
 
 #[cfg(test)]

@@ -36,12 +36,12 @@ classes found so far.
 
 Severity is what happens if the fault exists. It says nothing about how likely that is, which nobody has measured.
 
-| Severity | Risks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Critical | :rule[R1] Wrong content address<br/>:rule[R2] Sealed bytes that do not open<br/>:rule[R3] Wrong STREAM geometry<br/>:rule[R4] Nonce prefix reuse<br/>:rule[R9] Server clock jumps<br/>:rule[R10] What fsync means<br/>:rule[R11] Garbage collection deletes attested bytes<br/>:rule[R19] `verify_asset` fails open<br/>:rule[R20] The plaintext library in OS backups                                                                                                                          |
-| High     | :rule[R5] Key derivation that differs between implementations<br/>:rule[R6] Two plaintext dedup hashes<br/>:rule[R7] Serialization drift<br/>:rule[R12] Registers ordered by self-asserted time<br/>:rule[R17] Archives a user's tool cannot read<br/>:rule[R21] Trusted-contact release before the notice period ends<br/>:rule[R22] MLS receivers do not verify the hybrid leaf binding<br/>:rule[R23] Unaudited primitives and in-tree combiners<br/>:rule[R24] Signatures without a context |
-| Medium   | :rule[R8] The protocol date is restated<br/>:rule[R13] Metadata sealing order<br/>:rule[R14] The network path is never reported<br/>:rule[R15] Decompression bombs and hostile sizes                                                                                                                                                                                                                                                                                                            |
-| Low      | :rule[R16] Search index corruption<br/>:rule[R18] Hand-off judged on device clocks                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Severity | Risks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Critical | :rule[R1] Wrong content address<br/>:rule[R2] Sealed bytes that do not open<br/>:rule[R3] Wrong STREAM geometry<br/>:rule[R4] Nonce prefix reuse<br/>:rule[R9] Server clock jumps<br/>:rule[R10] What fsync means<br/>:rule[R11] Garbage collection deletes attested bytes<br/>:rule[R19] `verify_asset` fails open<br/>:rule[R20] The plaintext library in OS backups                                                                                                                     |
+| High     | :rule[R5] Key derivation that differs between implementations<br/>:rule[R6] Two plaintext dedup hashes<br/>:rule[R7] Serialization drift<br/>:rule[R12] Registers ordered by self-asserted time<br/>:rule[R17] Archives a user's tool cannot read<br/>:rule[R21] Trusted-contact release before the notice period ends<br/>:rule[R22] An MLS receiver that admits an unverified leaf<br/>:rule[R23] Unaudited primitives and in-tree combiners<br/>:rule[R24] Signatures without a context |
+| Medium   | :rule[R8] The protocol date is restated<br/>:rule[R13] Metadata sealing order<br/>:rule[R14] The network path is never reported<br/>:rule[R15] Decompression bombs and hostile sizes                                                                                                                                                                                                                                                                                                       |
+| Low      | :rule[R16] Search index corruption<br/>:rule[R18] Hand-off judged on device clocks                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Rules
 
@@ -399,19 +399,19 @@ R21 (planned #1296). The notice period is measured in database time in the trans
 
 **Status.** Not built. **Owner:** [](/design/backup-recovery/#opt-in-trusted-contact-recovery).
 
-### MLS receivers do not verify the hybrid leaf binding
+### An MLS receiver that admits an unverified leaf
 
-**High.** A leaf's Ed25519 key is tied to its device by a hybrid-signed binding. The committer checks it when it adds a member, and an upgrade intent is checked against it. A member that processes someone else's commit, and a device that joins by a welcome, check neither, so they admit a leaf on Ed25519 alone. Post-quantum authentication of membership rests on the check that is missing.
+**High.** A leaf is tied to its device by the device's hybrid signature over the whole leaf. The device that adds a member checks it. A member that processes someone else's commit, or a device that joins by a welcome, would admit the leaf on Ed25519 alone if it did not check too, and post-quantum authentication of membership rests on that.
 
-**Why the checks miss it.** Tests drive the ceremony through the committer, whose check passes for everyone. **What would show it:** a group whose leaf does not resolve in the owner's signed device directory.
+**Why the checks miss it.** A test that drives the ceremony through an honest committer passes for everyone, because the committer's own check does. **What would show it:** a group whose leaf does not resolve in its user's signed device directory.
 
 :::rules[Mitigation]{complete}
 
-R22 (planned #1532). Processing a commit and joining by a welcome verify every new leaf's binding, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose binding is absent, forged or for another device.
+R22. Processing a commit and joining by a welcome verify the device signature over every new leaf, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose signature is absent, forged or for another device.
 
 :::
 
-**Status.** Open. Production albums do not run on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)), and must not until this holds. **Owner:** [](/design/cryptography/mls/).
+**Status.** Closed: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::a_member_refuses_a_commit_that_adds_an_unverified_leaf`, `a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf` and `a_leaf_without_a_binding_is_refused_on_both_paths`. **Owner:** [](/design/cryptography/mls/).
 
 ### Unaudited primitives and in-tree combiners
 
@@ -439,7 +439,7 @@ R24. Every kind of object a hybrid key signs has its own signature context, in b
 
 :::
 
-**Status.** Built for hybrid signatures. The Ed25519 ones between servers carry a `context` claim. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
+**Status.** Built. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
 
 ## Validation
 

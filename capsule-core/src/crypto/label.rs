@@ -119,6 +119,8 @@ labels! {
         ServerSyncCursorMac = "capsule/sync-cursor-mac/v1",
         /// The seed of the attestation key, where none is configured.
         ServerAttestationSeed = "capsule/attestation-seed/v1",
+        /// The ML-DSA-65 seed of the operational key, from its Ed25519 seed.
+        ServerOperationalMlDsa = "capsule/operational-key/ml-dsa-65/v1",
         /// The account secret key, where none is configured.
         ServerAccountKey = "capsule/account-secret-key/v1",
         /// Seals a stored TOTP secret.
@@ -149,8 +151,18 @@ labels! {
         PeeringArtifact = "EXPORTER-capsule-peering-artifact-v1",
         /// The MLS exporter secret that is an album group's content key.
         MlsAmk = "capsule amk v1",
+        /// The MLS `EncryptWithLabel` label that seals an epoch's write key to a writer's leaf.
+        MlsWriteTier = "capsule write-tier v1",
 
         // Tagged SHA-256.
+        /// The set of creates an epoch of an album admitted.
+        EpochCreates = "capsule epoch creates v1",
+        /// The chain over what every earlier epoch of an album admitted.
+        ClosingHistory = "capsule closing history v1",
+        /// The chain over the keys of every earlier epoch of an album.
+        KeyHistory = "capsule key history v1",
+        /// The commitment to an epoch's content key inside that chain.
+        AmkCommitment = "capsule amk commitment v1",
         /// The safety code two devices show during enrollment.
         SafetyCode = "capsule/enrollment/safety-code/v1",
         /// The enrollee's commitment to its keys.

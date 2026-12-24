@@ -23,10 +23,8 @@ use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use jiff::Timestamp;
 
 use super::PublishedKey;
+use crate::auth::operational::ALGORITHM;
 use crate::routes::well_known::{AttestationKeysResponse, PublishedKeyResponse};
-
-/// The algorithm identifier the hybrid attestation signature is published under.
-const ALGORITHM: &str = "hybrid-ed25519-mldsa65";
 
 /// Why a key history cannot be published.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

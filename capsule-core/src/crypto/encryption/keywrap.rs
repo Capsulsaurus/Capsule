@@ -83,7 +83,7 @@ pub fn unseal_file_key(amk: &Amk, file_id: &Uuid, wrapped: &[u8]) -> Result<[u8;
 
 /// Recover the file key of the **original** a manifest describes, honouring its `key_mode`.
 ///
-/// `amk` is the AMK of the epoch the manifest was written under (`core.amk_version`); the
+/// `amk` is the AMK of the epoch the key comes from ([`ManifestCore::file_key_epoch`]); the
 /// caller resolves it, because where the epoch keys live differs per reader (a workspace's
 /// album, a backup artifact's ledger). A `derived` original
 /// re-derives `HKDF(AMK, file_id ‖ nonce_prefix)`; a `wrapped` one — an adopted web-upload
@@ -93,6 +93,8 @@ pub fn unseal_file_key(amk: &Amk, file_id: &Uuid, wrapped: &[u8]) -> Result<[u8;
 ///
 /// Fail-closed: a `wrapped` manifest without a `wrapped_file_key` is
 /// [`CryptoError::Malformed`]; a key that does not open is [`CryptoError::Auth`].
+///
+/// [`ManifestCore::file_key_epoch`]: crate::crypto::provenance::ManifestCore::file_key_epoch
 pub fn recover_file_key(
     amk: &Amk,
     core: &crate::crypto::provenance::ManifestCore,

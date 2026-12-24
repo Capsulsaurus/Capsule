@@ -1139,6 +1139,9 @@ pub async fn sync(
     let mut replaced = None;
     if let Some(library) = library.as_deref_mut() {
         replaced = refresh_directory(remote, session.clone(), library, dry_run).await?;
+        if !dry_run {
+            take_newer_epochs(remote, session.clone(), library).await;
+        }
     }
     let outcome = sync_with(
         remote,
@@ -1298,6 +1301,29 @@ async fn sync_with(
         "sync drained the feed"
     );
     Ok(summary)
+}
+
+/// Take the album epochs another device of the account opened and escrowed, so the assets it sealed
+/// since open here. A sync goes on without them: what waits for a key is held and judged again.
+async fn take_newer_epochs(remote: &RemoteConfig, session: Session, library: &mut Workspace) {
+    let taken = async {
+        let recovery = RecoveryClient::new(session, &remote.sync_endpoint)?;
+        let escrowed = recovery.list_album_keys().await?;
+        let escrowed = escrowed
+            .into_iter()
+            .map(|album| (album.album_id, album.blob))
+            .collect();
+        Ok::<_, RemoteError>(library.take_newer_epochs(&escrowed)?)
+    };
+    match taken.await {
+        Ok(albums) => tracing::debug!(
+            albums = albums.len(),
+            "sync: the album key escrows were read"
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "sync: the album key escrows could not be read; newer epochs wait");
+        }
+    }
 }
 
 /// Bring `library`'s device directory up to the account's published one, so a record a device
@@ -1656,6 +1682,13 @@ pub struct PushSummary {
     /// Albums whose key escrow (#741) was stored this run because the server's was missing or
     /// stale — a new album, or one rotated since. Zero on a re-run.
     pub album_keys_escrowed: usize,
+    /// Albums that opened a new epoch when the run ended, because the last one was 30 days old. The
+    /// next push escrows its keys before it sends anything sealed with them.
+    pub rotated_albums: usize,
+    /// Albums that were due for a new epoch when the run ended and stay at theirs, each with why.
+    /// The next push tries them again. None while the account has another device, since the schedule
+    /// then stands still.
+    pub waiting_rotations: Vec<RotationWait>,
     /// Whether this was a dry run (nothing left the device).
     pub dry_run: bool,
     /// One entry per asset considered, in library order.
@@ -1667,6 +1700,43 @@ impl PushSummary {
     #[must_use]
     pub fn is_no_op(&self) -> bool {
         self.uploaded_blobs == 0 && self.merged_blobs == 0
+    }
+
+    /// The albums of `workspace` the server does not hold all of after this run: an asset did not
+    /// reach custody whole, or a record of one waits to be sent.
+    fn unsettled_albums(&self, workspace: &Workspace) -> HashSet<Uuid> {
+        let assets = self.outcomes.iter().filter(|outcome| {
+            outcome.deferred > 0
+                || matches!(
+                    outcome.status,
+                    AssetPushStatus::Failed | AssetPushStatus::Delegated
+                )
+        });
+        let records = self
+            .held_records
+            .iter()
+            .chain(&self.live_records)
+            .filter(|outcome| match outcome.status {
+                TrashStatus::Applied => false,
+                TrashStatus::Failed => true,
+                // The other reason withholds the record for good.
+                TrashStatus::Held => outcome
+                    .held
+                    .as_ref()
+                    .is_none_or(|held| held.reason == HoldReason::NotIndexed),
+            });
+        assets
+            .map(|outcome| &outcome.asset_id)
+            .chain(records.map(|outcome| &outcome.asset_id))
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .filter_map(|id| {
+                let kept = || Some(workspace.purged_chain(&id)?.first()?.manifest.core.album_id);
+                workspace
+                    .asset(&id)
+                    .map(|asset| asset.album_id)
+                    .or_else(kept)
+            })
+            .collect()
     }
 
     /// The assets that did not reach verified custody.
@@ -2111,6 +2181,8 @@ pub struct PushRun<'a> {
     /// Deduplication would make sending it safe; skipping it is only the cheaper of two correct
     /// runs.
     pub delegated: BTreeSet<Uuid>,
+    /// The time the rotation schedule is judged at when the run ends; `None` is now.
+    pub rotate_at: Option<jiff::Timestamp>,
 }
 
 impl std::fmt::Debug for PushRun<'_> {
@@ -2118,6 +2190,7 @@ impl std::fmt::Debug for PushRun<'_> {
         f.debug_struct("PushRun")
             .field("assets", &self.assets)
             .field("delegated", &self.delegated)
+            .field("rotate_at", &self.rotate_at)
             .field("events", &self.events)
             .field("observed", &self.observer.is_some())
             .finish()
@@ -2147,15 +2220,23 @@ async fn push_with(
     options: PushOptions,
     run: PushRun<'_>,
 ) -> Result<PushSummary, RemoteError> {
-    push_in_windows(
+    // Only a run over the whole library knows what the server still lacks.
+    let whole = run.assets.is_none() && !options.dry_run;
+    let rotate_at = run.rotate_at;
+    let mut summary = push_in_windows(
         remote,
         workspace,
-        session,
+        session.clone(),
         options,
         run,
         LaneWindows::default(),
     )
-    .await
+    .await?;
+    if whole {
+        let now = rotate_at.unwrap_or_else(jiff::Timestamp::now);
+        Box::pin(summary.rotate_due_albums(remote, session, workspace, now)).await?;
+    }
+    Ok(summary)
 }
 
 /// The most assets a run holds upload bundles for at once. The run pushes its assets in
@@ -2344,12 +2425,14 @@ pub(crate) async fn pinned_attestation_keys(
     Ok(custody::pinned_attestation_keys(verify, &remote.sync_endpoint, workspace.root()).await?)
 }
 
-/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]).
+/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]), once
+/// `workspace` has taken from them the epochs another device opened.
 async fn escrow_album_keys(
     recovery: &RecoveryClient,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
 ) -> Result<AlbumKeyEscrows, RemoteError> {
     custody::escrow_album_keys(recovery, |held| {
+        workspace.take_newer_epochs(held)?;
         SealedEscrows::plan(workspace, held).map_err(RemoteError::from)
     })
     .await
@@ -2928,6 +3011,13 @@ pub fn custody_line(summary: &PushSummary) -> String {
         let _ = write!(
             line,
             " {failed} assets' records after their create were not applied; `--json` says why."
+        );
+    }
+    if !summary.waiting_rotations.is_empty() {
+        let _ = write!(
+            line,
+            " {} albums are due for new keys and keep the ones they have for now; `--json` says why.",
+            summary.waiting_rotations.len()
         );
     }
     line
@@ -4045,8 +4135,10 @@ pub async fn list(
 }
 
 pub(crate) mod held;
+mod rotation;
 
 pub use held::HoldReason;
+pub use rotation::{RotationWait, RotationWaitReason};
 
 #[cfg(test)]
 pub(crate) mod tests;

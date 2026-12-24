@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
-use crate::lifecycle::{FAST_PARAMS, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, FeedCreates, fast_workspace};
 
 /// A workspace with one plain (non-decodable) asset imported at the album's first epoch.
 fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {
@@ -110,7 +110,7 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
     let old_sidecar = ws.asset(&asset).unwrap().sidecar.signing_bytes();
     let plaintext = ws.read_plaintext(&asset).unwrap();
 
-    let epoch = ws.rotate_epoch(album).unwrap();
+    let epoch = ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     assert!(epoch > before.amk_version.0);
     let outcome = ws.reseal_create(&asset).expect("the re-seal succeeds");
     assert_eq!(
@@ -189,7 +189,7 @@ fn a_create_from_another_device_is_resealed_under_this_ones_name() {
     let made_by = pair.b.asset(&asset).unwrap().sidecar.clone();
     assert_eq!(made_by.author(), Some(pair.a.author()));
 
-    pair.b.rotate_epoch(album).unwrap();
+    pair.b.rotate_epoch(album, &FeedCreates::default()).unwrap();
     pair.b.reseal_create(&asset).unwrap();
 
     let resealed = &pair.b.asset(&asset).unwrap().sidecar;
@@ -242,7 +242,7 @@ fn derivatives_are_regenerated_at_the_new_epoch_without_reusing_a_prefix() {
         .map(|d| d.ciphertext_hash)
         .collect();
 
-    let epoch = ws.rotate_epoch(album).unwrap();
+    let epoch = ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     let outcome = ws.reseal_create(&asset).unwrap();
     assert_eq!(outcome.derivatives, old_manifests.len());
 
@@ -317,7 +317,7 @@ fn an_asset_with_more_than_its_create_is_refused() {
     let src = TempDir::new().unwrap();
     let (mut ws, album, asset) = imported(&lib, &src);
     ws.tag_add(&asset, "beach").unwrap();
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
     let chain_before = ws.asset(&asset).unwrap().chain.records().to_vec();
 
     let error = ws.reseal_create(&asset).unwrap_err();
@@ -363,7 +363,7 @@ fn an_asset_with_a_custody_receipt_is_refused() {
     let (mut ws, album, asset) = imported(&lib, &src);
     let bundle = ws.upload_bundle(&asset).unwrap();
     record_receipt(&ws, asset);
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
 
     let error = ws.reseal_create(&asset).unwrap_err();
     assert_eq!(refusal(error), ResealRefusal::Published);
@@ -386,7 +386,7 @@ fn a_changed_original_is_refused() {
         b"\xFF\xD8\xFF different bytes entirely, same asset path",
     )
     .unwrap();
-    ws.rotate_epoch(album).unwrap();
+    ws.rotate_epoch(album, &FeedCreates::default()).unwrap();
 
     assert!(matches!(
         ws.reseal_create(&asset),

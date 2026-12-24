@@ -5,8 +5,8 @@ use crate::library::{BlobVerdict, DeepResult, RetainReason, StorageVerdict, Veri
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 
 /// A server that holds every blob it is asked about, or none.
-struct Server {
-    holds: bool,
+pub(in crate::lifecycle) struct Server {
+    pub(in crate::lifecycle) holds: bool,
 }
 
 impl StorageVerifier for Server {

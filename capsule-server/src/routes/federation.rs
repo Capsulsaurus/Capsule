@@ -61,7 +61,7 @@
 //! found", so a member holding somebody else's album id learns nothing.
 //!
 //! The mint needs no key of the peer's: the token is signed with **this** server's operational
-//! Ed25519 key, the one `/.well-known/capsule/server-info` publishes, and the peer verifies it
+//! key, the one `/.well-known/capsule/server-info` publishes, and the peer verifies it
 //! against that. A pinned peer key is needed only to verify a signed moderation report.
 //!
 //! Two facts are checked before anything is signed. The peer must not be **blocked** — the
@@ -108,7 +108,7 @@
 //! principal: an account has nothing to refresh here. The store issues the successor, links the
 //! predecessor to it and revokes the predecessor in one critical section, so a replayed refresh
 //! finds the link and is answered with **the same token** — the grant is re-signed from its
-//! stored record, and because every instant is at whole seconds and Ed25519 is deterministic the
+//! stored record, and because every instant is at whole seconds and the signature is deterministic the
 //! bytes are the bytes the peer already holds. That is the `(peer, jti)` idempotency
 //! threat-model/validation.md asks for, without an idempotency table.
 //!
@@ -1067,8 +1067,8 @@ mod report_bounds {
     pub(super) const REASON: usize = 256;
     /// An RFC 3339 instant, with room for any offset spelling.
     pub(super) const INSTANT: usize = 64;
-    /// A base64 Ed25519 signature is 88 bytes; this leaves room for padding variants.
-    pub(super) const SIGNATURE: usize = 128;
+    /// A base64 hybrid signature: 64 bytes of Ed25519 and 3309 of ML-DSA-65.
+    pub(super) const SIGNATURE: usize = 4500;
     /// A nonce: at least 16 bytes so it is not a counter, at most a UUID with room to spare.
     pub(super) const NONCE_MIN: usize = 16;
     /// See [`NONCE_MIN`].
@@ -1099,7 +1099,7 @@ pub struct FederatedReportRequest {
     /// When the peer signed the report, RFC 3339. Refused when more than five minutes from this
     /// server's clock either way.
     pub reported_at: String,
-    /// The peer's Ed25519 signature over the canonical CBOR of the fields above, base64.
+    /// The peer's hybrid signature over the canonical CBOR of the fields above, base64.
     pub signature: String,
 }
 
@@ -1220,7 +1220,7 @@ impl ReportRejection {
 ///
 /// The reporting peer holds no capability here — it is reporting *this* server's content, not
 /// pulling it — so there is nothing to present. What it does hold is a key an operator has
-/// **pinned**, and the report carries its own Ed25519 signature over the canonical CBOR of every
+/// **pinned**, and the report carries its own hybrid signature over the canonical CBOR of every
 /// other field. A report from a server nobody has pinned is `403`: intake is not the moment a
 /// peer becomes trusted (design/federation/index.md's TOFU is explicitly not done here).
 ///
@@ -1235,7 +1235,7 @@ impl ReportRejection {
 /// is read or a byte is keyed on. The recipient and the freshness window are pure checks on the
 /// body. **No budget is charged before the signature verifies** (design/moderation.md): a budget
 /// keyed on an origin a body merely claims is one a stranger spends in a real peer's name. What an
-/// anonymous caller gets before that is one peer-store read and one Ed25519 verification — the
+/// anonymous caller gets before that is one peer-store read and one signature verification — the
 /// work every bearer check costs on any authenticated route.
 ///
 /// Once verified: the nonce is checked (a replay is refused before anything is charged to the

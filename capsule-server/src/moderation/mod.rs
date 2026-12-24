@@ -27,7 +27,7 @@
 //!
 //! Both halves design/moderation.md names are now here. **Federated report intake** is
 //! [`ModerationStore::file_report`], written by `POST /v1/federation/reports` once the report's
-//! Ed25519 signature verifies against the reporting peer's operator-pinned key and the
+//! hybrid signature verifies against the reporting peer's operator-pinned key and the
 //! `(reporting_server, reported_user)` budget admits it; [`ModerationStore::pending_reports`] is
 //! how an operator reads the queue. The content is a hash and an album pointer and nothing else,
 //! because a report must not become a channel for a peer to say things about a user.
@@ -174,7 +174,7 @@ pub struct FederatedReport {
     pub reported_at: Timestamp,
     /// When this server accepted it. The only timestamp this server vouches for.
     pub received_at: Timestamp,
-    /// The peer's Ed25519 signature over [`Self::signed`].
+    /// The peer's hybrid signature over [`Self::signed`].
     pub signature: Vec<u8>,
     /// The exact canonical-CBOR bytes the signature covers.
     ///

@@ -26,7 +26,7 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use super::newer::{newer_files, newer_record};
+use super::newer::{album_of_unread, newer_files, newer_record};
 use super::unanchored::{UnanchoredShape, find_unanchored};
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, now_rfc3339,
@@ -633,7 +633,7 @@ impl Workspace {
         Ok(Self {
             root: root.to_path_buf(),
             account,
-            device_signer,
+            device_signer: device_signer.into(),
             directory,
             client_version: capsule_core::client_build::core_client_version(),
             counter,
@@ -652,6 +652,7 @@ impl Workspace {
             purged: BTreeMap::new(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
+            newer_unread: BTreeMap::new(),
         })
     }
 
@@ -833,7 +834,7 @@ impl Workspace {
         let mut ws = Self {
             root: root.to_path_buf(),
             account,
-            device_signer,
+            device_signer: device_signer.into(),
             directory,
             client_version: capsule_core::client_build::core_client_version(),
             counter,
@@ -852,6 +853,7 @@ impl Workspace {
             purged: BTreeMap::new(),
             newer: BTreeSet::new(),
             newer_files: BTreeSet::new(),
+            newer_unread: BTreeMap::new(),
         };
         // Album keys, authorities, and every managed asset come back from disk here.
         // Without this the reopened workspace would hold an unlocked account and nothing else.
@@ -1005,6 +1007,8 @@ impl Workspace {
                     } else if let Some((asset_id, newer)) = newer_asset(path, stem) {
                         tracing::info!(%asset_id, %newer, "workspace open: a newer version wrote this asset; it is kept as it is and cannot be read here");
                         self.keep_newer(asset_id);
+                        let album = path.parent().and_then(|dir| album_of_unread(dir, stem));
+                        self.newer_unread.insert(asset_id, album);
                     } else {
                         skipped += 1;
                         tracing::warn!(

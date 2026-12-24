@@ -50,6 +50,7 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0xB1),

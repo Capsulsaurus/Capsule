@@ -362,3 +362,40 @@ fn no_writer_of_an_assets_files_replaces_what_a_newer_version_wrote() {
     assert!(!ws.repair(&finding).unwrap());
     assert_eq!(files_of(lib.path(), id), before);
 }
+
+/// A photo this build cannot read has a create it cannot count. Its album stays at its epoch until
+/// the feed gives the create or says that the server purged it, and no other album waits for it.
+#[test]
+fn an_epoch_stays_open_over_a_create_only_a_newer_version_reads() {
+    for wrote in [Newer::Sidecar, Newer::Record] {
+        for purged in [false, true] {
+            let lib = TempDir::new().unwrap();
+            let (id, chain, sidecar) = library(&lib);
+            let mut ws = reopen(&lib);
+            let other = ws.create_album("Home").unwrap();
+            let asset = ws.asset(&id).unwrap();
+            let album = asset.album_id;
+            let create = cbor::to_canonical_vec(&asset.chain.records()[0]).unwrap();
+            drop(ws);
+            wrote.write(&chain, &sidecar);
+
+            let mut ws = reopen(&lib);
+            let mut feed = FeedCreates::default();
+            let refused = ws.rotate_epoch(album, &feed);
+            assert!(
+                matches!(
+                    refused,
+                    Err(LifecycleError::CreatesUnread { creates: 1, .. })
+                ),
+                "{wrote:?}: {refused:?}"
+            );
+            assert_eq!(ws.rotate_epoch(other, &feed).unwrap(), 2);
+            if purged {
+                feed.purged(&id);
+            } else {
+                ws.note_feed_create(&mut feed, album, id, &create).unwrap();
+            }
+            assert_eq!(ws.rotate_epoch(album, &feed).unwrap(), 2, "{wrote:?}");
+        }
+    }
+}

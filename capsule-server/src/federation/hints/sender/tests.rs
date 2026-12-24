@@ -1,8 +1,8 @@
+use capsule_core::crypto::keys::HybridVerifyingKey;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::album::{AlbumRecord, InMemoryAlbums};
-use crate::federation::pull::Ed25519RequestSigner;
 use crate::federation::pull::remote::rest;
 use crate::federation::{CapabilityRecord, InMemoryCapabilities, Scope};
 use crate::index::conformance::{pending, publish};
@@ -56,7 +56,7 @@ struct Rig {
     capabilities: Arc<InMemoryCapabilities>,
     index: Arc<InMemoryAssetIndex>,
     peer: Arc<Peer>,
-    public: [u8; 32],
+    public: HybridVerifyingKey,
     sender: HintSender,
 }
 
@@ -84,11 +84,8 @@ impl Rig {
             status,
             seen: Mutex::default(),
         });
-        let pkcs8 =
-            ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-                .expect("a key");
-        let signer = Ed25519RequestSigner::from_pkcs8(pkcs8.as_ref()).expect("it reads");
-        let public = signer.public_key();
+        let signer = OperationalKey::from_seed(&[7; 32]);
+        let public = signer.verifying_key();
         let sender = HintSender::new(HintSenderParts {
             capabilities: capabilities.clone(),
             albums,

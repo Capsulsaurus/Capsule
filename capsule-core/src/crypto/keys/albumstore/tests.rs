@@ -3,6 +3,11 @@ use crate::crypto::keys::AmkVersion;
 
 const DEVICE: Uuid = Uuid::from_u128(0xD1);
 
+/// The device key a reference authority ignores.
+fn any_dsk() -> Arc<dyn Signer> {
+    Arc::new(HybridSigningKey::from_seed_bytes(&[1; 32], &[1; 32]))
+}
+
 fn signing_key(a: u8, b: u8) -> HybridSigningKey {
     HybridSigningKey::from_seed_bytes(&[a; 32], &[b; 32])
 }
@@ -33,6 +38,8 @@ fn fixture() -> (AlbumStore, Uuid, Uuid) {
         authority: Some(
             PersistedAuthority::capture(&Authority::Reference(Box::new(authority))).unwrap(),
         ),
+        group: Some(ByteBuf::from(vec![0x6D; 64])),
+        epoch_opened_at: Some(1_800_000_000),
     });
     store.upsert(PersistedAlbum::recovered(
         recovered,
@@ -75,7 +82,7 @@ fn album_store_round_trips_under_master_key() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(writable, &a.held_epochs())
+        .restore(writable, &a.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert_eq!(authority.epoch_ceiling(), AmkVersion(1));
@@ -253,7 +260,7 @@ fn merge_amks_adopts_an_authority_only_where_none_is_held() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(fresh, &f.held_epochs())
+        .restore(fresh, &f.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert!(authority.has_amk(AmkVersion(1)));
@@ -269,7 +276,11 @@ fn a_tampered_reference_ledger_is_rejected_on_restore() {
     // Swap the attested write-tier key with no matching admin re-signature.
     let mut forged = ledger.as_ref().clone();
     forged.entries[0].write_tier_pub = signing_key(9, 9).verifying_key();
-    match PersistedAuthority::Reference(Box::new(forged)).restore(writable, &album.held_epochs()) {
+    match PersistedAuthority::Reference(Box::new(forged)).restore(
+        writable,
+        &album.held_epochs(),
+        &any_dsk(),
+    ) {
         Err(AlbumStoreError::LedgerRejected(id)) => assert_eq!(id, writable),
         other => panic!("a forged ledger must be rejected, got {:?}", other.err()),
     }
@@ -299,7 +310,7 @@ fn mls_authority_state_on_a_non_mls_build_is_a_typed_error() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(album_id, &album.held_epochs())
+        .restore(album_id, &album.held_epochs(), &any_dsk())
     {
         Err(AlbumStoreError::MlsUnavailable(id)) => assert_eq!(id, album_id),
         other => panic!(
@@ -349,7 +360,7 @@ fn an_album_key_escrow_round_trips_the_whole_album_under_the_master_key() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(writable, &back.held_epochs())
+        .restore(writable, &back.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert!(back.escrow_matches(&blob, &master));
@@ -483,5 +494,53 @@ fn an_album_holding_every_escrowed_capability_still_supersedes_it() {
         read_only_ahead.escrow_coverage(&read_only.seal_escrow(&master).unwrap(), &master),
         EscrowCoverage::Superseded,
         "a read-only album adds an epoch to a read-only escrow"
+    );
+}
+
+/// The creates an album admitted grow with it, and the escrow has a limit. The newest sets go
+/// with the keys, and an escrow that holds more of them is not replaced by one that holds fewer.
+#[test]
+fn an_escrow_leaves_out_the_oldest_creates_and_keeps_every_key() {
+    let master = MasterKey::generate();
+    let admin = HybridSigningKey::from_seed_bytes(&[1; 32], &[1; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[2; 32], &[2; 32]);
+    let album_id = Uuid::from_u128(0xA1);
+    let mut ledger = ReferenceAuthority::new(album_id, admin.verifying_key());
+    let creates = |epoch: u128| {
+        (0..3_000_u128).map(move |n| {
+            let id = Uuid::from_u128(epoch << 64 | n);
+            (id, crate::crypto::hash::hash_bytes(id.as_bytes()))
+        })
+    };
+    for epoch in 1..=4_u32 {
+        ledger.attest_epoch(&admin, AmkVersion(epoch), &write.verifying_key(), true);
+        ledger.record_creates(creates(epoch.into()));
+    }
+    let album = PersistedAlbum::recovered(
+        album_id,
+        "Trip",
+        (1..=4).map(|epoch| (album_id, epoch, [7; 32])).collect(),
+        Some(PersistedAuthority::Reference(Box::new(ledger.to_ledger()))),
+    );
+    let blob = album.seal_escrow(&master).unwrap();
+    assert!(blob.len() < 512 * 1024);
+    let opened = PersistedAlbum::open_escrow(&blob, &master, album_id).unwrap();
+    assert_eq!(opened.amks, album.amks);
+    let Some(PersistedAuthority::Reference(kept)) = &opened.authority else {
+        panic!("the escrow holds the ledger");
+    };
+    assert_eq!(kept.creates.keys().copied().collect::<Vec<_>>(), [3]);
+    assert_eq!(
+        album.escrow_coverage(&blob, &master),
+        EscrowCoverage::Current
+    );
+
+    let mut without = opened.clone();
+    if let Some(PersistedAuthority::Reference(ledger)) = &mut without.authority {
+        ledger.creates.clear();
+    }
+    assert_eq!(
+        without.escrow_coverage(&blob, &master),
+        EscrowCoverage::Behind
     );
 }

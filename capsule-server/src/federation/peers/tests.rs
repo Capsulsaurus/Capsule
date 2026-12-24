@@ -4,6 +4,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::federation::capability::Scope;
+use crate::federation::conformance::peer_key;
 use crate::federation::store::CapabilityRecord;
 use crate::federation::{InMemoryCapabilities, InMemoryPeers};
 use crate::store::memory::ManualClock;
@@ -73,16 +74,19 @@ async fn revoked(harness: &Harness, jti: &str) -> bool {
 
 #[test]
 fn a_signing_key_is_read_in_the_spelling_server_info_publishes() {
-    let key = [9_u8; 32];
-    let published = BASE64.encode(key);
-    assert_eq!(parse_signing_key(&published), Ok(key));
+    let key = peer_key(9);
+    let bytes = key.to_bytes();
+    let published = BASE64.encode(&bytes);
+    assert_eq!(parse_signing_key(&published), Ok(key.clone()));
     assert_eq!(parse_signing_key(&format!("  {published}\n")), Ok(key));
     for refused in [
         String::new(),
         "not base64!".to_owned(),
-        BASE64.encode([9_u8; 31]),
-        BASE64.encode([9_u8; 33]),
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0xfb_u8; 32]),
+        // Either half alone, and a device's P-256 key.
+        BASE64.encode(&bytes[..32]),
+        BASE64.encode(&bytes[32..]),
+        BASE64.encode([&[2; 33], &bytes[32..]].concat()),
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes[1..]),
     ] {
         assert_eq!(
             parse_signing_key(&refused),
@@ -96,7 +100,7 @@ fn a_signing_key_is_read_in_the_spelling_server_info_publishes() {
 async fn pinning_reports_a_first_pin_a_rotation_and_a_retry_apart() {
     let harness = harness();
     assert_eq!(
-        harness.admin.pin(&peer(), [1; 32]).await.expect("pins"),
+        harness.admin.pin(&peer(), peer_key(1)).await.expect("pins"),
         PinOutcome::Pinned
     );
     let first_seen = harness
@@ -109,11 +113,11 @@ async fn pinning_reports_a_first_pin_a_rotation_and_a_retry_apart() {
 
     harness.clock.advance(SignedDuration::from_hours(1));
     assert_eq!(
-        harness.admin.pin(&peer(), [1; 32]).await.expect("pins"),
+        harness.admin.pin(&peer(), peer_key(1)).await.expect("pins"),
         PinOutcome::Unchanged
     );
     assert_eq!(
-        harness.admin.pin(&peer(), [2; 32]).await.expect("pins"),
+        harness.admin.pin(&peer(), peer_key(2)).await.expect("pins"),
         PinOutcome::Rotated
     );
     let record = harness
@@ -122,7 +126,7 @@ async fn pinning_reports_a_first_pin_a_rotation_and_a_retry_apart() {
         .await
         .expect("reads")
         .expect("recorded");
-    assert_eq!(record.signing_key, Some([2; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(2)));
     assert_eq!(
         record.first_seen_at, first_seen,
         "a rotation does not restart the peer's probation"
@@ -197,7 +201,7 @@ async fn blocking_cuts_every_live_grant_the_peer_holds_and_no_other_peers() {
 #[tokio::test]
 async fn unblocking_keeps_the_key_and_restores_no_grant() {
     let harness = harness();
-    harness.admin.pin(&peer(), [1; 32]).await.expect("pins");
+    harness.admin.pin(&peer(), peer_key(1)).await.expect("pins");
     let jti = grant(&harness, &peer(), "01937b7c-0000-7000-8000-0000000000b1").await;
     harness.admin.block(&peer(), None).await.expect("blocks");
 
@@ -216,7 +220,7 @@ async fn unblocking_keeps_the_key_and_restores_no_grant() {
         .expect("reads")
         .expect("recorded");
     assert!(!record.is_blocked());
-    assert_eq!(record.signing_key, Some([1; 32]));
+    assert_eq!(record.signing_key, Some(peer_key(1)));
     assert!(
         revoked(&harness, &jti).await,
         "the block's revocation outlives the block"

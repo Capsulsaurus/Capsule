@@ -46,7 +46,7 @@ async fn server_info_is_public_and_names_this_server() {
     assert_eq!(body["server_id"], SERVER_ORIGIN);
     assert_eq!(body["api_base_url"], "https://capsule.test/v1");
     assert_eq!(body["protocol_version"]["max"], PROTOCOL_VERSION);
-    assert_eq!(body["signing_algorithm"], "ed25519");
+    assert_eq!(body["signing_algorithm"], "hybrid-ed25519-mldsa65");
 }
 
 #[tokio::test]
@@ -67,7 +67,7 @@ async fn server_info_publishes_the_key_its_own_tokens_verify_under() {
         .expect("the published key is base64");
 
     assert_eq!(published, fixture.tokens.public_key());
-    assert_eq!(published.len(), 32, "a raw Ed25519 public key");
+    assert_eq!(published.len(), 32 + 1952, "both halves of the key");
 }
 
 #[tokio::test]

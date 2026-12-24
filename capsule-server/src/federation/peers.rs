@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::keys::{ClassicalAlgorithm, HybridVerifyingKey};
 use jiff::Timestamp;
 
 use super::PeerId;
@@ -40,8 +41,8 @@ use crate::store::{Clock, StoreError, StoreFuture};
 pub struct PeerRecord {
     /// The peer's canonical origin.
     pub server_id: PeerId,
-    /// Its operational Ed25519 public key, if an operator has pinned one.
-    pub signing_key: Option<[u8; 32]>,
+    /// Its operational public key, if an operator has pinned one.
+    pub signing_key: Option<HybridVerifyingKey>,
     /// When this server first recorded the peer, by a pin or by a block.
     pub first_seen_at: Timestamp,
     /// When it was blocked, while it is.
@@ -84,7 +85,7 @@ pub trait PeerStore: fmt::Debug + Send + Sync {
     fn pin<'a>(
         &'a self,
         peer: &'a PeerId,
-        signing_key: [u8; 32],
+        signing_key: HybridVerifyingKey,
         at: Timestamp,
     ) -> StoreFuture<'a, ()>;
 
@@ -125,13 +126,13 @@ pub struct Blocked {
     pub revoked: usize,
 }
 
-/// A signing key that is not the base64 of a raw 32-byte Ed25519 public key.
+/// A signing key that is not the base64 of a hybrid public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a peer signing key must be the base64 of a raw 32-byte Ed25519 public key")]
+#[error("a peer signing key must be the signing_key its server-info publishes, whole")]
 pub struct InvalidSigningKey;
 
-/// Read a peer's signing key in the form its `server-info` publishes `signing_key`: the raw
-/// Ed25519 public key, standard base64 with padding.
+/// Read a peer's signing key in the form its `server-info` publishes `signing_key`: the
+/// Ed25519 and ML-DSA-65 public keys together, standard base64 with padding.
 ///
 /// The same spelling on both ends, so the operator's act is to copy the field the peer's own
 /// discovery document shows — the out-of-band step that makes the pin a decision rather than
@@ -140,9 +141,13 @@ pub struct InvalidSigningKey;
 /// # Errors
 ///
 /// Returns [`InvalidSigningKey`] for anything that is not exactly that.
-pub fn parse_signing_key(text: &str) -> Result<[u8; 32], InvalidSigningKey> {
+pub fn parse_signing_key(text: &str) -> Result<HybridVerifyingKey, InvalidSigningKey> {
     let bytes = BASE64.decode(text.trim()).map_err(|_| InvalidSigningKey)?;
-    bytes.try_into().map_err(|_| InvalidSigningKey)
+    let key = HybridVerifyingKey::from_bytes(&bytes).map_err(|_| InvalidSigningKey)?;
+    // A server's operational key has an Ed25519 half. A device's P-256 one is another key.
+    (key.classical_algorithm() == ClassicalAlgorithm::Ed25519)
+        .then_some(key)
+        .ok_or(InvalidSigningKey)
 }
 
 /// The operator's acts on the peer list (#476): pin a key, block, unblock, read.
@@ -195,7 +200,7 @@ impl PeerAdministration {
     pub async fn pin(
         &self,
         peer: &PeerId,
-        signing_key: [u8; 32],
+        signing_key: HybridVerifyingKey,
     ) -> Result<PinOutcome, StoreError> {
         let before = self
             .peers

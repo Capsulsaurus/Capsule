@@ -595,3 +595,32 @@ fn an_authored_object_verifies_only_under_the_device_it_names() {
         Some(&signature)
     ));
 }
+
+/// A set of verified directories takes only one its account's identity key signed, and keeps the
+/// newer of two whichever way round they come.
+#[test]
+fn verified_directories_take_only_what_the_identity_key_signed() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let other = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
+    let user_id = Uuid::from_u128(0xA11CE);
+    let at = |directory_version| {
+        DirectoryCore {
+            user_id,
+            directory_version,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            devices: Vec::new(),
+            unknown: BTreeMap::new(),
+        }
+        .sign(&ik)
+    };
+    let mut set = VerifiedDirectories::new();
+    assert_eq!(
+        set.insert(at(1), &other.verifying_key()),
+        Err(DirectoryError::Unverified(user_id))
+    );
+    assert!(set.get(&user_id).is_none());
+    for version in [2, 3, 1] {
+        set.insert(at(version), &ik.verifying_key()).unwrap();
+    }
+    assert_eq!(set.get(&user_id).unwrap().core.directory_version, 3);
+}

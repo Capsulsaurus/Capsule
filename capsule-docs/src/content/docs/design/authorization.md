@@ -127,11 +127,11 @@ R4. A current writer may upload and post operations, filed under the owner and b
 
 R5. Removing a writer reclaims nothing. The writer's uploads stay, billed to the writer, until the owner or a current writer deletes them ([](/design/quota/)).
 
-R6 (planned #1476). The roster mirrors MLS and has the same author. The owner's commits carry the role map in the group context, and adding or removing another user or changing a role is a commit only the owner makes ([](/design/cryptography/keys/)). A writer's commits touch only its own account's leaves, which the per-account roster does not list. Members check committers against MLS state and never against the roster.
+R6. The roster mirrors MLS and has the same author. The group context holds the role map, and adding or removing another user or changing a role is a commit only the owner makes ([](/design/cryptography/album-keys/#who-may-commit)). The group of an album holds only the device that founded it so far ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)). A writer's commits touch only its own account's leaves, which the per-account roster does not list. Members check committers against MLS state and never against the roster.
 
-R7 (planned #1359). The roster moves before the commit. An added member is listed before the welcome is sent. A removed member is omitted before the remove commit, so transport is cut no later than keys. A failed commit is retried, and until then the member is cut off holding only the keys it already had.
+R7 (planned #1787). The roster moves before the commit. An added member is listed before the welcome is sent. A removed member is omitted before the remove commit, so transport is cut no later than keys. A failed commit is retried, and until then the member is cut off holding only the keys it already had.
 
-R8 (planned #1359). The owner's devices reconcile roster and group on every sync, in both directions, so a disagreement lasts at most one sync interval of an owner device.
+R8 (planned #1787). The owner's devices reconcile roster and group on every sync, in both directions, so a disagreement lasts at most one sync interval of an owner device.
 
 :::
 

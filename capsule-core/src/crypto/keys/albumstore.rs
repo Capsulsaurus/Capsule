@@ -39,6 +39,7 @@
 //! attests nothing and no peer trusts. The ledger re-verifies on every load, like any other.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -48,6 +49,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::hybrid_sig::HybridSigningKey;
 use super::master::{MasterKey, SealPurpose};
+use super::signer::Signer;
 use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::authority::{AlbumAuthority, Authority, ReferenceAuthority, SignedEpochLedger};
@@ -61,6 +63,10 @@ pub const ALBUM_STORE_FILE: &str = "albums.cbor";
 
 /// Length of the album id an escrow carries ahead of its seal.
 const ALBUM_ID_LEN: usize = 16;
+
+/// The most bytes the creates of closed epochs take in an escrow, about 5 000 of them. A server
+/// refuses an escrow of more than 512 KiB, and the keys have to fit whatever the album holds.
+const ESCROWED_CREATES_LEN: usize = 256 * 1024;
 
 /// How an album key escrow the server holds stands against the album a device holds
 /// ([`PersistedAlbum::escrow_coverage`]). Only [`Superseded`](Self::Superseded) is a state the
@@ -178,27 +184,34 @@ impl PersistedAuthority {
 
     /// Rebuild the live [`Authority`]. `held_epochs` are the epochs whose AMK this device
     /// actually holds — the reference backend's `amk_present` flags are local-only state and are
-    /// restored from the AMK rows, never from the signed ledger.
+    /// restored from the AMK rows, never from the signed ledger. `dsk` is this device's signing
+    /// key, which an MLS group commits with and which its persisted state does not hold.
     ///
     /// A reference ledger whose admin chain does not re-verify is [`LedgerRejected`], and an MLS
     /// state blob on a build without the `mls` feature is [`MlsUnavailable`]. Neither panics.
     ///
     /// [`LedgerRejected`]: AlbumStoreError::LedgerRejected
     /// [`MlsUnavailable`]: AlbumStoreError::MlsUnavailable
-    pub fn restore(&self, album_id: Uuid, held_epochs: &BTreeSet<u32>) -> Result<Authority> {
+    pub fn restore(
+        &self,
+        album_id: Uuid,
+        held_epochs: &BTreeSet<u32>,
+        #[cfg_attr(not(feature = "mls"), expect(unused_variables))] dsk: &Arc<dyn Signer>,
+    ) -> Result<Authority> {
         match self {
             Self::Reference(ledger) => ReferenceAuthority::from_ledger(ledger, held_epochs)
                 .map(|a| Authority::Reference(Box::new(a)))
                 .ok_or(AlbumStoreError::LedgerRejected(album_id)),
             #[cfg(feature = "mls")]
-            Self::OpenMls(bytes) => {
-                crate::crypto::authority::OpenMlsAuthority::import_state(bytes.as_ref())
-                    .map(|a| Authority::OpenMls(Box::new(a)))
-                    .map_err(|e| AlbumStoreError::MlsState {
-                        album: album_id,
-                        detail: e.to_string(),
-                    })
-            }
+            Self::OpenMls(bytes) => crate::crypto::authority::OpenMlsAuthority::import_state(
+                bytes.as_ref(),
+                dsk.clone(),
+            )
+            .map(|a| Authority::OpenMls(Box::new(a)))
+            .map_err(|e| AlbumStoreError::MlsState {
+                album: album_id,
+                detail: e.to_string(),
+            }),
             #[cfg(not(feature = "mls"))]
             Self::OpenMls(_) => Err(AlbumStoreError::MlsUnavailable(album_id)),
         }
@@ -224,6 +237,16 @@ pub struct PersistedAlbum {
     /// The attested authority state. For a backup-recovered album, the public ledger the artifact
     /// carried, or `None` when it carried none.
     pub authority: Option<PersistedAuthority>,
+    /// The state of the album's MLS group
+    /// ([`OpenMlsAuthority::export_state`](crate::crypto::authority::OpenMlsAuthority::export_state)),
+    /// on a device that is in it. It holds this device's leaf secrets, so it stays in this file: no
+    /// escrow and no backup carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ByteBuf>,
+    /// When this device opened the current epoch, in unix seconds, which its rotation schedule
+    /// counts from. No escrow and no backup carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_opened_at: Option<i64>,
 }
 
 impl Drop for PersistedAlbum {
@@ -231,8 +254,12 @@ impl Drop for PersistedAlbum {
         for (_, _, amk) in &mut self.amks {
             amk.zeroize();
         }
-        let seeds = [&mut self.write_tier_seed64, &mut self.admin_seed64];
-        for seed in seeds.into_iter().flatten() {
+        let secrets = [
+            &mut self.write_tier_seed64,
+            &mut self.admin_seed64,
+            &mut self.group,
+        ];
+        for seed in secrets.into_iter().flatten() {
             seed.as_mut_slice().zeroize();
         }
     }
@@ -259,6 +286,8 @@ impl PersistedAlbum {
             write_tier_seed64: None,
             admin_seed64: None,
             authority,
+            group: None,
+            epoch_opened_at: None,
         };
         album.normalize();
         album
@@ -295,9 +324,9 @@ impl PersistedAlbum {
     /// This album's **server-side key escrow**: the album id, then the album's canonical CBOR
     /// sealed under the account master key for that album ([`SealPurpose::AlbumEscrow`]).
     ///
-    /// Everything the album holds travels — every epoch's AMK, the write-tier and admin seeds,
-    /// and the authority — so a device recovered from the master key alone holds the album as
-    /// the device that escrowed it did. It adds no root: only the master key opens it, and the
+    /// Every epoch's AMK travels, with the write-tier and admin seeds and the authority, less the oldest sets of admitted creates when they take too much room
+    /// ([`SignedEpochLedger::trim_creates`]) — so a device recovered from the master key alone holds the album as
+    /// the device that escrowed it did, but for the MLS group, whose secrets are one device's own. It adds no root: only the master key opens it, and the
     /// master key already opens the keystore file this is a slice of. The seal draws a fresh
     /// nonce, so two escrows of one state differ in their bytes;
     /// [`escrow_matches`](Self::escrow_matches) compares what they open to.
@@ -347,6 +376,8 @@ impl PersistedAlbum {
                 found,
             });
         }
+        album.group = None;
+        album.epoch_opened_at = None;
         album.normalize();
         Ok(album)
     }
@@ -403,19 +434,35 @@ impl PersistedAlbum {
         }
     }
 
-    /// Whether `other` holds a write-tier seed, an admin seed or an authority this album does
-    /// not, so that replacing `other` with this album would drop a capability.
+    /// Whether `other` holds a write-tier seed, an admin seed, an authority or the creates of a
+    /// closed epoch that this album does not, so that replacing `other` with this album would drop
+    /// it.
     fn lacks_capability_of(&self, other: &Self) -> bool {
         (other.write_tier_seed64.is_some() && self.write_tier_seed64.is_none())
             || (other.admin_seed64.is_some() && self.admin_seed64.is_none())
             || (other.authority.is_some() && self.authority.is_none())
+            || match (&other.authority, &self.authority) {
+                (
+                    Some(PersistedAuthority::Reference(other)),
+                    Some(PersistedAuthority::Reference(own)),
+                ) => other
+                    .creates
+                    .keys()
+                    .any(|epoch| !own.creates.contains_key(epoch)),
+                _ => false,
+            }
     }
 
     /// The bytes [`seal_escrow`](Self::seal_escrow) seals: the album's canonical CBOR in its
     /// normalized form.
     fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
+        album.group = None;
+        album.epoch_opened_at = None;
         album.normalize();
+        if let Some(PersistedAuthority::Reference(ledger)) = &mut album.authority {
+            ledger.trim_creates(ESCROWED_CREATES_LEN);
+        }
         cbor::to_canonical_vec(&album)
             .map(Zeroizing::new)
             .map_err(|e| AlbumStoreError::Cbor(e.to_string()))

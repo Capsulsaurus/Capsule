@@ -1824,7 +1824,10 @@ impl FfiSession {
             .unwrap_or(&self.upload_base_url);
         let recovery = RecoveryClient::new(session.clone(), &crate::fetch::api_root(v1_root))?;
         let escrows = custody::escrow_album_keys(&recovery, |held| {
-            workspace.with(|ws| Ok(SealedEscrows::plan(ws, held)?))
+            workspace.with(|ws| {
+                ws.take_newer_epochs(held)?;
+                Ok(SealedEscrows::plan(ws, held)?)
+            })
         })
         .await?;
         let verify = StorageVerifyClient::new(VerifyTransport::with_session(session, v1_root));

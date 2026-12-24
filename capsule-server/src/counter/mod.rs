@@ -283,7 +283,7 @@ pub enum CounterKey {
     /// Charged only once the report's signature has verified under the peer's pinned key
     /// (#529). Keyed on a claimed origin before verification, it was a budget anybody could
     /// spend on a real peer's behalf by sending garbage under its name, silencing it. What an
-    /// anonymous caller can ask for before this is one peer-store read and one Ed25519
+    /// anonymous caller can ask for before this is one peer-store read and one signature
     /// verification — the same work every bearer check costs on any authenticated route.
     FederatedIntake(String),
     /// One report nonce from one verified peer, keyed on `"{reporting_server}:{nonce}"` (#529).

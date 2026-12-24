@@ -24,7 +24,7 @@ use capsule_core::sidecar::SIDECAR_SCHEMA_V1;
 use capsule_core::sidecar::shape::newer_schema;
 use uuid::Uuid;
 
-use super::{LifecycleError, Result, Workspace};
+use super::{FeedCreates, LifecycleError, Result, Workspace};
 
 /// The first of `records` signed under a protocol date this build does not implement.
 pub(super) fn newer_record(records: &[ProvenanceRecord]) -> Option<NewerVersion> {
@@ -56,11 +56,38 @@ pub(super) fn newer_files(dir: &Path, stem: &str) -> Option<NewerVersion> {
     })
 }
 
+/// The album the chain `{stem}.provenance.cbor` in `dir` states, read from the bytes because its
+/// records do not decode here. `None` when it is not where this build looks for it.
+pub(super) fn album_of_unread(dir: &Path, stem: &str) -> Option<Uuid> {
+    let field = |value: &ciborium::Value, name: &str| {
+        let entries = value.as_map()?;
+        let (_, found) = entries
+            .iter()
+            .find(|(key, _)| key.as_text() == Some(name))?;
+        Some(found.clone())
+    };
+    let bytes = fs::read(dir.join(format!("{stem}.provenance.cbor"))).ok()?;
+    let records: Vec<ciborium::Value> = cbor::from_slice(&bytes).ok()?;
+    let core = field(&field(records.first()?, "manifest")?, "core")?;
+    Uuid::from_slice(field(&core, "album_id")?.as_bytes()?).ok()
+}
+
 impl Workspace {
     /// Take note that a newer version wrote the files `asset_id` has in this library.
     pub(super) fn keep_newer(&mut self, asset_id: Uuid) {
         self.newer.insert(asset_id);
         self.newer_files.insert(asset_id);
+    }
+
+    /// How many creates that closing the epoch of `album_id` might leave out: this library has the
+    /// chain and cannot read it, and `feed` does not settle it. An album that is not known counts
+    /// as `album_id`.
+    pub(super) fn unread_creates(&self, album_id: &Uuid, feed: &FeedCreates) -> usize {
+        self.newer_unread
+            .iter()
+            .filter(|(_, album)| album.is_none_or(|album| album == *album_id))
+            .filter(|(asset_id, _)| !feed.settles(asset_id))
+            .count()
     }
 
     /// The assets a newer version of Capsule wrote: those [`open`](Self::open) found in this

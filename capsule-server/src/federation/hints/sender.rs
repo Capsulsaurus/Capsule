@@ -23,8 +23,9 @@ use tracing::instrument;
 
 use super::HintClaim;
 use crate::album::AlbumStore;
+use crate::auth::OperationalKey;
 use crate::federation::pull::remote::{PeerBackends, PeerClient, RemoteError, origin_of};
-use crate::federation::pull::signer::{RequestSigner, fresh_nonce};
+use crate::federation::pull::signer::fresh_nonce;
 use crate::federation::{CapabilityFilter, CapabilityStore, PeerId};
 use crate::index::AssetIndex;
 use crate::store::{AlbumId, Clock};
@@ -42,7 +43,7 @@ pub struct HintSenderParts {
     /// Each album's head.
     pub index: Arc<dyn AssetIndex>,
     /// Signs every hint: this server's operational key, the one its peers pinned.
-    pub signer: Arc<dyn RequestSigner>,
+    pub signer: Arc<OperationalKey>,
     /// What executes a request to a peer.
     pub backends: PeerBackends,
     /// Dates every hint.

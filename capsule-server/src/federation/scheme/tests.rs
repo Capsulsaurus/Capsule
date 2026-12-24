@@ -19,11 +19,8 @@ const NONCE: &str = "AZQ3hW1ae6qB2vX9k0cR0w";
 const PATH: &str = "/v1/blob/aaaa";
 
 /// The peer's key, from a fixed seed so the signature is a fixed vector too.
-fn peer_key() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("a seed");
-    let public: [u8; 32] = pair.public_key().as_ref().try_into().expect("32 bytes");
-    (pair, public)
+fn peer_key() -> OperationalKey {
+    OperationalKey::from_seed(&[7; 32])
 }
 
 fn claim() -> RequestClaim {
@@ -31,13 +28,7 @@ fn claim() -> RequestClaim {
 }
 
 fn signed(claim: &RequestClaim) -> RequestSignature {
-    let (pair, _) = peer_key();
-    let signature = pair.sign(&claim.signing_bytes().expect("it encodes"));
-    RequestSignature {
-        signed_at: claim.signed_at,
-        nonce: claim.nonce.clone(),
-        signature: signature.as_ref().try_into().expect("64 bytes"),
-    }
+    claim.sign(&peer_key()).expect("it encodes")
 }
 
 #[test]
@@ -55,7 +46,11 @@ fn the_signing_bytes_are_stable() {
         hex(&claim.signing_bytes().expect("it encodes")),
         SIGNING_BYTES_HEX
     );
-    assert_eq!(signed(&claim).to_header_value(), HEADER);
+    let header = signed(&claim).to_header_value();
+    assert_eq!(
+        capsule_core::crypto::hash::hash_bytes(header.as_bytes()).to_hex(),
+        HEADER_SHA256
+    );
 }
 
 /// The canonical CBOR of [`claim`].
@@ -67,11 +62,8 @@ const SIGNING_BYTES_HEX: &str = concat!(
     "303262363363356531646537346231",
 );
 
-/// The header [`claim`] signed under [`peer_key`] renders as.
-const HEADER: &str = concat!(
-    "t=1767225600, n=AZQ3hW1ae6qB2vX9k0cR0w, ",
-    "s=fIbwDSvO5ktPJD2F-C8c9F2Kx38ZS5s0NrfCejPWJfZuprrjELdhdPxP3dBtgR9X8NqSUIN1Ww0qRK2dyfTgDg",
-);
+/// SHA-256 of the header [`claim`] signed under [`peer_key`] renders as.
+const HEADER_SHA256: &str = "be308a075e6b2e16b1dd284032bc25d39b6f54a70107c376a706a5ec250380d7";
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -85,14 +77,10 @@ fn hex(bytes: &[u8]) -> String {
 fn a_signature_verifies_under_the_peers_key_and_no_other() {
     let claim = claim();
     let signature = signed(&claim);
-    let (_, public) = peer_key();
+    let public = peer_key().verifying_key();
     assert_eq!(signature.verify(&claim, &public), Ok(()));
 
-    let other = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32]).expect("a seed");
-    let other: [u8; 32] = ring::signature::KeyPair::public_key(&other)
-        .as_ref()
-        .try_into()
-        .expect("32 bytes");
+    let other = OperationalKey::from_seed(&[8; 32]).verifying_key();
     assert_eq!(
         signature.verify(&claim, &other),
         Err(RequestSignatureError::NotAuthentic)
@@ -105,7 +93,7 @@ fn every_component_is_covered_by_the_signature() {
     // case silently stops covering.
     let original = claim();
     let signature = signed(&original);
-    let (_, public) = peer_key();
+    let public = peer_key().verifying_key();
     let mutations: [fn(&mut RequestClaim); 6] = [
         |claim| claim.context = "capsule-federation-report-v1".to_owned(),
         |claim| claim.method = "POST".to_owned(),
@@ -131,15 +119,16 @@ fn a_header_parses_in_any_order_and_round_trips() {
     let rendered = signature.to_header_value();
     assert_eq!(RequestSignature::parse(&rendered), Ok(signature.clone()));
 
-    let encoded = BASE64URL.encode(signature.signature);
+    let encoded = BASE64URL.encode(signature.signature.to_bytes());
     let reordered = format!("s={encoded},t={SIGNED_AT} ,  n={NONCE}");
     assert_eq!(RequestSignature::parse(&reordered), Ok(signature));
 }
 
 #[test]
 fn a_malformed_header_is_refused_naming_nothing_it_carried() {
-    let encoded = BASE64URL.encode([0; 64]);
-    let short = BASE64URL.encode([0; 63]);
+    let encoded = BASE64URL.encode([0; 64 + 3309]);
+    // The ML-DSA-65 half with no classical one.
+    let short = BASE64URL.encode([0; 3309]);
     let cases = [
         String::new(),
         format!("t={SIGNED_AT}, n={NONCE}"),

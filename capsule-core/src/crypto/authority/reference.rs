@@ -19,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::AlbumAuthority;
+use super::admission::{Admission, Admissions, AdmittedCreates, EpochClosing};
 use crate::cbor;
 use crate::cbor::OpenMap;
+use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use crate::crypto::signed_kind::SignedKind;
 
@@ -31,12 +33,16 @@ struct EpochAttestation<'a> {
     epoch: u32,
     #[serde(with = "serde_bytes")]
     write_tier_pub: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closes: Option<EpochClosing>,
     #[serde(flatten)]
     unknown: &'a BTreeMap<String, Value>,
 }
 
+#[derive(Clone)]
 struct Entry {
     write_tier_pub: HybridVerifyingKey,
+    closes: Option<EpochClosing>,
     admin_sig: HybridSignature,
     amk_present: bool,
     unknown: BTreeMap<String, Value>,
@@ -55,6 +61,37 @@ pub struct SignedEpochLedger {
     pub ceiling: u32,
     /// One entry per attested epoch.
     pub entries: Vec<LedgerEntry>,
+    /// The creates each closed epoch admitted, for the epochs whose set this device holds. No
+    /// signature covers a set: the closing its successor attests is over it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub creates: BTreeMap<u32, AdmittedCreates>,
+    /// The late creates admitted under the current epoch, each by an admission this device
+    /// verified. The next closing covers them.
+    #[serde(default, skip_serializing_if = "AdmittedCreates::is_empty")]
+    pub open: AdmittedCreates,
+}
+
+impl SignedEpochLedger {
+    /// Leave out the creates of the oldest closed epochs, until what is left takes no more than
+    /// `budget` bytes. Whoever restores the ledger cannot tell a late create of those epochs from
+    /// an admitted one, until it is told the set again.
+    pub fn trim_creates(&mut self, budget: usize) {
+        let mut left = budget;
+        let mut full = false;
+        let before = self.creates.len();
+        for epoch in self.creates.keys().rev().copied().collect::<Vec<_>>() {
+            let taken = self.creates[&epoch].encoded_len();
+            full |= taken > left;
+            if full {
+                self.creates.remove(&epoch);
+            } else {
+                left -= taken;
+            }
+        }
+        if full {
+            tracing::warn!(album_id = %self.album_id, epochs = before - self.creates.len(), "ledger: the creates of the oldest epochs are left out");
+        }
+    }
 }
 
 /// One epoch's signed attestation within a [`SignedEpochLedger`].
@@ -64,7 +101,10 @@ pub struct LedgerEntry {
     pub epoch: u32,
     /// The write-tier public key attested for this epoch.
     pub write_tier_pub: HybridVerifyingKey,
-    /// The admin signature over `(album_id, epoch, write_tier_pub)`.
+    /// What the epoch before this one admitted. `None` on the first epoch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closes: Option<EpochClosing>,
+    /// The admin signature over `(album_id, epoch, write_tier_pub, closes)`.
     pub admin_sig: HybridSignature,
     /// Keys a newer writer added to the attestation that this build does not know, preserved
     /// verbatim and covered by `admin_sig`. Empty (and so wire-absent) on everything this build writes.
@@ -84,6 +124,7 @@ impl<'de> Deserialize<'de> for LedgerEntry {
         Ok(Self {
             epoch: m.take("epoch")?,
             write_tier_pub: m.take("write_tier_pub")?,
+            closes: m.take_opt("closes")?,
             admin_sig: m.take("admin_sig")?,
             unknown: m.into_unknown(),
         })
@@ -91,23 +132,27 @@ impl<'de> Deserialize<'de> for LedgerEntry {
 }
 
 /// A reference album authority backed by an admin-signed epoch ledger.
+#[derive(Clone)]
 pub struct ReferenceAuthority {
     album_id: Uuid,
     admin_pub: HybridVerifyingKey,
     ceiling: AmkVersion,
     entries: BTreeMap<u32, Entry>,
+    pub(super) admissions: Admissions,
 }
 
 fn attestation_bytes(
     album_id: Uuid,
     epoch: AmkVersion,
     write_tier_pub: &HybridVerifyingKey,
+    closes: Option<EpochClosing>,
     unknown: &BTreeMap<String, Value>,
 ) -> Vec<u8> {
     cbor::to_canonical_vec(&EpochAttestation {
         album_id,
         epoch: epoch.0,
         write_tier_pub: write_tier_pub.to_bytes(),
+        closes,
         unknown,
     })
     .expect("attestation serializes")
@@ -121,11 +166,13 @@ impl ReferenceAuthority {
             admin_pub,
             ceiling: AmkVersion(0),
             entries: BTreeMap::new(),
+            admissions: Admissions::default(),
         }
     }
 
     /// Attest an epoch: bind `(album_id, epoch, write_tier_pub)` with an admin signature and
-    /// record whether this epoch's AMK is locally held. Advances the ceiling monotonically.
+    /// record whether this epoch's AMK is locally held. Advances the ceiling monotonically. An
+    /// epoch past the ceiling closes the one at it, over the creates recorded so far.
     /// The `admin` key's public half must match this authority's `admin_pub`.
     pub fn attest_epoch(
         &mut self,
@@ -140,14 +187,23 @@ impl ReferenceAuthority {
             "attesting admin key must match the authority's admin public key"
         );
         let unknown = BTreeMap::new();
+        let closes = if epoch > self.ceiling && self.ceiling.0 > 0 {
+            let admitted = self.admissions.open().clone();
+            let closing = admitted.closing();
+            self.admissions.close(self.ceiling.0, closing, admitted);
+            Some(closing)
+        } else {
+            self.entries.get(&epoch.0).and_then(|entry| entry.closes)
+        };
         let admin_sig = admin.sign(
             SignedKind::EpochAttestation,
-            &attestation_bytes(self.album_id, epoch, write_tier_pub, &unknown),
+            &attestation_bytes(self.album_id, epoch, write_tier_pub, closes, &unknown),
         );
         self.entries.insert(
             epoch.0,
             Entry {
                 write_tier_pub: write_tier_pub.clone(),
+                closes,
                 admin_sig,
                 amk_present,
                 unknown,
@@ -168,6 +224,18 @@ impl ReferenceAuthority {
     ) -> Self {
         self.attest_epoch(admin, epoch, write_tier_pub, amk_present);
         self
+    }
+
+    /// Take creates as admitted under the current epoch, ahead of
+    /// [`attest_epoch`](Self::attest_epoch) closing it.
+    pub fn record_creates(&mut self, creates: impl IntoIterator<Item = (Uuid, Hash32)>) {
+        self.admissions.record(creates);
+    }
+
+    /// The creates admitted under the current epoch so far.
+    #[must_use]
+    pub fn open_creates(&self) -> &AdmittedCreates {
+        self.admissions.open()
     }
 
     /// Mark an epoch's AMK content key as now locally held (e.g. an in-flight
@@ -191,18 +259,36 @@ impl ReferenceAuthority {
                 .map(|(epoch, e)| LedgerEntry {
                     epoch: *epoch,
                     write_tier_pub: e.write_tier_pub.clone(),
+                    closes: e.closes,
                     admin_sig: e.admin_sig.clone(),
                     unknown: e.unknown.clone(),
                 })
                 .collect(),
+            creates: self
+                .entries
+                .keys()
+                .filter_map(|epoch| Some((*epoch, self.admissions.creates_of(*epoch)?.clone())))
+                .collect(),
+            open: self.admissions.open().clone(),
         }
     }
 
     /// Rebuild an authority from a serialized ledger, **re-verifying the entire admin chain**.
     /// `held_epochs` are the epochs whose AMK content key this device actually holds, restoring
     /// the local-only `amk_present` state. Returns `None` if the admin chain does not verify (a
-    /// tampered, forged, or rewound ledger).
+    /// tampered, forged, or rewound ledger), or a set of creates is not the one its epoch closed with.
     pub fn from_ledger(ledger: &SignedEpochLedger, held_epochs: &BTreeSet<u32>) -> Option<Self> {
+        let mut epochs: Vec<_> = ledger
+            .entries
+            .iter()
+            .map(|le| (le.epoch, le.closes))
+            .collect();
+        epochs.sort_unstable_by_key(|(epoch, _)| *epoch);
+        let closings = epochs
+            .windows(2)
+            .filter_map(|pair| Some((pair[0].0, pair[1].1?)));
+        let admissions =
+            Admissions::from_parts(ledger.open.clone(), closings, ledger.creates.clone())?;
         let entries = ledger
             .entries
             .iter()
@@ -211,6 +297,7 @@ impl ReferenceAuthority {
                     le.epoch,
                     Entry {
                         write_tier_pub: le.write_tier_pub.clone(),
+                        closes: le.closes,
                         admin_sig: le.admin_sig.clone(),
                         amk_present: held_epochs.contains(&le.epoch),
                         unknown: le.unknown.clone(),
@@ -223,6 +310,7 @@ impl ReferenceAuthority {
             admin_pub: ledger.admin_pub.clone(),
             ceiling: AmkVersion(ledger.ceiling),
             entries,
+            admissions,
         };
         authority.admin_chain_verifies().then_some(authority)
     }
@@ -245,6 +333,11 @@ impl AlbumAuthority for ReferenceAuthority {
         self.entries.get(&epoch.0).is_some_and(|e| e.amk_present)
     }
 
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+        self.admissions
+            .judge(self.ceiling.0, epoch.0, asset_id, create_hash)
+    }
+
     fn admin_chain_verifies(&self) -> bool {
         // Ceiling must equal the highest attested epoch (no fabricated/rewound ceiling)...
         let max = self.entries.keys().copied().max().unwrap_or(0);
@@ -257,6 +350,7 @@ impl AlbumAuthority for ReferenceAuthority {
                 self.album_id,
                 AmkVersion(*epoch),
                 &e.write_tier_pub,
+                e.closes,
                 &e.unknown,
             );
             self.admin_pub

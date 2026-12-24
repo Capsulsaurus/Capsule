@@ -11,31 +11,32 @@
 //!   when a commit advances the epoch, the committer broadcasts the fresh epoch's AMK content key
 //!   to **all members** (read capability), flipping their *pending* epoch (ceiling attested, key
 //!   not yet local) to *present*.
-//! - [`WriteTierDistribution`] `{ amk_version, write_tier_seed }` — the **write capability**: the
-//!   private half of the per-epoch write-tier signing keypair the committer *minted* for the fresh
-//!   epoch. Per the keys doc it is "distributed via MLS to **writers only**"; the public half rides
-//!   the commit itself (authenticated AAD), so readers can verify manifests without ever holding
-//!   the private half. See [`OpenMlsAuthority::writers`](super::OpenMlsAuthority::writers) for the
-//!   recipient-set seam (today: all members).
-//! - [`AlbumHistoryBundle`] — the join-time batch a committer sends a freshly-added member, one
-//!   [`AmkHistoryEntry`] per prior epoch the album's [`HistoryPolicy`] entitles them to. Each entry
-//!   carries that epoch's AMK **and** its write-tier public key, because a joiner cannot re-derive
-//!   either for an epoch it never held (it joined after those epochs closed) — so without the
-//!   bundle it could neither decrypt nor authorization-check a pre-join asset. Prior epochs are
-//!   delivered **read-only** (no private write-tier halves — nobody signs new writes under an old
-//!   epoch).
+//! - [`WriteTierDistribution`] — the **write capability**: the private half of the per-epoch
+//!   write-tier signing keypair the committer *minted* for the fresh epoch, sealed once to the leaf
+//!   of each writer. The public half is in the album context, so readers can verify manifests
+//!   without ever holding the private half.
+//! - [`AlbumHistoryBundle`] — the join-time batch a committer sends a freshly added member, one
+//!   [`AmkHistoryEntry`] for every earlier epoch: its public values always, and its AMK where the
+//!   album's [`HistoryPolicy`] opens it to the joiner. A joiner can compute none of it, and checks
+//!   all of it against the [history](super::history) the album context commits to. No earlier
+//!   write-tier private half travels: nobody signs new writes under an old epoch.
 //!
 //! All are wrapped in [`MlsAppPayload`] so one deprotected application message self-describes which
 //! kind it is. The AMK content key itself is owned by
 //! [Album Keys — AMKs](https://docs/design/cryptography/album-keys/#album-master-keys-amks); this module owns
 //! only the *delivery envelope*.
 
-use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use std::collections::{BTreeMap, BTreeSet};
 
+use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::{MlsMessageIn, MlsMessageOut};
+use serde::{Deserialize, Serialize};
+
+use super::super::admission::EpochClosing;
+use super::AMK_LEN;
 use super::upgrade::SignedUpgradeIntent;
-use super::{AMK_LEN, WRITE_TIER_SEED_LEN};
-use crate::crypto::keys::HybridVerifyingKey;
+use crate::crypto::hash::Hash32;
+use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
 
 /// How much history a new joiner may decrypt, fixed **per album** at creation and read from the
 /// album's MLS metadata on every add — never chosen per-add, so a member's history visibility
@@ -82,66 +83,178 @@ pub struct AlbumKeyDistribution {
     pub amk_bytes: [u8; AMK_LEN],
 }
 
-/// The per-epoch **write capability** delivery: the private half of the write-tier signing
-/// keypair the committer minted for `amk_version`, sent over an MLS application message to the
-/// epoch's writers (SSoT: [Album Keys — AMKs], "distributed via MLS to writers only"). The public half
-/// is attested by the epoch's commit (authenticated AAD), so this message is the *only* way a
-/// member obtains signing capability — it is never derivable from group secrets.
-///
-/// [Album Keys — AMKs]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
+/// The per-epoch **write capability** delivery: the private half of the write-tier signing key the
+/// committer minted for `amk_version`, sealed to the leaf encryption key of every writer but the
+/// sender. The whole group receives the message and only a writer can open its copy. It is the
+/// *only* way a member obtains signing capability, which no group secret yields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteTierDistribution {
     /// The epoch this write-tier key signs for.
     pub amk_version: u32,
-    /// The 64-byte hybrid seed (Ed25519 secret ‖ ML-DSA ξ) of the epoch's write-tier signing key.
-    #[serde(with = "serde_bytes")]
-    pub write_tier_seed: Vec<u8>,
+    /// One copy for each writer device.
+    pub sealed: Vec<SealedWriteKey>,
 }
 
-impl WriteTierDistribution {
-    /// The seed as the fixed 64-byte array [`HybridSigningKey::from_seed64`] consumes, or a
-    /// [`Message`](super::OpenMlsAuthorityError::Message) error on a malformed length.
-    ///
-    /// [`HybridSigningKey::from_seed64`]: crate::crypto::keys::HybridSigningKey::from_seed64
-    pub(crate) fn seed64(
-        &self,
-    ) -> Result<Zeroizing<[u8; WRITE_TIER_SEED_LEN]>, super::OpenMlsAuthorityError> {
-        self.write_tier_seed
-            .as_slice()
-            .try_into()
-            .map(Zeroizing::new)
-            .map_err(|_| {
-                super::OpenMlsAuthorityError::Message(format!(
-                    "write-tier seed for epoch {} is {} bytes, expected {WRITE_TIER_SEED_LEN}",
-                    self.amk_version,
-                    self.write_tier_seed.len()
-                ))
-            })
+/// One copy of an epoch's 64-byte write-key seed (Ed25519 secret ‖ ML-DSA ξ), sealed to one leaf
+/// by the suite's X-Wing HPKE.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedWriteKey {
+    /// The leaf it is for.
+    pub leaf: u32,
+    /// The encapsulated key.
+    #[serde(with = "serde_bytes")]
+    pub kem_output: Vec<u8>,
+    /// The sealed seed.
+    #[serde(with = "serde_bytes")]
+    pub ciphertext: Vec<u8>,
+}
+
+/// One earlier epoch in a join-time [`AlbumHistoryBundle`]. Its public values are what the album
+/// context commits to, so a joiner checks them against the group and not against the sender.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmkHistoryEntry {
+    /// The earlier epoch.
+    pub amk_version: u32,
+    /// The write-tier public key of that epoch, which a manifest's `write_sig` is verified against.
+    pub write_tier_pub: HybridVerifyingKey,
+    /// The commitment to that epoch's AMK.
+    pub amk_commitment: Hash32,
+    /// The AMK itself, for an epoch the album's [`HistoryPolicy`] opens to the joiner.
+    pub amk_bytes: Option<[u8; AMK_LEN]>,
+    /// What the epoch admitted.
+    pub closing: EpochClosing,
+}
+
+/// The join-time history a committer sends a newly added member: every epoch before the current
+/// one, whose keys the joiner derives from the group state in its Welcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumHistoryBundle {
+    /// One entry for each earlier epoch, from the first, in order.
+    pub entries: Vec<AmkHistoryEntry>,
+}
+
+/// The device signatures over leaves, each under the hash of the leaf it covers. A signature
+/// verifies by itself or not at all, so the set needs no protection of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeafSignatures(BTreeMap<Hash32, HybridSignature>);
+
+/// One [`LeafSignatures`] entry on the wire.
+#[derive(Serialize, Deserialize)]
+struct LeafSignatureRow {
+    leaf: Hash32,
+    sig: HybridSignature,
+}
+
+impl<const N: usize> From<[(Hash32, HybridSignature); N]> for LeafSignatures {
+    fn from(entries: [(Hash32, HybridSignature); N]) -> Self {
+        Self(entries.into())
     }
 }
 
-/// One prior-epoch record in a join-time [`AlbumHistoryBundle`]. Carries both halves a joiner
-/// needs but cannot re-derive for a pre-join epoch: the AMK (to decrypt) and the write-tier public
-/// key (to authorization-check the epoch's manifests through `verify_asset`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AmkHistoryEntry {
-    /// The prior epoch.
-    pub amk_version: u32,
-    /// The 32-byte AMK content key for that epoch.
-    pub amk_bytes: [u8; AMK_LEN],
-    /// The write-tier public key attested for that epoch (what a manifest's `write_sig` is
-    /// verified against).
-    pub write_tier_pub: HybridVerifyingKey,
+impl Extend<(Hash32, HybridSignature)> for LeafSignatures {
+    fn extend<T: IntoIterator<Item = (Hash32, HybridSignature)>>(&mut self, entries: T) {
+        self.0.extend(entries);
+    }
 }
 
-/// The join-time history batch a committer sends a newly-added member: the prior epochs the
-/// album's [`HistoryPolicy`] entitles them to, current epoch excluded (the joiner derives that
-/// from the group state delivered in its Welcome).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AlbumHistoryBundle {
-    /// One entry per entitled prior epoch, ascending by `amk_version`.
-    pub entries: Vec<AmkHistoryEntry>,
+impl LeafSignatures {
+    /// The signature over the leaf with this hash.
+    pub(super) fn get(&self, leaf: &Hash32) -> Option<&HybridSignature> {
+        self.0.get(leaf)
+    }
+
+    /// The entries of `leaves` alone.
+    pub(super) fn of(&self, leaves: &BTreeSet<Hash32>) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|(leaf, _)| leaves.contains(leaf))
+                .map(|(leaf, sig)| (*leaf, sig.clone()))
+                .collect(),
+        )
+    }
+
+    /// Every entry, by leaf hash.
+    pub(super) fn into_entries(self) -> impl Iterator<Item = (Hash32, HybridSignature)> {
+        self.0.into_iter()
+    }
 }
+
+impl Serialize for LeafSignatures {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|(leaf, sig)| LeafSignatureRow {
+            leaf: *leaf,
+            sig: sig.clone(),
+        }))
+    }
+}
+
+impl<'de> Deserialize<'de> for LeafSignatures {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let rows = Vec::<LeafSignatureRow>::deserialize(deserializer)?;
+        Ok(Self(rows.into_iter().map(|r| (r.leaf, r.sig)).collect()))
+    }
+}
+
+/// A KeyPackage as a device publishes it: its TLS encoding, the device's hybrid signature over
+/// every byte of it, and the one over its leaf, which outlives the package. The leaf signature
+/// goes on to the other members, who never see the package itself signed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedKeyPackage {
+    #[serde(with = "serde_bytes")]
+    pub(super) key_package: Vec<u8>,
+    pub(super) leaf_sig: HybridSignature,
+    pub(super) package_sig: HybridSignature,
+}
+
+/// An MLS commit or Welcome with the hybrid signature of every leaf it brings to its reader: the
+/// leaves a commit adds or replaces, and for a Welcome every leaf of the group. This is what the
+/// delivery service carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedHandshake {
+    #[serde(with = "serde_bytes")]
+    pub(super) mls: Vec<u8>,
+    pub(super) leaves: LeafSignatures,
+}
+
+impl SignedHandshake {
+    pub(super) fn new(
+        message: &MlsMessageOut,
+        leaves: LeafSignatures,
+    ) -> Result<Self, super::OpenMlsAuthorityError> {
+        let mls = message
+            .to_bytes()
+            .map_err(|e| super::OpenMlsAuthorityError::Message(format!("encode: {e:?}")))?;
+        Ok(Self { mls, leaves })
+    }
+
+    /// The MLS message inside.
+    pub(super) fn message(&self) -> Result<MlsMessageIn, super::OpenMlsAuthorityError> {
+        MlsMessageIn::tls_deserialize_exact(self.mls.as_slice())
+            .map_err(|e| super::OpenMlsAuthorityError::Message(format!("decode: {e:?}")))
+    }
+}
+
+/// Implements the canonical CBOR wire form of a message another device reads.
+macro_rules! wire_form {
+    ($($message:ty),+) => {$(
+        impl $message {
+            /// The canonical CBOR bytes to deliver.
+            pub fn to_bytes(&self) -> Result<Vec<u8>, super::OpenMlsAuthorityError> {
+                crate::cbor::to_canonical_vec(self)
+                    .map_err(|e| super::OpenMlsAuthorityError::Message(format!("encode: {e}")))
+            }
+
+            /// Decode delivered bytes. Nothing is verified here.
+            pub fn from_bytes(bytes: &[u8]) -> Result<Self, super::OpenMlsAuthorityError> {
+                crate::cbor::from_slice(bytes)
+                    .map_err(|e| super::OpenMlsAuthorityError::Message(format!("decode: {e}")))
+            }
+        }
+    )+};
+}
+
+wire_form!(SignedKeyPackage, SignedHandshake);
 
 /// The self-describing wrapper for every Capsule application message on the group channel, so a
 /// deprotected message names which key-delivery kind it carries.

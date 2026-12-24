@@ -103,7 +103,7 @@ D7. An unset `dek_public` or `revoked_at` is an absent key, never a `null`. Pres
 
 D8. A device that signs a directory refuses to add an id or a signing key that is already listed, on a revoked entry too. Otherwise a manifest's `created_by_device` could name either of two entries.
 
-D9 (planned #1359). Adding a user to an album adds all of their unrevoked devices. MLS orders concurrent commits and the loser proposes again.
+D9 (planned #1787). Adding a user to an album adds all of their unrevoked devices. MLS orders concurrent commits and the loser proposes again.
 
 D10. The server names the account's anchor beside a directory it serves, in `X-Capsule-Identity-Key`. The first key a reader sees for an account is pinned with its directory, across restarts. From then on the reader refuses another key, a directory that does not verify under the pinned one or names another account, and one that is older than the newest it holds. A pin that cannot be read is an error and not a first contact.
 

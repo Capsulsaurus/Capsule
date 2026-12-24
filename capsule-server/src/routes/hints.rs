@@ -40,8 +40,8 @@ mod bounds {
     pub(super) const IDENTIFIER: usize = 64;
     /// An RFC 3339 instant, with room for any offset spelling.
     pub(super) const INSTANT: usize = 64;
-    /// A base64 Ed25519 signature is 88 bytes; this leaves room for padding variants.
-    pub(super) const SIGNATURE: usize = 128;
+    /// A base64 hybrid signature: 64 bytes of Ed25519 and 3309 of ML-DSA-65.
+    pub(super) const SIGNATURE: usize = 4500;
     /// A nonce: at least 16 bytes so it is not a counter.
     pub(super) const NONCE_MIN: usize = 16;
     /// See [`NONCE_MIN`].
@@ -67,7 +67,7 @@ pub struct PullHintRequest {
     /// When the peer signed the hint, RFC 3339. Refused when more than five minutes from this
     /// server's clock either way.
     pub sent_at: String,
-    /// The peer's Ed25519 signature over the canonical CBOR of the fields above and the
+    /// The peer's hybrid signature over the canonical CBOR of the fields above and the
     /// `context` `capsule-federation-hint-v1`, base64.
     pub signature: String,
 }
@@ -189,7 +189,7 @@ impl HintRejection {
 ///
 /// # Only a pinned peer can hint, and only about its own albums
 ///
-/// The hint carries its own Ed25519 signature, verified against the key an operator pinned for
+/// The hint carries its own hybrid signature, verified against the key an operator pinned for
 /// `home_server` with `capsule-server peer pin`; a peer nobody pinned is
 /// `403 error.federation.peer_unknown`, whatever it signed. The job a hint touches is keyed on the
 /// signer, so a peer can only hint about albums this server pulls from that peer.

@@ -45,11 +45,11 @@ use tracing::instrument;
 
 use super::pulled::{Committed, PulledAlbums};
 use super::remote::{PeerBackends, PeerClient, RemoteError, origin_of};
-use super::signer::RequestSigner;
 use super::validate::{
     Context, Refused, Revived, Rules, check_metadata_blob, metadata_read_limit, screen_page,
 };
 use super::{JobKey, PullFailure, PullReport, Puller};
+use crate::auth::OperationalKey;
 use crate::federation::rejected_hashes::{RejectedHashes, Rejection};
 use crate::federation::subscriptions::{
     CapabilityToken, MAX_CAPABILITY_BYTES, Subscription, SubscriptionStore,
@@ -79,7 +79,7 @@ pub struct RemotePullerParts {
     /// Where the hash of a refused stale revival is remembered.
     pub rejected: Arc<dyn RejectedHashes>,
     /// This server's operational key, which signs every presentation.
-    pub signer: Arc<dyn RequestSigner>,
+    pub signer: Arc<OperationalKey>,
     /// What executes a request to each peer.
     pub backends: PeerBackends,
     /// The clock every signature and every check reads.

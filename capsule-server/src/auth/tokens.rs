@@ -1,4 +1,4 @@
-//! [`SessionTokens`] — minting and reading the two EdDSA tokens a session is worked through.
+//! [`SessionTokens`] — minting and reading the two signed tokens a session is worked through.
 //!
 //! # Why this is a concrete type and not a port
 //!
@@ -33,22 +33,21 @@
 //!
 //! # Expiry is read from the injected clock, not from the system
 //!
-//! `jsonwebtoken` validates `exp` itself, against `SystemTime::now()` and with 60 seconds of
-//! leeway. Both are wrong here. The leeway made the Salvo tree disagree with itself — its
-//! decode allowed a minute of grace and its own `validate()` allowed none — and a system clock
-//! cannot be moved by a test, which is why the Salvo suite had no expiry case at all. So
-//! `validate_exp` is off and the deadline is compared against [`Clock`], the same clock the
-//! session store expires records on. One clock, one rule, and
+//! The deadline is compared against [`Clock`], with no leeway: the same clock the session store
+//! expires records on. One clock, one rule, and
 //! [`ManualClock`](crate::store::memory::ManualClock) can walk over it.
+//!
+//! The form of a token and its hybrid signature are [`operational`]'s.
 
 use std::fmt;
 use std::sync::Arc;
 
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
 use super::account_key::AddressHash;
+use super::operational::{self, OperationalKey};
 use crate::store::{Clock, LineageId, SessionId, UserId};
 
 /// The issuer every Capsule token carries and every Capsule token is checked against.
@@ -288,19 +287,13 @@ pub struct VerifiedChallenge {
 ///
 /// `Debug` is hand-written and prints no key material.
 pub struct SessionTokens {
-    signing: EncodingKey,
-    verifying: DecodingKey,
-    public_key: Vec<u8>,
-    validation: Validation,
+    key: OperationalKey,
     clock: Arc<dyn Clock>,
     access_ttl: SignedDuration,
 }
 
 impl fmt::Debug for SessionTokens {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // `finish_non_exhaustive`, not `finish`: the fields left out are the key pair, the
-        // `jsonwebtoken` validation it is used with, and the clock, and the first of those is
-        // the reason this impl is hand-written at all.
         f.debug_struct("SessionTokens")
             .field("issuer", &ISSUER)
             .field("access_ttl", &self.access_ttl)
@@ -332,64 +325,20 @@ impl SessionTokens {
     /// server ever minted becomes unverifiable at once, which from outside is indistinguishable
     /// from a compromise.
     ///
-    /// `from_pkcs8_maybe_unchecked` rather than `from_pkcs8`, so a v1 PKCS#8 key — what
-    /// `openssl genpkey` writes, and therefore what an operator following any general Ed25519
-    /// guide will have in `JWT_ED25519_DER` — loads rather than being rejected for lacking the
-    /// public half that is being derived from it anyway.
-    ///
     /// # Errors
     ///
     /// Returns [`SigningKeyError`] if `pkcs8_der` is not a readable Ed25519 private key.
     pub fn from_pkcs8(pkcs8_der: &[u8], clock: Arc<dyn Clock>) -> Result<Self, SigningKeyError> {
-        use ring::signature::KeyPair as _;
-
-        let pair = ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8_der).map_err(
-            |error| SigningKeyError {
-                detail: error.to_string(),
-            },
-        )?;
-        let public_key = pair.public_key().as_ref().to_vec();
-
-        Ok(Self::new(
-            EncodingKey::from_ed_der(pkcs8_der),
-            DecodingKey::from_ed_der(&public_key),
-            public_key,
-            clock,
-        ))
-    }
-
-    /// The raw Ed25519 public key these tokens verify under.
-    ///
-    /// Thirty-two bytes, no encoding. What `.well-known/capsule/server-info` publishes.
-    pub fn public_key(&self) -> &[u8] {
-        &self.public_key
-    }
-
-    fn new(
-        signing: EncodingKey,
-        verifying: DecodingKey,
-        public_key: Vec<u8>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        // `validate_exp` off: the deadline is compared against `clock` in `verify`, so a test
-        // can walk over an expiry and the 60-second leeway `jsonwebtoken` would otherwise apply
-        // does not silently widen the window. `exp` stays *required*, so a token without one is
-        // unreadable rather than eternal. `validate_aud` off because Capsule mints no `aud` and
-        // the default would reject every token for lacking one.
-        let mut validation = Validation::new(Algorithm::EdDSA);
-        validation.set_issuer(&[ISSUER]);
-        validation.set_required_spec_claims(&["exp", "iss", "sub"]);
-        validation.validate_exp = false;
-        validation.validate_aud = false;
-
-        Self {
-            signing,
-            verifying,
-            public_key,
-            validation,
+        Ok(Self {
+            key: OperationalKey::from_pkcs8(pkcs8_der)?,
             clock,
             access_ttl: ACCESS_TOKEN_TTL,
-        }
+        })
+    }
+
+    /// The hybrid public key these tokens verify under, as `server-info` publishes it.
+    pub fn public_key(&self) -> &[u8] {
+        self.key.public_key()
     }
 
     /// How long an access token this signer mints is good for.
@@ -573,18 +522,23 @@ impl SessionTokens {
     /// Decode and expiry-check a token, whatever kind it is.
     ///
     /// Extracted so the two readers cannot drift: the deadline is compared against the injected
-    /// clock in exactly one place, which is what keeps `jsonwebtoken`'s sixty seconds of leeway
-    /// out of both.
+    /// clock in exactly one place.
     fn read(&self, presented: &str) -> Result<Claims, TokenError> {
-        let claims = jsonwebtoken::decode::<Claims>(presented, &self.verifying, &self.validation)
-            .map_err(|error| {
-                // The error *kind* is safe to log — it names which check failed, never any part
-                // of the credential — and it is the only thing that makes a support report
-                // about "it says my token is bad" actionable.
-                tracing::debug!(reason = ?error.kind(), "a presented token did not verify");
-                TokenError::Unreadable
-            })?
-            .claims;
+        let claims: Claims = operational::read_token(
+            &self.key.verifying_key(),
+            SignedKind::SessionToken,
+            presented,
+        )
+        .map_err(|reason| {
+            // Names which check failed, never any part of the credential, and is the only thing
+            // that makes a support report about "it says my token is bad" actionable.
+            tracing::debug!(%reason, "a presented token did not verify");
+            TokenError::Unreadable
+        })?;
+        if claims.iss != ISSUER {
+            tracing::debug!("a presented token names another issuer");
+            return Err(TokenError::Unreadable);
+        }
 
         if claims.exp <= self.clock.now().as_second() {
             tracing::debug!(session_id = %claims.sid, "a presented token has expired");
@@ -595,11 +549,11 @@ impl SessionTokens {
 
     /// The one place a Capsule token is signed.
     fn sign_claims(&self, claims: &Claims) -> Result<String, TokenError> {
-        jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), claims, &self.signing).map_err(
-            |error| TokenError::Unissuable {
+        self.key
+            .sign_token(SignedKind::SessionToken, claims)
+            .map_err(|error| TokenError::Unissuable {
                 detail: error.to_string(),
-            },
-        )
+            })
     }
 }
 

@@ -1420,15 +1420,14 @@ async fn rebuild_matches(fixture: &Fixture, owner: &capsule_server::store::UserI
 }
 
 /// The peer server's operational key, as the SDK's puller signs with it.
-struct PeerKey(ring::signature::Ed25519KeyPair);
+struct PeerKey(capsule_server::auth::OperationalKey);
 
 impl capsule_sdk::federation::RequestSigner for PeerKey {
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.0
-            .sign(message)
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 signature is sixty-four bytes")
+    fn sign_request(&self, signed: &[u8]) -> capsule_core::crypto::keys::HybridSignature {
+        self.0.sign(
+            capsule_core::crypto::signed_kind::SignedKind::FederationRequest,
+            signed,
+        )
     }
 }
 

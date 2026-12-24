@@ -282,7 +282,7 @@ fn become_second_device(ws: &mut Workspace) -> Uuid {
     });
     ws.directory = core.sign(&ws.account.user_ik);
     ws.account.device.device_id = second;
-    ws.device_signer = Box::new(dsk);
+    ws.device_signer = std::sync::Arc::new(dsk);
     second
 }
 
@@ -962,7 +962,7 @@ pub(in crate::lifecycle) struct Pair {
     pub(in crate::lifecycle) _libs: (TempDir, TempDir),
 }
 
-fn pair() -> Pair {
+pub(in crate::lifecycle) fn pair() -> Pair {
     use capsule_core::crypto::keys::MasterKey;
 
     use crate::lifecycle::{FAST_PARAMS, SidecarEnrichment, SignedImportOptions};
@@ -1052,7 +1052,7 @@ impl Pair {
     }
 
     /// Adopt `a`'s create of the asset on `b`, from its opened original.
-    fn adopt_create(&mut self) -> Wire {
+    pub(in crate::lifecycle) fn adopt_create(&mut self) -> Wire {
         let wire = head_wire(&self.a, self.asset);
         let plaintext = self.open_on_b(&wire, None);
         let (outcome, adoption) = self

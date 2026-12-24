@@ -385,10 +385,10 @@ async fn import_and_push_effects_come_back_as_their_screens_actions() {
     };
     assert_eq!(
         perform(&Pushing, Effect::Push(PushEffect::Run(retry))).await,
-        Action::Push(PushAction::Finished(Ok(PushSummary {
+        Action::Push(PushAction::Finished(Ok(Box::new(PushSummary {
             assets: 1,
             ..PushSummary::default()
-        })))
+        }))))
     );
     assert_eq!(
         perform(&Pushing, Effect::Push(PushEffect::Watch)).await,

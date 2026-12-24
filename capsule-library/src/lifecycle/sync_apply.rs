@@ -124,7 +124,7 @@ use capsule_core::crypto::provenance::{
 };
 use capsule_core::crypto::verify_asset::{
     BindingReject, PendingReason, RejectReason, VerifyOutcome, diagnose_misattributed_signer,
-    metadata_header_agrees, verify_asset_hashed,
+    metadata_header_agrees,
 };
 use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::shape::newer_schema;
@@ -668,13 +668,13 @@ impl Workspace {
         let original_ciphertext_hash = original_ciphertext_hash.unwrap_or(core.ciphertext_hash);
 
         // ── The chokepoint. Not re-implemented, not partially applied. ─────────────────
-        match verify_asset_hashed(
+        match self.judge_record(
+            &album_id,
             &record.manifest,
             &original_ciphertext_hash,
             &self.directory,
-            authority,
             local_chain_head,
-        ) {
+        )? {
             VerifyOutcome::Accept => Ok(Ok(record)),
             VerifyOutcome::Pending(PendingReason::NewerProtocolVersion) => {
                 let ProtocolDate::Newer(date) = ProtocolDate::of(&core.protocol_version) else {
@@ -1533,7 +1533,9 @@ impl Workspace {
             usize::try_from(bytes).unwrap_or(usize::MAX),
             self.owner_once_fetched(&asset),
         )?;
-        self.assets.insert(asset.asset_id, asset);
+        let asset_id = asset.asset_id;
+        self.assets.insert(asset_id, asset);
+        self.admit_if_late(&asset_id)?;
         Ok(Adoption::Adopted)
     }
 

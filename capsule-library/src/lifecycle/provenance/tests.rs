@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::super::fast_workspace;
 use super::*;
+use crate::lifecycle::FeedCreates;
 
 /// The `Workspace` populates `metadata_blob_hash` per the sealing order, the sidecar
 /// binds to the manifest through the prior head, and a one-byte sidecar mutation quarantines.
@@ -147,7 +148,7 @@ fn become_device(
         }
     };
     ws.account.device.device_id = device_id;
-    ws.device_signer = Box::new(dsk);
+    ws.device_signer = std::sync::Arc::new(dsk);
 }
 
 fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {
@@ -291,4 +292,75 @@ fn the_first_edit_keeps_the_create_blob_and_later_writes_leave_it() {
         VerifyOutcome::Accept,
         "the kept copy is not taken for the original"
     );
+}
+
+/// #1773: the album moves to a new epoch, and an older photo is edited, trashed and restored. Each
+/// record is signed at the new epoch, the other device takes each, and the original still opens
+/// under the key of the epoch it was sealed in.
+#[test]
+fn an_older_asset_is_still_changed_after_a_rotation() {
+    use capsule_core::crypto::keys::{AmkVersion, MasterKey};
+
+    use super::super::sync_apply::tests::{adopted_pair, entry, head_wire};
+    use crate::lifecycle::FAST_PARAMS;
+    use crate::lifecycle::sync_apply::{Adoption, RemoteOriginal};
+
+    let (mut pair, _) = adopted_pair();
+    let (album, asset) = (pair.album, pair.asset);
+    let changes: [fn(&mut Workspace, &Uuid); 3] = [
+        |a, asset| {
+            a.tag_add(asset, "dusk").unwrap();
+        },
+        |a, asset| a.soft_delete(asset, 30).unwrap(),
+        |a, asset| a.restore(asset).unwrap(),
+    ];
+    for (epoch, change) in (2..).zip(changes) {
+        assert_eq!(
+            pair.a.rotate_epoch(album, &FeedCreates::default()).unwrap(),
+            epoch
+        );
+        let store = pair.a.album_store_snapshot().unwrap();
+        pair.b.apply_album_store(&store);
+        change(&mut pair.a, &asset);
+        assert_eq!(pair.a.verify(&asset).unwrap(), VerifyOutcome::Accept);
+
+        let wire = head_wire(&pair.a, asset);
+        let held = pair.b.asset(&asset).unwrap().chain.head();
+        let opened = pair
+            .b
+            .open_remote_original(entry(album, &wire, held))
+            .unwrap();
+        assert!(
+            matches!(opened, RemoteOriginal::Opened { .. }),
+            "{opened:?}"
+        );
+        let (outcome, adoption) = pair
+            .b
+            .adopt_remote_head(entry(album, &wire, held).head())
+            .unwrap();
+        assert_eq!(adoption, Some(Adoption::Advanced), "{outcome:?}");
+        let chain = &pair.b.asset(&asset).unwrap().chain;
+        let head = &chain.records().last().unwrap().manifest.core;
+        assert_eq!(head.amk_version, AmkVersion(epoch));
+        assert_eq!(head.key_epoch, Some(AmkVersion(1)));
+    }
+
+    // A backup of it holds the epochs its file and its metadata were sealed in, and restores.
+    let (staging, target) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let archive = staging.path().join("backup.capsule");
+    pair.b
+        .export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    let mut c = Workspace::create_from_master(
+        target.path(),
+        b"device c",
+        FAST_PARAMS,
+        MasterKey::from_bytes(*pair.a.account.master.as_bytes()),
+        pair.a.user_id(),
+        &pair.a.sealed_identity(),
+    )
+    .unwrap();
+    c.extend_account_directory(&pair.b.directory).unwrap();
+    assert_eq!(c.import_backup(&archive, b"pw").unwrap().added, 1);
+    assert_eq!(c.verify(&asset).unwrap(), VerifyOutcome::Accept);
 }

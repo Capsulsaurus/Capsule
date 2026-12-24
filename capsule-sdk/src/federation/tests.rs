@@ -31,18 +31,16 @@ fn a_snapshot_is_fresh_only_inside_the_issuers_own_bound() {
     assert!(!strict.is_fresh(strict.fetched_at + Duration::from_millis(1)));
 }
 
-/// A puller's key from a fixed seed, the way a peer server would hold its operational key.
-struct SeedSigner(ed25519_dalek::SigningKey);
-
-impl RequestSigner for SeedSigner {
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        use ed25519_dalek::Signer as _;
-        self.0.sign(message).to_bytes()
-    }
-}
-
-fn signer(seed: u8) -> SeedSigner {
-    SeedSigner(ed25519_dalek::SigningKey::from_bytes(&[seed; 32]))
+/// A puller's operational key, from its seed as `capsule-server` derives it, so both suites sign
+/// the vector with one key.
+fn signer(seed: u8) -> HybridSigningKey {
+    let seed = [seed; 32];
+    let ml_seed = capsule_core::crypto::kdf::derive_key32(
+        &seed,
+        &[],
+        capsule_core::crypto::label::Label::ServerOperationalMlDsa,
+    );
+    HybridSigningKey::from_seed_bytes(&seed, &ml_seed)
 }
 
 #[test]
@@ -71,20 +69,18 @@ fn the_signing_bytes_match_the_servers_vector() {
             "3962306465313238666339643364303262363363356531646537346231",
         )
     );
+    let header = signature_header(
+        &signer(7),
+        "get",
+        "/v1/blob/aaaa",
+        TOKEN,
+        1_767_225_600,
+        NONCE,
+    )
+    .expect("it signs");
     assert_eq!(
-        signature_header(
-            &signer(7),
-            "get",
-            "/v1/blob/aaaa",
-            TOKEN,
-            1_767_225_600,
-            NONCE
-        ),
-        Ok(concat!(
-            "t=1767225600, n=AZQ3hW1ae6qB2vX9k0cR0w, ",
-            "s=fIbwDSvO5ktPJD2F-C8c9F2Kx38ZS5s0NrfCejPWJfZuprrjELdhdPxP3dBtgR9X8NqSUIN1Ww0qRK2dyfTgDg",
-        )
-        .to_owned())
+        capsule_core::crypto::hash::hash_bytes(header.as_bytes()).to_hex(),
+        "be308a075e6b2e16b1dd284032bc25d39b6f54a70107c376a706a5ec250380d7"
     );
 }
 

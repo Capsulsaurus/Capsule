@@ -38,7 +38,7 @@ stateDiagram-v2
 
 :::rules[Tokens]{complete}
 
-T1. Access and refresh tokens are EdDSA JWTs signed with the server's Ed25519 token key. They are classical only, under the carve-out for operational signatures ([](/design/cryptography/primitives/#signature-scheme)).
+T1. Access and refresh tokens are JWTs under the server's operational key, with a hybrid signature that both halves of the key make ([](/design/cryptography/primitives/#signature-scheme)). The header is one fixed string, and a token with any other is refused before its signature is read.
 
 T2. Every token names its kind: access, refresh, or the half-finished second factor. A verifier names the kind it expects, so one kind is never accepted as another.
 
