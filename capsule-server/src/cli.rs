@@ -962,16 +962,13 @@ async fn recover_stranded_claims(app: &crate::App) {
 /// malformed one falls back to the build profile's default — because the configuration error
 /// this cannot read has to be *reported*, and reporting it needs a subscriber.
 fn install_tracing(environment: &dyn Environment, overrides: &Overrides) {
-    let format = Config::load(environment, overrides, Demands::Nothing).map_or_else(
-        |_| {
-            if cfg!(debug_assertions) {
-                LogFormat::Pretty
-            } else {
-                LogFormat::Json
-            }
-        },
-        |config| config.log_format,
-    );
+    let fallback = if cfg!(debug_assertions) {
+        LogFormat::Pretty
+    } else {
+        LogFormat::Json
+    };
+    let format = Config::load(environment, overrides, Demands::Nothing)
+        .map_or(fallback, |config| config.log_format);
 
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| {
@@ -1765,6 +1762,12 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
             };
             for (class, assets) in [
                 (restored, &owner.restored),
+                ("still held by the moderation record", &owner.held),
+                (
+                    "served, but the moderation record still holds them: place each hold again \
+                     with moderation hold ASSET_ID --apply",
+                    &owner.hold_lost,
+                ),
                 ("unprovable sequence", &owner.unprovable),
                 ("incomplete bundle", &owner.incomplete),
                 ("purged, backup only", &owner.purged),

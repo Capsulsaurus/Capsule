@@ -89,8 +89,9 @@ use crate::attestation::{ReceiptLog, filable};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
 use crate::index::{
-    AssetIndex, AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome,
+    AssetIndex, AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome, ServingHold,
 };
+use crate::moderation::{ModerationStore, standing_holds};
 use crate::quota::{PulledDrift, QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
 
@@ -124,6 +125,8 @@ pub struct RebuildContext {
     accept_rewrites: bool,
     /// The receipt log the ledgers' receipts are filed in again.
     receipts: Option<Arc<dyn ReceiptLog>>,
+    /// The moderation record, which says what a restored row is still held by.
+    moderation: Option<Arc<dyn ModerationStore>>,
 }
 
 impl RebuildContext {
@@ -145,6 +148,7 @@ impl RebuildContext {
             clock,
             accept_rewrites: false,
             receipts: None,
+            moderation: None,
         }
     }
 
@@ -169,6 +173,17 @@ impl RebuildContext {
     #[must_use]
     pub fn with_receipts(mut self, receipts: Arc<dyn ReceiptLog>) -> Self {
         self.receipts = Some(receipts);
+        self
+    }
+
+    /// Also restore each row under the hold its owner's record in `moderation` still shows, and
+    /// report the rows that are served although it does.
+    ///
+    /// The ledger says nothing of a hold, so without it a restored photo that was taken down is
+    /// served again.
+    #[must_use]
+    pub fn with_moderation(mut self, moderation: Arc<dyn ModerationStore>) -> Self {
+        self.moderation = Some(moderation);
         self
     }
 }
@@ -204,6 +219,12 @@ pub struct OwnerReport {
     pub restored: Vec<AssetId>,
     /// Rows the index holds that agree with the ledger.
     pub agreed: Vec<AssetId>,
+    /// Restored rows, or in a dry run rows to restore, that the owner's moderation record still
+    /// holds. They come back held.
+    pub held: Vec<AssetId>,
+    /// Rows the index serves although the owner's moderation record still holds them: an earlier
+    /// restore lost the hold. Never overwritten; the operator places it again.
+    pub hold_lost: Vec<AssetId>,
     /// Rows the index holds that disagree with the ledger. Never overwritten.
     pub differs: Vec<RowDifference>,
     /// Rows whose `sync_seq` the ledger cannot prove, numbered above the owner's head.
@@ -250,6 +271,7 @@ impl OwnerReport {
     pub fn has_faults(&self) -> bool {
         self.chain_fault.is_some()
             || !self.differs.is_empty()
+            || !self.hold_lost.is_empty()
             || !self.dangling.is_empty()
             || !self.unusable_manifests.is_empty()
             || !self.foreign_manifests.is_empty()
@@ -399,12 +421,17 @@ struct Accumulated {
     /// The manifest the asset was created under: its album, protocol pin and suite are the
     /// row's for life.
     first: Option<ManifestCore>,
+    /// The account the asset was made by, as the live row has it.
+    created_by: Option<UserId>,
     /// The chain head: the provenance blob's address, the chain-head hash, and its manifest.
     head: Option<(ContentAddress, Option<Hash32>, ManifestCore)>,
     /// A lifecycle op's state change, when one applied.
     state: Option<AssetState>,
     /// A lifecycle op's retention floor, when one applied.
     retention_until: Option<Option<Timestamp>>,
+    /// The deadline that was running before the `delete` at the head, while nothing says that the
+    /// index applied that one: a retry of it may be the one the index applied.
+    unproven_delete: Option<Option<Option<Timestamp>>>,
     /// Addresses the replay named that the store does not hold. Reported when the replay ends,
     /// unless a purge retired the reference first.
     dangling: Vec<ContentAddress>,
@@ -426,6 +453,33 @@ impl Accumulated {
     fn prove(&mut self, sync_seq: u64, album_seq: Option<u64>) {
         self.proven.push(sync_seq);
         self.proven_album.extend(album_seq.filter(|seq| *seq > 0));
+    }
+
+    /// Record who made the asset, when `core` is the manifest it starts at.
+    ///
+    /// The account that uploaded it, which the server authenticated, and not the one the manifest
+    /// names. A re-announced one was only ever read, so it makes nobody but the owner the creator;
+    /// it also starts a lost row anew, so no window from before it is running.
+    fn made(&mut self, owner: &OwnerId, custody: &Custody, core: &ManifestCore) {
+        if self.first.is_some() && !core.action.is_create() {
+            return;
+        }
+        self.created_by = if custody.reannounced {
+            let named = core.created_by_user.to_string();
+            (named == owner.as_str()).then(|| UserId::new(named))
+        } else {
+            Some(UserId::new(custody.upload_user_id.as_str()))
+        };
+        if custody.reannounced {
+            self.state = None;
+            self.retention_until = None;
+        }
+        self.first.get_or_insert_with(|| core.clone());
+    }
+
+    /// The deadline of the delete the asset is in the trash by, if it is there.
+    fn running(&self) -> Option<Option<Timestamp>> {
+        (self.state == Some(AssetState::Tombstoned)).then(|| self.retention_until.flatten())
     }
 
     /// Take the names `core` carries, as the index does when its manifest is applied.
@@ -490,6 +544,8 @@ async fn rebuild_owner(
         chain_fault: chain.fault,
         restored: Vec::new(),
         agreed: Vec::new(),
+        held: Vec::new(),
+        hold_lost: Vec::new(),
         differs: Vec::new(),
         unprovable: Vec::new(),
         incomplete: Vec::new(),
@@ -563,6 +619,11 @@ async fn rebuild_owner(
         }
     }
 
+    let holds = match &context.moderation {
+        Some(moderation) => standing_holds(moderation.as_ref(), owner).await?,
+        None => BTreeMap::new(),
+    };
+
     // Rows the ledger numbered are restored first, each raising the owner's allocator past its
     // number; rows it could not number go last and are numbered by that allocator inside the
     // restore, so they land above every proven number and above anything a live server mints
@@ -587,7 +648,7 @@ async fn rebuild_owner(
             }
             continue;
         }
-        let Some(row) = assemble(owner, &asset, &facts) else {
+        let Some(row) = assemble(owner, &asset, &facts, holds.get(&asset).copied()) else {
             if facts.purged {
                 report.purged.push(asset);
             } else {
@@ -832,7 +893,7 @@ async fn accumulate(
                 }
                 supersede(facts, &address);
                 facts.renamed(&parsed.core);
-                facts.first.get_or_insert_with(|| parsed.core.clone());
+                facts.made(replay.owner, record, &parsed.core);
                 facts.head = Some((address.clone(), record.manifest_sha256, parsed.core));
             }
         }
@@ -951,6 +1012,17 @@ async fn apply_lifecycle(
     };
     // The same op twice — a client retry the index answered as a replay — applies once.
     if *head_address == address {
+        // Unless nothing says that the first try was applied: then this one may be, and it was
+        // received later. The later end of the two is never before the one the index holds.
+        if let Some(running) = facts.unproven_delete {
+            let (_, _, core) = facts.head.as_ref().expect("read above");
+            let retried = deadline_of(replay.owner, op, facts, running, core);
+            let held = facts.retention_until.flatten();
+            facts.retention_until = Some(held.zip(retried).map(|(held, again)| held.max(again)));
+            if op.sync_seq.is_some() {
+                facts.unproven_delete = None;
+            }
+        }
         if let Some(seq) = op.sync_seq {
             facts.prove(seq, op.album_seq);
         }
@@ -1027,8 +1099,11 @@ async fn apply_lifecycle(
             facts.dangling.push(metadata);
         }
     }
+    facts.unproven_delete = None;
     if op.action == OpAction::Delete.as_str() {
-        facts.retention_until = Some(deadline_of(replay.owner, op, facts, &parsed.core));
+        let running = facts.running();
+        facts.unproven_delete = op.sync_seq.is_none().then_some(running);
+        facts.retention_until = Some(deadline_of(replay.owner, op, facts, running, &parsed.core));
         facts.state = Some(AssetState::Tombstoned);
     } else if op.action == OpAction::TrashRestore.as_str() {
         facts.state = Some(AssetState::Visible);
@@ -1044,17 +1119,17 @@ fn deadline_of(
     owner: &OwnerId,
     op: &replay::Lifecycle,
     facts: &Accumulated,
+    running: Option<Option<Timestamp>>,
     delete: &ManifestCore,
 ) -> Option<Timestamp> {
     let (Some(terms), Ok(at)) = (&op.terms, op.recorded_at.parse::<Timestamp>()) else {
         return delete.retention_until.as_deref()?.parse().ok();
     };
-    let first = facts.first.as_ref()?;
     let asked = delete.retention_window();
     terms.deadline(
         owner,
-        Some(&UserId::new(first.created_by_user.to_string())),
-        (facts.state == Some(AssetState::Tombstoned)).then(|| facts.retention_until.flatten()),
+        facts.created_by.as_ref(),
+        running,
         asked.map(|asked| crate::store::deadline(at, asked)),
         at,
     )
@@ -1098,7 +1173,12 @@ async fn quarantine(
 
 /// The row an asset's accumulated facts imply, or `None` when its index tier never landed and
 /// it is not a tombstone.
-fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<AssetRow> {
+fn assemble(
+    owner: &OwnerId,
+    asset: &AssetId,
+    facts: &Accumulated,
+    hold: Option<ServingHold>,
+) -> Option<AssetRow> {
     let (_, chain_head, core) = facts.head.as_ref()?;
     let first = facts.first.as_ref().unwrap_or(core);
     let blobs: Vec<BlobRef> = facts
@@ -1113,10 +1193,7 @@ fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<Ass
         album_id: AlbumId::new(first.album_id.to_string()),
         protocol_version: first.protocol_version.clone(),
         crypto_suite_id: first.crypto_suite_id,
-        created_by: facts
-            .first
-            .as_ref()
-            .map(|first| UserId::new(first.created_by_user.to_string())),
+        created_by: facts.created_by.clone(),
         state: facts.state.unwrap_or(AssetState::Visible),
         blobs,
         first_seq: facts.proven.iter().copied().min(),
@@ -1127,7 +1204,7 @@ fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<Ass
         amk_version: u64::from(core.amk_version.0),
         named: Some(facts.named.clone()),
         superseded: facts.superseded.clone(),
-        hold: None,
+        hold,
         retention_until: facts.retention_until.flatten(),
         created_at: facts.created_at.unwrap_or(Timestamp::UNIX_EPOCH),
         updated_at: facts.updated_at.unwrap_or(Timestamp::UNIX_EPOCH),
@@ -1146,6 +1223,7 @@ async fn compare_or_restore(
     report: &mut OwnerReport,
 ) -> Result<(), RebuildError> {
     let asset = row.asset_id.clone();
+    let held = row.hold.is_some();
     let existing = match context.index.read(&asset).await? {
         Some(existing) => Some(existing),
         None if mode == Mode::DryRun => None,
@@ -1179,8 +1257,18 @@ async fn compare_or_restore(
         }
     };
     match existing {
-        None => report.restored.push(asset),
+        None => {
+            if held {
+                tracing::warn!(%asset, "a restored asset is still held by its owner's moderation record");
+                report.held.push(asset.clone());
+            }
+            report.restored.push(asset);
+        }
         Some(existing) => {
+            if held && existing.hold.is_none() {
+                tracing::warn!(%asset, "an asset is served although its owner's moderation record still holds it");
+                report.hold_lost.push(asset.clone());
+            }
             let facts = differences(&existing, &row);
             if facts.is_empty() {
                 report.agreed.push(asset);

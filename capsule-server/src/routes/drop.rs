@@ -2102,6 +2102,7 @@ fn custody_event(draft: &crate::attestation::ReceiptDraft) -> crate::ledger::Led
         upload_user_id: draft.uploaded_by_user.clone(),
         uploader_device: draft.uploaded_by_device.clone(),
         received_at: draft.received_at.clone(),
+        reannounced: false,
     }
 }
 

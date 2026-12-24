@@ -282,6 +282,11 @@ pub enum LedgerEvent {
         uploader_device: Option<String>,
         /// The server's own clock at the commit, as the receipt will carry it.
         received_at: String,
+        /// Whether a client re-announced the record rather than uploaded the blob. The server then
+        /// read who made the asset in bytes it never judged, so a rebuild takes nobody's word for
+        /// it ([`crate::sync::reannounce`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reannounced: bool,
     },
 
     /// The index recorded a custody event: the sequence number it minted and the receipt it

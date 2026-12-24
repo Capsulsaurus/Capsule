@@ -143,7 +143,7 @@ T2. A share link reaches a blob through the issuing account's assets and applies
 
 T3. A peer that fetches a held asset is told it is gone, since it already knows the asset. A stranger gets the answer for an unknown address.
 
-T4. Bytes are never deleted by a takedown. Storage verification reports a held blob as stored and not retrievable, so a client never releases its only copy on the strength of bytes the server will not serve.
+T4. Bytes are never deleted by a takedown, and not kept by one either: the owner's delete purges them when its window ends (:rule[design/filesystem/server#GC7]). Storage verification reports a held blob as stored and not retrievable, so a client never releases its only copy on the strength of bytes the server will not serve.
 
 T5. Placing a hold lists every other asset that references the bytes, with account and album, and the operator decides each. A hold never extends to one implicitly. A takedown can be reversed, and a legal hold ends with the legal obligation.
 

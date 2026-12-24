@@ -56,6 +56,8 @@ struct Authority {
     writable: Mutex<BTreeMap<(String, String), String>>,
     /// `(user, device)` → when it was revoked.
     devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
+    /// The owner of an album that is not its writer's own.
+    owners: Mutex<BTreeMap<String, Uuid>>,
     /// Whether every question fails, as an unreachable database would.
     down: std::sync::atomic::AtomicBool,
 }
@@ -74,12 +76,24 @@ impl WriteAuthority for Authority {
                 .writable
                 .lock()
                 .map_err(|_| AuthorityError::unavailable("poisoned"))?;
+            let owner = {
+                let owners = self.owners.lock();
+                let owners = owners.map_err(|_| AuthorityError::unavailable("poisoned"))?;
+                owners.get(album.as_str()).map(ToString::to_string)
+            };
+            let owns = owner
+                .as_deref()
+                .is_none_or(|owner| owner == caller.as_str());
             Ok(
                 match writable.get(&(caller.as_str().to_owned(), album.as_str().to_owned())) {
                     Some(pin) => AlbumWriteAccess::Writable {
                         retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
-                        owner_id: OwnerId::new(caller.as_str()),
-                        role: WriteRole::Owner,
+                        owner_id: owner.map_or_else(|| OwnerId::new(caller.as_str()), OwnerId::new),
+                        role: if owns {
+                            WriteRole::Owner
+                        } else {
+                            WriteRole::Member
+                        },
                         protocol_pin: pin.clone(),
                         quiescing_under: None,
                     },
@@ -161,6 +175,7 @@ struct Server {
     authority: Arc<Authority>,
     signer: Arc<LocalAttestationKey>,
     clock: Arc<ManualClock>,
+    moderation: Arc<crate::moderation::InMemoryModeration>,
     upload: UploadContext,
     attestation: AttestationContext,
     /// Whether Alice's directory is in her ledger yet.
@@ -210,6 +225,7 @@ impl Server {
             authority,
             signer,
             clock,
+            moderation: Arc::new(crate::moderation::InMemoryModeration::new()),
             upload,
             attestation,
             directory_ledgered: std::sync::atomic::AtomicBool::new(false),
@@ -269,6 +285,7 @@ impl Server {
             upload: &self.upload,
             attestation: &self.attestation,
             quotas: self.quotas.as_ref(),
+            moderation: self.moderation.as_ref(),
         }
     }
 
@@ -1087,6 +1104,148 @@ async fn a_held_delete_restores_its_row_as_a_tombstone() {
             server.reannounce(alice(), &delete).await,
             Answer::AlreadyIndexed { .. }
         ));
+    }
+}
+
+fn carol() -> Uuid {
+    Uuid::from_u128(11)
+}
+
+impl Asset {
+    /// A record of `action` by `signer` over `prior`, whose delete asks for no time in the trash.
+    fn by(&self, signer: Uuid, prior: Option<&[u8]>, action: Action) -> Vec<u8> {
+        let mut core = self.core(action, prior.map(hash_bytes));
+        core.created_by_user = signer;
+        core.retention_until = (action == Action::Delete).then(|| core.timestamp.clone());
+        self.record(core)
+    }
+}
+
+/// `owner`'s album, in which Alice and Bob write.
+fn shared_album(owner: Uuid) -> Server {
+    let server = Server::new();
+    server.writable(bob(), ALBUM);
+    server.publish_device(bob(), device());
+    let mut owners = server.authority.owners.lock().expect("unpoisoned");
+    owners.insert(ALBUM.to_owned(), owner);
+    drop(owners);
+    server
+}
+
+/// The end of the album's own window, for a delete received now.
+fn albums_window() -> Timestamp {
+    let album = i64::try_from(capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS).expect("fits");
+    at() + jiff::SignedDuration::from_secs(album)
+}
+
+/// The store holds a manifest before the index has judged it, so a writer can leave one there that
+/// names somebody else and asks for no time in the trash, and announce a record of its own on top.
+/// The photo keeps the album's window all the same, whether its row is held or lost, and whoever
+/// the forgery names.
+#[tokio::test]
+async fn a_forged_delete_under_another_writers_head_purges_nobodys_photo_early() {
+    for owner in [alice(), carol()] {
+        for named in [alice(), carol()] {
+            for held in [true, false] {
+                let server = shared_album(owner);
+                let asset = Asset::new("not bobs");
+                asset.hold(&server).await;
+                let create = asset.create();
+                server.store(&create).await;
+                if held {
+                    // As her upload leaves it, with Alice on record as the one who made it.
+                    let elsewhere = shared_album(owner);
+                    asset.hold(&elsewhere).await;
+                    elsewhere.store(&create).await;
+                    elsewhere.reannounce(alice(), &create).await;
+                    let row = elsewhere.index.read(&asset.asset_id()).await.expect("read");
+                    let mut row = row.expect("a row");
+                    row.created_by = Some(UserId::new(alice().to_string()));
+                    server.index.restore(row).await.expect("the row is filed");
+                }
+                let forged = asset.by(named, Some(&create), Action::Delete);
+                server.store(&forged).await;
+                let head = asset.by(bob(), Some(&forged), Action::Delete);
+                let answer = server.reannounce(bob(), &head).await;
+                assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+
+                let row = server.index.read(&asset.asset_id()).await.expect("read");
+                let row = row.expect("a row");
+                assert_eq!(row.state, AssetState::Tombstoned);
+                assert_eq!(
+                    row.retention_until,
+                    Some(albums_window()),
+                    "owner {owner}, forged as {named}, held {held}"
+                );
+            }
+        }
+    }
+}
+
+/// A lost row's `create` is only what the store holds at an address, so nobody but the album's
+/// owner is taken for the photo's creator on the word of one, and a rebuild takes nobody either.
+#[tokio::test]
+async fn a_writer_who_claims_a_lost_photo_does_not_become_its_creator() {
+    let server = shared_album(alice());
+    let asset = Asset::new("claimed");
+    asset.hold(&server).await;
+    let claimed = asset.by(bob(), None, Action::Create);
+    server.store(&claimed).await;
+    let head = asset.by(bob(), Some(&claimed), Action::Delete);
+    let answer = server.reannounce(bob(), &head).await;
+    assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+
+    let row = server.index.read(&asset.asset_id()).await.expect("read");
+    let row = row.expect("a row");
+    assert_eq!(row.created_by, None);
+    assert_eq!(row.retention_until, Some(albums_window()));
+
+    for revived in server.entries(alice()).await {
+        if let LedgerEvent::Custody { reannounced, .. } = revived {
+            assert!(reannounced, "a rebuild has to know that nobody uploaded it");
+        }
+    }
+}
+
+/// Neither the manifest nor the ledger says that a photo was taken down, so a restored row takes
+/// the hold its owner's record still shows, and none that was released.
+#[tokio::test]
+async fn a_photo_that_was_taken_down_comes_back_held() {
+    use crate::index::ServingHold;
+    use crate::moderation::{ModerationAction, ModerationEvent};
+    for (acts, hold) in [
+        (
+            vec![ModerationAction::TakenDown],
+            Some(ServingHold::Takedown),
+        ),
+        (
+            vec![ModerationAction::LegalHold],
+            Some(ServingHold::LegalHold),
+        ),
+        (
+            vec![ModerationAction::TakenDown, ModerationAction::HoldLifted],
+            None,
+        ),
+    ] {
+        let server = Server::new();
+        let asset = Asset::new("held");
+        asset.hold(&server).await;
+        for action in acts {
+            let event = ModerationEvent {
+                user_id: UserId::new(alice().to_string()),
+                action,
+                asset_id: Some(asset.asset_id()),
+                at: at(),
+                reason: None,
+            };
+            let recorded = server.moderation.apply(event, None, server.signer.as_ref());
+            recorded.await.expect("recorded");
+        }
+        let create = asset.create();
+        server.store(&create).await;
+        server.reannounce(alice(), &create).await;
+        let row = server.index.read(&asset.asset_id()).await.expect("read");
+        assert_eq!(row.expect("a row").hold, hold);
     }
 }
 

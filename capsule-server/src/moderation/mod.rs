@@ -59,7 +59,7 @@ use jiff::Timestamp;
 
 use crate::attestation::ReceiptSigner;
 use crate::index::{AssetIndex, HoldOutcome, ServingHold};
-use crate::store::{AlbumId, AssetId, StoreError, StoreFuture, UserId};
+use crate::store::{AlbumId, AssetId, OwnerId, StoreError, StoreFuture, UserId};
 
 /// Whether an account may act.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -501,6 +501,35 @@ impl ModerationContext {
     pub fn store(&self) -> &dyn ModerationStore {
         self.store.as_ref()
     }
+}
+
+/// The assets of `owner` that their moderation record still holds: held, and not released since.
+///
+/// What a restored index row is held by, since neither the owner ledger nor a client's manifest
+/// says that an asset was taken down.
+///
+/// # Errors
+///
+/// [`StoreError`] when the record could not be read.
+pub async fn standing_holds(
+    store: &dyn ModerationStore,
+    owner: &OwnerId,
+) -> Result<BTreeMap<AssetId, ServingHold>, StoreError> {
+    let record = store.events_for_user(&UserId::new(owner.as_str())).await?;
+    let mut holds = BTreeMap::new();
+    for ModerationEvent {
+        action, asset_id, ..
+    } in record.into_iter().map(|recorded| recorded.event)
+    {
+        let Some(asset) = asset_id else { continue };
+        match action {
+            ModerationAction::TakenDown => holds.insert(asset, ServingHold::Takedown),
+            ModerationAction::LegalHold => holds.insert(asset, ServingHold::LegalHold),
+            ModerationAction::HoldLifted => holds.remove(&asset),
+            ModerationAction::Suspended | ModerationAction::Reinstated => None,
+        };
+    }
+    Ok(holds)
 }
 
 /// Why [`require_active`] did not admit a request.

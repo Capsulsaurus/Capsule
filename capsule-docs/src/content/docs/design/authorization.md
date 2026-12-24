@@ -107,7 +107,7 @@ D2. The retention window is signed into the delete manifest and runs from the se
 
 D3. A restore inside the window is itself a signed, audited manifest. The server refuses one that arrives after it.
 
-D4. Only the creating account or the album's owner gets a window shorter than the album's. The server counts a delete by any other account as asking for at least the album's window, never less, and a second delete by one of them never moves a window that is running. The delete itself is accepted, so a member with an older app or another setting still trashes the photo.
+D4. Only the creating account or the album's owner gets a window shorter than the album's. The server counts a delete by any other account as asking for at least the album's window, never less, and a second delete by one of them never moves a window that is running. The delete itself is accepted, so a member with an older app or another setting still trashes the photo. The server takes the deleter from the authenticated request and the creator from the upload. A name it only read in a stored record decides nothing: a delete that somebody else re-announces is by nobody, and a lost asset restored that way has no creator on record unless its `create` names the owner.
 
 :::
 

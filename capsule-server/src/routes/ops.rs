@@ -484,7 +484,7 @@ pub async fn apply_op(
         .map(|asked| crate::store::deadline(now, asked));
     note_a_clock_ahead(&request.manifest_envelope, now);
     let terms = DeleteTerms {
-        by: caller.clone(),
+        by: Some(caller.clone()),
         album_retention_secs: retention_secs,
     };
 

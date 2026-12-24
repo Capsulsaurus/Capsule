@@ -64,7 +64,10 @@ pub enum ModerationCommand {
         act: ActArgs,
     },
 
-    /// Stop serving one asset. No byte is deleted.
+    /// Stop serving one asset. The hold deletes no byte, and keeps none.
+    ///
+    /// An asset its owner deletes is still purged when its time in the trash ends, held or not.
+    /// Copy the bytes first where you must keep them.
     ///
     /// Lists every other asset with the same bytes. None of them is held with it: decide each.
     Hold {
@@ -72,7 +75,8 @@ pub enum ModerationCommand {
         #[arg(value_name = "ASSET_ID")]
         asset: String,
 
-        /// The hold is a legal duty, which lifts only with it, rather than a takedown.
+        /// The hold is a legal duty, which lifts only with it, rather than a takedown. It does not
+        /// keep the bytes either: the owner's delete still purges them.
         #[arg(long)]
         legal: bool,
 

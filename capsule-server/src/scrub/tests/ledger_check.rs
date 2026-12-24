@@ -32,6 +32,7 @@ fn custody(upload: &str, asset: &AssetId) -> LedgerEvent {
         upload_user_id: "scrub-owner".to_owned(),
         uploader_device: None,
         received_at: "2026-01-01T00:00:00Z".to_owned(),
+        reannounced: false,
     }
 }
 

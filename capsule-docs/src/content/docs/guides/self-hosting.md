@@ -440,8 +440,11 @@ reads. `--reason` goes into that record, so leave it out where you may not say w
 - `capsule-server moderation reports` lists the reports other servers filed. A report names a content hash.
 - `capsule-server moderation holders <hash>` lists every photo with those bytes, with its owner and album.
 - `capsule-server moderation hold <asset-id>` stops serving one photo, and `--legal` marks it as a legal duty. It
-  lists the other photos with the same bytes and leaves them as they are: decide each one. No byte is deleted.
-  `release <asset-id>` serves it again.
+  lists the other photos with the same bytes and leaves them as they are: decide each one.
+  `release <asset-id>` serves it again. The hold itself deletes nothing, but it does not keep the bytes either, with
+  or without `--legal`: when the owner deletes the photo, `purge` removes it once its time in the trash ends. If you
+  must preserve it, copy the blob first. A hold that keeps the bytes is not built
+  ([#1718](https://github.com/Capsulsaurus/Capsule/issues/1718)).
 - `capsule-server moderation suspend --email ada@example.org` stops an account from adding and sharing. It keeps
   reading, deleting and signing out. `reinstate` lifts it, and the record keeps both.
 
@@ -494,7 +497,9 @@ verifies the ledgers' signatures.
 1. `capsule-server rebuild` compares the index with the ledgers.
 2. With `serve` stopped, `capsule-server rebuild --apply` restores the rows the index lacks. It
    never overwrites a row the index holds. It re-anchors a ledger that lost its tail, after which
-   the server writes to that owner again.
+   the server writes to that owner again. A photo that the moderation record still holds comes back held, and the
+   report names it. If it names one that is served although the record holds it, place the hold again with
+   `capsule-server moderation hold <asset-id> --apply`.
 3. If the report says a ledger was rewritten, the server refuses that owner's writes until you have
    investigated and run `capsule-server rebuild --apply --accept-rewrites`.
 4. If the report says an entry does not verify under its key, check that `ATTESTATION_KEY_SEED` is
@@ -579,7 +584,8 @@ that way.
 If the database is lost and there is no dump, migrate an empty database and run
 `capsule-server rebuild --apply` over the blob directory. It restores every asset row from the
 owner ledgers. Accounts, published device directories, album membership and share links are in
-the database only, and a rebuild does not restore them.
+the database only, and a rebuild does not restore them. Neither does it restore moderation: without the dump, a photo
+you had taken down is served again until you place the hold once more, so keep a list of held asset ids.
 
 Rehearse this before you trust real data to it, for example by checking with `capsule restore` that
 every original comes back byte for byte. `capsule-e2e/tests/backup_restore_drill.rs` runs the same

@@ -33,6 +33,7 @@ fn custody_event(upload: &str) -> LedgerEvent {
         upload_user_id: "user-1".to_owned(),
         uploader_device: None,
         received_at: "2026-01-01T00:00:00Z".to_owned(),
+        reannounced: false,
     }
 }
 

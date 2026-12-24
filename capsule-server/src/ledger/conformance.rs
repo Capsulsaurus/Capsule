@@ -83,6 +83,7 @@ fn custody(tag: u8) -> LedgerEvent {
         upload_user_id: "uploader".to_owned(),
         uploader_device: Some("device".to_owned()),
         received_at: "2026-10-22T00:00:00Z".to_owned(),
+        reannounced: false,
     }
 }
 

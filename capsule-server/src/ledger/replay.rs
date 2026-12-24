@@ -59,6 +59,8 @@ pub struct Custody {
     pub upload_user_id: String,
     /// The server's clock at the commit.
     pub received_at: String,
+    /// Whether a client re-announced the record rather than uploaded the blob.
+    pub reannounced: bool,
     /// What resolved it.
     pub resolution: Resolution,
 }
@@ -165,6 +167,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                 manifest_sha256,
                 upload_user_id,
                 received_at,
+                reannounced,
                 ..
             } => {
                 open.entry(upload_id.as_str()).or_default().push(out.len());
@@ -178,6 +181,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                     manifest_sha256: *manifest_sha256,
                     upload_user_id: upload_user_id.clone(),
                     received_at: received_at.clone(),
+                    reannounced: *reannounced,
                     resolution: Resolution::Unresolved,
                 });
             }

@@ -2446,7 +2446,7 @@ pub async fn only_the_creator_and_the_owner_shorten_a_window(index: &dyn AssetIn
     let hour = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1);
     let days = 40;
     let terms = |by: UserId| super::DeleteTerms {
-        by,
+        by: Some(by),
         album_retention_secs: days * 24 * 60 * 60,
     };
     let delete = |by: UserId, head, seed| {

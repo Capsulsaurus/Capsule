@@ -5,7 +5,8 @@
 //! running behind, which would close the window early, nor one running ahead, which would hold the
 //! bytes for longer than was asked. A deleter who neither made the asset nor owns the album gets
 //! at least the album's own window, and moves no window that is already running
-//! (design/authorization.md, D4).
+//! (design/authorization.md, D4). So does a delete whose deleter the server never identified: one a
+//! re-announced chain holds under somebody else's head.
 //!
 //! The live index applies the rule inside its transaction. The ledger records what it was given
 //! ([`DeleteTerms`]), so a rebuild reaches the same instant.
@@ -20,19 +21,25 @@ use crate::store::{OwnerId, UserId, deadline};
 /// `delete` is judged with, beside the window it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteTerms {
-    /// The account that signed the record.
-    #[serde(serialize_with = "account_out", deserialize_with = "account_in")]
-    pub by: UserId,
+    /// The account the server took the delete from. `None` when it only read a name in a record
+    /// somebody else announced, which decides nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "account_out",
+        deserialize_with = "account_in"
+    )]
+    pub by: Option<UserId>,
     /// How long the album keeps a deleted asset, in seconds.
     pub album_retention_secs: u64,
 }
 
-fn account_out<S: Serializer>(account: &UserId, to: S) -> Result<S::Ok, S::Error> {
-    to.serialize_str(account.as_str())
+fn account_out<S: Serializer>(account: &Option<UserId>, to: S) -> Result<S::Ok, S::Error> {
+    account.as_ref().map(UserId::as_str).serialize(to)
 }
 
-fn account_in<'de, D: Deserializer<'de>>(from: D) -> Result<UserId, D::Error> {
-    String::deserialize(from).map(UserId::new)
+fn account_in<'de, D: Deserializer<'de>>(from: D) -> Result<Option<UserId>, D::Error> {
+    Ok(Option::<String>::deserialize(from)?.map(UserId::new))
 }
 
 impl DeleteTerms {
@@ -40,15 +47,18 @@ impl DeleteTerms {
     #[must_use]
     pub fn by_owner(owner: &OwnerId) -> Self {
         Self {
-            by: UserId::new(owner.as_str()),
+            by: Some(UserId::new(owner.as_str())),
             album_retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         }
     }
 
     /// Whether the deleter decides the window: it made the asset, or owns the album. An asset
-    /// whose creator is not on record was made by nobody who asks.
+    /// whose creator is not on record was made by nobody who asks, and a deleter who is not on
+    /// record is neither.
     fn decides(&self, owner: &OwnerId, created_by: Option<&UserId>) -> bool {
-        self.by.as_str() == owner.as_str() || created_by == Some(&self.by)
+        self.by
+            .as_ref()
+            .is_some_and(|by| by.as_str() == owner.as_str() || created_by == Some(by))
     }
 
     /// When an asset may be purged after a delete received at `at`, or `None` for never.
@@ -96,7 +106,7 @@ pub(super) fn after_delete(row: &AssetRow, op: &LifecycleOp) -> Option<Timestamp
     );
     tracing::debug!(
         asset = %row.asset_id,
-        by = %op.terms.by,
+        by = ?op.terms.by,
         asked = ?op.retention_until,
         album_secs = op.terms.album_retention_secs,
         ?running,

@@ -16,7 +16,7 @@ fn at(day: i64) -> Timestamp {
 /// days, of an asset `creator` made in an album `owner` owns.
 fn until(by: &str, running: Option<Option<Timestamp>>, asked: Option<i64>) -> Option<Timestamp> {
     let terms = DeleteTerms {
-        by: UserId::new(by),
+        by: Some(UserId::new(by)),
         album_retention_secs: u64::try_from(60 * DAY).unwrap(),
     };
     let creator = UserId::new("creator");
@@ -64,12 +64,34 @@ fn a_second_delete_shortens_and_never_extends() {
 #[test]
 fn an_unknown_creator_decides_nothing() {
     let terms = DeleteTerms {
-        by: UserId::new("creator"),
+        by: Some(UserId::new("creator")),
         album_retention_secs: u64::MAX,
     };
     let owner = OwnerId::new("owner");
     assert_eq!(
         terms.deadline(&owner, None, None, Some(at(101)), at(100)),
         Some(Timestamp::MAX)
+    );
+}
+
+/// A deleter the server did not identify is neither the creator nor the owner, also of an asset
+/// whose creator is not on record either, and the ledger keeps it so.
+#[test]
+fn an_unidentified_deleter_decides_nothing() {
+    let terms = DeleteTerms {
+        by: None,
+        album_retention_secs: u64::try_from(60 * DAY).unwrap(),
+    };
+    let owner = OwnerId::new("owner");
+    let creator = UserId::new("creator");
+    for creator in [None, Some(&creator)] {
+        let until = |running| terms.deadline(&owner, creator, running, Some(at(100)), at(100));
+        assert_eq!(until(None), Some(at(160)));
+        assert_eq!(until(Some(Some(at(170)))), Some(at(170)));
+    }
+    let kept = capsule_core::cbor::to_canonical_vec(&terms).unwrap();
+    assert_eq!(
+        capsule_core::cbor::from_slice::<DeleteTerms>(&kept).unwrap(),
+        terms
     );
 }

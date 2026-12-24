@@ -44,6 +44,19 @@
 //! it signed, with whichever of its metadata and original the store still holds: a delete is
 //! never refused for bytes it makes nobody need.
 //!
+//! # Nobody is taken at a record's word
+//!
+//! The server knows who sent the head and nothing of who signed the records under it: a manifest is
+//! in the store before the index judges it, so a writer can leave one there that names anybody. So
+//! only the caller is taken for the signer of a record, and a delete that names somebody else
+//! decides no window ([`terms_of`]). For the same reason a restored row has no creator on record
+//! unless its `create` names the album's owner, who decides anyway ([`creator_of`]).
+//!
+//! # A hold comes back with its row
+//!
+//! What the owner's moderation record still holds is restored held: a rebuild must not serve a
+//! photo that was taken down.
+//!
 //! # A row that is behind is advanced
 //!
 //! The index may hold the row at an earlier record of the same chain. When the walk back from
@@ -83,6 +96,7 @@ use crate::index::{
     OpBlob, OpOutcome, RestoreOutcome,
 };
 use crate::ledger::{LedgerEvent, manifest};
+use crate::moderation::{ModerationStore, standing_holds};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
 use crate::upload::{AlbumWriteAccess, UploadContext};
@@ -172,6 +186,8 @@ pub struct Reannounce<'a> {
     pub attestation: &'a AttestationContext,
     /// Quota attribution for the restored blobs.
     pub quotas: &'a dyn QuotaStore,
+    /// The moderation record, which says what is still held.
+    pub moderation: &'a dyn ModerationStore,
 }
 
 /// One manifest of the walked chain, newest first.
@@ -273,7 +289,7 @@ pub async fn reannounce(
     if chain.head().manifest.core.action == Action::Delete {
         store_manifest(context.upload, &chain.head().address, bytes).await?;
     }
-    let restore = match assemble(
+    let mut restore = match assemble(
         context.upload,
         &authority,
         album_retention_secs,
@@ -288,6 +304,13 @@ pub async fn reannounce(
             return Ok(Answer::MissingBlobs { asset, missing });
         }
     };
+    let holds = standing_holds(context.moderation, &owner)
+        .await
+        .map_err(|error| Unavailable(format!("read the moderation record: {error}")))?;
+    restore.row.hold = holds.get(&asset).copied();
+    if let Some(hold) = restore.row.hold {
+        tracing::warn!(%asset, %owner, hold = hold.as_str(), "a re-announced asset is still held by its owner's moderation record; restored held");
+    }
 
     commit(
         context,
@@ -514,7 +537,16 @@ async fn assemble(
         .chain([&metadata, &original])
         .collect();
     // A tombstone needs none of the bytes its live asset did.
-    let deleted = head.manifest.core.action == Action::Delete;
+    let now = upload.clock().now();
+    let created_by = creator_of(chain, owner);
+    let retention = deadline_after(
+        chain,
+        authority,
+        album_retention_secs,
+        created_by.as_ref(),
+        now,
+    );
+    let deleted = retention.is_some();
     let mut missing = Vec::new();
     let mut sizes = std::collections::BTreeMap::new();
     for address in wanted {
@@ -556,19 +588,14 @@ async fn assemble(
     ];
     blobs.retain(|blob| sizes.contains_key(&blob.address));
     blobs.sort_by(|a, b| (a.role, a.address.as_str()).cmp(&(b.role, b.address.as_str())));
-    let now = upload.clock().now();
     let core = &head.manifest.core;
-    let first = &chain.create().manifest.core;
-    let created_by = UserId::new(first.created_by_user.to_string());
-    let retention_until =
-        deadline_after(chain, authority, album_retention_secs, &created_by, now).flatten();
     let row = AssetRow {
         asset_id: asset.clone(),
         owner_id: owner.clone(),
         album_id: album.clone(),
         protocol_version: core.protocol_version.clone(),
         crypto_suite_id: core.crypto_suite_id,
-        created_by: Some(created_by),
+        created_by,
         state: if deleted {
             AssetState::Tombstoned
         } else {
@@ -592,7 +619,7 @@ async fn assemble(
             .map(|walked| walked.address.clone())
             .collect(),
         hold: None,
-        retention_until,
+        retention_until: retention.flatten(),
         created_at: now,
         updated_at: now,
     };
@@ -654,7 +681,7 @@ fn deadline_after(
     chain: &Chain,
     authority: &WritePrecondition,
     album_retention_secs: u64,
-    created_by: &UserId,
+    created_by: Option<&UserId>,
     now: Timestamp,
 ) -> Option<Option<Timestamp>> {
     let mut running = None;
@@ -665,7 +692,7 @@ fn deadline_after(
                 let terms = terms_of(authority, album_retention_secs, core);
                 let asked = asked_until(core, now);
                 let owner = &authority.owner;
-                running = Some(terms.deadline(owner, Some(created_by), running, asked, now));
+                running = Some(terms.deadline(owner, created_by, running, asked, now));
             }
             Action::TrashRestore => running = None,
             _ => {}
@@ -674,22 +701,25 @@ fn deadline_after(
     running
 }
 
-/// What the window of a re-announced record is judged with. The server verifies the head's signer
-/// and not those before it, so a record another account signed is taken as neither the creator's
-/// nor the owner's, which can only lengthen the window.
+/// Who a lost asset is recorded as made by: the owner, when its `create` names them, and nobody
+/// otherwise. Those bytes are all that is left to say it and any writer can put some in the store,
+/// while the creator of an asset may shorten its window.
+fn creator_of(chain: &Chain, owner: &OwnerId) -> Option<UserId> {
+    let named = chain.create().manifest.core.created_by_user.to_string();
+    (named == owner.as_str()).then(|| UserId::new(named))
+}
+
+/// What the window of a re-announced record is judged with. The caller is the one account the
+/// server knows, so a record that names another is one whose deleter it did not identify, which can
+/// only lengthen the window.
 fn terms_of(
     authority: &WritePrecondition,
     album_retention_secs: u64,
     record: &ManifestCore,
 ) -> DeleteTerms {
     let signer = record.created_by_user.to_string();
-    let vouched = signer == authority.uploader.as_str() || signer != authority.owner.as_str();
     DeleteTerms {
-        by: if vouched {
-            UserId::new(signer)
-        } else {
-            authority.uploader.clone()
-        },
+        by: (signer == authority.uploader.as_str()).then(|| authority.uploader.clone()),
         album_retention_secs,
     }
 }
@@ -920,6 +950,7 @@ async fn commit(
             upload_user_id: caller.as_str().to_owned(),
             uploader_device: Some(base.manifest.core.created_by_device.to_string()),
             received_at: received_at.clone(),
+            reannounced: true,
         };
         ledger
             .append(owner, event, clock.now(), signer)

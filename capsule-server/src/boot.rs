@@ -869,7 +869,8 @@ impl Stores {
                 keys,
                 self.clock.clone(),
             )
-            .with_receipts(self.receipts.clone()),
+            .with_receipts(self.receipts.clone())
+            .with_moderation(self.moderation.clone()),
             quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),

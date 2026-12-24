@@ -245,9 +245,10 @@ impl Server {
                 content_hash: hash_bytes(bytes),
                 size: bytes.len() as u64,
                 manifest_sha256,
-                upload_user_id: owner.as_str().to_owned(),
+                upload_user_id: SIGNER.to_string(),
                 uploader_device: None,
                 received_at: at().to_string(),
+                reannounced: false,
             },
         )
         .await;
@@ -479,7 +480,7 @@ async fn dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_chan
     assert!(
         server
             .quotas
-            .usage(&UserId::new("alice"))
+            .usage(&UserId::new(SIGNER.to_string()))
             .await
             .expect("usage")
             .used
@@ -510,7 +511,7 @@ async fn a_dry_run_reports_and_writes_nothing() {
     assert_eq!(
         server
             .quotas
-            .usage(&UserId::new("alice"))
+            .usage(&UserId::new(SIGNER.to_string()))
             .await
             .expect("usage")
             .used,
@@ -1084,7 +1085,7 @@ async fn a_rebuild_counts_a_members_window_as_the_index_did() {
     let alice = owner("alice");
     let id = server.publish(&alice, "deleted-by-bob", false).await;
     let terms = crate::index::DeleteTerms {
-        by: UserId::new("bob"),
+        by: Some(UserId::new("bob")),
         album_retention_secs: 90 * 24 * 60 * 60,
     };
     server
@@ -1101,6 +1102,105 @@ async fn a_rebuild_counts_a_members_window_as_the_index_did() {
         .await
         .expect("a pass");
     assert_eq!(rows(&empty).await, original);
+}
+
+/// A delete whose index write failed is sent again as it was, and the live row counts the window
+/// from the try that was applied. So does the rebuilt one, however many tries were ledgered, and a
+/// try after that one, which the index answered as a replay, moves nothing.
+#[tokio::test]
+async fn a_retried_delete_is_never_due_earlier_than_the_index_has_it() {
+    let hour = jiff::SignedDuration::from_hours(1);
+    for (seqs, applied) in [
+        (vec![None, None, Some(3)], 1),
+        (vec![None, Some(3), None, Some(3)], 0),
+        // Nothing says which try was applied, so the last one it can be.
+        (vec![None, None], 1),
+    ] {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "retried", false).await;
+        let head = server.index.read(&id).await.expect("read");
+        let head = head.and_then(|row| row.chain_head).expect("a head");
+        let bytes = op_record(&id, head, Action::Delete);
+        server.store(&bytes).await;
+        let mut tries = 0;
+        for seq in seqs {
+            let event = LedgerEvent::Lifecycle {
+                terms: Some(crate::index::DeleteTerms::by_owner(&alice)),
+                asset_id: id.as_str().to_owned(),
+                action: OpAction::Delete.as_str().to_owned(),
+                manifest_hash: Some(hash_bytes(&bytes)),
+                sync_seq: seq,
+                album_seq: seq,
+            };
+            let received = at() + hour * tries;
+            tries += i32::from(seq.is_none());
+            crate::ledger::AnchoredLedger::new(server.ledger.clone(), server.index.clone())
+                .append(&alice, event, received, &server.signer)
+                .await
+                .expect("an append lands");
+        }
+        server.sign(&alice).await;
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+        report.expect("a pass");
+        let row = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(row.state, AssetState::Tombstoned);
+        assert_eq!(row.retention_until, Some(retention() + hour * applied));
+    }
+}
+
+/// A rebuilt row is under the hold its owner's moderation record still shows, and the report names
+/// it. One that an earlier restore already serves again is a fault the operator is told of.
+#[tokio::test]
+async fn a_photo_that_was_taken_down_is_rebuilt_held() {
+    use crate::index::ServingHold;
+    use crate::moderation::{
+        InMemoryModeration, ModerationAction, ModerationEvent, ModerationStore as _,
+    };
+    let server = Server::new();
+    let alice = owner("alice");
+    let held = server.publish(&alice, "held", false).await;
+    let free = server.publish(&alice, "free", false).await;
+    server.sign(&alice).await;
+    let moderation = Arc::new(InMemoryModeration::new());
+    let event = ModerationEvent {
+        user_id: UserId::new(alice.as_str()),
+        action: ModerationAction::TakenDown,
+        asset_id: Some(held.clone()),
+        at: at(),
+        reason: None,
+    };
+    let recorded = moderation.apply(event, None, &server.signer);
+    recorded.await.expect("recorded");
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let context = server
+        .rebuild_into(index.clone())
+        .with_moderation(moderation);
+    for mode in [Mode::DryRun, Mode::Apply] {
+        let report = rebuild(&context, mode).await.expect("a pass");
+        assert_eq!(
+            report.owners[0].held,
+            std::slice::from_ref(&held),
+            "{mode:?}"
+        );
+        assert!(!report.has_faults());
+    }
+    let hold = async |id| index.read(id).await.expect("read").expect("a row").hold;
+    assert_eq!(hold(&held).await, Some(ServingHold::Takedown));
+    assert_eq!(hold(&free).await, None);
+
+    index.set_hold(&held, None).await.expect("lost");
+    let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+    assert_eq!(report.owners[0].hold_lost, std::slice::from_ref(&held));
+    assert!(report.has_faults());
+    assert_eq!(
+        hold(&held).await,
+        None,
+        "a row that is there is not written"
+    );
 }
 
 #[tokio::test]
@@ -1788,6 +1888,7 @@ async fn a_rebuilt_row_holds_the_original_its_manifest_names() {
                 upload_user_id: owner.as_str().to_owned(),
                 uploader_device: None,
                 received_at: at().to_string(),
+                reannounced: false,
             },
         )
         .await;
