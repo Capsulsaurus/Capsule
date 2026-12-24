@@ -283,7 +283,7 @@ pub trait ModerationStore: std::fmt::Debug + Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Rejected`](crate::store::StoreError::Rejected) if a report with the
+    /// Returns [`StoreError::Rejected`] if a report with the
     /// same `report_id` is already recorded. The id is a fresh UUIDv7 per accepted report, so a
     /// collision is a bug rather than a retry.
     fn file_report(&self, report: FederatedReport) -> StoreFuture<'_, ()>;
@@ -347,7 +347,7 @@ pub trait StandingFacts: std::fmt::Debug + Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`StoreError`](crate::store::StoreError) when the standing could not be read; `write` was
+    /// [`StoreError`] when the standing could not be read; `write` was
     /// then not called.
     fn while_held(
         &self,

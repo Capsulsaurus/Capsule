@@ -181,11 +181,35 @@ pub struct BlocksResponse {
     pub blocks: Vec<BlockResponse>,
 }
 
-/// Why a block could not be read, placed or lifted.
+/// Why the caller's blocks could not be read, or one lifted.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum BlockRejection {
     /// The path does not name an account id.
-    #[error("the account to block is not an account id")]
+    #[error("the path does not name an account id")]
+    #[problem(status = 400, title = "Bad request")]
+    Malformed {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+    /// A store could not answer.
+    #[error("the block could not be recorded or read")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
+}
+
+/// Why an account could not be blocked.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum PlaceBlockRejection {
+    /// The path does not name an account id.
+    #[error("the path does not name an account id")]
     #[problem(status = 400, title = "Bad request")]
     Malformed {
         /// The stable catalog code.
@@ -211,6 +235,15 @@ pub enum BlockRejection {
         #[problem(headers)]
         retry: RetryAfterHeader,
     },
+}
+
+impl From<BlockRejection> for PlaceBlockRejection {
+    fn from(rejection: BlockRejection) -> Self {
+        match rejection {
+            BlockRejection::Malformed { code } => Self::Malformed { code },
+            BlockRejection::Unavailable { code, retry } => Self::Unavailable { code, retry },
+        }
+    }
 }
 
 impl BlockRejection {
@@ -273,7 +306,7 @@ pub async fn block_account(
     Inject(membership): Inject<MembershipContext>,
     Inject(federation): Inject<FederationContext>,
     Path(path): Path<BlockPath>,
-) -> Result<Json<BlockResponse>, BlockRejection> {
+) -> Result<Json<BlockResponse>, PlaceBlockRejection> {
     let user = UserId::new(credential.user.as_str());
     let blocked = BlockRejection::account(&path)?;
     let now = membership.clock().now();
@@ -281,7 +314,7 @@ pub async fn block_account(
     let (since, albums) = match outcome.map_err(|error| BlockRejection::unavailable(&error))? {
         BlockOutcome::Blocked { since, albums } => (since, albums),
         BlockOutcome::Full => {
-            return Err(BlockRejection::Full {
+            return Err(PlaceBlockRejection::Full {
                 code: error_codes::MODERATION_BLOCK_LIST_FULL.into(),
             });
         }

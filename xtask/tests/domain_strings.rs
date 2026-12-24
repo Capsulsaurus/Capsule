@@ -32,6 +32,7 @@ const OTHER: &[(&str, &str)] = &[
     ("capsule-federation-request-v1", "an Ed25519 context"),
     ("capsule-federation-hint-v1", "an Ed25519 context"),
     ("attestation-key-succession/v1", "a record's version field"),
+    ("moderation-entry/v1", "a record's version field"),
     ("asset-manifest/v1", "a record's version field"),
     ("derivative-manifest/v1", "a record's version field"),
     ("storage-attestation/v1", "a record's version field"),

@@ -267,6 +267,7 @@ fn the_contract_lists_every_operation_the_protocol_gate_exempts() {
 const INSTANTS: &[(&str, &str)] = &[
     ("ActivityEventView", "at"),
     ("AssetReceipt", "received_at"),
+    ("BlockResponse", "since"),
     ("CohortView", "first_seen"),
     ("CohortView", "last_seen"),
     ("DeprecationResponse", "announced_at"),

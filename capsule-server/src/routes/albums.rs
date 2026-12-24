@@ -69,7 +69,8 @@ pub struct ProvisionAlbumResponse {
     /// The protocol date the album is pinned to — the server's, fixed at creation.
     pub protocol_version: String,
     /// How long the album keeps a deleted photo by default, in seconds, as fixed at creation.
-    pub retention_secs: u64,
+    /// Absent from a server that predates it.
+    pub retention_secs: Option<u64>,
     /// Whether this call created the album. Advisory; both answers mean the same thing.
     pub created: bool,
 }
@@ -246,7 +247,7 @@ fn describe(record: &AlbumRecord, created: bool) -> ProvisionAlbumResponse {
     ProvisionAlbumResponse {
         album_id: record.album_id.as_str().to_owned(),
         protocol_version: record.protocol_version.clone(),
-        retention_secs: record.retention_secs,
+        retention_secs: Some(record.retention_secs),
         created,
     }
 }
