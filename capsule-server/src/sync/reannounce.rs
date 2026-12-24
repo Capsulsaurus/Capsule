@@ -18,8 +18,9 @@
 //!   caller's own devices signed;
 //! - the caller may write to the manifest's album, and the manifest carries the album's pin
 //!   (invariant 6);
-//! - `created_by_device` is in the caller's published directory, added no later than the
-//!   manifest's timestamp (invariant 7).
+//! - `created_by_device` is listed and unrevoked in the caller's directory in force now, because
+//!   now is when the server receives it (invariant 7). A manifest a since-revoked device signed is
+//!   refused: nothing it carries proves which came first.
 //!
 //! The clock-drift check (invariant 8) is deliberately not run: a manifest being re-announced is
 //! old by definition. Signatures are not checked, as they are not on an upload: the server is
@@ -310,25 +311,18 @@ async fn authorize(
         tracing::debug!(%asset, %album, "the manifest's pin is not the album's");
         return Ok(None);
     }
-    let added_at = upload
+    let signer = upload
         .authority()
-        .device_added_at(caller, head.core.created_by_device)
+        .device_in_force(caller, head.core.created_by_device)
         .await
         .map_err(|error| Unavailable(error.to_string()))?;
-    let signed_at = head.core.timestamp.parse::<Timestamp>().ok();
-    match (added_at, signed_at) {
-        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(WritePrecondition {
-            uploader: caller.clone(),
-            device: head.core.created_by_device,
-            album: album.clone(),
-            owner: owner_id,
-            protocol_pin,
-        })),
-        _ => {
-            tracing::debug!(%asset, "the signing device is not in the caller's directory at the manifest's time");
-            Ok(None)
-        }
-    }
+    Ok(signer.map(|signer| WritePrecondition {
+        uploader: caller.clone(),
+        device: signer.device(),
+        album: album.clone(),
+        owner: owner_id,
+        protocol_pin,
+    }))
 }
 
 /// The answer for an asset the index already holds.

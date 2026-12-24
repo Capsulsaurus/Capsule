@@ -1501,9 +1501,9 @@ async fn revalidate(
 
     let device =
         super::envelope::created_by_device(&envelope).map_err(FinalizeFailure::EnvelopeRejected)?;
-    let Some(device_added_at) = context
+    let Some(signer) = context
         .authority()
-        .device_added_at(&record.upload_user_id, device)
+        .device_in_force(&record.upload_user_id, device)
         .await
         .map_err(|error| FinalizeFailure::Unavailable(error.to_string()))?
     else {
@@ -1517,7 +1517,7 @@ async fn revalidate(
         &GateContext {
             policy: context.policy(),
             album_pin: &protocol_pin,
-            device_added_at,
+            signer,
             server_clock: context.clock().now(),
         },
     )

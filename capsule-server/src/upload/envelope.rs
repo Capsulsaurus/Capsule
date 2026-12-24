@@ -26,8 +26,8 @@
 //! # What the gate cannot answer alone
 //!
 //! Two invariants are facts about durable state rather than about the request — the album's
-//! write capability and pin (6) and the device's directory `added_at` (7). They arrive
-//! through [`WriteAuthority`](super::WriteAuthority) and are *arguments* to this module, which
+//! write capability and pin (6) and whether the device is in the directory in force (7). They
+//! arrive through [`WriteAuthority`](super::WriteAuthority) and are *arguments* to this module, which
 //! keeps it pure and directly unit-testable.
 
 use capsule_core::crypto::hash::Hash32;
@@ -45,6 +45,7 @@ use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::authority::DeviceInForce;
 use super::policy::{UploadPolicy, as_rfc3339};
 use crate::store::BlobRole;
 
@@ -157,8 +158,9 @@ pub struct GateContext<'a> {
     pub policy: &'a UploadPolicy,
     /// The album's own protocol pin — never the request's own value.
     pub album_pin: &'a str,
-    /// When the writing device entered the uploader's published directory (invariant 7).
-    pub device_added_at: Timestamp,
+    /// The writing device, judged by the uploader's directory in force (invariant 7). The battery
+    /// holds the envelope to naming this device and no other.
+    pub signer: DeviceInForce,
     /// The server's trusted clock (invariant 8).
     pub server_clock: Timestamp,
 }
@@ -191,7 +193,8 @@ pub enum GateReject {
     EnvelopeMismatch(&'static str),
     /// Invariant 6: the album's pin is not the version this write is under.
     AlbumPinMismatch,
-    /// Invariant 7: the writing device's `added_at` postdates the manifest.
+    /// Invariant 7: the directory in force does not list the writing device, or lists it as
+    /// revoked.
     DeviceNotAuthorized,
     /// Invariant 8: the manifest timestamp is unparseable or grossly drifted.
     TimestampOutOfRange,
@@ -229,7 +232,7 @@ pub fn check_create(
     check_shared(declared, envelope, context)?;
 
     // Invariants 2, 6, 7, 8, 17, 18 over the reconstructed core.
-    let core = build_manifest_core(envelope)?;
+    let core = build_manifest_core(envelope, context)?;
     if !core.action.is_create() {
         return Err(GateReject::ActionNotAllowed);
     }
@@ -403,7 +406,7 @@ pub fn check_replace(
 ) -> Result<(), GateReject> {
     check_shared(declared, envelope, context)?;
 
-    let core = build_manifest_core(envelope)?;
+    let core = build_manifest_core(envelope, context)?;
     if core.action != Action::Replace {
         return Err(GateReject::ActionNotAllowed);
     }
@@ -428,9 +431,8 @@ pub fn check_replace(
     // two predicates are vacuous rather than skipped. The moment `replace` is accepted that
     // stops being true, which is the trap: leaving them `None` here would
     // compare a real `prior_provenance_hash` against nothing and refuse every replace.
-    let device_added_at = as_rfc3339(context.device_added_at);
     let server_clock = as_rfc3339(context.server_clock);
-    let mut ctx = envelope_context(context, &device_added_at, &server_clock);
+    let mut ctx = envelope_context(context, &server_clock);
     ctx.stored_chain_head = core.prior_provenance_hash;
     ctx.stored_amk_version = Some(core.amk_version.0);
     map_reject(check_manifest_envelope(&core, &ctx))
@@ -446,7 +448,7 @@ pub fn check_finalize(
     envelope: &ManifestEnvelope,
     context: &GateContext<'_>,
 ) -> Result<(), GateReject> {
-    let core = build_manifest_core(envelope)?;
+    let core = build_manifest_core(envelope, context)?;
     if core.action.is_create() {
         return run_battery(&core, context);
     }
@@ -455,9 +457,8 @@ pub fn check_finalize(
     // pass-through this would refuse every replace at finalization — the two `None`s being
     // correct for a create and wrong the moment a second action rides this surface, which is the
     // trap, and the shape it takes when only half of it is fixed.
-    let device_added_at = as_rfc3339(context.device_added_at);
     let server_clock = as_rfc3339(context.server_clock);
-    let mut ctx = envelope_context(context, &device_added_at, &server_clock);
+    let mut ctx = envelope_context(context, &server_clock);
     ctx.stored_chain_head = core.prior_provenance_hash;
     ctx.stored_amk_version = Some(core.amk_version.0);
     map_reject(check_manifest_envelope(&core, &ctx))
@@ -505,7 +506,7 @@ pub fn check_op(
     // does not carry.
     check_suite(envelope.crypto_suite_id).map_err(|_| GateReject::UnknownCryptoSuite)?;
 
-    let core = build_manifest_core(envelope)?;
+    let core = build_manifest_core(envelope, context)?;
     // Invariant 16, this surface's half. `create` and `replace` both move blob bytes and are
     // therefore uploads; every other action in the closed enum belongs here. Written as an
     // allow-list so that a new action added to core's enum fails here rather than silently
@@ -531,9 +532,8 @@ pub fn check_op(
         return Err(GateReject::EnvelopeMismatch("derivative_format"));
     }
 
-    let device_added_at = as_rfc3339(context.device_added_at);
     let server_clock = as_rfc3339(context.server_clock);
-    let mut ctx = envelope_context(context, &device_added_at, &server_clock);
+    let mut ctx = envelope_context(context, &server_clock);
     // The pass-through described above. Written as an assignment rather than folded into
     // `envelope_context` so that it is visible at the one call site it applies to.
     ctx.stored_chain_head = core.prior_provenance_hash;
@@ -579,18 +579,11 @@ fn check_consistency(
 
 /// The shared battery's context, rendered from this module's own.
 ///
-/// The two instants are rendered by the caller and borrowed here, because
-/// [`EnvelopeContext`] borrows its text: the predicates it runs compare timestamps that
-/// arrive as text on the wire, so the server's own `jiff` readings are rendered once, at this
-/// seam, and nowhere else.
-fn envelope_context<'a>(
-    context: &GateContext<'a>,
-    device_added_at: &'a str,
-    server_clock: &'a str,
-) -> EnvelopeContext<'a> {
+/// The clock is rendered by the caller and borrowed here, because [`EnvelopeContext`] borrows its
+/// text: the drift predicate compares it with a timestamp that arrives as text on the wire.
+fn envelope_context<'a>(context: &GateContext<'a>, server_clock: &'a str) -> EnvelopeContext<'a> {
     EnvelopeContext {
         album_pin: context.album_pin,
-        device_added_at,
         server_clock,
         drift_days: context.policy.drift_days(),
         stored_chain_head: None,
@@ -598,13 +591,12 @@ fn envelope_context<'a>(
     }
 }
 
-/// Run the shared keyless battery over `core`, rendering the context's instants.
+/// Run the shared keyless battery over `core`, rendering the context's clock.
 fn run_battery(core: &ManifestCore, context: &GateContext<'_>) -> Result<(), GateReject> {
-    let device_added_at = as_rfc3339(context.device_added_at);
     let server_clock = as_rfc3339(context.server_clock);
     map_reject(check_manifest_envelope(
         core,
-        &envelope_context(context, &device_added_at, &server_clock),
+        &envelope_context(context, &server_clock),
     ))
 }
 
@@ -615,7 +607,10 @@ fn run_battery(core: &ManifestCore, context: &GateContext<'_>) -> Result<(), Gat
 /// because a value the battery never reads must not look like one the server knows. The
 /// load-bearing wire fields are *parsed* here, so a malformed `action`, `key_mode` or
 /// `prior_provenance_hash` is a named `envelope_mismatch` rather than a silent default.
-fn build_manifest_core(envelope: &ManifestEnvelope) -> Result<ManifestCore, GateReject> {
+fn build_manifest_core(
+    envelope: &ManifestEnvelope,
+    context: &GateContext<'_>,
+) -> Result<ManifestCore, GateReject> {
     let key_mode: KeyMode =
         parse_wire_enum(&envelope.key_mode).ok_or(GateReject::EnvelopeMismatch("key_mode"))?;
     let action: Action =
@@ -627,10 +622,11 @@ fn build_manifest_core(envelope: &ManifestEnvelope) -> Result<ManifestCore, Gate
         ),
         None => None,
     };
-    // Parsed but not carried into the core: the battery does not read it, and invariant 7
-    // resolves the device through the authority long before this point. Parsing it here is
-    // what makes "the manifest names a device" a checkable claim rather than a string.
-    let _ = created_by_device(envelope)?;
+    // Invariant 7. The directory in force was asked about one device, and the envelope must name
+    // that one: a verdict on another device says nothing about this write.
+    if created_by_device(envelope)? != context.signer.device() {
+        return Err(GateReject::DeviceNotAuthorized);
+    }
 
     Ok(ManifestCore {
         version: ASSET_MANIFEST_VERSION.into(),
@@ -663,8 +659,7 @@ fn build_manifest_core(envelope: &ManifestEnvelope) -> Result<ManifestCore, Gate
 
 /// The device the manifest says wrote it, as a `Uuid`.
 ///
-/// Public because invariant 7's *other* half — asking the directory when that device was
-/// added — happens in the route, and both halves must name the same device.
+/// Public because the caller asks the directory in force about it before the battery runs.
 pub fn created_by_device(envelope: &ManifestEnvelope) -> Result<Uuid, GateReject> {
     Uuid::parse_str(&envelope.created_by_device)
         .ok()
@@ -678,7 +673,6 @@ fn map_reject(result: Result<(), EnvelopeReject>) -> Result<(), GateReject> {
         Ok(()) => Ok(()),
         Err(EnvelopeReject::UnknownSuite) => Err(GateReject::UnknownCryptoSuite),
         Err(EnvelopeReject::AlbumPinMismatch) => Err(GateReject::AlbumPinMismatch),
-        Err(EnvelopeReject::DeviceAddedAfter) => Err(GateReject::DeviceNotAuthorized),
         Err(EnvelopeReject::TimestampUnsane) => Err(GateReject::TimestampOutOfRange),
         // A create carrying a chain position is a contradiction of the action it declares:
         // there is nothing for a first write to continue from.

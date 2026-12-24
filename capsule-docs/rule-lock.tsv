@@ -373,7 +373,7 @@ design/core/crypto/payloads	T4	7fd4f20ccaa239e5
 design/core/crypto/signature-coverage	C1	97d8ffee7bdd8724
 design/core/crypto/signature-coverage	C2	71161e3608cad23b
 design/core/crypto/signature-coverage	C3	eabf0feaa6058611
-design/core/crypto/signature-coverage	C4	d47b33cbb6435249
+design/core/crypto/signature-coverage	C4	cbe9f484476dce70
 design/core/crypto/signature-coverage	C5	812b6f171694e1cd
 design/core/crypto/signature-coverage	C6	6f1b4c904df3507b
 design/core/crypto/signature-coverage	C7	c4c17a402d09c286
@@ -1969,7 +1969,7 @@ design/threat-model/schema-rules	F9	a01363f27a29bd91
 design/threat-model/schema-rules	F10	e11c9e0d3ceb2aed
 design/threat-model/schema-rules	F11	a4bee9ef85a72e5f
 design/threat-model/schema-rules	F12	470057817fc219ec
-design/threat-model/schema-rules	T1	dfb1c958c725458a
+design/threat-model/schema-rules	T1	de41876227d6d94d
 design/threat-model/schema-rules	T2	2bd03296a1ed7bef
 design/threat-model/schema-rules	T3	5f7b91607c376d7a
 design/threat-model/validation	A1	b039c494ef115404
@@ -2012,7 +2012,7 @@ design/threat-model/validation	invariant-3	c6a6faa6970a00ff
 design/threat-model/validation	invariant-4	22d80227f77a7e31
 design/threat-model/validation	invariant-5	744d9ab9efbfe1dd
 design/threat-model/validation	invariant-6	e4e94adaeb75aeed
-design/threat-model/validation	invariant-7	b4142fa47a928772
+design/threat-model/validation	invariant-7	b0f88bd3719a0eb9
 design/threat-model/validation	invariant-8	72f601469ad017e1
 design/threat-model/validation	invariant-9	508426ddcd103d10
 design/threat-model/validation	invariant-10	460de631446ea6a1

@@ -164,4 +164,3 @@ Closed epochs are not tested, because they are unbuilt.
 
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): closed epochs.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): the MLS authority and its committer checks.
-- [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

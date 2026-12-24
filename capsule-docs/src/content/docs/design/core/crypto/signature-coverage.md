@@ -64,7 +64,7 @@ C2. An address fixes the header under it, so a manifest holder checks both witho
 
 C3. The signer is the device that sealed. Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires it to be in the uploader's own directory.
 
-C4 (planned #1483, #1533). No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote. Both do today ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
+C4. No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 
 C5. The signed `version` is judged before another field is relied on. A newer asset manifest is held verbatim, an older or malformed one is refused, and a derivative manifest of any other version is refused.
 
@@ -165,4 +165,4 @@ Not tested: a leaf binding a receiver must refuse, and a derivative manifest no 
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): MLS.
-- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.
+- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.

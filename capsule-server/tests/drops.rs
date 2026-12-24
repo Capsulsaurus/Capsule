@@ -1661,6 +1661,34 @@ async fn an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop
     );
 }
 
+/// Invariant 7 on this surface: the directory in force refuses the adopter's revoked device, and a
+/// manifest dated back to when the device was good changes nothing (#1483).
+#[tokio::test]
+async fn an_adoption_signed_by_a_revoked_device_is_refused_and_keeps_the_drop() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (drop_id, bytes, mut manifest) = pending_drop(&fixture, &bearer).await;
+    fixture
+        .authority
+        .revoke_device(&support::user(), support::device());
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    manifest["manifest_envelope"]["timestamp"] = (now - jiff::SignedDuration::from_hours(24 * 7))
+        .to_string()
+        .into();
+
+    let problem = adopt(
+        &fixture,
+        &bearer,
+        &drop_id,
+        &bytes,
+        &manifest["manifest_envelope"],
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(problem["code"], "error.drop.adoption_refused");
+    assert_drop_kept(&fixture, &bearer).await;
+}
+
 #[tokio::test]
 async fn an_adoption_whose_asset_id_is_not_the_signed_file_id_is_refused_and_keeps_the_drop() {
     // The signed manifest's `file_id` is the asset id; `asset_id` only restates it. An adoption

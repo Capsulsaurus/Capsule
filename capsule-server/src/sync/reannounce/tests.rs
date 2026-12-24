@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
-use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
+use capsule_core::crypto::keys::{AmkVersion, DeviceDirectory, HybridSigningKey};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceRecord,
 };
@@ -25,7 +25,9 @@ use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{InMemoryLedger, OwnerLedger as _};
 use crate::quota::InMemoryQuota;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
-use crate::upload::{AuthorityError, AuthorityFuture, UploadPolicy, WriteAuthority, WriteRole};
+use crate::upload::{
+    AuthorityError, AuthorityFuture, DeviceInForce, UploadPolicy, WriteAuthority, WriteRole,
+};
 
 const ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e70";
 const OTHER_ALBUM: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e71";
@@ -52,8 +54,8 @@ fn device() -> Uuid {
 struct Authority {
     /// `(caller, album)` pairs that may write, with the album's pin.
     writable: Mutex<BTreeMap<(String, String), String>>,
-    /// `(user, device)` → added at.
-    devices: Mutex<BTreeMap<(String, Uuid), Timestamp>>,
+    /// `(user, device)` → when it was revoked.
+    devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// Whether every question fails, as an unreachable database would.
     down: std::sync::atomic::AtomicBool,
 }
@@ -86,27 +88,41 @@ impl WriteAuthority for Authority {
         })
     }
 
-    fn device_added_at<'a>(
-        &'a self,
-        user: &'a UserId,
-        device: Uuid,
-    ) -> AuthorityFuture<'a, Option<Timestamp>> {
-        Box::pin(async move {
-            let devices = self
-                .devices
-                .lock()
-                .map_err(|_| AuthorityError::unavailable("poisoned"))?;
-            Ok(devices.get(&(user.as_str().to_owned(), device)).copied())
-        })
-    }
-
     fn device_directory<'a>(
         &'a self,
-        _user: &'a UserId,
-    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
-        // Re-announcement re-indexes manifests through its own checks and never finalizes an
-        // upload, so the signer check that reads this is never reached here.
-        Box::pin(async move { Ok(None) })
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<DeviceDirectory>> {
+        Box::pin(async move { Ok(self.directory(user)) })
+    }
+}
+
+impl Authority {
+    /// `user`'s directory in force, as the devices recorded for them make it.
+    fn directory(&self, user: &UserId) -> Option<DeviceDirectory> {
+        let devices = self.devices.lock().expect("no case panics holding it");
+        let listed: Vec<_> = devices
+            .iter()
+            .filter(|((holder, _), _)| holder == user.as_str())
+            .map(|((_, device), revoked_at)| {
+                crate::ledger::directory::tests::device(
+                    *device,
+                    &HybridSigningKey::from_seed64(&[1; 64]),
+                    // Later than every manifest here, so nothing passes by reading it.
+                    "2999-01-01T00:00:00Z",
+                    revoked_at.as_deref(),
+                )
+            })
+            .collect();
+        if listed.is_empty() {
+            return None;
+        }
+        let document = crate::ledger::directory::tests::document(
+            &HybridSigningKey::from_seed64(&[3; 64]),
+            Uuid::parse_str(user.as_str()).expect("a uuid"),
+            1,
+            listed,
+        );
+        Some(capsule_core::cbor::from_slice(&document).expect("a directory decodes"))
     }
 }
 
@@ -118,10 +134,13 @@ impl AuthorityFacts for Authority {
         write: &mut dyn FnMut(Result<(), AuthorityFault>),
     ) -> Result<(), crate::store::StoreError> {
         let writable = self.writable.lock().expect("no case panics holding it");
-        let devices = self.devices.lock().expect("no case panics holding it");
+        let device = DeviceInForce::judge(
+            self.directory(&authority.uploader).as_ref(),
+            authority.device,
+        );
         let uploader = authority.uploader.as_str().to_owned();
         let album = (uploader.clone(), authority.album.as_str().to_owned());
-        write(if !devices.contains_key(&(uploader, authority.device)) {
+        write(if device.is_err() {
             Err(AuthorityFault::DeviceNotAuthorized)
         } else if writable.get(&album) != Some(&authority.protocol_pin) {
             Err(AuthorityFault::AlbumNotWritable)
@@ -195,7 +214,7 @@ impl Server {
             directory_ledgered: std::sync::atomic::AtomicBool::new(false),
         };
         server.writable(alice(), ALBUM);
-        server.publish_device(alice(), device(), Timestamp::UNIX_EPOCH);
+        server.publish_device(alice(), device());
         server
     }
 
@@ -207,12 +226,12 @@ impl Server {
             .insert((user.to_string(), album.to_owned()), PIN.to_owned());
     }
 
-    fn publish_device(&self, user: Uuid, device: Uuid, added_at: Timestamp) {
+    fn publish_device(&self, user: Uuid, device: Uuid) {
         self.authority
             .devices
             .lock()
             .expect("unpoisoned")
-            .insert((user.to_string(), device), added_at);
+            .insert((user.to_string(), device), None);
     }
 
     /// Ledger Alice's published directory once, before anything of hers, as her publish did: a
@@ -782,7 +801,7 @@ async fn a_head_whose_predecessor_the_store_lacks_names_it() {
 async fn a_manifest_another_account_signed_is_refused() {
     let server = Server::new();
     server.writable(bob(), ALBUM);
-    server.publish_device(bob(), device(), Timestamp::UNIX_EPOCH);
+    server.publish_device(bob(), device());
     let asset = Asset::new("alices");
     asset.hold(&server).await;
     let create = asset.create();
@@ -859,12 +878,11 @@ async fn write_authority_is_decided_as_an_upload_decides_it() {
         }
     ));
 
-    // The device was added after the manifest was signed.
+    // The device is revoked in the directory in force now, whatever the manifest's own time says.
     let server = Server::new();
-    server.publish_device(
-        alice(),
-        device(),
-        at() + jiff::SignedDuration::from_hours(1),
+    server.authority.devices.lock().expect("unpoisoned").insert(
+        (alice().to_string(), device()),
+        Some("2999-01-01T00:00:00Z".to_owned()),
     );
     assert!(matches!(
         server.reannounce(alice(), &create).await,

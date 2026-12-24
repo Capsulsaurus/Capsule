@@ -50,8 +50,8 @@
 //!    owner-or-writer-member for *this caller* on *this album*, and a reader, a former member and
 //!    a stranger get one indistinguishable `403`;
 //! 3. **invariant 7, both halves** — `created_by_user` must be the caller, and
-//!    `created_by_device` must be a device in that caller's **own** published directory with an
-//!    `added_at` preceding the manifest. The account half stops a member attributing a write to
+//!    `created_by_device` must be listed and unrevoked in that caller's **own** device directory,
+//!    in the version in force as the request is received. The account half stops a member attributing a write to
 //!    another account; the device half is the one an attacker cannot satisfy by editing a field,
 //!    because a device id in your directory is not something another account can borrow.
 //!
@@ -373,9 +373,9 @@ pub async fn apply_op(
     // Invariant 7.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(OpRejection::from_gate)?;
-    let Some(device_added_at) = upload
+    let Some(signer) = upload
         .authority()
-        .device_added_at(&caller, device)
+        .device_in_force(&caller, device)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for a device");
@@ -395,7 +395,7 @@ pub async fn apply_op(
         &GateContext {
             policy: upload.policy(),
             album_pin: &protocol_pin,
-            device_added_at,
+            signer,
             server_clock: now,
         },
     )

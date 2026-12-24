@@ -1164,13 +1164,13 @@ async fn open_session(
         });
     }
 
-    // Invariant 7: the device the manifest names must be in the uploader's published
-    // directory, and the battery compares the moment it was admitted against the manifest.
+    // Invariant 7: the device the manifest names is judged by the uploader's directory in force
+    // now, as the request is received.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(CreateRejection::from_gate)?;
-    let Some(device_added_at) = upload
+    let Some(signer) = upload
         .authority()
-        .device_added_at(uploader, device)
+        .device_in_force(uploader, device)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for a device");
@@ -1194,7 +1194,7 @@ async fn open_session(
     let gate_context = GateContext {
         policy: upload.policy(),
         album_pin: &protocol_pin,
-        device_added_at,
+        signer,
         server_clock: now,
     };
     // What the index transaction decides again (invariant 15).

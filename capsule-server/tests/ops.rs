@@ -690,9 +690,7 @@ async fn with_bob(role: Option<capsule_server::membership::MemberRole>) -> (Fixt
     let fixture = Fixture::working();
     publish(&fixture).await;
     let bob = capsule_server::store::UserId::new(BOB);
-    fixture
-        .authority
-        .add_device(&bob, bobs_device(), fixture.clock.now());
+    fixture.authority.add_device(&bob, bobs_device());
     if let Some(role) = role {
         fixture.authority.share(&album(), &bob, role);
     }

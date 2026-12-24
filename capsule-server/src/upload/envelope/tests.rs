@@ -53,11 +53,35 @@ fn policy() -> UploadPolicy {
     UploadPolicy::default()
 }
 
+/// The envelope's own device, as a directory in force that lists it answers.
+fn signer(envelope: &ManifestEnvelope) -> DeviceInForce {
+    use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore, HybridSigningKey};
+
+    let device = created_by_device(envelope).expect("the envelope names a device");
+    let key = HybridSigningKey::from_seed64(&[1; 64]);
+    let directory = DirectoryCore {
+        user_id: Uuid::from_u128(1),
+        directory_version: 1,
+        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        devices: vec![DeviceEntry {
+            device_id: device,
+            dsk_public: key.verifying_key(),
+            dek_public: None,
+            added_at: "2026-01-01T00:00:00Z".to_owned(),
+            revoked_at: None,
+            unknown: Default::default(),
+        }],
+        unknown: Default::default(),
+    }
+    .sign(&key);
+    DeviceInForce::judge(Some(&directory), device).expect("the device is listed")
+}
+
 fn context(policy: &UploadPolicy) -> GateContext<'_> {
     GateContext {
         policy,
         album_pin: PROTOCOL_VERSION,
-        device_added_at: at("2026-05-30T00:00:00Z"),
+        signer: signer(&envelope()),
         server_clock: at("2026-05-31T01:00:00Z"),
     }
 }
@@ -577,18 +601,20 @@ fn invariant_6_compares_the_request_against_the_albums_pin_not_its_own() {
     );
 }
 
+/// The verdict in the context is on one device, so an envelope naming another one is refused.
 #[test]
-fn invariant_7_refuses_a_device_the_directory_admitted_later() {
+fn invariant_7_refuses_an_envelope_naming_another_device_than_the_one_judged() {
     let policy = policy();
-    let envelope = envelope();
+    let mut envelope = envelope();
+    let context = context(&policy);
+    envelope.created_by_device = Uuid::from_u128(0xBAD).to_string();
     let view = declared(&envelope, BlobRole::Original);
-
-    let admitted_after = GateContext {
-        device_added_at: at("2026-06-01T00:00:00Z"),
-        ..context(&policy)
-    };
     assert_eq!(
-        check_create(&view, &envelope, &admitted_after),
+        check_create(&view, &envelope, &context),
+        Err(GateReject::DeviceNotAuthorized)
+    );
+    assert_eq!(
+        check_finalize(&envelope, &context),
         Err(GateReject::DeviceNotAuthorized)
     );
 }
@@ -633,17 +659,6 @@ fn finalization_re_runs_the_battery_against_the_moment_it_runs_at() {
     assert_eq!(
         check_finalize(&envelope, &closed),
         Err(GateReject::AlbumPinMismatch)
-    );
-
-    // The device left the directory since creation — the authority answers with a floor
-    // that postdates the manifest.
-    let revoked = GateContext {
-        device_added_at: at("2026-06-01T00:00:00Z"),
-        ..context(&policy)
-    };
-    assert_eq!(
-        check_finalize(&envelope, &revoked),
-        Err(GateReject::DeviceNotAuthorized)
     );
 }
 

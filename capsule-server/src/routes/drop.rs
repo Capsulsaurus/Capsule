@@ -1824,9 +1824,9 @@ async fn adopt_claimed(
     // Invariant 7, unchanged.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(|_| AdoptRejection::refused("the manifest names no usable device"))?;
-    let Some(device_added_at) = upload
+    let Some(signer) = upload
         .authority()
-        .device_added_at(owner, device)
+        .device_in_force(owner, device)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for a device");
@@ -1853,7 +1853,7 @@ async fn adopt_claimed(
         &crate::upload::envelope::GateContext {
             policy: upload.policy(),
             album_pin: &protocol_pin,
-            device_added_at,
+            signer,
             server_clock: drops.clock().now(),
         },
     )
