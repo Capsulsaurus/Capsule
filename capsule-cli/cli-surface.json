@@ -366,7 +366,7 @@
               "takes_value": false
             },
             {
-              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
               "id": "path_cost",
               "long": "path-cost",
               "positional": false,
@@ -1290,7 +1290,7 @@
               "takes_value": false
             },
             {
-              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
               "id": "path_cost",
               "long": "path-cost",
               "positional": false,
@@ -1974,7 +1974,7 @@
               "takes_value": false
             },
             {
-              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
               "id": "path_cost",
               "long": "path-cost",
               "positional": false,
@@ -4004,7 +4004,16 @@
           "takes_value": false
         },
         {
-          "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+          "help": "Send previews and originals over this connection whatever it costs, this once. Without it they wait on a metered or data-saving connection, unless 'capsule network set backup' allows them. Low power and heat still hold them back",
+          "id": "spend_data",
+          "long": "spend-data",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
           "id": "path_cost",
           "long": "path-cost",
           "positional": false,
