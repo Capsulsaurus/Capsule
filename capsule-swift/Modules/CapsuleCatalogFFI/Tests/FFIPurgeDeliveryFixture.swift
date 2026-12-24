@@ -144,8 +144,13 @@ enum FFIPurgeDeliveryFixture {
         FFIPurgeDelivery.headHash(Data(bytes))
     }
 
-    static func page(_ entries: [FfiFeedEntry], next: Data, more: Bool = false) -> FfiSyncPage {
-        FfiSyncPage(entries: entries, nextState: next, hasMore: more, resyncing: false)
+    static func page(
+        _ entries: [FfiFeedEntry],
+        next: Data,
+        more: Bool = false,
+        resyncing: Bool = false
+    ) -> FfiSyncPage {
+        FfiSyncPage(entries: entries, nextState: next, hasMore: more, resyncing: resyncing)
     }
 
     static let applied = FfiLifecycleOpOutcome.applied(assetId: assetA, action: "delete", syncSeq: 9, replayed: false)

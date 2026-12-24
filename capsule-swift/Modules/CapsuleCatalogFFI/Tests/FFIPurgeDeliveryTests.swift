@@ -148,6 +148,31 @@ extension FFIPurgeDeliveryFixture {
             #expect(verbs.deliveries == [.init(assetID: assetA, serverHeadHash: nil)])
         }
 
+        @Test("a resync forgets the heads of the epoch before, so a purge the server lost is sent again")
+        func resyncForgetsTheHeads() async throws {
+            let kept = Data([0x09])
+            let verbs = ScriptedVerbs(
+                pages: [.success(page([entry(assetA, head: kept)], next: Data([1])))],
+                outcomes: [assetA: applied],
+                keptHeads: [assetA: kept]
+            )
+            let delivery = FFIPurgeDelivery(verbs: verbs)
+            _ = try await delivery.deliverPurge(assetID: assetA)
+            #expect(verbs.deliveries.isEmpty)
+
+            verbs.enqueue([
+                .success(page([entry(assetA, head: Data([0x01]))], next: Data([2]), more: true, resyncing: true)),
+                .success(page([entry(assetB, head: Data([0x02]))], next: Data([3]), resyncing: true)),
+            ])
+            _ = try await delivery.deliverPurge(assetID: assetA)
+
+            verbs.enqueue([.success(page([], next: Data([4]), resyncing: true))])
+            _ = try await delivery.deliverPurge(assetID: assetA)
+
+            // The second page of a resync keeps the heads of its first; a feed that lists none leaves none.
+            #expect(verbs.deliveries.map(\.serverHeadHash) == [hashed(0x01), nil])
+        }
+
         @Test("a page that claims more without advancing the cursor stops the drain")
         func stalledCursorStops() async {
             let verbs = ScriptedVerbs(pages: [

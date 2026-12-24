@@ -50,9 +50,10 @@ public actor FFIPurgeDelivery: PurgeDelivering, LifecycleDelivering {
     /// The feed position the last completed drain ended at, as the pull handed it back; empty
     /// before the first.
     private var cursor = Data()
-    /// Every asset the feed has listed, by ``feedKey(_:)``, with the
-    /// ``headHash(_:)`` of its latest entry's `manifest_cbor` (empty for one
-    /// that carries none).
+    /// Every asset the feed has listed in the server's current sync epoch, by
+    /// ``feedKey(_:)``, with the ``headHash(_:)`` of its latest entry's
+    /// `manifest_cbor` (empty for one that carries none). A new epoch starts it
+    /// over: the server may have lost a record it listed before.
     private var heads: [String: Data] = [:]
     /// The latest `changed_at` any drained entry carried, on the server's
     /// clock, with the text it was read from; `nil` before an entry with a
@@ -195,8 +196,14 @@ public actor FFIPurgeDelivery: PurgeDelivering, LifecycleDelivering {
         var latest = latestChangedAt
         var pages = 0
         var entries = 0
+        var resynced = false
         while true {
             let page = try await verbs.syncPull(state: position, pageSize: Self.pageSize)
+            if page.resyncing, !resynced {
+                purgeLog.info("the server moved this library to a new sync epoch; reading its heads again")
+                folded = [:]
+                resynced = true
+            }
             pages += 1
             entries += page.entries.count
             for entry in page.entries {
