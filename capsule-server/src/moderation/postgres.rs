@@ -14,7 +14,8 @@
 //!
 //! # The event and its effect are one transaction
 //!
-//! [`ModerationStore::apply`] writes the standing and the event inside one transaction, so a
+//! [`ModerationStore::apply`] writes the standing and the event inside one transaction, and
+//! [`ModerationStore::apply_hold`] the asset's hold and the event, so a
 //! takedown that applied and failed to record itself — the silent operation the contract forbids
 //! — cannot be produced by a crash between the two.
 //!
@@ -39,6 +40,8 @@ use super::{
     next_entry,
 };
 use crate::attestation::ReceiptSigner;
+use crate::index::postgres::set_hold_through;
+use crate::index::{HoldOutcome, ServingHold};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{AlbumId, AssetId, StoreError, StoreFuture, UserId};
@@ -150,6 +153,63 @@ pub(crate) async fn standing_held(
     standing_through(transaction, user).await
 }
 
+/// Hold `user`'s standing and record for this transaction. Whatever is being decided on the standing
+/// finishes first, and whatever is decided after the commit sees it. It also makes the account's
+/// entries one line.
+async fn lock_account(transaction: &DatabaseTransaction, user: &UserId) -> Result<(), StoreError> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtext('moderation_standing:' || $1))",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("locking an account's standing"))?;
+    Ok(())
+}
+
+/// Append `event` to its account's record, signed. The caller holds [`lock_account`].
+async fn record(
+    transaction: &DatabaseTransaction,
+    event: &ModerationEvent,
+    signer: &dyn ReceiptSigner,
+) -> Result<(), StoreError> {
+    let prior: Option<Vec<u8>> = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT entry FROM moderation_events \
+             WHERE user_id = $1 AND entry IS NOT NULL ORDER BY account_seq DESC LIMIT 1",
+            [Value::from(event.user_id.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("reading an account's last entry"))?
+        .map(|row| row.try_get("", "entry"))
+        .transpose()
+        .map_err(PORT.failing("reading an account's last entry"))?;
+    let entry = next_entry(event, prior.as_deref(), signer)?;
+    let account_seq = i64::try_from(entry.core.seq)
+        .map_err(|_| PORT.undecodable(format!("entry {} has no column", entry.core.seq)))?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO moderation_events \
+               (user_id, action, asset_id, at, reason, account_seq, entry) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            [
+                Value::from(event.user_id.as_str().to_owned()),
+                Value::from(event.action.as_str().to_owned()),
+                Value::from(event.asset_id.as_ref().map(|id| id.as_str().to_owned())),
+                Value::from(to_micros(event.at)),
+                Value::from(event.reason.clone()),
+                Value::from(account_seq),
+                Value::from(entry.to_canonical_cbor()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("recording a moderation action"))?;
+    Ok(())
+}
+
 impl ModerationStore for PostgresModeration {
     fn apply<'a>(
         &'a self,
@@ -159,16 +219,7 @@ impl ModerationStore for PostgresModeration {
     ) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            // Whatever is being decided on this standing finishes first, and whatever is decided
-            // after this commits sees it. It also makes the account's entries one line.
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtext('moderation_standing:' || $1))",
-                    [Value::from(event.user_id.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("locking an account's standing"))?;
+            lock_account(&transaction, &event.user_id).await?;
             if let Some(standing) = &standing {
                 let since = match standing {
                     Standing::Active => None,
@@ -189,39 +240,7 @@ impl ModerationStore for PostgresModeration {
                     .await
                     .map_err(PORT.failing("moving an account's standing"))?;
             }
-            let prior: Option<Vec<u8>> = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT entry FROM moderation_events \
-                     WHERE user_id = $1 AND entry IS NOT NULL ORDER BY account_seq DESC LIMIT 1",
-                    [Value::from(event.user_id.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("reading an account's last entry"))?
-                .map(|row| row.try_get("", "entry"))
-                .transpose()
-                .map_err(PORT.failing("reading an account's last entry"))?;
-            let entry = next_entry(&event, prior.as_deref(), signer)?;
-            let account_seq = i64::try_from(entry.core.seq)
-                .map_err(|_| PORT.undecodable(format!("entry {} has no column", entry.core.seq)))?;
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "INSERT INTO moderation_events \
-                       (user_id, action, asset_id, at, reason, account_seq, entry) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                    [
-                        Value::from(event.user_id.as_str().to_owned()),
-                        Value::from(event.action.as_str().to_owned()),
-                        Value::from(event.asset_id.as_ref().map(|id| id.as_str().to_owned())),
-                        Value::from(to_micros(event.at)),
-                        Value::from(event.reason.clone()),
-                        Value::from(account_seq),
-                        Value::from(entry.to_canonical_cbor()),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("recording a moderation action"))?;
+            record(&transaction, &event, signer).await?;
             commit(transaction).await?;
             tracing::info!(
                 user = %event.user_id,
@@ -231,6 +250,33 @@ impl ModerationStore for PostgresModeration {
                 "a moderation action was recorded"
             );
             Ok(())
+        })
+    }
+
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome> {
+        Box::pin(async move {
+            let Some(asset) = &event.asset_id else {
+                return Ok(HoldOutcome::NotFound);
+            };
+            let transaction = begin(&self.connection).await?;
+            lock_account(&transaction, &event.user_id).await?;
+            let outcome = set_hold_through(&transaction, asset, hold).await?;
+            if outcome == HoldOutcome::Applied {
+                record(&transaction, &event, signer).await?;
+                commit(transaction).await?;
+                tracing::info!(
+                    user = %event.user_id,
+                    action = event.action.as_str(),
+                    %asset,
+                    "a moderation action was recorded"
+                );
+            }
+            Ok(outcome)
         })
     }
 

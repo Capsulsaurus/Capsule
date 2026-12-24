@@ -847,6 +847,11 @@ impl AttestationContext {
     pub fn signer(&self) -> &dyn ReceiptSigner {
         self.signer.as_ref()
     }
+
+    /// The same, for a collaborator that outlives the borrow.
+    pub(crate) fn shared_signer(&self) -> Arc<dyn ReceiptSigner> {
+        self.signer.clone()
+    }
 }
 
 pub mod conformance;

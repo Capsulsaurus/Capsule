@@ -902,6 +902,38 @@ fn an_operator_reads_the_moderation_queue() {
     assert_eq!(stdout.trim(), "federated reports (0 on file)");
 }
 
+/// An act on nothing is refused and says so, and one that is only shown needs no key. What an act on
+/// something does is `moderation::administration`'s to assert.
+#[test]
+fn an_operator_is_told_when_there_is_nothing_to_act_on() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let address = "0".repeat(64);
+    let acts: [(&[&str], i32, &str); 5] = [
+        (
+            &["moderation", "suspend", "--user", "nobody"],
+            1,
+            "no account: nobody",
+        ),
+        (&["moderation", "hold", "nothing"], 1, "no asset: nothing"),
+        (
+            &["moderation", "release", "nothing"],
+            1,
+            "no asset: nothing",
+        ),
+        (
+            &["moderation", "holders", &address],
+            0,
+            "assets with these bytes: 0",
+        ),
+        (&["moderation", "holders", "not-a-hash"], 1, ""),
+    ];
+    for (args, expected, line) in acts {
+        let (code, stdout, stderr) = run(&mut operator_act(args, root.path()));
+        assert_eq!(code, Some(expected), "{args:?}: {stdout}\n{stderr}");
+        assert_eq!(stdout.trim(), line, "{args:?}");
+    }
+}
+
 #[test]
 fn a_quota_act_without_memory_is_told_about_the_database() {
     let root = tempfile::tempdir().expect("a scratch directory");

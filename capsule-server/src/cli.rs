@@ -23,6 +23,7 @@
 //! stdout parseable, which is the failure mode being avoided here.
 
 mod account;
+mod moderation;
 mod probe;
 mod stop;
 
@@ -38,6 +39,7 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt as log_fmt};
 
 pub use self::account::AccountAction;
+pub use self::moderation::ModerationCommand;
 use crate::boot::{self, Assembled, Maintenance};
 use crate::config::{Config, Demands, Environment, LogFormat, Overrides, ProcessEnvironment};
 use crate::federation::{
@@ -308,7 +310,7 @@ pub enum Command {
         action: AccountAction,
     },
 
-    /// Read the moderation queue.
+    /// Read the moderation queue, and act on accounts and assets.
     Moderation {
         /// Which read.
         #[command(subcommand)]
@@ -507,26 +509,6 @@ impl PeerAction {
     }
 }
 
-/// The operator's reads of the moderation queue (#476).
-#[derive(Debug, Subcommand)]
-pub enum ModerationCommand {
-    /// List every federated report on file, oldest first.
-    Reports {
-        /// Where state lives.
-        #[command(flatten)]
-        backend: BackendArgs,
-    },
-}
-
-impl ModerationCommand {
-    /// Where state lives.
-    fn backend(&self) -> &BackendArgs {
-        match self {
-            Self::Reports { backend } => backend,
-        }
-    }
-}
-
 impl Command {
     /// What this subcommand needs from the configuration.
     fn demands(&self) -> Demands {
@@ -662,7 +644,7 @@ pub async fn run() -> Result<ExitCode> {
         Command::Quota { action } => quota(&config, &action).await,
         Command::Peer { action } => peer(&config, &action).await,
         Command::Account { action } => account(&config, &action).await,
-        Command::Moderation { action } => moderation(&config, &action).await,
+        Command::Moderation { action } => moderate(&config, &action).await,
         Command::RotateAttestationKey { active_from } => {
             println!("{}", boot::rotate_attestation_key(&config, active_from)?);
             Ok(ExitCode::SUCCESS)
@@ -1379,28 +1361,21 @@ impl std::fmt::Display for RenderedPeer<'_> {
     }
 }
 
-/// Read the moderation queue (#476).
+/// Read the moderation queue and act on it (#476, #1455).
 ///
 /// design/moderation.md names an admin who works the queue and no way for one to authenticate
 /// over HTTP; the operator who runs this on the host is that admin, authenticated by holding the
 /// deployment's database credentials, exactly as for every other command here.
-async fn moderation(config: &Config, action: &ModerationCommand) -> Result<ExitCode> {
+async fn moderate(config: &Config, action: &ModerationCommand) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    match action {
-        ModerationCommand::Reports { .. } => {
-            let reports = maintenance
-                .moderation
-                .pending_reports()
-                .await
-                .map_err(|error| eyre!("the moderation store could not list reports: {error}"))?;
-            tracing::info!(
-                reports = reports.len(),
-                "an operator read the moderation queue"
-            );
-            print!("{}", render_reports(&reports));
-        }
-    }
-    Ok(ExitCode::SUCCESS)
+    let outcome =
+        moderation::perform(&maintenance.accounts, &maintenance.moderation, action).await?;
+    print!("{}", outcome.report);
+    Ok(if outcome.refused {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// The federated report queue, rendered for a person, oldest first.

@@ -431,6 +431,20 @@ prints what it would do and writes only with `--apply`. The account's owner sees
   device or somebody who has left. They can sign in again unless you also disable them at your identity provider.
   With `--all` instead of `--email` it signs everybody out.
 
+### Reports, suspensions and takedowns
+
+These commands need `DATABASE_URL` and `--blob-root`. Each act prints what it would do and carries it out only with
+`--apply`, which also needs the server's `ATTESTATION_KEY_SEED`: the act is signed into the record the account
+reads. `--reason` goes into that record, so leave it out where you may not say why.
+
+- `capsule-server moderation reports` lists the reports other servers filed. A report names a content hash.
+- `capsule-server moderation holders <hash>` lists every photo with those bytes, with its owner and album.
+- `capsule-server moderation hold <asset-id>` stops serving one photo, and `--legal` marks it as a legal duty. It
+  lists the other photos with the same bytes and leaves them as they are: decide each one. No byte is deleted.
+  `release <asset-id>` serves it again.
+- `capsule-server moderation suspend --email ada@example.org` stops an account from adding and sharing. It keeps
+  reading, deleting and signing out. `reinstate` lifts it, and the record keeps both.
+
 ## Migrate, then start
 
 `serve` never migrates and refuses a database schema older than the binary. Run migrations first,

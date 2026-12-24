@@ -1,15 +1,33 @@
+use std::sync::Arc;
+
 use super::{Harness, run_all};
+use crate::index::AssetIndex;
+use crate::index::memory::InMemoryAssetIndex;
 use crate::moderation::{InMemoryModeration, ModerationStore};
 
 /// The deterministic store.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct MemoryHarness {
     moderation: InMemoryModeration,
+    index: Arc<dyn AssetIndex>,
+}
+
+impl Default for MemoryHarness {
+    fn default() -> Self {
+        let index: Arc<dyn AssetIndex> = Arc::new(InMemoryAssetIndex::default());
+        let moderation = InMemoryModeration::new();
+        moderation.hold_in(&index);
+        Self { moderation, index }
+    }
 }
 
 impl Harness for MemoryHarness {
     fn moderation(&self) -> &dyn ModerationStore {
         &self.moderation
+    }
+
+    fn index(&self) -> &dyn AssetIndex {
+        self.index.as_ref()
     }
 }
 
@@ -36,6 +54,7 @@ conformance_cases! {
     instants_read_back_to_the_microsecond,
     every_entry_is_signed_and_chained,
     actions_at_once_are_one_chain,
+    a_hold_is_recorded_exactly_when_it_changes_something,
     a_filed_report_is_pending_exactly_as_filed,
     a_duplicate_report_id_is_refused_and_the_first_stands,
     the_queue_reads_in_report_id_order,

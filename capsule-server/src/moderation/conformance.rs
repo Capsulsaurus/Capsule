@@ -32,12 +32,17 @@ use super::{
     FederatedReport, ModerationAction, ModerationEvent, ModerationStore, RecordedAction, Standing,
 };
 use crate::attestation::LocalAttestationKey;
+use crate::index::conformance::publish;
+use crate::index::{AssetIndex, HoldOutcome, ServingHold};
 use crate::store::{AlbumId, AssetId, StoreError, UserId};
 
 /// The store under test.
 pub trait Harness: Send + Sync {
     /// The moderation store under test.
     fn moderation(&self) -> &dyn ModerationStore;
+
+    /// The index whose assets it holds.
+    fn index(&self) -> &dyn AssetIndex;
 }
 
 /// Unwrap a store result, failing with the operation that was expected to work.
@@ -367,6 +372,43 @@ pub async fn actions_at_once_are_one_chain(h: &dyn Harness) {
     assert_eq!(seqs, vec![1, 2, 3, 4]);
 }
 
+/// A hold and its entry are one act: an asset that is already so, or is not there, records nothing.
+pub async fn a_hold_is_recorded_exactly_when_it_changes_something(h: &dyn Harness) {
+    let case = "held";
+    let (asset, _) = publish(h.index(), case, 1).await;
+    let takedown = Some(ServingHold::Takedown);
+    let acts = [
+        (&asset, takedown, HoldOutcome::Applied),
+        (&asset, takedown, HoldOutcome::Unchanged),
+        (&asset, None, HoldOutcome::Applied),
+        (&asset, None, HoldOutcome::Unchanged),
+    ];
+    let nowhere = AssetId::new("held-nowhere");
+    let missing = (&nowhere, takedown, HoldOutcome::NotFound);
+    for (n, (asset, hold, expected)) in acts.into_iter().chain([missing]).enumerate() {
+        let action = match hold {
+            Some(_) => ModerationAction::TakenDown,
+            None => ModerationAction::HoldLifted,
+        };
+        let act = ModerationEvent {
+            asset_id: Some(asset.clone()),
+            ..event(case, action, i64::try_from(n).expect("a small index"), None)
+        };
+        let outcome = h.moderation().apply_hold(act, hold, &signer()).await;
+        assert_eq!(ok(outcome, "hold an asset"), expected, "act {n}");
+        if expected != HoldOutcome::NotFound {
+            let row = ok(h.index().read(asset).await, "read the asset");
+            assert_eq!(row.expect("it is there").hold, hold);
+        }
+    }
+    let actions: Vec<String> = entries(h, case)
+        .await
+        .into_iter()
+        .map(|entry| entry.core.action)
+        .collect();
+    assert_eq!(actions, ["taken_down", "hold_lifted"]);
+}
+
 // ===========================================================================================
 // The federated report queue
 // ===========================================================================================
@@ -486,6 +528,7 @@ pub async fn run_all(h: &dyn Harness) {
     instants_read_back_to_the_microsecond(h).await;
     every_entry_is_signed_and_chained(h).await;
     actions_at_once_are_one_chain(h).await;
+    a_hold_is_recorded_exactly_when_it_changes_something(h).await;
 
     a_filed_report_is_pending_exactly_as_filed(h).await;
     a_duplicate_report_id_is_refused_and_the_first_stands(h).await;

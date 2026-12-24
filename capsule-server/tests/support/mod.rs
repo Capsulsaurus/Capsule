@@ -2048,6 +2048,18 @@ impl ModerationStore for SwitchableModeration {
         self.inner.apply(event, standing, signer)
     }
 
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.apply_hold(event, hold, signer)
+    }
+
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });

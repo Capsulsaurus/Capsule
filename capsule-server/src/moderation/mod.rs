@@ -49,7 +49,7 @@
 //! store (#446); both pass the one suite in [`conformance`].
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use capsule_core::crypto::moderation_record::{
     MODERATION_ENTRY_VERSION, ModerationEntry, ModerationEntryCore,
@@ -58,6 +58,7 @@ use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::Timestamp;
 
 use crate::attestation::ReceiptSigner;
+use crate::index::{AssetIndex, HoldOutcome, ServingHold};
 use crate::store::{AlbumId, AssetId, StoreError, StoreFuture, UserId};
 
 /// Whether an account may act.
@@ -252,6 +253,18 @@ pub trait ModerationStore: std::fmt::Debug + Send + Sync {
         signer: &'a dyn ReceiptSigner,
     ) -> StoreFuture<'a, ()>;
 
+    /// Put `event`'s asset under `hold`, or lift the one it is under, and record `event`, as one
+    /// operation: a hold without its entry is the silent act the contract forbids.
+    ///
+    /// Anything but [`HoldOutcome::Applied`] recorded nothing, so holding an asset twice is one
+    /// entry.
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome>;
+
     /// `user`'s current standing. [`Standing::Active`] for an account nothing has been done to.
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing>;
 
@@ -299,6 +312,8 @@ pub const MAX_IN_MEMORY_REPORTS: usize = 10_000;
 #[derive(Debug, Default)]
 pub struct InMemoryModeration {
     inner: Mutex<Inner>,
+    /// The index whose assets it holds. Weak, since the index decides rosters on this store.
+    index: OnceLock<Weak<dyn AssetIndex>>,
 }
 
 #[derive(Debug, Default)]
@@ -313,6 +328,11 @@ impl InMemoryModeration {
     /// An empty store: every account active, nothing on record.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Place holds on the assets of `index`. The first one named stays.
+    pub fn hold_in(&self, index: &Arc<dyn AssetIndex>) {
+        let _ = self.index.set(Arc::downgrade(index));
     }
 }
 
@@ -384,6 +404,25 @@ impl ModerationStore for InMemoryModeration {
                 entry: Some(entry),
             });
             Ok(())
+        })
+    }
+
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome> {
+        Box::pin(async move {
+            let index = self.index.get().and_then(Weak::upgrade);
+            let (Some(index), Some(asset)) = (index, event.asset_id.clone()) else {
+                return Ok(HoldOutcome::NotFound);
+            };
+            let outcome = index.set_hold(&asset, hold).await?;
+            if outcome == HoldOutcome::Applied {
+                self.apply(event, None, signer).await?;
+            }
+            Ok(outcome)
         })
     }
 
@@ -504,9 +543,11 @@ pub async fn require_active(
     }
 }
 
+pub mod administration;
 pub mod conformance;
 pub mod postgres;
 
+pub use administration::ModerationAdministration;
 pub use postgres::PostgresModeration;
 
 #[cfg(test)]

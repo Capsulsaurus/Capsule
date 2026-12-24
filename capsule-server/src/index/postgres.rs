@@ -1226,6 +1226,55 @@ async fn restore_row(
     Ok(RestoreOutcome::Restored)
 }
 
+/// Put `asset` under `hold`, or lift the one it is under, through `connection`: a pool, or the
+/// transaction that also records why.
+pub(crate) async fn set_hold_through<C: ConnectionTrait>(
+    connection: &C,
+    asset: &AssetId,
+    hold: Option<ServingHold>,
+) -> Result<HoldOutcome, StoreError> {
+    // `IS DISTINCT FROM` rather than `<>` so a null-to-null no-op is `Unchanged` rather
+    // than an update nobody can see: re-applying a takedown must not append a second
+    // provenance record claiming the asset was taken down twice.
+    let applied = connection
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE assets SET hold = $2 WHERE asset_id = $1 AND hold IS DISTINCT FROM $2",
+            [
+                Value::from(asset.as_str().to_owned()),
+                Value::from(hold.map(|hold| hold.as_str().to_owned())),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("placing a serving hold"))?;
+    if applied.rows_affected() == 1 {
+        if let Some(hold) = hold {
+            tracing::info!(
+                %asset,
+                hold = hold.as_str(),
+                "an asset was placed under a serving hold; its bytes are untouched"
+            );
+        } else {
+            tracing::info!(%asset, "an asset's serving hold was lifted");
+        }
+        return Ok(HoldOutcome::Applied);
+    }
+
+    let exists = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 AS present FROM assets WHERE asset_id = $1",
+            [Value::from(asset.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("reading an asset row"))?;
+    Ok(if exists.is_some() {
+        HoldOutcome::Unchanged
+    } else {
+        HoldOutcome::NotFound
+    })
+}
+
 impl AssetIndex for PostgresAssetIndex {
     fn reserve(&self, asset: PendingAsset) -> IndexFuture<'_, Reservation> {
         Box::pin(async move {
@@ -1601,50 +1650,7 @@ impl AssetIndex for PostgresAssetIndex {
         asset: &'a AssetId,
         hold: Option<ServingHold>,
     ) -> IndexFuture<'a, HoldOutcome> {
-        Box::pin(async move {
-            // `IS DISTINCT FROM` rather than `<>` so a null-to-null no-op is `Unchanged` rather
-            // than an update nobody can see: re-applying a takedown must not append a second
-            // provenance record claiming the asset was taken down twice.
-            let applied = self
-                .connection
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "UPDATE assets SET hold = $2 WHERE asset_id = $1 AND hold IS DISTINCT FROM $2",
-                    [
-                        Value::from(asset.as_str().to_owned()),
-                        Value::from(hold.map(|hold| hold.as_str().to_owned())),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("placing a serving hold"))?;
-            if applied.rows_affected() == 1 {
-                if let Some(hold) = hold {
-                    tracing::info!(
-                        %asset,
-                        hold = hold.as_str(),
-                        "an asset was placed under a serving hold; its bytes are untouched"
-                    );
-                } else {
-                    tracing::info!(%asset, "an asset's serving hold was lifted");
-                }
-                return Ok(HoldOutcome::Applied);
-            }
-
-            let exists = self
-                .connection
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT 1 AS present FROM assets WHERE asset_id = $1",
-                    [Value::from(asset.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("reading an asset row"))?;
-            Ok(if exists.is_some() {
-                HoldOutcome::Unchanged
-            } else {
-                HoldOutcome::NotFound
-            })
-        })
+        Box::pin(set_hold_through(&self.connection, asset, hold))
     }
 
     fn repair_blob_size<'a>(

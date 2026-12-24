@@ -131,12 +131,12 @@ fn selector(user: Option<&str>, email: Option<&str>) -> Result<AccountSelector> 
 }
 
 impl OneAccount {
-    fn selector(&self) -> Result<AccountSelector> {
+    pub(super) fn selector(&self) -> Result<AccountSelector> {
         selector(self.user.as_deref(), self.email.as_deref())
     }
 }
 
-/// How an account act runs, and over what.
+/// How an act runs, and over what.
 #[derive(Debug, Args)]
 pub struct RunArgs {
     /// Carry it out. Without this nothing is written.
@@ -146,6 +146,18 @@ pub struct RunArgs {
     /// Where state lives.
     #[command(flatten)]
     backend: BackendArgs,
+}
+
+impl RunArgs {
+    /// Where state lives.
+    pub(super) fn backend(&self) -> &BackendArgs {
+        &self.backend
+    }
+
+    /// Whether this run writes.
+    pub(super) fn mode(&self) -> Mode {
+        super::mode(self.apply)
+    }
 }
 
 impl AccountAction {
@@ -160,12 +172,12 @@ impl AccountAction {
 
     /// Where state lives, whichever act.
     pub(super) fn backend(&self) -> &BackendArgs {
-        &self.run_args().backend
+        self.run_args().backend()
     }
 
     /// Whether this run writes.
     fn mode(&self) -> Mode {
-        super::mode(self.run_args().apply)
+        self.run_args().mode()
     }
 }
 
@@ -179,14 +191,14 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
-    fn done(report: String) -> Self {
+    pub(super) fn done(report: String) -> Self {
         Self {
             report,
             refused: false,
         }
     }
 
-    fn refused(report: String) -> Self {
+    pub(super) fn refused(report: String) -> Self {
         Self {
             report,
             refused: true,
@@ -294,7 +306,7 @@ fn render_removal(selector: &AccountSelector, report: &RemovalReport, mode: Mode
 }
 
 /// `done` once applied, and what it would be before.
-fn verb(mode: Mode, done: &'static str, would: &'static str) -> &'static str {
+pub(super) fn verb(mode: Mode, done: &'static str, would: &'static str) -> &'static str {
     match mode {
         Mode::Apply => done,
         Mode::DryRun => would,
@@ -302,14 +314,14 @@ fn verb(mode: Mode, done: &'static str, would: &'static str) -> &'static str {
 }
 
 /// Append the dry-run line, when this was one.
-fn closed(mut report: String, mode: Mode) -> Outcome {
+pub(super) fn closed(mut report: String, mode: Mode) -> Outcome {
     if mode == Mode::DryRun {
         report.push_str(DRY_RUN);
     }
     Outcome::done(report)
 }
 
-fn no_such_account(selector: &AccountSelector) -> Outcome {
+pub(super) fn no_such_account(selector: &AccountSelector) -> Outcome {
     Outcome::refused(format!("no account: {selector}\n"))
 }
 

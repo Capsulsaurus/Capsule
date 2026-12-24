@@ -22,7 +22,7 @@ An operator has legal duties and has to deal with abuse. The operator's server h
 
 Moderation power is itself a threat. An operator may act in silence, a peer may file false reports in bulk, a report may become a way to see content, and a takedown may hit somebody else's photo that happens to have the same bytes.
 
-Read this before relying on it: **moderation is mostly not built**. The stores, the report intake, the peer blocklist and the enforcement of holds on members, peers and share links exist. No command places a hold or suspends an account ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)). The apps do not show the moderation record; the command-line client does. The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
+Read this before relying on it: **moderation is not finished**. The report intake, the operator's commands, the signed record, the peer blocklist and the enforcement of holds on members, peers and share links exist. The apps do not show the moderation record; the command-line client does. The user's own block reaches no server ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)), and no appeal exists.
 
 Two limits stay whatever is built. Bytes a peer or viewer has already fetched cannot be recalled. And a record cannot stop a dishonest operator from acting silently. It makes an honest operator's actions provable, and a silent one visible to the user it affects.
 
@@ -35,7 +35,7 @@ flowchart LR
     P[Peer server] -->|signed report| I[Intake: verify, then charge]
     I --> Q[Queue]
     Q --> O[Operator on the host]
-    O -.->|planned| A[Action]
+    O -->|command on the host| A[Action]
     A --> E[Effect: standing or serving hold]
     A --> R[Moderation record]
     R --> U[The user reads it]
@@ -123,7 +123,7 @@ S2. A suspended account publishes only rosters that grant nothing. Withdrawing a
 
 S3. A suspended account still deletes, restores, edits metadata and reads, and still signs out everywhere, which is gated by an identity-key signature (:rule[design/sessions#R2]) and not by standing. Its data is untouched and the suspension can be lifted.
 
-S4 (planned #1455). The operator suspends, reinstates, holds and releases with commands that record what they did.
+S4. The operator suspends, reinstates, holds and releases with commands that record what they did. Each is a dry run until it is told to apply, and one that would change nothing records nothing. Applying one needs the server's attestation key, since an act that cannot be signed into the record is refused.
 
 :::
 
@@ -141,7 +141,7 @@ T3. A peer that fetches a held asset is told it is gone, since it already knows 
 
 T4. Bytes are never deleted by a takedown. Storage verification reports a held blob as stored and not retrievable, so a client never releases its only copy on the strength of bytes the server will not serve.
 
-T5 (planned #1455). Placing a hold lists every other asset that references the bytes, with account and album, and the operator decides each. A hold never extends to one implicitly. A takedown can be reversed, and a legal hold ends with the legal obligation.
+T5. Placing a hold lists every other asset that references the bytes, with account and album, and the operator decides each. A hold never extends to one implicitly. A takedown can be reversed, and a legal hold ends with the legal obligation.
 
 :::
 
@@ -165,7 +165,9 @@ Suspension: `moderation.rs::a_suspended_account_is_told_why_and_keeps_every_reco
 
 Record: :rule[M2]: `moderation.rs::a_record_is_served_with_its_signed_entries`, `capsule-server/src/moderation/conformance.rs::every_entry_is_signed_and_chained` and `capsule-server/src/moderation/conformance.rs::actions_at_once_are_one_chain`. :rule[M3]: `capsule-core/src/crypto/moderation_record/tests.rs::a_record_cut_short_is_a_gap`, `capsule-core/src/crypto/moderation_record/tests.rs::a_rewritten_record_is_a_fork` and `capsule-cli/src/moderation/tests.rs::an_effect_without_an_entry_is_reported`.
 
-The tests apply actions through the store, because no command does. Nothing tests the planned rules.
+Commands: :rule[S4]: `capsule-server/src/moderation/administration/tests.rs::a_suspension_and_its_end_are_recorded_once_each`, `capsule-server/src/moderation/administration/tests.rs::nothing_is_done_that_cannot_be_recorded`, `capsule-server/src/moderation/conformance.rs::a_hold_is_recorded_exactly_when_it_changes_something` and `capsule-e2e/tests/case_25_operator_acts_are_explained.rs::e2e_case_25_the_operators_acts_are_explained_to_the_account`. :rule[T5]: `capsule-server/src/moderation/administration/tests.rs::a_hold_lists_the_others_with_the_bytes_and_leaves_them`.
+
+Nothing tests the planned rules.
 
 ## Gaps
 
