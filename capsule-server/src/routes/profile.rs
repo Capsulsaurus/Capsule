@@ -495,6 +495,21 @@ pub async fn change_password(
         }
     }
 
+    // The password is known to be the owner's, so the wait strangers earned at the address ends
+    // with the session's own run. Settled before the change is written: a change that fails is
+    // tried again, and that is no wrong password.
+    match auth.profiles().read(&user).await {
+        Ok(record) => {
+            if let Some(email) = record.and_then(|record| record.email) {
+                attempt.also_ends(&auth.account_key().hash_address(&email));
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, %user, "an address's run of failures was not cleared");
+        }
+    }
+    sign_in::succeeded(&counters, attempt).await;
+
     let now = auth.clock().now();
     match auth
         .passwords()
@@ -517,20 +532,6 @@ pub async fn change_password(
             });
         }
     }
-
-    // The password is known to be the owner's, so the wait strangers earned at the address ends
-    // with the session's own run.
-    match auth.profiles().read(&user).await {
-        Ok(record) => {
-            if let Some(email) = record.and_then(|record| record.email) {
-                attempt.also_ends(&auth.account_key().hash_address(&email));
-            }
-        }
-        Err(error) => {
-            tracing::warn!(%error, %user, "an address's run of failures was not cleared");
-        }
-    }
-    sign_in::succeeded(&counters, attempt).await;
 
     // Everything, including this session — then this session again, under the same id. See the
     // operation docs for why a failure here is logged rather than returned.

@@ -827,6 +827,7 @@ pub(crate) struct InMemoryAccounts {
     /// `(issuer, subject)` → the account a federated sign-in resolved to.
     federated: Mutex<BTreeMap<(String, String), UserId>>,
     unavailable: AtomicBool,
+    password_writes_unavailable: AtomicBool,
     forget_after_authentication: AtomicBool,
 }
 
@@ -857,6 +858,12 @@ impl InMemoryAccounts {
                 created_at: Timestamp::UNIX_EPOCH,
             },
         );
+    }
+
+    /// Make every password write fail, or stop, while a password is still checked.
+    pub(crate) fn set_password_writes_unavailable(&self, unavailable: bool) {
+        self.password_writes_unavailable
+            .store(unavailable, Ordering::SeqCst);
     }
 
     /// Arm the one interleaving a password change cannot rule out: the account is deleted
@@ -1238,7 +1245,9 @@ impl PasswordChange for InMemoryAccounts {
         _at: Timestamp,
     ) -> DirectoryFuture<'a, PasswordChanged> {
         Box::pin(async move {
-            if self.unavailable.load(Ordering::SeqCst) {
+            if self.unavailable.load(Ordering::SeqCst)
+                || self.password_writes_unavailable.load(Ordering::SeqCst)
+            {
                 return Err(DirectoryError::Unavailable {
                     detail: REFUSAL.to_owned(),
                 });
