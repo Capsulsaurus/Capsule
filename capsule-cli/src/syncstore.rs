@@ -9,7 +9,7 @@
 //! `capsule list` queries client-side.
 //!
 //! Only an asset whose records verified is listed ([`crate::syncverify`]). Any other entry is kept in
-//! `synced_held` with the reason, and changes nothing that was verified for its asset. [`held`] says
+//! `synced_held` with the reason, and changes nothing that was verified for its asset. `syncstore::held` says
 //! what each event does to them.
 //!
 //! Persistence is validate-then-apply, mirroring the SDK: the caller applies a page
@@ -320,7 +320,7 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 /// moves only the position too. It may be in `kept` as well, when whether it descends could not be
 /// told. Every other entry that serves a record becomes the asset's head, verified. A purge serves
 /// none: it tombstones the asset and leaves whether it was verified as it was. What either does to
-/// the entries held for the asset is the table of [`held`].
+/// the entries held for the asset is the table in `syncstore::held`.
 ///
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
