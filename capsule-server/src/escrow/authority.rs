@@ -43,8 +43,8 @@ pub fn anchor_of(record: &RootRecord) -> Option<RecoveryAnchor> {
 }
 
 /// Judge a store of `escrow` for `user` over the settled `slot`, where `identity` is the key the
-/// account's published directory verifies under. `Ok` holds the instant the store takes effect,
-/// `None` meaning at once.
+/// account's published directory verifies under and `named` the recovery key it
+/// names. `Ok` holds the instant the store takes effect, `None` meaning at once.
 ///
 /// # Errors
 ///
@@ -54,9 +54,16 @@ pub fn judge_root(
     user: Uuid,
     slot: Option<&RootSlot>,
     identity: Option<&HybridVerifyingKey>,
+    named: Option<&RecoveryAnchor>,
     now: Timestamp,
 ) -> Result<Option<Timestamp>, RootReject> {
     let write = escrow.write.as_ref().ok_or(RootReject::Unproven)?;
+    // A server that lost the escrow takes it back from any copy, whatever its generation: the
+    // account's directory already names its recovery key, and that key signed it.
+    if slot.is_none() && named == Some(&write.recovery) && escrow.confirmed(user) {
+        tracing::warn!(%user, generation = write.generation, "a lost escrow is stored again");
+        return Ok(None);
+    }
     let at = slot.map_or(0, |slot| slot.current.generation);
     if write.generation != at + 1 {
         return Err(RootReject::Conflict { at });

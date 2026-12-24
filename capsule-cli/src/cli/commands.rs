@@ -1538,12 +1538,37 @@ pub(crate) enum AuthCommands {
         /// Stop the change that waits, and keep the current recovery secret
         #[arg(long, requires = "library")]
         cancel: bool,
-        /// With --cancel, read the current recovery secret from the next line of stdin instead of
-        /// prompting
-        #[arg(long, requires = "cancel")]
+        /// Check that you still have the recovery secret, on this device and without sending it
+        #[arg(long, requires = "library", conflicts_with = "cancel")]
+        check: bool,
+        /// Store the backup again from this library's copy, on a server that lost it
+        #[arg(long, requires = "library", conflicts_with_all = ["cancel", "check"])]
+        restore: bool,
+        /// With --cancel or --check, read the recovery secret from the next line of stdin instead
+        /// of prompting
+        #[arg(long, requires = "library", conflicts_with = "restore")]
         recovery_secret_stdin: bool,
         /// Print the outcome as one JSON document on stdout: the backup in force, how it differs
         /// from the one this library last saw, and the seconds until a change takes effect
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a recovery kit: your account's recovery backup, for you to keep
+    ///
+    /// The kit replaces the server's copy if the server is lost. It opens nothing without the
+    /// recovery secret, so keep the two apart. The command also prints a short part to put on
+    /// paper, which brings the account back without its album keys.
+    RecoveryKit {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Where to write the kit; the file must not exist
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout, with the part to print
         #[arg(long)]
         json: bool,
     },
@@ -1596,6 +1621,9 @@ pub(crate) enum AuthCommands {
         /// Directory for the recovered library; it must not hold a library yet
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
+        /// Recover from this recovery kit, or its printed part typed into a file, with no server
+        #[arg(long, value_name = "FILE")]
+        kit: Option<PathBuf>,
         /// Read the recovery secret from the first line of stdin instead of prompting
         #[arg(long)]
         recovery_secret_stdin: bool,

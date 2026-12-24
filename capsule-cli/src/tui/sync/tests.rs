@@ -172,6 +172,7 @@ fn a_change_to_the_recovery_backup_is_shown() {
                 change,
                 change_effective_in,
                 keys_unfinished: false,
+                checks: None,
             }),
             ..summary(0, false)
         };

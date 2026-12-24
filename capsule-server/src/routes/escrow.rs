@@ -280,15 +280,32 @@ pub async fn store_escrow(
         .fetch_root(&user, now)
         .await
         .map_err(unavailable)?;
-    let identity = directories
+    let published = directories
         .store()
         .fetch(&user)
         .await
-        .map_err(unavailable)?
+        .map_err(unavailable)?;
+    let identity = published
+        .as_ref()
         .and_then(|published| HybridVerifyingKey::from_bytes(&published.identity_key).ok());
+    let named = published
+        .and_then(|published| {
+            capsule_core::cbor::from_slice::<DeviceDirectory>(&published.document).ok()
+        })
+        .and_then(|directory| directory.core.recovery)
+        .map(|recovery| recovery.anchor);
     let effective_at = user_uuid(&user)
         .ok_or(RootReject::Unproven)
-        .and_then(|id| judge_root(&signed, id, slot.as_ref(), identity.as_ref(), now))
+        .and_then(|id| {
+            judge_root(
+                &signed,
+                id,
+                slot.as_ref(),
+                identity.as_ref(),
+                named.as_ref(),
+                now,
+            )
+        })
         .map_err(|refused| {
             tracing::warn!(%user, %refused, "an escrow was refused");
             StoreEscrowRejection::refused(refused)

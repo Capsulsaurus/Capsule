@@ -35,7 +35,7 @@ reviewer should start, and where a claim made anywhere else has to fit.
 | Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)) |
 | History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                             |
 | No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))         |
-| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A server can lose the escrow, and there is no other copy ([#1710](https://github.com/Capsulsaurus/Capsule/issues/1710))    |
+| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A recovery secret lost or miswritten is found only if the person checks it |
 
 :::rules[The containment invariant]{complete}
 

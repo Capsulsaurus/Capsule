@@ -233,6 +233,12 @@ pub enum RemoteError {
     /// The recovery secret did not open this account's escrow.
     #[error("the recovery secret does not open this account's escrow")]
     WrongRecoverySecret,
+    /// The file given as a recovery kit does not read.
+    #[error(transparent)]
+    Kit(#[from] capsule_core::backup::kit::KitError),
+    /// This library has no copy of the account's recovery backup.
+    #[error("there is no copy of the account's recovery backup on this device")]
+    NoRecoveryCopy,
     /// `capsule auth escrow` without `--replace` found an escrow already stored for the account:
     /// storing another would retire the recovery secret that opens it.
     #[error("this account already has a recovery escrow stored")]
@@ -1021,6 +1027,8 @@ pub struct RecoveryReport {
     pub change_effective_in: Option<u64>,
     /// Whether `capsule auth rotate-keys` was begun on this library's account and not finished.
     pub keys_unfinished: bool,
+    /// How the checks of the recovery secret stand. Absent without a library or a backup.
+    pub checks: Option<recovery_kit::CheckReport>,
 }
 
 /// The recovery backup in force.
@@ -1062,6 +1070,7 @@ impl RecoveryReport {
             },
             change_effective_in: standing.pending.as_ref().map(|(_, seconds)| *seconds),
             keys_unfinished: false,
+            checks: None,
         }
     }
 
@@ -1072,6 +1081,7 @@ impl RecoveryReport {
             change: removed.then_some(RecoveryChange::Removed),
             change_effective_in: None,
             keys_unfinished: false,
+            checks: None,
         }
     }
 
@@ -1091,8 +1101,9 @@ impl RecoveryReport {
                     .to_owned(),
             ),
             Some(RecoveryChange::Removed) => lines.push(
-                "The server no longer has the account's recovery backup. Set recovery up again: \
-                 until then your recovery secret opens nothing."
+                "The server no longer has the account's recovery backup. Store it again with \
+                 'capsule auth recovery --restore': until then your recovery secret opens nothing \
+                 there."
                     .to_owned(),
             ),
             None => {}
@@ -1106,6 +1117,9 @@ impl RecoveryReport {
         }
         if self.keys_unfinished {
             lines.push(KEYS_UNFINISHED.to_owned());
+        }
+        if let Some(checks) = &self.checks {
+            lines.extend(checks.warnings());
         }
         lines
     }
@@ -1463,6 +1477,7 @@ async fn watch_recovery(
         tracing::warn!(generation = standing.current.seen.generation, "{warning}");
     }
     if dry_run {
+        report.checks = Some(watch_checks(&recovery, library, &standing, true).await?);
         return Ok(report);
     }
     let named = library
@@ -1479,7 +1494,23 @@ async fn watch_recovery(
         name_recovery_key(&directory, library, held.escrow(), None).await?;
     }
     library.remember_escrow(&standing.current.seen)?;
+    if change != EscrowChange::RolledBack {
+        report.checks = Some(watch_checks(&recovery, library, &standing, false).await?);
+    }
     Ok(report)
+}
+
+async fn watch_checks(
+    recovery: &RecoveryClient,
+    library: &Workspace,
+    standing: &EscrowStanding,
+    dry_run: bool,
+) -> Result<recovery_kit::CheckReport, RemoteError> {
+    let checks = recovery_kit::watch(recovery, library, &standing.current.seen, dry_run).await?;
+    for warning in checks.warnings() {
+        tracing::warn!("{warning}");
+    }
+    Ok(checks)
 }
 
 /// Make the library and the signed-in account name each other, and answer with the id they share.
@@ -2798,6 +2829,11 @@ async fn push_in_windows(
         let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
         let escrows = escrow_album_keys(&recovery, workspace).await?;
         summary.album_keys_escrowed = escrows.stored;
+        if escrows.stored > 0
+            && let Err(error) = recovery_kit::refresh_albums(&recovery, workspace).await
+        {
+            tracing::warn!(%error, "push: the copy of the recovery backup is behind; the next push tries again");
+        }
         uncovered = escrows.uncovered;
     }
     let nothing_held = trashed.is_empty() && purged.is_empty();
@@ -4644,6 +4680,7 @@ pub mod contacts;
 pub mod devices;
 pub(crate) mod held;
 pub mod new_keys;
+pub mod recovery_kit;
 mod rotation;
 
 pub use held::HoldReason;

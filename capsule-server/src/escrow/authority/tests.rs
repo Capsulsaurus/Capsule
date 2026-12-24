@@ -60,7 +60,14 @@ fn judge(
     slot: Option<&RootSlot>,
     identity: &HybridSigningKey,
 ) -> Result<Option<Timestamp>, RootReject> {
-    judge_root(escrow, USER, slot, Some(&identity.verifying_key()), NOW)
+    judge_root(
+        escrow,
+        USER,
+        slot,
+        Some(&identity.verifying_key()),
+        None,
+        NOW,
+    )
 }
 
 use RootAuthority::{Identity, Recovery};
@@ -77,7 +84,7 @@ fn a_first_escrow_needs_the_identity_key_and_waits_for_nothing() {
     let other = write(1, &new, Identity, &stranger);
     assert_eq!(judge(&other, None, &ik), Err(RootReject::Unproven));
     assert_eq!(
-        judge_root(&first, USER, None, None, NOW),
+        judge_root(&first, USER, None, None, None, NOW),
         Err(RootReject::Unproven),
         "an account with no directory has no key to sign with"
     );
@@ -96,6 +103,7 @@ fn an_unsigned_or_foreign_escrow_is_refused() {
             Uuid::from_u128(9),
             None,
             Some(&ik.verifying_key()),
+            None,
             NOW
         ),
         Err(RootReject::Unproven)
@@ -162,4 +170,27 @@ fn an_escrow_from_before_signing_is_replaced_at_once_by_the_identity_key() {
         judge(&write(1, &new, Identity, &ik), Some(&held), &ik),
         Ok(None)
     );
+}
+
+/// The server lost the slot. The account's copy fills it again at any generation, and only the one
+/// whose key the directory names, and only while the slot is empty.
+#[test]
+fn a_lost_escrow_is_taken_back_from_a_copy() {
+    let ik = HybridSigningKey::generate();
+    let (old, new) = (secret(b"old"), secret(b"new"));
+    let copy = write(7, &new, Recovery, &old.0);
+    let judged = |slot: Option<&RootSlot>, named: &RecoveryAnchor| {
+        judge_root(
+            &copy,
+            USER,
+            slot,
+            Some(&ik.verifying_key()),
+            Some(named),
+            NOW,
+        )
+    };
+    assert_eq!(judged(None, &new.1), Ok(None));
+    assert!(judged(None, &old.1).is_err());
+    let held = slot(&write(1, &old, Identity, &ik));
+    assert!(judged(Some(&held), &new.1).is_err());
 }

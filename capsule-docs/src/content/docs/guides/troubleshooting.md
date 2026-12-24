@@ -123,6 +123,8 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
 - **Somebody's identity key changed since you compared their safety number.** They may have replaced their
   keys, or somebody may be between you. Ask them outside Capsule, and compare the new number
   ([](/guides/user-guide/#check-who-you-share-with)).
+- **The server no longer has your recovery backup.** Sign in again, then run
+  `capsule auth recovery --library PATH --restore`. It stores this library's copy.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was

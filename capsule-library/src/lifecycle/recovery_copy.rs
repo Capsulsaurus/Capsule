@@ -1,0 +1,138 @@
+//! This device's copy of the account's escrows, and checking a recovery secret against it (SSoT:
+//! [Backup — Recovery Kit]).
+//!
+//! The server holds the only other copy. A device keeps the sealed bytes so that they can be stored
+//! again on a server that lost them, and so that a kit can be written without asking it.
+//!
+//! [Backup — Recovery Kit]: https://docs/design/backup-recovery/#recovery-kit
+
+use std::fs;
+use std::path::PathBuf;
+
+use capsule_core::backup::kit::{KitAlbum, RecoveryKit};
+use capsule_core::backup::{VerifyOutcome, verify_recovery_secret};
+use capsule_core::cbor;
+use capsule_core::crypto::escrow_write::RootEscrow;
+use capsule_core::crypto::pwkdf::WrappedSecret;
+use uuid::Uuid;
+
+use super::{LifecycleError, Result, Workspace};
+use crate::utils::paths::write_durable;
+
+/// The file under `.library/`.
+const COPY_FILE: &str = "recovery-copy.cbor";
+
+impl Workspace {
+    /// Keep `root` and `albums`, as the server serves them, beside the library.
+    ///
+    /// An album the server lacks stays in the copy, and so does whatever is of a later generation
+    /// than what the server serves: the copy is there for a server that lost something. `root` is
+    /// kept only when its recovery key is the one this account's directory names, so the server
+    /// cannot spoil the copy with an escrow of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Io`] when it cannot be written, or the copy there does not read.
+    #[tracing::instrument(skip_all, fields(generation = root.generation(), albums = albums.len()))]
+    pub fn keep_recovery_copy(&self, root: &RootEscrow, albums: Vec<KitAlbum>) -> Result<()> {
+        let named = self.directory.core.recovery.as_ref();
+        let ours = root.confirmed(self.account.user_id)
+            && root.write.as_ref().map(|write| &write.recovery) == named.map(|held| &held.anchor);
+        let held = self.recovery_copy()?;
+        let newer = held
+            .as_ref()
+            .is_none_or(|held| held.root.generation() <= root.generation());
+        let root = match (&held, ours && newer) {
+            (_, true) => root.clone(),
+            (Some(held), false) => held.root.clone(),
+            (None, false) => {
+                tracing::warn!(
+                    "the escrow is not one this account's directory names; no copy kept"
+                );
+                return Ok(());
+            }
+        };
+        let mut kept = held.as_ref().map_or_default(|held| held.albums.clone());
+        for album in albums {
+            match kept.iter_mut().find(|kept| kept.album_id == album.album_id) {
+                Some(kept) if kept.generation > album.generation => {}
+                Some(kept) => *kept = album,
+                None => kept.push(album),
+            }
+        }
+        let copy = RecoveryKit::new(self.account.user_id, root, kept);
+        if held.as_ref() == Some(&copy) {
+            return Ok(());
+        }
+        write_durable(&self.recovery_copy_path(), &copy.to_bytes())
+            .map_err(|error| LifecycleError::Io(error.to_string()))?;
+        tracing::info!(
+            albums = copy.albums.len(),
+            "the copy of the recovery backup is kept"
+        );
+        Ok(())
+    }
+
+    /// The copy, or `None` when none was kept yet.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Io`] when it does not read, and [`LifecycleError::NotFound`] when it is
+    /// another account's.
+    pub fn recovery_copy(&self) -> Result<Option<RecoveryKit>> {
+        let bytes = match fs::read(self.recovery_copy_path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LifecycleError::Io(error.to_string())),
+        };
+        let copy = RecoveryKit::from_bytes(&bytes)
+            .map_err(|error| LifecycleError::Io(format!("recovery copy: {error}")))?;
+        // A library takes the account's id once, before it has assets, and may have a copy by then.
+        Ok((copy.user_id == self.account.user_id).then_some(copy))
+    }
+
+    /// Sign the copy of `album_id`'s keys into an empty slot of the server. This device need not
+    /// hold the album, nor be able to open it.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] when the copy has no such album, and those of
+    /// [`recovery_copy`](Self::recovery_copy).
+    pub fn sign_copied_album_escrow(&self, album_id: Uuid) -> Result<Vec<u8>> {
+        let sealed = self
+            .recovery_copy()?
+            .and_then(|copy| {
+                copy.albums
+                    .into_iter()
+                    .find(|album| album.album_id == album_id)
+            })
+            .ok_or_else(|| LifecycleError::NotFound(format!("a copy of album {album_id}")))?
+            .sealed;
+        self.sign_album_escrow(sealed, album_id, 1)
+    }
+
+    /// Whether `secret` opens the copy to this account's master key. Nothing leaves the device.
+    /// `None` when there is no copy to check against.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`recovery_copy`](Self::recovery_copy), and [`LifecycleError::Cbor`] when the
+    /// wrapped key does not read.
+    pub fn check_recovery_secret(&self, secret: &[u8]) -> Result<Option<VerifyOutcome>> {
+        let Some(copy) = self.recovery_copy()? else {
+            return Ok(None);
+        };
+        let wrapped: WrappedSecret = cbor::from_slice(&copy.root.blobs.wrapped_master)
+            .map_err(|error| LifecycleError::Cbor(error.to_string()))?;
+        let outcome = verify_recovery_secret(&wrapped, secret, self.account.master.as_bytes());
+        tracing::info!(?outcome, "recovery secret checked on this device");
+        Ok(Some(outcome))
+    }
+
+    fn recovery_copy_path(&self) -> PathBuf {
+        self.root.join(".library").join(COPY_FILE)
+    }
+}
+
+#[cfg(test)]
+mod tests;

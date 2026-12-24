@@ -55,6 +55,7 @@ mod own_directory;
 mod places;
 mod provenance;
 mod rebase;
+mod recovery_copy;
 mod reseal;
 mod root_escrow;
 mod rotation;

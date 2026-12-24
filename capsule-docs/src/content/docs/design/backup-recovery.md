@@ -15,6 +15,8 @@ governs:
   - capsule-sdk/src/recovery
   - capsule-library/src/lifecycle/backup.rs
   - capsule-library/src/album_store.rs
+  - capsule-library/src/lifecycle/recovery_copy.rs
+  - capsule-cli/src/remote/recovery_kit.rs
 ---
 
 End-to-end encryption moves the risk of loss onto the user: no one can reset a key nobody else holds. Recovery therefore has one shape. **A single secret, held by the user, opens everything, and nothing else does.** Holding it restores every asset the server holds and every asset in a backup artifact, even after every device is lost.
@@ -55,7 +57,7 @@ A server that keeps the escrow and attacks it offline. A stolen session, or a st
 
 What is not defended today, first:
 
-- **The server can still lose or withhold the escrow**, or serve an old one. No signature stops that. A device that saw a newer one reports it (:rule[E7]); a new machine that recovers cannot tell.
+- **The server can still lose or withhold the escrow**, or serve an old one. No signature stops that. A device that saw a newer one reports it (:rule[E7]) and can store it again (:rule[V1]); a new machine that recovers cannot tell, unless the user has a kit.
 - **Album slots are as strong as the weakest device.** A stolen device that is not revoked can store an album escrow that opens nothing. Another device that holds the album stores it again at its next push, and until then a recovery misses that album.
 - **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
 - **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
@@ -116,19 +118,21 @@ Two devices that rotate the same album independently each hold an epoch the othe
 
 ### Recovery Kit
 
-The escrow has one copy, on the server. A server that breaks, closes or loses that row leaves the account to whichever devices are left. Once the root keys leave the devices (:adr[0050]), no device can make a new copy, so the user needs one that depends on neither.
+A server that breaks, closes or loses the escrow would leave the account to whichever devices are left. Once the root keys leave the devices (:adr[0050]), no device could make a new copy. So the sealed bytes are also kept on every device, and the user can keep a copy that depends on neither. The root keys are still on every device today ([#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)).
 
-:::rules[Offline copies of the escrow]{complete planned="#1710"}
+:::rules[Offline copies of the escrow]{complete}
 
-V1. Every device keeps the current sealed escrow, the sealed identity and the album escrows as the server holds them, and offers to store them again on a server that lacks them. It cannot open them.
+V1. Every device keeps the current sealed escrow, the sealed identity and the album escrows as the server holds them. It keeps only an escrow whose recovery key its account's directory names, never an older one than it has, and an album the server no longer lists stays. When the server has lost the escrow, the device says so and stores its copy again on request.
 
-V2. Setup gives the user a recovery kit: a file with those same sealed bytes, and a printable part with the wrapped master key and the sealed identity.
+V2. After setup the client offers a recovery kit: a file with those same sealed bytes, and a printable part with the wrapped master key and the sealed identity. Every printed line has a number and a check, so a typing mistake is named by its line.
 
 V3. The kit is useless without the recovery secret, and says so. It never contains the secret, and the client advises keeping the two apart.
 
-V4. Recovery accepts the kit in place of a server. The printed part alone restores the account's identity. The album keys come from the file or from any device's copy.
+V4. Recovery accepts the kit in place of a server. The printed part alone restores the account's identity. The album keys come from the file, or from the server and whatever a device stores there again.
 
-V5. A kit records the generation of the escrow it holds. The recovery check reads it, and offers a new one when an album or epoch has been added since, or when the recovery secret changed.
+V5. The client remembers the kit it wrote last. The recovery check says when that one is out of date, because an album or an epoch was added since or the recovery secret changed.
+
+V6. A server that has no escrow for an account takes one of any generation, if the recovery key the account's directory names signed it. With an escrow in place only the next generation is taken.
 
 :::
 
@@ -144,6 +148,7 @@ V5. A kit records the generation of the escrow it holds. The recovery check read
 | 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Built: `capsule push` sends again what the server lost                                  |
 | 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                 | Built                                                                                   |
 | 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act       | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
+| 9   | Recovery kit ([](#recovery-kit))                                      | Loss of the server and every device | Built in the command line                                                             |
 
 Every failure must recover through at least one. A share-link guest has no library to recover.
 
@@ -283,7 +288,7 @@ T6. Removing a contact, or rotating the recovery secret, re-issues every share a
 
 ## Recovery Verification Cadence
 
-A secret written down once and never checked is often wrong when it is needed. The check must never become a lock-out or a way to test guesses. The engine is built in the SDK; no client runs it yet (:rule[Q2]).
+A secret written down once and never checked is often wrong when it is needed. The check must never become a lock-out or a way to test guesses. The command line runs it (`capsule auth recovery --check`), and a sync says when a check is due. The apps do not yet (:rule[Q2]).
 
 ### Local Verification
 
@@ -303,7 +308,9 @@ O3. Online, the same device also compares the server's generation and hash with 
 
 Q1. A check is due 7 days after setup, then at 90 days, backing off to 180 after two successes in a row. It can be snoozed, at most three times running.
 
-Q2 (planned #1760). A client runs this schedule, re-arms it on a new device, a rotated secret or a restore, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
+Q2 (planned #1760). An app runs this schedule, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
+
+Q3. The schedule starts when a device first sees the escrow, and again with every other escrow.
 
 :::
 
@@ -340,9 +347,10 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
 - Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/tests.rs::a_mistyped_new_secret_leaves_the_old_escrow_alone`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
+- Recovery kit and copies: `capsule-core/src/backup/kit/tests.rs`, `capsule-library/src/lifecycle/recovery_copy/tests.rs`, `capsule-server/src/escrow/authority/tests.rs::a_lost_escrow_is_taken_back_from_a_copy`, `capsule-e2e/tests/case_21_recovery_kit.rs`.
 - End to end, in `capsule-e2e/tests`: a backup restored onto a fresh device, a server restored from its own backup, and every original compared byte for byte.
 - Not tested: an artifact larger than memory, and a real person typing a secret written down months ago.
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

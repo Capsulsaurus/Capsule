@@ -64,6 +64,7 @@ pub mod peering_state;
 pub mod place;
 pub mod places;
 pub mod reannounce;
+mod recovery_kit;
 pub mod remote;
 pub mod repair;
 pub mod restore;
@@ -311,13 +312,29 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 passphrase_stdin,
                 cancel,
+                check,
+                restore,
                 recovery_secret_stdin,
                 json,
-            } => {
-                let library = library.as_deref();
-                let cancel = cancel.then_some(recovery_secret_stdin);
-                auth_recovery(library, passphrase_stdin, cancel, json).await?;
-            }
+            } => match library.as_deref() {
+                Some(library) if check => {
+                    let stdin = (passphrase_stdin, recovery_secret_stdin);
+                    recovery_kit::check(library, stdin, json).await?;
+                }
+                Some(library) if restore => {
+                    recovery_kit::restore(library, passphrase_stdin, json).await?;
+                }
+                library => {
+                    let cancel = cancel.then_some(recovery_secret_stdin);
+                    auth_recovery(library, passphrase_stdin, cancel, json).await?;
+                }
+            },
+            AuthCommands::RecoveryKit {
+                library,
+                out,
+                passphrase_stdin,
+                json,
+            } => recovery_kit::write(&library, &out, passphrase_stdin, json).await?,
             AuthCommands::RotateKeys {
                 library,
                 passphrase_stdin,
@@ -336,9 +353,13 @@ async fn dispatch(command: Commands) -> Result<()> {
             } => contact::end_account(&library, passphrase_stdin, yes, json).await?,
             AuthCommands::Recover {
                 library,
+                kit,
                 recovery_secret_stdin,
                 passphrase_stdin,
-            } => auth_recover(&library, recovery_secret_stdin, passphrase_stdin).await?,
+            } => {
+                let stdin = (recovery_secret_stdin, passphrase_stdin);
+                auth_recover(&library, kit.as_deref(), stdin).await?;
+            }
             AuthCommands::Reauth {
                 password_stdin,
                 oidc,
@@ -2175,6 +2196,7 @@ async fn auth_escrow(
             if setup.replaced {
                 println!("{}", ESCROW_REPLACED.yellow());
             }
+            println!("{}", recovery_kit::OFFER);
             Ok(())
         }
         Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),
@@ -2252,10 +2274,15 @@ async fn auth_recovery(
         );
     }
     match &report.backup {
-        Some(backup) => println!(
-            "Recovery is set up: backup {} was stored at {}.",
-            backup.generation, backup.stored_at
-        ),
+        Some(backup) => {
+            println!(
+                "Recovery is set up: backup {} was stored at {}.",
+                backup.generation, backup.stored_at
+            );
+            if let Some(checks) = &report.checks {
+                println!("{}", recovery_kit::kit_line(checks.kit));
+            }
+        }
         None => println!(
             "{}",
             "Recovery is not set up. Run 'capsule auth escrow' to set it up.".yellow()
@@ -2388,11 +2415,10 @@ fn typed_back_matches(secret: &capsule_sdk::recovery::MintedSecret, typed: &str)
 /// the order of the two stdin lines when both `--*-stdin` flags are given.
 async fn auth_recover(
     library: &Path,
-    recovery_secret_stdin: bool,
-    passphrase_stdin: bool,
+    kit: Option<&Path>,
+    (recovery_secret_stdin, passphrase_stdin): (bool, bool),
 ) -> Result<()> {
-    let remote = remote::RemoteConfig::from_env();
-    let store = session_store()?;
+    let kit = kit.map(recovery_kit::read).transpose()?;
 
     let secret = read_password(
         recovery_secret_stdin.then_some("--recovery-secret-stdin"),
@@ -2416,13 +2442,19 @@ async fn auth_recover(
         "{}",
         format!("Recovering your account into {path}…").green()
     );
+    let params = DeviceTier::Normal.params();
+    if let Some(kit) = kit {
+        return recovery_kit::recover(&kit, library, &secret, passphrase.as_bytes(), params);
+    }
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
     match remote::auth_recover(
         &remote,
         &store,
         library,
         &secret,
         passphrase.as_bytes(),
-        DeviceTier::Normal.params(),
+        params,
     )
     .await
     {

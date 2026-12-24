@@ -272,6 +272,18 @@
               ]
             },
             {
+              "help": "Recover from this recovery kit, or its printed part typed into a file, with no server",
+              "id": "kit",
+              "long": "kit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
               "help": "Read the recovery secret from the first line of stdin instead of prompting",
               "id": "recovery_secret_stdin",
               "long": "recovery-secret-stdin",
@@ -326,7 +338,25 @@
               "takes_value": false
             },
             {
-              "help": "With --cancel, read the current recovery secret from the next line of stdin instead of prompting",
+              "help": "Check that you still have the recovery secret, on this device and without sending it",
+              "id": "check",
+              "long": "check",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Store the backup again from this library's copy, on a server that lost it",
+              "id": "restore",
+              "long": "restore",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --cancel or --check, read the recovery secret from the next line of stdin instead of prompting",
               "id": "recovery_secret_stdin",
               "long": "recovery-secret-stdin",
               "positional": false,
@@ -346,6 +376,55 @@
           ],
           "long_about": "Show how the account's recovery backup stands, or stop a change to it\n\nA new recovery secret stored without the current one waits seven days. Every sync says so, and --cancel stops it with the current secret.",
           "name": "recovery"
+        },
+        {
+          "about": "Write a recovery kit: your account's recovery backup, for you to keep",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Where to write the kit; the file must not exist",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout, with the part to print",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Write a recovery kit: your account's recovery backup, for you to keep\n\nThe kit replaces the server's copy if the server is lost. It opens nothing without the recovery secret, so keep the two apart. The command also prints a short part to put on paper, which brings the account back without its album keys.",
+          "name": "recovery-kit"
         },
         {
           "about": "Create a Capsule account for a library and sign in",
