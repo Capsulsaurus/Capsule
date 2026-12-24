@@ -1970,6 +1970,7 @@
   "error.auth.rate_limited": "Troppi tentativi. Attendi e riprova.",
   "error.auth.registration_at_capacity": "Al momento questo server sta gestendo troppe registrazioni. Riprova tra poco.",
   "error.auth.registration_invalid": "Questa e-mail o password non può essere usata. Le password devono contenere almeno 12 caratteri.",
+  "error.auth.registration_proof_invalid": "Questo dispositivo non è riuscito a dimostrare di avere la chiave del nuovo account. Controlla l'indirizzo del server e riprova.",
   "error.auth.revoke_proof_invalid": "Non è stato possibile confermare la tua identità. Nessuna disconnessione effettuata.",
   "error.auth.revoke_proof_required": "Conferma con la chiave del tuo account per disconnetterti da tutti i dispositivi.",
   "error.auth.session_expired": "La tua sessione è terminata. Accedi di nuovo.",

@@ -29,6 +29,26 @@ fn memory_config_with(root: &std::path::Path, extra: &[(&str, &str)]) -> Config 
     Config::load(&environment, &overrides, Demands::Serve).expect("the configuration loads")
 }
 
+/// The registration body of the account the auth cases sign in with, at a server on its default
+/// domain.
+pub(crate) fn registration(password: &str) -> serde_json::Value {
+    use base64::Engine as _;
+    let email = "somebody@example.test";
+    let key = capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[5; 32], &[6; 32]);
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &key,
+        crate::config::DEFAULT_DOMAIN,
+        email,
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "email": email,
+        "password": password,
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
+
 /// Register the account the auth cases sign in with, through the surface.
 async fn register(client: &kynos::test::TestClient<App>, password: &str) {
     client
@@ -38,7 +58,7 @@ async fn register(client: &kynos::test::TestClient<App>, password: &str) {
             capsule_core::crypto::primitives::PROTOCOL_VERSION,
         )
         .header("accept", "application/json")
-        .json(&serde_json::json!({ "email": "somebody@example.test", "password": password }))
+        .json(&registration(password))
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK);
@@ -1306,10 +1326,7 @@ async fn an_account_can_be_registered_and_signed_in_to() {
             capsule_core::crypto::primitives::PROTOCOL_VERSION,
         )
         .header("accept", "application/json")
-        .json(&serde_json::json!({
-            "email": "somebody@example.test",
-            "password": "correct horse battery staple",
-        }))
+        .json(&registration("correct horse battery staple"))
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK)
@@ -1354,10 +1371,7 @@ async fn the_assembled_maintenance_workers_see_the_links_the_application_issues(
             capsule_core::crypto::primitives::PROTOCOL_VERSION,
         )
         .header("accept", "application/json")
-        .json(&serde_json::json!({
-            "email": "somebody@example.test",
-            "password": "correct horse battery staple",
-        }))
+        .json(&registration("correct horse battery staple"))
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK)
@@ -1500,10 +1514,7 @@ async fn a_wrong_password_is_refused_rather_than_granted() {
             capsule_core::crypto::primitives::PROTOCOL_VERSION,
         )
         .header("accept", "application/json")
-        .json(&serde_json::json!({
-            "email": "somebody@example.test",
-            "password": "correct horse battery staple",
-        }))
+        .json(&registration("correct horse battery staple"))
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK);
@@ -1536,7 +1547,11 @@ async fn signed_in_refresh_token(
             capsule_core::crypto::primitives::PROTOCOL_VERSION,
         )
         .header("accept", "application/json")
-        .json(&serde_json::json!({ "email": "somebody@example.test", "password": password }))
+        .json(&if path.ends_with("register") {
+            registration(password)
+        } else {
+            serde_json::json!({ "email": "somebody@example.test", "password": password })
+        })
         .send()
         .await
         .assert_status(kynos::http::StatusCode::OK)

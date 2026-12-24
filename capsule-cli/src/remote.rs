@@ -413,24 +413,77 @@ async fn persist(
     Ok(())
 }
 
-/// Create an account and persist the resulting session, exactly as [`auth_login`] does.
+/// What `capsule auth register` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Registered {
+    /// The server's id for the new account.
+    pub user_id: Uuid,
+    /// The version of the device directory this library published. `None` when the library holds
+    /// assets under its own id, which `capsule auth escrow` settles.
+    pub directory_version: Option<u64>,
+}
+
+/// Create an account anchored to `workspace`'s identity key, persist the session exactly as
+/// [`auth_login`] does, and list this device in the account's directory.
 ///
-/// Account creation previously had no CLI surface at all: the only documented route was a
-/// hand-written `curl` against `/v1/auth/register`, which put a raw HTTP call in the
-/// getting-started path of a client whose whole contract is that it never hand-rolls a
-/// network flow. This goes through the SDK's `register` like every other command.
-#[instrument(skip(store, password), fields(email = %email))]
+/// `workspace` is open, so its keys are on disk before the server hears of them. Whatever fails
+/// after the account exists is finished by a sign-in and [`auth_escrow`] on the same library:
+/// it binds the library and publishes the directory if this did not.
+///
+/// A library that already holds assets signed them under its own id and cannot be bound to the
+/// new account's. The account is created all the same, and nothing is published for it.
+///
+/// # Errors
+///
+/// [`RemoteError::Auth`] when the server refuses the registration, which creates nothing.
+/// Anything after that leaves the account created and the session stored:
+/// [`RemoteError::Profile`], [`RemoteError::Lifecycle`] or [`RemoteError::Directory`].
+#[instrument(skip_all, fields(library_user = %workspace.user_id()))]
 pub async fn auth_register(
     remote: &RemoteConfig,
     store: &SessionStore,
+    workspace: &mut Workspace,
     email: &str,
     password: &str,
-) -> Result<(), RemoteError> {
+) -> Result<Registered, RemoteError> {
     let client = AuthClient::new(&remote.auth_endpoint)?;
-    let session = client.register(email, password).await?;
-    persist(remote, store, session).await?;
+    let server_id = client.sign_in_options().await?.server_id;
+    let proof = workspace.registration_proof(&server_id, email);
+    let session = client.register(email.trim(), password, &proof).await?;
+    persist(remote, store, session.clone()).await?;
     tracing::info!("registration persisted to the session store");
-    Ok(())
+    let outcome = settle_registration(remote, session.clone(), workspace).await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+/// Bind `workspace` to the account just registered and publish its directory, unless it holds
+/// assets under another id.
+async fn settle_registration(
+    remote: &RemoteConfig,
+    session: Session,
+    workspace: &mut Workspace,
+) -> Result<Registered, RemoteError> {
+    let user_id = account_id(&remote.sync_endpoint, session.clone()).await?;
+    if workspace.user_id() != user_id && !workspace.asset_ids().is_empty() {
+        tracing::info!(
+            %user_id,
+            library_user = %workspace.user_id(),
+            "register: the library holds assets under its own id; nothing is published yet"
+        );
+        return Ok(Registered {
+            user_id,
+            directory_version: None,
+        });
+    }
+    workspace.bind_account_id(user_id)?;
+    let directory = DirectoryClient::new(session, &remote.auth_endpoint);
+    let version = join_account_directory(&directory, workspace).await?;
+    tracing::info!(%user_id, directory_version = version, "register: this device is published");
+    Ok(Registered {
+        user_id,
+        directory_version: Some(version),
+    })
 }
 
 /// Revoke the session server-side and clear the local store.
@@ -921,21 +974,23 @@ pub struct EscrowSetup {
 ///    that opens it, and that may belong to another library of the same account; and refuse a
 ///    session whose credential is too old for the server to take an escrow from
 ///    ([`RecoveryClient::ensure_fresh`]);
-/// 3. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
-///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
-/// 4. bind the library to the server's id (`Workspace::bind_account_id`), which keeps its own
+/// 3. bind the library to the server's id (`Workspace::bind_account_id`), which keeps its own
 ///    [`LifecycleError::AccountRebind`] refusal as the authority behind step 1's early one;
-/// 5. make this device a member of the account's published device directory (#920), the way
+/// 4. make this device a member of the account's published device directory (#920), the way
 ///    [`auth_recover`] does: extend the directory step 1 verified, adopt it unchanged when it
 ///    already lists this device, or publish the library's own as the account's first. Without
 ///    it the server refuses every upload this device authored
-///    (`error.upload.device_not_authorized`), so `capsule push` would back nothing up;
+///    (`error.upload.device_not_authorized`), so `capsule push` would back nothing up. The
+///    server refuses here a library whose identity key is not the one the account registered,
+///    which is why this comes before a secret is shown;
+/// 5. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
+///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 6. wrap the master key under the secret at `tier` and store it (`PUT /v1/auth/escrow`),
 ///    then store the sealed identity beside it (`PUT /v1/auth/escrow/identity`) and each
 ///    album's key escrow the server does not hold current (`PUT /v1/auth/escrow/albums/{id}`,
 ///    #741), so a recovery from this escrow opens the library's albums.
 ///
-/// Every refusal before step 4 writes nothing, locally or on the server. A failure after it
+/// Every refusal before step 3 writes nothing, locally or on the server. A failure after it
 /// leaves the library bound, which a rerun treats as already done. The directory is joined
 /// before the escrow is stored so that a rerun after any later failure finds no escrow in its
 /// way and the directory already listing this device, which it adopts without publishing.
@@ -974,7 +1029,7 @@ async fn escrow_with(
 ) -> Result<EscrowSetup, RemoteError> {
     let api_root = &remote.sync_endpoint;
     let user_id = account_id(api_root, session.clone()).await?;
-    // The bind in step 4 refuses a library that already authored assets under its own id. Ask
+    // The bind in step 3 refuses a library that already authored assets under its own id. Ask
     // the same question here, before a secret is minted, so the user is never shown and made to
     // record a secret that is then discarded.
     let assets = workspace.asset_ids().len();
@@ -1007,14 +1062,9 @@ async fn escrow_with(
         }
     }
 
-    // Last before the mint, so the secret is not shown and typed back only to be refused.
+    // Before anything is written, and so that no secret is shown and typed back only to be
+    // refused.
     recovery.ensure_fresh().await?;
-
-    let secret = MintedSecret::generate();
-    if !confirm(&secret) {
-        tracing::warn!(%user_id, "escrow: the recovery secret was not typed back; nothing stored");
-        return Err(RemoteError::RecoverySecretNotConfirmed);
-    }
 
     workspace.bind_account_id(user_id)?;
     tracing::info!(%user_id, "escrow: the library is bound to the server's account id");
@@ -1025,6 +1075,12 @@ async fn escrow_with(
         directory_version,
         "escrow: this device is listed in the account's directory"
     );
+
+    let secret = MintedSecret::generate();
+    if !confirm(&secret) {
+        tracing::warn!(%user_id, "escrow: the recovery secret was not typed back; no escrow stored");
+        return Err(RemoteError::RecoverySecretNotConfirmed);
+    }
 
     let blob = workspace.escrow_master_key(secret.as_bytes(), tier)?;
     let stored = recovery.store_escrow(&blob).await?;

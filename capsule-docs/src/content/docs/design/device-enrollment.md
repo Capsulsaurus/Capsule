@@ -25,7 +25,6 @@ What is missing today matters more than what is there:
 
 - **The master key is never transferred.** The channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)). A device added now is listed in the directory and cannot decrypt the library.
 - There is no recovery key, no confirmation of the recovery secret and no unconfirmed-setup state ([#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)).
-- Registration does not carry the identity key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 - No client has a command or a screen for adding a device. The ceremony runs only in tests.
 
 A server cannot check a fingerprint or a passcode. What it checks is that the account holder proved a credential within a few minutes. The local prompt is the client's own and the server takes it on trust.
@@ -58,7 +57,7 @@ F2. The directory's first publish is signed by the identity key, and the account
 
 F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available, which today is everywhere but the Android app, both halves are software ([](/design/cryptography/devices/#device-keys)).
 
-F4 (planned #1441). The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
+F4. The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
 
 F5 (planned #1361). The directory carries the recovery verification key, derived from the recovery secret, and the first publish pins it.
 
@@ -177,4 +176,4 @@ Nothing tests crash recovery during the bootstrap, the recovery secret or the ma
 
 ## Gaps
 
-[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).
+[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787).

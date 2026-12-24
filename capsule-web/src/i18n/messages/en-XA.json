@@ -1970,6 +1970,7 @@
   "error.auth.rate_limited": "[Ţöö ɱåñý åţţéɱþţš. Þļéåšé ŵåîţ åñð ţŕý åĝåîñ. one two three four]",
   "error.auth.registration_at_capacity": "[Ţĥîš šéŕṽéŕ îš ĥåñðļîñĝ ţöö ɱåñý šîĝñ-ûþš ŕîĝĥţ ñöŵ. Þļéåšé ţŕý åĝåîñ šĥöŕţļý. one two three four five six]",
   "error.auth.registration_invalid": "[Ţĥåţ éɱåîļ öŕ þåššŵöŕð çåñ'ţ ƀé ûšéð. Þåššŵöŕðš ñééð åţ ļéåšţ 12 çĥåŕåçţéŕš. one two three four five six]",
+  "error.auth.registration_proof_invalid": "[Ţĥîš ðéṽîçé çöûļð ñöţ þŕöṽé ţĥåţ îţ ĥöļðš ţĥé ñéŵ åççöûñţ'š ķéý. Çĥéçķ ţĥé šéŕṽéŕ åððŕéšš åñð ţŕý åĝåîñ. one two three four five six seven eight]",
   "error.auth.revoke_proof_invalid": "[Ţĥåţ ðîðñ'ţ çöñƒîŕɱ åš ýöû. Ñöţĥîñĝ ŵåš ļöĝĝéð öûţ. one two three four]",
   "error.auth.revoke_proof_required": "[Çöñƒîŕɱ ŵîţĥ ýöûŕ åççöûñţ ķéý ţö ļöĝ öûţ öƒ åļļ ðéṽîçéš. one two three four]",
   "error.auth.session_expired": "[Ýöûŕ šéššîöñ ĥåš éñðéð. Þļéåšé šîĝñ îñ åĝåîñ. one two three four]",

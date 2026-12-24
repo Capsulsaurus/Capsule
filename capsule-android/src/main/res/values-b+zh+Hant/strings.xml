@@ -1953,6 +1953,7 @@
     <string name="error_auth_rate_limited">嘗試次數過多。請稍候再試。</string>
     <string name="error_auth_registration_at_capacity">此伺服器目前處理的註冊請求過多，請稍後再試。</string>
     <string name="error_auth_registration_invalid">無法使用該電子郵件或密碼。密碼至少須有 12 個字元。</string>
+    <string name="error_auth_registration_proof_invalid">此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。</string>
     <string name="error_auth_revoke_proof_invalid">無法確認是您本人，因此未登出任何裝置。</string>
     <string name="error_auth_revoke_proof_required">請使用您的帳號金鑰確認，以登出所有裝置。</string>
     <string name="error_auth_session_expired">您的工作階段已結束，請重新登入。</string>

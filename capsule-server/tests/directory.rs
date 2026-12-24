@@ -712,3 +712,60 @@ async fn only_a_publish_that_reaches_the_store_is_ledgered() {
         "the stale offer is recorded as attempted; replaying it re-runs the version check"
     );
 }
+
+/// A registered account is anchored before it publishes: a stolen session cannot anchor another
+/// key by publishing first, nothing of the attempt is ledgered, and the registrant's own first
+/// publish still goes through.
+#[tokio::test]
+async fn a_registered_accounts_first_directory_is_under_the_key_it_registered() {
+    let fixture = Fixture::working();
+    let tokens: Value = fixture
+        .client
+        .post("/v1/auth/register")
+        .header("accept", "application/json")
+        .json(&support::registration(
+            "anchored@example.test",
+            "correct horse battery",
+        ))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let bearer = format!(
+        "Bearer {}",
+        tokens["access_token"].as_str().expect("a token")
+    );
+    let profile: Value = fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .json();
+    let id = profile["user_id"].as_str().expect("an id");
+    let account = Uuid::parse_str(id).expect("a uuid");
+
+    let thief = ik();
+    let problem: Value = publish(
+        &fixture,
+        &bearer,
+        &thief,
+        signed_by(&thief, account, 1),
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .json();
+    assert_eq!(problem["code"], "error.directory.identity_mismatch");
+    let entries = fixture.verified_ledger(&OwnerId::new(id)).await;
+    assert!(entries.is_empty(), "the refused publish was ledgered");
+
+    let own = support::registration_key();
+    publish(
+        &fixture,
+        &bearer,
+        &own,
+        signed_by(&own, account, 1),
+        StatusCode::OK,
+    )
+    .await;
+}

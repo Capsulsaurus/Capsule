@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "無法確認是您本人，因此未登出任何裝置。",
     "origin": "machine",

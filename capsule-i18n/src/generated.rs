@@ -143,6 +143,9 @@ pub mod error_codes {
     /// `error.auth.registration_invalid`
     pub const AUTH_REGISTRATION_INVALID: &str = "error.auth.registration_invalid";
 
+    /// `error.auth.registration_proof_invalid`
+    pub const AUTH_REGISTRATION_PROOF_INVALID: &str = "error.auth.registration_proof_invalid";
+
     /// `error.auth.revoke_proof_invalid`
     pub const AUTH_REVOKE_PROOF_INVALID: &str = "error.auth.revoke_proof_invalid";
 

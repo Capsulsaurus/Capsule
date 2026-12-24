@@ -433,14 +433,14 @@ async fn walk_every_declared_response() {
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     client
         .post("/v1/auth/register")
-        .json(&json!({ "email": "walk@example.test", "password": "short" }))
+        .json(&support::registration("walk@example.test", "short"))
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
     fixture.accounts.set_unavailable(true);
     client
         .post("/v1/auth/register")
-        .json(&json!({ "email": "walk@example.test", "password": PASSWORD }))
+        .json(&support::registration("walk@example.test", PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
@@ -448,13 +448,13 @@ async fn walk_every_declared_response() {
     client
         .post("/v1/auth/register")
         .header("accept", "application/json")
-        .json(&json!({ "email": "walk@example.test", "password": PASSWORD }))
+        .json(&support::registration("walk@example.test", PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::OK);
     client
         .post("/v1/auth/register")
-        .json(&json!({ "email": "walk@example.test", "password": PASSWORD }))
+        .json(&support::registration("walk@example.test", PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::CONFLICT);
@@ -472,7 +472,7 @@ async fn walk_every_declared_response() {
             std::net::Ipv4Addr::new(203, 0, 113, 77).into(),
             40_000,
         ))
-        .json(&json!({ "email": "throttled@example.test", "password": PASSWORD }))
+        .json(&support::registration("throttled@example.test", PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS);
@@ -480,7 +480,7 @@ async fn walk_every_declared_response() {
     fixture.passwords.set_disabled(true);
     client
         .post("/v1/auth/register")
-        .json(&json!({ "email": "oidc-only@example.test", "password": PASSWORD }))
+        .json(&support::registration("oidc-only@example.test", PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
@@ -5112,7 +5112,7 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
     let tokens: serde_json::Value = client
         .post("/v1/auth/register")
         .header("accept", "application/json")
-        .json(&json!({ "email": OWN_EMAIL, "password": OWN_PASSWORD }))
+        .json(&support::registration(OWN_EMAIL, OWN_PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -5427,7 +5427,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
     let tokens: serde_json::Value = client
         .post("/v1/auth/register")
         .header("accept", "application/json")
-        .json(&json!({ "email": OWN_EMAIL, "password": OWN_PASSWORD }))
+        .json(&support::registration(OWN_EMAIL, OWN_PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -5637,7 +5637,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
     let second: serde_json::Value = client
         .post("/v1/auth/register")
         .header("accept", "application/json")
-        .json(&json!({ "email": SECOND_EMAIL, "password": OWN_PASSWORD }))
+        .json(&support::registration(SECOND_EMAIL, OWN_PASSWORD))
         .send()
         .await
         .assert_status(StatusCode::OK)

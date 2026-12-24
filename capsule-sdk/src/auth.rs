@@ -48,7 +48,10 @@
 
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
 use secrecy::{ExposeSecret, SecretString};
@@ -1185,14 +1188,22 @@ impl AuthClient {
     }
 
     /// Create a new account and return an authenticated [`Session`] (the server
-    /// issues tokens on registration). The configured cohort hash rides the body
-    /// under the same advisory contract as [`login`](AuthClient::login).
+    /// issues tokens on registration).
+    ///
+    /// `proof` is the identity key's signature over `email` and the server's published id,
+    /// which [`sign_in_options`](Self::sign_in_options) reads. A client with a library makes it
+    /// with [`Workspace::registration_proof`]. The server anchors the account to that key for
+    /// good, so the caller must have stored the key before it calls this.
+    ///
+    /// [`Workspace::registration_proof`]: capsule_library::lifecycle::Workspace::registration_proof
     #[instrument(skip_all)]
-    pub async fn register(&self, email: &str, password: &str) -> Result<Session, AuthError> {
-        tracing::info!(
-            cohort_emitted = self.cohort().is_some(),
-            "registering a new account"
-        );
+    pub async fn register(
+        &self,
+        email: &str,
+        password: &str,
+        proof: &RegistrationProof,
+    ) -> Result<Session, AuthError> {
+        tracing::info!("registering a new account");
         let wire = upkeep(&self.http, &self.root, Endpoint::Register)?;
         let answer = wire
             .client()
@@ -1203,6 +1214,8 @@ impl AuthClient {
                 rest::types::RegisterRequestRequired {
                     email: email.to_owned(),
                     password: password.to_owned(),
+                    identity_key: BASE64.encode(proof.identity_key.to_bytes()),
+                    identity_proof: BASE64.encode(proof.signature.to_bytes()),
                 },
             )
             .await;

@@ -368,10 +368,19 @@ run_flow() {
 
 	local email="compat-$label-$RANDOM$RANDOM@example.test"
 	local library="$dir/library"
+	cli_run "$dir" init '' library init "$library" --name compat ||
+		step_failed "$dir" init "library init failed"
+	# A build from before accounts were anchored at registration (#1441) registers without one.
+	local register_input="$PASSWORD"$'\n'
+	local register_args=(auth register --email "$email" --password-stdin)
+	if "$cli" auth register --help | grep -q -- --passphrase-stdin; then
+		register_input+="$PASSPHRASE"$'\n'
+		register_args+=(--library "$library" --passphrase-stdin)
+	fi
 
 	if [ "$expected" = refused ]; then
 		# Every write is refused by the gate. Registration is the flow's first write.
-		if cli_run "$dir" register "$PASSWORD"$'\n' auth register --email "$email" --password-stdin; then
+		if cli_run "$dir" register "$register_input" "${register_args[@]}"; then
 			step_failed "$dir" register "a client outside the window registered"
 		fi
 		refused_by_gate "$dir" register || step_failed "$dir" register "refused, but not with $REFUSAL_CODE"
@@ -381,8 +390,6 @@ run_flow() {
 		refused_by_gate "$dir" login || step_failed "$dir" login "refused, but not with $REFUSAL_CODE"
 		# The local half still works, and the refused push loses nothing: the imported asset
 		# still opens from the library afterwards.
-		cli_run "$dir" init '' library init "$library" --name compat ||
-			step_failed "$dir" init "library init failed"
 		cli_run "$dir" import "$PASSPHRASE"$'\n' import "$fixture_dir" --library "$library" \
 			--passphrase-stdin --json || step_failed "$dir" import "import failed"
 		local asset
@@ -407,15 +414,13 @@ run_flow() {
 			die "$label: the fixture changed"
 		log "  $label: register and login refused with $REFUSAL_CODE; push $push_refusal; the imported asset still opens and the fixture is unchanged"
 	else
-		cli_run "$dir" register "$PASSWORD"$'\n' auth register --email "$email" --password-stdin ||
+		cli_run "$dir" register "$register_input" "${register_args[@]}" ||
 			step_failed "$dir" register "register failed"
 		cli_run "$dir" login "$PASSWORD"$'\n' auth login --email "$email" --password-stdin ||
 			step_failed "$dir" login "login failed"
-		# `auth escrow` binds the library `library init` created to the account and publishes its
-		# device into the account's directory; push refuses an upload from a device the directory
-		# does not list, so escrow is the step that lets the push below reach custody.
-		cli_run "$dir" init '' library init "$library" --name compat ||
-			step_failed "$dir" init "library init failed"
+		# `auth escrow` binds the library to the account and publishes its device into the
+		# account's directory, where `auth register` has not; push refuses an upload from a device
+		# the directory does not list.
 		cli_escrow "$dir" "$library" || step_failed "$dir" escrow "auth escrow failed"
 		cli_run "$dir" import "$PASSPHRASE"$'\n' import "$fixture_dir" --library "$library" \
 			--passphrase-stdin --json || step_failed "$dir" import "import failed"

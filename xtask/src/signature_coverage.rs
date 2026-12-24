@@ -233,13 +233,13 @@ const CLIENT: &[Row<5>] = &[
     },
     Row {
         object: "Registration proof",
-        kinds: &[],
+        kinds: &[SignedKind::Registration],
         cells: &[
             "User IK",
+            "The address and the server's published id",
             "",
-            "",
-            "Proof of possession",
-            "Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)",
+            "Proof of possession, before the account is created",
+            "Built",
         ],
     },
     Row {

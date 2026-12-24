@@ -77,6 +77,8 @@ struct Account {
     stored: Option<String>,
     /// The name it chose to be shown as.
     display_name: Option<String>,
+    /// The identity key it registered with. `None` for a provider-created account.
+    identity_key: Option<Vec<u8>>,
     /// When it was created.
     created_at: Timestamp,
 }
@@ -265,6 +267,7 @@ impl AccountRegistry for InMemoryAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> DirectoryFuture<'a, Registration> {
         Box::pin(async move {
@@ -292,12 +295,17 @@ impl AccountRegistry for InMemoryAccounts {
                     user_id: user.clone(),
                     stored: Some(stored),
                     display_name: None,
+                    identity_key: Some(identity_key.to_vec()),
                     created_at: at,
                 },
             );
             tracing::info!(%user, "an account was created in the in-memory directory");
             Ok(Registration::Created(user.clone()))
         })
+    }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move { Ok(self.by_id(user).and_then(|held| held.identity_key)) })
     }
 }
 
@@ -351,6 +359,7 @@ impl FederatedAccounts for InMemoryAccounts {
                     user_id: user.clone(),
                     stored: None,
                     display_name: None,
+                    identity_key: None,
                     created_at: at,
                 },
             );

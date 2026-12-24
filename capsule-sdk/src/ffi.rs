@@ -1108,15 +1108,19 @@ impl FfiCapsuleClient {
 
     /// Create an account and return an authenticated session handle (the server
     /// issues tokens on registration).
-    /// An address and a password, and nothing else: the server takes nothing else.
-    /// A display name is a fact about a person, and the profile surface that would hold one is
+    ///
+    /// `workspace` is the library the account is for: its identity key signs the registration and
+    /// becomes the account's anchor. A display name is a fact about a person, and the profile surface that would hold one is
     /// owed rather than assumed.
     pub async fn register(
         &self,
         email: String,
         password: String,
+        workspace: Arc<FfiWorkspace>,
     ) -> Result<Arc<FfiSession>, FfiError> {
-        let session = self.auth.register(&email, &password).await?;
+        let server_id = self.auth.sign_in_options().await?.server_id;
+        let proof = workspace.with(|ws| Ok(ws.registration_proof(&server_id, &email)))?;
+        let session = self.auth.register(&email, &password, &proof).await?;
         Ok(self.session_handle(session))
     }
 }

@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "تعذّر على هذا الجهاز إثبات أنه يملك مفتاح الحساب الجديد. تحقّق من عنوان الخادم وحاول مرة أخرى.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "لم يتم التأكد من هويتك. لم يتم تسجيل الخروج من أي جهاز.",
     "origin": "machine",

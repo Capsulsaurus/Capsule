@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "Cet appareil n'a pas pu prouver qu'il détient la clé du nouveau compte. Vérifiez l'adresse du serveur et réessayez.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "Votre identité n'a pas pu être confirmée. Aucune session n'a été déconnectée.",
     "origin": "machine",

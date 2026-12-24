@@ -164915,6 +164915,88 @@
         }
       }
     },
+    "error.auth.registration_proof_invalid": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على هذا الجهاز إثبات أنه يملك مفتاح الحساب الجديد. تحقّق من عنوان الخادم وحاول مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät konnte nicht nachweisen, dass es den Schlüssel des neuen Kontos besitzt. Prüfe die Serveradresse und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device could not prove that it holds the new account's key. Check the server address and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo no pudo demostrar que tiene la clave de la cuenta nueva. Comprueba la dirección del servidor e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet appareil n'a pas pu prouver qu'il détient la clé du nouveau compte. Vérifiez l'adresse du serveur et réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह डिवाइस साबित नहीं कर सका कि उसके पास नए खाते की कुंजी है। सर्वर का पता जाँचें और फिर से कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo dispositivo non è riuscito a dimostrare di avere la chiave del nuovo account. Controlla l'indirizzo del server e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기가 새 계정의 키를 가지고 있음을 증명하지 못했습니다. 서버 주소를 확인하고 다시 시도하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este dispositivo não conseguiu provar que tem a chave da nova conta. Verifique o endereço do servidor e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройству не удалось подтвердить, что у него есть ключ новой учётной записи. Проверьте адрес сервера и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。"
+          }
+        }
+      }
+    },
     "error.auth.revoke_proof_invalid": {
       "localizations": {
         "ar": {

@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "이 기기가 새 계정의 키를 가지고 있음을 증명하지 못했습니다. 서버 주소를 확인하고 다시 시도하세요.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "본인 확인에 실패했습니다. 로그아웃된 기기는 없습니다.",
     "origin": "machine",

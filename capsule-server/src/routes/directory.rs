@@ -80,7 +80,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::album::AlbumContext;
 use crate::attestation::AttestationContext;
-use crate::auth::AccessToken;
+use crate::auth::{AccessToken, AuthContext};
 use crate::body::{CodedMedia, OpaqueBody};
 use crate::directory::{
     DeviceDirectoryContext, MalformedDirectory, PublishOutcome, PublishedDirectory,
@@ -257,6 +257,7 @@ pub enum FetchRejection {
 )]
 pub async fn publish_device_directory(
     Auth(credential): Auth<AccessToken>,
+    Inject(auth): Inject<AuthContext>,
     Inject(directories): Inject<DeviceDirectoryContext>,
     Inject(attestation): Inject<AttestationContext>,
     Headers(headers): Headers<IdentityHeader>,
@@ -285,6 +286,8 @@ pub async fn publish_device_directory(
             tracing::info!(%user, %error, "a device directory publish was refused as malformed");
             PublishRejection::malformed(&error)
         })?;
+
+    refuse_another_registered_key(&auth, &directories, &user, &identity_key).await?;
 
     // The owner ledger, before the store commits (#753): a rebuild verifies each manifest
     // against the directory as it stood when the manifest was accepted, so a version the ledger
@@ -372,6 +375,46 @@ pub async fn publish_device_directory(
             })
         }
     }
+}
+
+/// Refuse an account's first directory unless it is under the key the account registered with.
+///
+/// The registered key never changes, and every first publish passes here, so reading it before
+/// the store's critical section leaves no window. Once a directory is stored, the key it is
+/// stored under is the anchor, and [`DeviceDirectoryStore::publish`] compares it.
+///
+/// [`DeviceDirectoryStore::publish`]: crate::directory::DeviceDirectoryStore::publish
+async fn refuse_another_registered_key(
+    auth: &AuthContext,
+    directories: &DeviceDirectoryContext,
+    user: &UserId,
+    identity_key: &[u8],
+) -> Result<(), PublishRejection> {
+    let stored = directories.store().fetch(user).await.map_err(|error| {
+        tracing::error!(%error, %user, "the device directory in force could not be read");
+        PublishRejection::unavailable()
+    })?;
+    if stored.is_some() {
+        return Ok(());
+    }
+    let registered = auth
+        .registry()
+        .registered_key(user)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %user, "the account's identity anchor could not be read");
+            PublishRejection::unavailable()
+        })?;
+    if registered.is_some_and(|registered| registered != identity_key) {
+        tracing::warn!(
+            %user,
+            "a first device directory was refused: it is not under the key the account registered"
+        );
+        return Err(PublishRejection::IdentityMismatch {
+            code: error_codes::DIRECTORY_IDENTITY_MISMATCH.into(),
+        });
+    }
+    Ok(())
 }
 
 /// Fetch a user's signed device directory, verbatim.

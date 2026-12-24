@@ -1426,8 +1426,14 @@ pub(crate) enum PeerCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AuthCommands {
-    /// Create a Capsule account and sign in
+    /// Create a Capsule account for a library and sign in
+    ///
+    /// The library's identity key signs the registration, and the account belongs to that key
+    /// from then on. Keep the library: until recovery is set up, nothing else holds the key.
     Register {
+        /// Path to the Capsule library the account is for
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
         /// Account email (prompted when omitted)
         #[arg(long)]
         email: Option<String>,
@@ -1435,6 +1441,12 @@ pub(crate) enum AuthCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         password_stdin: bool,
+        /// Read the library passphrase from the next line of stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout; prompts and progress go to stderr
+        #[arg(long)]
+        json: bool,
     },
     /// Login to Capsule
     Login {

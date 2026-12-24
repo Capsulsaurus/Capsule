@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "本人確認ができませんでした。ログアウトは行われていません。",
     "origin": "machine",

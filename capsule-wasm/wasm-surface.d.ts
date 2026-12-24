@@ -457,28 +457,6 @@ export interface RefreshRequest {
 }
 
 /**
- * The `POST /v1/auth/register` body.
- *
- * Deliberately the *smallest* thing that can create an account: an address and a password. No
- * display name, no profile, no invitation code — every one of those would be a field the server
- * stores about a person, and this server's whole posture is that it stores as little as it can.
- */
-export interface RegisterRequest {
-    /**
-     * The address the account is identified by. An address is at most 254 characters (RFC 5321).
-     */
-    readonly email: string;
-    /**
-     * The password that will authenticate this account's **sessions**.
-     *
-     * Never the master key's input: the master key does not derive from it and is never visible
-     * to the credential verifier. Hashed by the registry adapter and never retained, logged, or
-     * echoed.
-     */
-    readonly password: string;
-}
-
-/**
  * A half-finished sign-in.
  *
  * `Debug` is hand-written: the token is a credential, even though it authenticates nothing on
@@ -942,10 +920,6 @@ export class CapsuleApi {
      * `POST /v1/auth/refresh`.
      */
     refresh(body: RefreshRequest): Promise<TokenResponse>;
-    /**
-     * `POST /v1/auth/register`.
-     */
-    register(body: RegisterRequest): Promise<TokenResponse>;
     /**
      * `GET /.well-known/capsule/server-info`.
      */

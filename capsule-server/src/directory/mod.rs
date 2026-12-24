@@ -43,15 +43,11 @@
 //! verbatim). The first publish records it; every later publish must present the same key, and
 //! the document must verify under it.
 //!
-//! The alternative this design weighed was recording an IK at **registration**, which is
-//! stronger: it removes the first-publish window in which a stolen session token could pin an
-//! attacker's key. It is not available — registration is not ported, so there is
-//! no account record to put an IK in and no registration contract to change. Trust-on-first-use
-//! needs no new account surface, is self-consistent with the monotonic guard, and can be
-//! *tightened* later by having registration pre-seed the anchor, with no change to this port's
-//! contract: the anchor is already "the key this account's directories verify under", and where
-//! it came from is the registration path's business. Choosing the weaker anchor now therefore
-//! forecloses nothing, while leaving the clause unenforced forecloses revoke-all.
+//! A password account also carries the key it registered with, on its own row
+//! ([`AccountRegistry::registered_key`](crate::auth::AccountRegistry::registered_key)), and the
+//! publish route refuses a first directory under any other. So a stolen session token cannot pin a
+//! key of its own in the window before the first publish. An account an identity provider created
+//! has no such key and is still anchored here on first use.
 //!
 //! **Why leaving it unenforced was not an option.** Revoke-all is anchored by accepting a
 //! candidate IK only if it verifies the account's stored directory. An authenticated caller who

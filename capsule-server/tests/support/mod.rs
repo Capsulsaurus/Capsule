@@ -237,6 +237,27 @@ pub(crate) fn identity_header(ik: &HybridSigningKey) -> String {
 /// asserting about one fact rather than two matching literals.
 pub(crate) const SERVER_ORIGIN: &str = "capsule.test";
 
+/// The identity key [`registration`] registers an account with.
+pub(crate) fn registration_key() -> HybridSigningKey {
+    HybridSigningKey::from_seed_bytes(&[5; 32], &[6; 32])
+}
+
+/// A registration body for `email`, proven by [`registration_key`] for this fixture's server.
+pub(crate) fn registration(email: &str, password: &str) -> serde_json::Value {
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        email.trim(),
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "email": email,
+        "password": password,
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
+
 /// The account [`Fixture::working`] seeds.
 pub(crate) const EMAIL: &str = "somebody@example.test";
 
@@ -794,6 +815,7 @@ struct Account {
     user_id: UserId,
     password: String,
     display_name: Option<String>,
+    identity_key: Option<Vec<u8>>,
     created_at: Timestamp,
 }
 
@@ -811,6 +833,7 @@ impl InMemoryAccounts {
                 user_id: user_id.clone(),
                 password: password.to_owned(),
                 display_name: None,
+                identity_key: None,
                 created_at: Timestamp::UNIX_EPOCH,
             },
         );
@@ -1055,6 +1078,7 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> capsule_server::auth::DirectoryFuture<'a, capsule_server::auth::Registration> {
         Box::pin(async move {
@@ -1075,10 +1099,21 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                     user_id: user.clone(),
                     password: password.to_owned(),
                     display_name: None,
+                    identity_key: Some(identity_key.to_vec()),
                     created_at: at,
                 },
             );
             Ok(capsule_server::auth::Registration::Created(user.clone()))
+        })
+    }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .values()
+                .find(|held| held.user_id == *user)
+                .and_then(|held| held.identity_key.clone()))
         })
     }
 }

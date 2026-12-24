@@ -215,6 +215,7 @@ migrations![
     m20260902_000044_subscription_failing_since,
     m20260902_000045_drop_bound_fields,
     m20260902_000046_let_go_addresses,
+    m20260902_000047_identity_anchor,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

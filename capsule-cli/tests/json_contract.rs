@@ -919,7 +919,9 @@ fn auth_register_on_a_server_refusing_passwords_asks_for_nothing() {
             "register",
             "--email",
             "me@example.test",
-            "--password-stdin"
+            "--password-stdin",
+            "--library",
+            "unused"
         ],
         &server
     ));

@@ -7903,6 +7903,10 @@
     "message": "That email or password can't be used. Passwords need at least 12 characters.",
     "context": "HTTP 400 on POST /v1/auth/register: the address is not usable or the password is under the length floor. A length floor and no composition rule — the password authenticates a session, not the master key, and composition rules push people towards shorter, more guessable passwords."
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "This device could not prove that it holds the new account's key. Check the server address and try again.",
+    "context": "HTTP 400 on POST /v1/auth/register: the identity key could not be read, or its signature is not over this address and this server's published id. No account was created. It means the client signed for another server name, or something between the client and the server changed the request."
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "That didn't confirm as you. Nothing was logged out.",
     "context": "HTTP 401 on POST /v1/auth/logout/all: a proof was presented but did not verify — an unknown, spent, or expired challenge; an account with no published device directory, and so no identity anchor to check against; or a signature that does not verify under that anchor. Every reason is surfaced identically so the endpoint is not an oracle over which accounts have published a directory, and no session is revoked."

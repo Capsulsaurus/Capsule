@@ -1,11 +1,12 @@
-//! The user guide's set-up order, driven through the `capsule` binary alone: `auth register`,
-//! `auth login`, `library init`, `auth escrow`, `import`, then `push` reaches verified custody
+//! The user guide's set-up order, driven through the `capsule` binary alone: `library init`,
+//! `auth register`, `auth login`, `auth escrow`, `import`, then `push` reaches verified custody
 //! with no `auth recover` in between (#920).
 //!
 //! The server only ever accepts an upload from a device the account's published device
 //! directory lists. Before #920 nothing on this path published one — only `auth recover` did —
-//! so `push` refused every asset with `error.upload.device_not_authorized`. `auth escrow` now
-//! joins the directory once it has bound the library, and this test is the acceptance for it.
+//! so `push` refused every asset with `error.upload.device_not_authorized`. `auth register` and
+//! `auth escrow` now both join the directory once they have bound the library, and this test is
+//! the acceptance for it.
 //! `capsule-e2e`'s own harness publishes the directory in-process before any CLI command runs,
 //! which is why it never saw the gap; nothing here touches the library or the server except
 //! through a spawned `capsule`.
@@ -325,15 +326,28 @@ async fn a_library_bound_by_auth_escrow_pushes_to_verified_custody() {
     let push = tokio::task::spawn_blocking(move || {
         let password = format!("{PASSWORD}\n");
         let passphrase = format!("{PASSPHRASE}\n");
-        cli.ok(
-            &["auth", "register", "--email", &email, "--password-stdin"],
-            &password,
+        cli.ok(&["library", "init", &library_arg, "--name", "Escrow"], "");
+        let registered = cli.ok(
+            &[
+                "auth",
+                "register",
+                "--library",
+                &library_arg,
+                "--email",
+                &email,
+                "--password-stdin",
+                "--passphrase-stdin",
+                "--json",
+            ],
+            &format!("{password}{passphrase}"),
         );
+        let report: Value = serde_json::from_str(&registered.stdout).expect("one document");
+        assert_eq!(report["published"], true, "{report:#}");
+        assert_eq!(report["directory_version"], 2, "{report:#}");
         cli.ok(
             &["auth", "login", "--email", &email, "--password-stdin"],
             &password,
         );
-        cli.ok(&["library", "init", &library_arg, "--name", "Escrow"], "");
         let escrowed = cli.escrow(&library);
         assert!(
             escrowed.contains("Recovery is set up."),

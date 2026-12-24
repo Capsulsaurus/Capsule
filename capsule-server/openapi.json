@@ -40797,15 +40797,27 @@
           "password": {
             "type": "string",
             "description": "The password that will authenticate this account's **sessions**.\n\nNever the master key's input: the master key does not derive from it and is never visible\nto the credential verifier. Hashed by the registry adapter and never retained, logged, or\nechoed."
+          },
+          "identity_key": {
+            "type": "string",
+            "maxLength": 8192,
+            "description": "The public half of the account's user identity key, base64.\n\nIt becomes the account's anchor: every device directory the account publishes, and every\nglobal sign-out, verifies under it."
+          },
+          "identity_proof": {
+            "type": "string",
+            "maxLength": 8192,
+            "description": "The identity key's signature over `email` and the `server_id` this server publishes in\n`/.well-known/capsule/server-info`, base64. One that does not verify creates nothing."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "email",
-          "password"
+          "password",
+          "identity_key",
+          "identity_proof"
         ],
-        "description": "The `POST /v1/auth/register` body.\n\nDeliberately the *smallest* thing that can create an account: an address and a password. No\ndisplay name, no profile, no invitation code — every one of those would be a field the server\nstores about a person, and this server's whole posture is that it stores as little as it can."
+        "description": "The `POST /v1/auth/register` body.\n\nDeliberately the *smallest* thing that can create an account: an address, a password, and the\nidentity key the account is anchored to with the proof that the registrant holds it. No\ndisplay name, no profile, no invitation code — every one of those would be a field the server\nstores about a person, and this server's whole posture is that it stores as little as it can."
       },
       "Problem": {
         "properties": {

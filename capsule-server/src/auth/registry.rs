@@ -72,8 +72,9 @@ pub enum Registration {
 
 /// Bringing an account into existence.
 ///
-/// One operation, for the reason [`AccountDirectory`](super::AccountDirectory) has one: a port
-/// with a second method is a port that will have six.
+/// Creation writes the account's identity anchor in the row it creates, and
+/// [`registered_key`](Self::registered_key) reads it back for the one operation that needs it,
+/// the first directory publish.
 pub trait AccountRegistry: fmt::Debug + Send + Sync {
     /// Create an account for `email` with `password`, under the id `user`.
     ///
@@ -87,6 +88,9 @@ pub trait AccountRegistry: fmt::Debug + Send + Sync {
     /// server's clock rather than about the backend — and because an adapter that minted its own
     /// would make two adapters two different id schemes.
     ///
+    /// `identity_key` is the account's anchor. The caller has verified the registrant's proof that
+    /// it holds the private half; the adapter only keeps it.
+    ///
     /// `password` is borrowed and must not be retained, logged, or included in any error. The
     /// adapter owns hashing end to end, for the same reason the directory owns verification: a
     /// hash that crossed this boundary would put Argon2id's parameters in the routing layer.
@@ -95,8 +99,19 @@ pub trait AccountRegistry: fmt::Debug + Send + Sync {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> DirectoryFuture<'a, Registration>;
+
+    /// The identity key `user` registered with, in
+    /// [`HybridVerifyingKey::to_bytes`](capsule_core::crypto::keys::HybridVerifyingKey::to_bytes)
+    /// layout. `None` for an account a provider created, for one registered before registration
+    /// carried a key, and for no account.
+    ///
+    /// It never changes, so a caller may read it outside the critical section of the publish it
+    /// decides. What an account's *directory* is signed under may change later, and is the
+    /// directory store's to say.
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>>;
 }
 
 /// A fresh account id.

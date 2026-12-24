@@ -29,8 +29,8 @@
             {
               "kind": "func",
               "name": "register",
-              "signature": "func register(email: String, password: String) async throws -> FfiSession",
-              "doc": "Create an account and return an authenticated session handle (the server\nissues tokens on registration).\nAn address and a password, and nothing else: the server takes nothing else.\nA display name is a fact about a person, and the profile surface that would hold one is\nowed rather than assumed.",
+              "signature": "func register(email: String, password: String, workspace: FfiWorkspace) async throws -> FfiSession",
+              "doc": "Create an account and return an authenticated session handle (the server\nissues tokens on registration).\n\n`workspace` is the library the account is for: its identity key signs the registration and\nbecomes the account's anchor. A display name is a fact about a person, and the profile surface that would hold one is\nowed rather than assumed.",
               "members": []
             },
             {
@@ -3749,8 +3749,8 @@
             {
               "kind": "fun",
               "name": "register",
-              "signature": "suspend fun register(email: kotlin.String, password: kotlin.String): FfiSession",
-              "doc": "Create an account and return an authenticated session handle (the server\nissues tokens on registration).\nAn address and a password, and nothing else: the server takes nothing else.\nA display name is a fact about a person, and the profile surface that would hold one is\nowed rather than assumed.",
+              "signature": "suspend fun register(email: kotlin.String, password: kotlin.String, workspace: FfiWorkspace): FfiSession",
+              "doc": "Create an account and return an authenticated session handle (the server\nissues tokens on registration).\n\n`workspace` is the library the account is for: its identity key signs the registration and\nbecomes the account's anchor. A display name is a fact about a person, and the profile surface that would hold one is\nowed rather than assumed.",
               "members": []
             },
             {

@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "यह डिवाइस साबित नहीं कर सका कि उसके पास नए खाते की कुंजी है। सर्वर का पता जाँचें और फिर से कोशिश करें।",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "आपकी पहचान की पुष्टि नहीं हुई। किसी को भी लॉग आउट नहीं किया गया।",
     "origin": "machine",

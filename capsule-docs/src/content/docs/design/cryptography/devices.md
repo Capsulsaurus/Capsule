@@ -83,7 +83,7 @@ sequenceDiagram
     P->>P: verify under it, version not below the highest seen
 ```
 
-The document omits the identity key, because a document that names its own signer proves nothing. Publishing sends the key beside it, in `X-Capsule-Identity-Key`, and the server checks it against the account's **anchor**: the key pinned by the account's first publish. Global sign-out depends on the same anchor ([](/design/authentication/#explicit-revocation)).
+The document omits the identity key, because a document that names its own signer proves nothing. Publishing sends the key beside it, in `X-Capsule-Identity-Key`, and the server checks it against the account's **anchor**: the key a password account registered with, or the one a provider-created account's first publish was under. Global sign-out depends on the same anchor ([](/design/authentication/#explicit-revocation)).
 
 :::rules[Directory]{complete}
 
@@ -95,7 +95,7 @@ D3. Every later publish must present the anchored key and verify under it. A ref
 
 D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake and a reader of another account's directory (:rule[D10]) do this today. A device that fetches its own account's does not.
 
-D5 (planned #1441). Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
+D5. Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
 D6 (planned #1581). With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers, and an account's own by the enrollment ceremony.
 
@@ -186,6 +186,5 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 ## Gaps
 
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory version in force at receipt.
-- [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441): identity key and proof of possession at registration.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel's key agreement.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): the recovery key in the directory ([](/design/cryptography/keys/#identity-rotation)).

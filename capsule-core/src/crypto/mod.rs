@@ -30,6 +30,7 @@ pub mod primitives;
 pub mod provenance;
 pub mod pwkdf;
 pub mod receipts;
+pub mod registration;
 pub mod revoke;
 pub mod rng;
 pub mod signed_kind;

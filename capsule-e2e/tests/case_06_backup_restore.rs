@@ -584,9 +584,15 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
 #[tokio::test]
 async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     let server = Server::boot().await;
-    // An account no library has published a directory for: the CLI library below is its only
-    // one, so its escrow publishes the account's first directory (#920).
-    let (signed_in, account_id) = register_without_a_directory(&server).await;
+    // A fresh CLI library, with its own minted id.
+    let root = tempfile::tempdir().expect("a library root");
+    let mut library =
+        Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF).expect("a CLI library");
+    let minted_id = library.user_id();
+    // Its account, for which nothing has published a directory: the escrow publishes the
+    // account's first (#920).
+    let (signed_in, account_id) = register_without_a_directory(&server, &library).await;
+    assert_ne!(minted_id, account_id);
 
     let home = tempfile::tempdir().expect("a temp CLI home");
     let store = SessionStore::new(home.path().join("session.json"));
@@ -639,14 +645,8 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         Err(RecoveryError::NotEnrolled)
     ));
 
-    // A fresh CLI library: its own minted id, not the server's.
-    let root = tempfile::tempdir().expect("a library root");
-    let mut library =
-        Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF).expect("a CLI library");
-    let minted_id = library.user_id();
-    assert_ne!(minted_id, account_id);
-
-    // The type-back gate failing stores nothing and leaves the library unbound.
+    // The type-back gate failing stores no escrow. The library is bound and listed by then, which
+    // `capsule auth register` does without an escrow too.
     let Err(unconfirmed) = remote::auth_escrow(
         &remote,
         &store,
@@ -663,7 +663,7 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         matches!(unconfirmed, RemoteError::RecoverySecretNotConfirmed),
         "got {unconfirmed:?}"
     );
-    assert_eq!(library.user_id(), minted_id, "the library is not rebound");
+    assert_eq!(library.user_id(), account_id, "the library is bound");
     assert!(matches!(
         recovery.fetch_escrow().await,
         Err(RecoveryError::NotEnrolled)
@@ -1242,13 +1242,23 @@ fn import_into(
     asset
 }
 
-/// Register a fresh account and read its server id, publishing no device directory for it —
-/// what `capsule auth register` leaves behind, unlike [`Device::register`].
-async fn register_without_a_directory(server: &Server) -> (Session, Uuid) {
+/// Register a fresh account for `library` and read its server id, publishing no device directory
+/// for it: what a registration cut off before its publish leaves behind, unlike
+/// [`Device::register`].
+async fn register_without_a_directory(server: &Server, library: &Workspace) -> (Session, Uuid) {
     let email = format!("cli-escrow-{}@e2e.capsule.test", Uuid::now_v7().simple());
-    let session = AuthClient::new(&server.auth_base())
-        .expect("the auth base parses")
-        .register(&email, PASSWORD)
+    let auth = AuthClient::new(&server.auth_base()).expect("the auth base parses");
+    let server_id = auth
+        .sign_in_options()
+        .await
+        .expect("server-info answers")
+        .server_id;
+    let session = auth
+        .register(
+            &email,
+            PASSWORD,
+            &library.registration_proof(&server_id, &email),
+        )
         .await
         .expect("a fresh account registers");
     let profile = AuthenticatedClient::new(server.base_url(), session.clone())

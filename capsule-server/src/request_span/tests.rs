@@ -155,7 +155,11 @@ async fn access_token(client: &TestClient<App>) -> String {
                 capsule_core::crypto::primitives::PROTOCOL_VERSION,
             )
             .header("accept", "application/json")
-            .json(&credentials)
+            .json(&if path.ends_with("register") {
+                crate::boot::tests::registration("correct horse battery")
+            } else {
+                credentials.clone()
+            })
             .send()
             .await;
         response.assert_status(StatusCode::OK);

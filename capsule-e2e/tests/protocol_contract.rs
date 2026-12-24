@@ -81,10 +81,15 @@ async fn e2e_case_9_a_stale_pin_is_refused_with_the_servers_window() {
 async fn e2e_case_9_a_server_outside_this_builds_window_refuses_writes_with_426() {
     let server = Server::boot_with_window("2000-01-01", "2000-01-01").await;
 
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &capsule_core::crypto::keys::HybridSigningKey::generate(),
+        "localhost",
+        "nobody@e2e.capsule.test",
+    );
     // The first write any client makes — registration — through the SDK's own auth client.
     let Err(refused) = AuthClient::new(&server.auth_base())
         .expect("the auth base parses")
-        .register("nobody@e2e.capsule.test", PASSWORD)
+        .register("nobody@e2e.capsule.test", PASSWORD, &proof)
         .await
     else {
         panic!("a write from outside the window is refused");

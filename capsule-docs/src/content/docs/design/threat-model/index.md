@@ -164,8 +164,8 @@ A13. The recovery secret has at least 128 bits of entropy and only the owner has
 escrow blob opens the account, and the server always can read the blob.
 
 A14. A sign-in identity provider is honest, where one is configured. _If it fails:_ it can open a session as the user.
-It gets no key, but it has everything the stolen-token row lists, and for an account with no identity anchor yet it
-could pin its own ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
+It gets no key, but it has everything the stolen-token row lists, and for an account it created that has not published
+a directory yet it could pin its own.
 
 A15. The channel that delivers the app is honest: the store, the package or the download. _If it fails:_ :rule[A8], on every
 install that updates. A release's checksums and

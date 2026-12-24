@@ -1953,6 +1953,7 @@
     <string name="error_auth_rate_limited">尝试次数过多。请稍候再试。</string>
     <string name="error_auth_registration_at_capacity">此服务器当前正在处理过多注册请求。请稍后再试。</string>
     <string name="error_auth_registration_invalid">无法使用该邮箱或密码。密码至少需要 12 个字符。</string>
+    <string name="error_auth_registration_proof_invalid">此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。</string>
     <string name="error_auth_revoke_proof_invalid">未能确认是您本人。未退出任何设备。</string>
     <string name="error_auth_revoke_proof_required">请使用您的账户密钥确认，以退出所有设备上的登录。</string>
     <string name="error_auth_session_expired">您的会话已结束。请重新登录。</string>

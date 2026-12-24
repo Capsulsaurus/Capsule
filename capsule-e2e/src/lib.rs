@@ -375,8 +375,21 @@ impl Device {
     pub async fn register_at(api_root: &str, label: &str, kdf: Argon2Params) -> Self {
         let email = format!("{label}-{}@e2e.capsule.test", Uuid::now_v7().simple());
         let auth = AuthClient::new(&auth_base_of(api_root)).expect("the auth base parses");
+        let root = tempfile::tempdir().expect("a temp library root");
+        let staging = tempfile::tempdir().expect("a temp staging dir");
+        let mut workspace =
+            Workspace::create_with_params(root.path(), PASSPHRASE, kdf).expect("a library");
+        let server_id = auth
+            .sign_in_options()
+            .await
+            .expect("server-info answers")
+            .server_id;
         let session = auth
-            .register(&email, PASSWORD)
+            .register(
+                &email,
+                PASSWORD,
+                &workspace.registration_proof(&server_id, &email),
+            )
             .await
             .expect("a fresh account registers");
         let generated =
@@ -390,10 +403,6 @@ impl Device {
             .into_inner();
         let user_id = Uuid::parse_str(&profile.user_id).expect("the account id is a UUID");
 
-        let root = tempfile::tempdir().expect("a temp library root");
-        let staging = tempfile::tempdir().expect("a temp staging dir");
-        let mut workspace =
-            Workspace::create_with_params(root.path(), PASSPHRASE, kdf).expect("a library");
         workspace
             .bind_account_id(user_id)
             .expect("a fresh library adopts the server's account id");

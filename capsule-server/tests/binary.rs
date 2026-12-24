@@ -326,9 +326,13 @@ async fn an_account_registers_and_signs_in_against_the_running_binary() {
 
     let auth = capsule_sdk::auth::AuthClient::new(&format!("{}/v1/auth", serving.base_url))
         .expect("a base url");
-    auth.register("somebody@example.test", "correct horse battery staple")
-        .await
-        .expect("registration succeeds");
+    auth.register(
+        "somebody@example.test",
+        "correct horse battery staple",
+        &crate::proof(),
+    )
+    .await
+    .expect("registration succeeds");
     let signed_in = auth
         .login("somebody@example.test", "correct horse battery staple")
         .await
@@ -1136,9 +1140,13 @@ mod postgres_conformance {
         let serving = Serving::spawn_with(root.path(), &[], &environment);
         let auth = capsule_sdk::auth::AuthClient::new(&format!("{}/v1/auth", serving.base_url))
             .expect("a base url");
-        auth.register("somebody@example.test", "correct horse battery staple")
-            .await
-            .expect("registration succeeds");
+        auth.register(
+            "somebody@example.test",
+            "correct horse battery staple",
+            &crate::proof(),
+        )
+        .await
+        .expect("registration succeeds");
         // `Drop` is `SIGKILL`: the process gets no chance to flush or drain anything.
         drop(serving);
 
@@ -1393,4 +1401,14 @@ fn rotating_an_attestation_key_names_every_setting_it_lacks() {
     ] {
         assert!(stderr.contains(key), "{key} is not in {stderr}");
     }
+}
+
+/// The proof a server on its default domain registers `somebody@example.test` with.
+fn proof() -> capsule_core::crypto::registration::RegistrationProof {
+    let key = capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    capsule_core::crypto::registration::RegistrationProof::sign(
+        &key,
+        "localhost",
+        "somebody@example.test",
+    )
 }

@@ -261,9 +261,12 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Auth ──────────────────────────────────────────────────────────
         Commands::Auth { command } => match command {
             AuthCommands::Register {
+                library,
                 email,
                 password_stdin,
-            } => auth_register(email, password_stdin).await?,
+                passphrase_stdin,
+                json,
+            } => auth_register(&library, email, password_stdin, passphrase_stdin, json).await?,
             AuthCommands::Login {
                 oidc: true,
                 device: true,
@@ -1439,8 +1442,18 @@ async fn refuse_password_if_disabled(remote: &remote::RemoteConfig) -> Result<bo
     Ok(disabled)
 }
 
-/// `capsule auth register`: create an account over the SDK and persist the session.
-async fn auth_register(email: Option<String>, password_stdin: bool) -> Result<()> {
+/// `capsule auth register`: create an account for the library at `library` over the SDK, persist
+/// the session, and publish the library's device directory.
+///
+/// The password is read before the library passphrase, which is also the order of the two stdin
+/// lines when both `--*-stdin` flags are given.
+async fn auth_register(
+    library: &Path,
+    email: Option<String>,
+    password_stdin: bool,
+    passphrase_stdin: bool,
+    json: bool,
+) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     refuse_password_if_disabled(&remote)
@@ -1457,20 +1470,78 @@ async fn auth_register(email: Option<String>, password_stdin: bool) -> Result<()
         PASSWORD_PROMPT.to_owned(),
     )?;
 
-    println!("{}", "Creating your Capsule account…".green());
-    match remote::auth_register(&remote, &store, &email, &password).await {
-        Ok(()) => {
-            println!(
-                "{}",
-                format!("Account created. Signed in as {email}.").green()
-            );
-            Ok(())
+    let passphrase = read_password(
+        passphrase_stdin.then_some("--passphrase-stdin"),
+        "Library passphrase".to_owned(),
+    )?;
+    // Before the server hears of the account: opening writes the library's keys if it has none.
+    let mut workspace = as_capsule_cli(
+        Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
+            .map_err(|e| eyre!("Could not create the account: {e}"))?,
+    );
+
+    progress(json, "Creating your Capsule account…".green());
+    let registered =
+        match remote::auth_register(&remote, &store, &mut workspace, &email, &password).await {
+            Ok(registered) => registered,
+            Err(error @ remote::RemoteError::Auth(_)) => {
+                return Err(eyre!(
+                    "Could not create the account: {}",
+                    describe_remote_error(&error)
+                ));
+            }
+            Err(error) => {
+                return Err(eyre!(
+                    "The account was created and its key is in the library at {}, but this device \
+                     is not listed on the server yet: {} Run 'capsule auth escrow --library {}' to \
+                     finish.",
+                    library.display(),
+                    describe_remote_error(&error),
+                    library.display()
+                ));
+            }
+        };
+    let report = RegisterReport {
+        registered: true,
+        email,
+        user_id: registered.user_id,
+        published: registered.directory_version.is_some(),
+        directory_version: registered.directory_version,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}",
+            format!("Account created. Signed in as {}.", report.email).green()
+        );
+        if !report.published {
+            println!("{}", REGISTER_UNPUBLISHED.yellow());
         }
-        Err(error) => Err(eyre!(
-            "Could not create the account: {}",
-            describe_remote_error(&error)
-        )),
     }
+    Ok(())
+}
+
+/// What `capsule auth register` adds for a library that already holds assets.
+const REGISTER_UNPUBLISHED: &str = "This library already holds photos under its own id, so \
+                                    nothing can be backed up yet. Run 'capsule auth escrow' on \
+                                    it next, within 7 days: an account that publishes no device \
+                                    is deleted after that.";
+
+/// What `capsule auth register --json` prints once the account exists and its session is stored.
+#[derive(Debug, serde::Serialize)]
+struct RegisterReport {
+    /// Always true: a registration the server refused exits non-zero and prints no document.
+    registered: bool,
+    /// The address the account signs in with.
+    email: String,
+    /// The server's id for the account.
+    user_id: uuid::Uuid,
+    /// Whether this device is listed in the account's directory, without which nothing can be
+    /// backed up. `false` for a library that held assets already: `capsule auth escrow` is next.
+    published: bool,
+    /// The version of the directory that lists it.
+    directory_version: Option<u64>,
 }
 
 /// The prompt for an account's email address.

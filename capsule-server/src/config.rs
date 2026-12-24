@@ -59,7 +59,7 @@ const DEFAULT_LISTEN: &str = "0.0.0.0:3000";
 const DEFAULT_PORT: u16 = 3000;
 
 /// The domain a deployment gets without saying anything.
-const DEFAULT_DOMAIN: &str = "localhost";
+pub(crate) const DEFAULT_DOMAIN: &str = "localhost";
 
 /// The drain deadline, matching Kynos's own default — under the usual 30-second orchestrator
 /// termination window, which is the whole reason that number is what it is.

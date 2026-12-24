@@ -9854,6 +9854,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "此设备无法证明它持有新账户的密钥。请检查服务器地址，然后重试。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "未能确认是您本人。未退出任何设备。",
     "origin": "machine",

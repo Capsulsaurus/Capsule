@@ -75,6 +75,7 @@ use capsule_core::crypto::keys::{
 };
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain};
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
@@ -715,6 +716,17 @@ impl Workspace {
     /// This account's user identity **public** key — what its device directory verifies under.
     pub fn user_ik_public(&self) -> HybridVerifyingKey {
         self.account.user_ik.verifying_key()
+    }
+
+    /// The proof that registers `address` at the server that publishes itself as `server_id` and
+    /// anchors the account to this library's identity key.
+    ///
+    /// The key is on disk by now, since a library writes its account file before it opens. So a
+    /// registration whose answer is lost leaves an account this library can still finish setting
+    /// up.
+    pub fn registration_proof(&self, server_id: &str, address: &str) -> RegistrationProof {
+        tracing::info!(server_id, "signing a registration with the identity key");
+        RegistrationProof::sign(&self.account.user_ik, server_id, address)
     }
 
     /// This device's stable id — the `created_by_device` every manifest this workspace

@@ -1970,6 +1970,7 @@
   "error.auth.rate_limited": "Too many attempts. Please wait and try again.",
   "error.auth.registration_at_capacity": "This server is handling too many sign-ups right now. Please try again shortly.",
   "error.auth.registration_invalid": "That email or password can't be used. Passwords need at least 12 characters.",
+  "error.auth.registration_proof_invalid": "This device could not prove that it holds the new account's key. Check the server address and try again.",
   "error.auth.revoke_proof_invalid": "That didn't confirm as you. Nothing was logged out.",
   "error.auth.revoke_proof_required": "Confirm with your account key to log out of all devices.",
   "error.auth.session_expired": "Your session has ended. Please sign in again.",

@@ -1953,6 +1953,7 @@
     <string name="error_auth_rate_limited">試行回数が多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_registration_at_capacity">このサーバーは現在、多数の新規登録を処理しています。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_registration_invalid">そのメールアドレスまたはパスワードは使用できません。パスワードは 12 文字以上にしてください。</string>
+    <string name="error_auth_registration_proof_invalid">このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。</string>
     <string name="error_auth_revoke_proof_invalid">本人確認ができませんでした。ログアウトは行われていません。</string>
     <string name="error_auth_revoke_proof_required">すべてのデバイスからログアウトするには、アカウントキーで確認してください。</string>
     <string name="error_auth_session_expired">セッションが終了しました。もう一度サインインしてください。</string>

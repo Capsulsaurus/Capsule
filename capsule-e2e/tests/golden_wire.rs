@@ -38,6 +38,7 @@ use capsule_core::crypto::provenance::{
     PROVENANCE_RECORD_VERSION, ProvenanceRecord, RecordDecodeError,
 };
 use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_e2e::fixtures::golden::{
     self, Exchange, RECORDS_FILE, Records, TRANSCRIPT_FILE, Transcript,
@@ -53,6 +54,9 @@ use serde_json::{Value, json};
 /// The account the replayable half of the script registers. A fresh server per replay, so the
 /// fixed address never collides.
 const EMAIL: &str = "golden@e2e.capsule.test";
+
+/// What the replaying server calls itself, which the recorded registration is signed for.
+const SERVER_ID: &str = "localhost";
 
 /// The album the script provisions: a fixed, canonical UUIDv7 so the request replays verbatim.
 const ALBUM_ID: &str = "0190f5c0-0000-7000-8000-000000000001";
@@ -112,6 +116,17 @@ impl Step {
 /// recorded here, in the order it makes them.
 fn replayable_script() -> Vec<Step> {
     let credentials = json!({ "email": EMAIL, "password": PASSWORD });
+    let proof = RegistrationProof::sign(
+        &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+        SERVER_ID,
+        EMAIL,
+    );
+    let registration = json!({
+        "email": EMAIL,
+        "password": PASSWORD,
+        "identity_key": BASE64.encode(proof.identity_key.to_bytes()),
+        "identity_proof": BASE64.encode(proof.signature.to_bytes()),
+    });
     vec![
         Step::new("get_version", "GET", "/v1/version", "VersionResponse"),
         Step::new(
@@ -132,14 +147,14 @@ fn replayable_script() -> Vec<Step> {
             "/v1/auth/register",
             "TokenResponse",
         )
-        .body(credentials.clone()),
+        .body(registration.clone()),
         Step::new(
             "register_user_again",
             "POST",
             "/v1/auth/register",
             "CodedProblem",
         )
-        .body(credentials.clone()),
+        .body(registration),
         Step::new("login_user", "POST", "/v1/auth/login", "TokenResponse").body(credentials),
         Step::new("get_profile", "GET", "/v1/auth/profile", "ProfileResponse").authenticated(),
         Step::new(
