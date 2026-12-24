@@ -65,7 +65,7 @@ thiserror = { workspace = true }
 # Sole logging facade: the `log` crate is forbidden in new code.
 tracing = { workspace = true }
 zeroize = { workspace = true }
-uuid = { workspace = true, features = ["v4", "v7", "serde"] }
+uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
 walkdir = "2"
 # Google Takeout archives read in place (`import::archive`), and the writer of the export's ZIP
 # files (ADR-0055). Its reader parses the central directory and nothing else: entry bytes are

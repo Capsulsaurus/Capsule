@@ -185,8 +185,15 @@ impl Workspace {
     }
 
     /// Write every asset of `next` as one ([`Self::commit_signed_artifacts`]), then hold and
-    /// index them.
+    /// index them. An edit of an asset that a move left behind goes to the photo's other entry in
+    /// the same write ([`Self::with_takers`]).
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
+        let next = self.with_takers(next)?;
+        self.write_states(next)
+    }
+
+    /// [`Self::commit_states`] of `next` and nothing else.
+    pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
         let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
         self.assets

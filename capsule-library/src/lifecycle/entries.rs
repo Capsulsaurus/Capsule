@@ -11,6 +11,8 @@
 //!
 //! [Organization — Several Albums]: https://docs/design/organization/#several-albums
 
+mod carry;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -36,6 +38,7 @@ use capsule_core::sidecar::sidecar_v1::SidecarV1;
 use capsule_core::sidecar::{live_region, write_region};
 use uuid::Uuid;
 
+pub(super) use self::carry::{has_departed, said};
 use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_still};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
@@ -241,7 +244,8 @@ impl Workspace {
     /// ends `asset_id` in its own album. The departure says that the photo left, and not where to.
     ///
     /// The entry comes first, so a move that was cut off leaves the photo in both albums and never
-    /// in neither. Asked again, it goes on from what it finds, and once the photo is where it
+    /// in neither. Asked again, it goes on from what it finds: what was written on `asset_id` since
+    /// goes to the entry with the departure, and once the photo is where it
     /// should be it changes nothing. Two devices that move one photo to different albums leave it
     /// in both of those.
     ///
@@ -273,7 +277,14 @@ impl Workspace {
             if stacked {
                 self.set_stack_membership(asset_id, None)?;
             }
-            self.depart(asset_id)?;
+            let mut next = Vec::new();
+            if !entry.created {
+                let wrote = self.assets[asset_id].sidecar.clone();
+                next.extend(self.carry_since_made(&wrote, &entry.asset_id)?);
+            }
+            // One write: the edits are on the entry when they leave with the asset.
+            next.push(self.departed(asset_id)?);
+            self.commit_states(next)?;
             tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
         }
         Ok(entry)

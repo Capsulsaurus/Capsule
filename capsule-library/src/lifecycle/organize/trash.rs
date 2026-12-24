@@ -336,13 +336,13 @@ impl Workspace {
         )
     }
 
-    /// Sign that `asset_id` left its album: the `delete` that ends a move
-    /// ([`move_to_album`](Self::move_to_album)). It keeps the ordinary window, so the album's
+    /// `asset_id` once it is signed that it left its album: the `delete` that ends a move
+    /// ([`move_to_album`](Self::move_to_album)), not written yet. It keeps the ordinary window, so the album's
     /// other members, and the server until the photo's entry elsewhere is uploaded, keep the bytes
     /// as they would after any delete.
-    pub(in crate::lifecycle) fn depart(&mut self, asset_id: &Uuid) -> Result<()> {
+    pub(in crate::lifecycle) fn departed(&mut self, asset_id: &Uuid) -> Result<AssetState> {
         let window = self.retention_window(asset_id, None);
-        self.append_lifecycle(
+        self.next_state(
             asset_id,
             Action::Delete,
             Some(Deletion {

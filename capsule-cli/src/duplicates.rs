@@ -1,6 +1,6 @@
 //! `capsule duplicates`: finding copies of one file in a library, and keeping one.
 
-use capsule_library::lifecycle::PhotoEntry;
+use capsule_library::lifecycle::{NotTaken, PhotoEntry};
 use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
@@ -31,6 +31,11 @@ struct Group {
     sha256: String,
     originals: usize,
     copies: Vec<Copy>,
+}
+
+/// What of `copy` was not taken, by name.
+fn names(copy: &NotTaken) -> Vec<&'static str> {
+    copy.fields.iter().map(|field| field.as_str()).collect()
 }
 
 /// Run a `capsule duplicates` command.
@@ -75,12 +80,25 @@ pub(crate) fn run(command: DuplicatesCommands) -> Result<()> {
                     "kept": keep,
                     "added": done.added.iter().map(Copy::from).collect::<Vec<_>>(),
                     "removed": done.removed,
+                    "not_taken": done.not_taken.iter().map(|copy| serde_json::json!({
+                        "asset_id": copy.asset_id,
+                        "fields": names(copy),
+                    })).collect::<Vec<_>>(),
                 })));
             }
             println!(
                 "Kept {keep} and put {} other copies in the trash.",
                 done.removed.len()
             );
+            if !done.not_taken.is_empty() {
+                println!(
+                    "These say something the kept photo does not. It is on them alone, and gone \
+                     when the trash is emptied:"
+                );
+                for copy in &done.not_taken {
+                    println!("  {}  {}", copy.asset_id, names(copy).join(", "));
+                }
+            }
             Ok(())
         }
     }

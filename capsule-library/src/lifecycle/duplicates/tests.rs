@@ -116,3 +116,45 @@ fn only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies()
     assert_eq!(done.removed, [third]);
     assert_eq!(ws.photo_albums(&keep).len(), 3);
 }
+
+/// A photo has one caption, one place and one set of marks. What a removed copy said there and the
+/// kept one does not is named, copy by copy, before it is only in the trash.
+#[test]
+fn what_was_not_taken_from_a_copy_is_named() {
+    use capsule_core::domain::GpsDatum;
+    use capsule_core::sidecar::RegionShape;
+    let Fixture {
+        _lib,
+        mut ws,
+        copies: [keep, second, third],
+        ..
+    } = thrice();
+    let mark = |ws: &mut Workspace, copy: &Uuid, cx: f32| {
+        let shape = RegionShape::Circle {
+            cx,
+            cy: 0.5,
+            r: 0.1,
+        };
+        let region = ws.add_region(copy, shape).unwrap();
+        ws.add_region_label(copy, &region, "boat").unwrap();
+    };
+    ws.set_caption(&keep, "Lake").unwrap();
+    ws.set_caption(&second, "Lake").unwrap();
+    ws.set_location(&second, 10.0, 20.0, GpsDatum::Wgs84)
+        .unwrap();
+    mark(&mut ws, &second, 0.3);
+    ws.set_caption(&third, "Pond").unwrap();
+    ws.set_location(&third, 30.0, 40.0, GpsDatum::Wgs84)
+        .unwrap();
+    mark(&mut ws, &third, 0.7);
+
+    let done = ws.merge_duplicates(&keep, &[], 30).unwrap();
+    assert_eq!(
+        done.not_taken,
+        [NotTaken {
+            asset_id: third,
+            fields: vec![TextField::Caption, TextField::Place, TextField::Regions],
+        }],
+        "the kept one took the second's place and marks, and says what its caption says"
+    );
+}

@@ -1540,6 +1540,7 @@ impl Workspace {
         )?;
         let asset_id = asset.asset_id;
         self.assets.insert(asset_id, asset);
+        self.take_what_waited(&asset_id)?;
         self.admit_if_late(&asset_id)?;
         Ok(Adoption::Adopted)
     }

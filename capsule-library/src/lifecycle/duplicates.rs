@@ -17,6 +17,7 @@ use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::{SidecarV1, live_region};
 use uuid::Uuid;
 
+use super::entries::said;
 use super::{AssetState, LifecycleError, PhotoEntry, Result, Workspace, asset_is_deleted};
 
 /// The copies of one file.
@@ -37,6 +38,42 @@ pub struct MergedDuplicates {
     pub added: Vec<PhotoEntry>,
     /// The duplicates that went to the trash.
     pub removed: Vec<Uuid>,
+    /// Those of them on which the user wrote something that no kept entry says. It is only on the
+    /// duplicate, and gone once that is purged.
+    pub not_taken: Vec<NotTaken>,
+}
+
+/// A removed duplicate, and what was written on it and not taken, because the kept photo says
+/// something else there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotTaken {
+    /// The duplicate.
+    pub asset_id: Uuid,
+    /// What of it was not taken, never empty.
+    pub fields: Vec<TextField>,
+}
+
+/// A field of which a photo has one value or one arrangement, so two photos cannot give both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextField {
+    /// The caption.
+    Caption,
+    /// The place the user set.
+    Place,
+    /// The marked regions and their labels.
+    Regions,
+}
+
+impl TextField {
+    /// The name it is reported under.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Caption => "caption",
+            Self::Place => "place",
+            Self::Regions => "regions",
+        }
+    }
 }
 
 impl Workspace {
@@ -76,7 +113,8 @@ impl Workspace {
     ///
     /// `keep` takes the labels of the duplicates, their highest rating and earliest capture time,
     /// and a caption, place or regions where it has none. It gets an entry in every album they are
-    /// in. Then each goes to the trash by a signed `delete`, so it can be restored. The deletes
+    /// in. What was written on one and not taken is named ([`MergedDuplicates::not_taken`]).
+    /// Then each goes to the trash by a signed `delete`, so it can be restored. The deletes
     /// come last, so a run that was cut off leaves too much and never too little, and asked again
     /// it finishes.
     ///
@@ -149,6 +187,26 @@ impl Workspace {
                         trashed: false,
                     });
                 }
+            }
+        }
+        for entry in &duplicates {
+            // Against the kept entry in the album of the duplicate, whose photo it stands for.
+            let kept = self.photo_entries(keep).into_iter().find(|held| {
+                held.album_id == entry.album_id
+                    && !held.trashed
+                    && !duplicates.iter().any(|gone| gone.asset_id == held.asset_id)
+            });
+            let kept = kept.map_or(*keep, |kept| kept.asset_id);
+            let fields = not_said(
+                &self.held(&kept)?.sidecar,
+                &self.held(&entry.asset_id)?.sidecar,
+            );
+            if !fields.is_empty() {
+                tracing::info!(duplicate = %entry.asset_id, ?fields, "a duplicate says something the kept photo does not");
+                done.not_taken.push(NotTaken {
+                    asset_id: entry.asset_id,
+                    fields,
+                });
             }
         }
         for entry in &duplicates {
@@ -237,6 +295,28 @@ impl Workspace {
             sidecar.regions.extend(regions);
         })
     }
+}
+
+/// The fields in which the user wrote something on `gone` that `kept` does not say.
+fn not_said(kept: &SidecarV1, gone: &SidecarV1) -> Vec<TextField> {
+    let marked = |sidecar: &SidecarV1| -> Vec<_> {
+        let live = sidecar.regions.values().filter_map(live_region);
+        live.map(said).collect()
+    };
+    let caption = gone.caption.get().filter(|caption| !caption.is_empty());
+    let place = gone.gps_user.get().filter(|place| place.is_some());
+    let kept_regions = marked(kept);
+    let mut fields = Vec::new();
+    if caption.is_some() && caption != kept.caption.get() {
+        fields.push(TextField::Caption);
+    }
+    if place.is_some() && place != kept.gps_user.get() {
+        fields.push(TextField::Place);
+    }
+    if marked(gone).iter().any(|said| !kept_regions.contains(said)) {
+        fields.push(TextField::Regions);
+    }
+    fields
 }
 
 /// `from`'s value, when `own` has none and `from` has one.

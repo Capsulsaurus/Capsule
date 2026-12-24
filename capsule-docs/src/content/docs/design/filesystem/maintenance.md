@@ -125,7 +125,7 @@ D1. The key is the plaintext digest. Entries of one photo over the same stored o
 
 D2. The user chooses the copy to keep; nothing is merged automatically.
 
-D3. The survivor takes the union of the tags, the highest rating and the earliest capture time, and a caption, place or regions where it has none. A time the user wrote counts before any other. The others are soft-deleted with signed records, so each can be restored.
+D3. The survivor takes the union of the tags, the highest rating and the earliest capture time, and a caption, place or regions where it has none. A time the user wrote counts before any other. The others are soft-deleted with signed records, so each can be restored. A caption, place or region of a copy that the survivor does not say is not taken, and the outcome names each such copy and field, because it is gone once that copy is purged.
 
 D4. The photo stays in every album. In each album a removed copy was in, the survivor gets an entry over its own original before the copy goes, so an interrupted run leaves too much and running it again finishes it.
 
@@ -138,7 +138,7 @@ D4. The photo stays in every album. In each album a removed copy was in, the sur
 - Integrity: `capsule-library/src/lifecycle/integrity/tests.rs::a_rotten_original_is_quarantined_and_put_back`, `capsule-library/src/lifecycle/integrity/tests.rs::a_damaged_sidecar_is_rebuilt_from_the_sealed_metadata`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`, `capsule-library/src/lifecycle/integrity/tests.rs::another_devices_sidecar_is_sound_and_rebuilt_as_it_signed_it`, `capsule-library/src/lifecycle/integrity/tests.rs::an_original_without_a_record_is_set_aside_whole`, `capsule-library/src/lifecycle/integrity/tests.rs::only_the_cache_of_an_unknown_asset_is_pruned`, `capsule-cli/src/restore/tests.rs::a_library_check_fetches_damaged_originals_back`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
-- Deduplication: :rule[D3] and :rule[D4]: `capsule-library/src/lifecycle/duplicates/tests.rs::the_copy_kept_is_in_every_album_with_all_that_was_written`, `capsule-library/src/lifecycle/duplicates/tests.rs::only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies`.
+- Deduplication: :rule[D3] and :rule[D4]: `capsule-library/src/lifecycle/duplicates/tests.rs::the_copy_kept_is_in_every_album_with_all_that_was_written`, `capsule-library/src/lifecycle/duplicates/tests.rs::only_the_copies_named_are_removed_and_entries_of_one_original_are_no_copies`, `capsule-library/src/lifecycle/duplicates/tests.rs::what_was_not_taken_from_a_copy_is_named`.
 - Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`.
 - Whole-file writes: `capsule-library/src/utils/paths/tests.rs::a_durable_write_that_cannot_stage_leaves_the_old_file`.
 - Not tested: a real power cut, and a disk that returns damaged bytes.

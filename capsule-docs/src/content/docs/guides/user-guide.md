@@ -100,7 +100,9 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
   30 days. It cannot be changed later.
 - `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
-  keeps one in every album the copies were in. The others go to the trash.
+  keeps one in every album the copies were in. The others go to the trash. It names each copy whose caption, place or
+  regions were not taken because the kept photo says something else: write down what you still want of it before the
+  trash is emptied.
 - `capsule moderation record` shows what the server's operator did to your account, such as a suspension or a photo
   they stopped serving, and why if they said. Your library keeps each signed entry, so the command also tells you
   when an entry is later missing or changed, and when a photo is not served and no entry says why.

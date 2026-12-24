@@ -13,6 +13,7 @@ use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord
 use capsule_core::sidecar::Fork;
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
 
+use super::entries::has_departed;
 use super::provenance::Deletion;
 use super::sync_apply::{Adoption, RemoteAssetFacts, RemoteHead, SyncApplyOutcome, too_deep};
 use super::{LifecycleError, Result, StackPlacement, Workspace, asset_is_deleted};
@@ -161,6 +162,14 @@ impl Workspace {
             had_own,
             trashing,
         } = accepted;
+        // What the entry a departed photo went to has already: all this device held if it signed the
+        // departure, and else what the device that did had.
+        let held = &self.assets[&asset_id];
+        let given = if has_departed(held) {
+            held.sidecar.clone()
+        } else {
+            sidecar.clone()
+        };
         let asset = self
             .assets
             .get_mut(&asset_id)
@@ -195,7 +204,13 @@ impl Workspace {
             signed += 1;
         }
         // Every record in one write: a crash leaves the held chain, or this one whole.
-        self.commit_states(vec![self.assets[&asset_id].clone()])?;
+        let rebased = self.assets[&asset_id].clone();
+        let taken = if has_departed(&rebased) {
+            self.taken_from(&given, &rebased)?
+        } else {
+            None
+        };
+        self.write_states(std::iter::once(rebased).chain(taken).collect())?;
         tracing::info!(
             shared = fork.shared,
             accepted = fork.accepted,

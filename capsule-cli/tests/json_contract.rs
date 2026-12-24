@@ -1347,7 +1347,11 @@ fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
         let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
         let family = ws.create_album("Family").expect("an album");
         let file = scratch.0.join("source/photo-0.jpg");
-        ws.import_asset(family, &file).expect("import it again")
+        let copy = ws.import_asset(family, &file).expect("import it again");
+        let keep = keep.parse().expect("an id");
+        ws.set_caption(&keep, "Lake").expect("a caption");
+        ws.set_caption(&copy, "Pond").expect("another caption");
+        copy
     };
     let listed = run_json(&scratch, &["duplicates", "list"]);
     assert_eq!(listed["photos"][0]["originals"], 2);
@@ -1356,6 +1360,10 @@ fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
     assert_eq!(merged["kept"], keep.as_str());
     assert_eq!(merged["removed"], serde_json::json!([copy]));
     assert_eq!(merged["added"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        merged["not_taken"],
+        serde_json::json!([{ "asset_id": copy, "fields": ["caption"] }])
+    );
     let listed = run_json(&scratch, &["duplicates", "list"]);
     assert_eq!(listed["photos"], serde_json::json!([]));
 }
