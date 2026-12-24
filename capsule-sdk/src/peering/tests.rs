@@ -358,6 +358,32 @@ fn mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots() {
     }
 }
 
+/// A listener that stays up past midnight is advertised under a new name from then on.
+#[tokio::test(start_paused = true)]
+async fn an_advertisement_is_renamed_when_the_day_changes() {
+    let discovery = MockDiscovery::new();
+    let addr = "192.168.1.2:7420".parse().unwrap();
+    let started = tokio::time::Instant::now();
+    let now = || 1_760_000_000 + started.elapsed().as_secs() as i64;
+    let seen = || discovery.browse().unwrap().len();
+    let advertising = capsule_advertising(&discovery, addr, now);
+    tokio::pin!(advertising);
+    let to_midnight = 86_400 - 1_760_000_000 % 86_400;
+    let pass = |secs| tokio::time::sleep(std::time::Duration::from_secs(secs));
+    tokio::select! { _ = &mut advertising => unreachable!(), () = pass(to_midnight - 1) => {} }
+    assert_eq!(seen(), 1);
+    tokio::select! { _ = &mut advertising => unreachable!(), () = pass(2) => {} }
+    assert_eq!(seen(), 2, "a second name");
+}
+
+fn capsule_advertising(
+    discovery: &MockDiscovery,
+    addr: std::net::SocketAddr,
+    now: impl Fn() -> i64,
+) -> impl Future<Output = PeeringError> {
+    super::keep_advertised(discovery, &[9; 32], 1, addr, now)
+}
+
 /// The mocked discovery seam round-trips an opaque advertisement to a browsing peer.
 #[test]
 fn mock_discovery_advertises_and_browses() {

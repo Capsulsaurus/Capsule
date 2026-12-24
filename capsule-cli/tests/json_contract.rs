@@ -157,6 +157,9 @@
 //!   prints its report, and a refused photo makes the exit status 1.
 //! - `export_json_lists_resumes_and_cancels_a_cut_off_run` — the jobs of runs that stopped.
 //! - `export_json_of_an_impossible_option_is_a_usage_error` — the parser's exit status 2.
+//! - `peer discover` finds devices only over a real network, so its document is proved in
+//!   `peer::discover`'s and the SDK's unit tests.
+//! - `peer_discover_json_with_an_unbounded_timeout_is_a_usage_error` — the parser's exit status 2.
 //! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
 //!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
@@ -2070,6 +2073,15 @@ fn camera_import_json_without_an_address_opens_the_library_before_looking() {
             "--json"
         ],
     ));
+}
+
+#[test]
+fn peer_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
+    let scratch = Scratch::new();
+    let args = ["peer", "discover", "--timeout", "3600", "--json"];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(2));
+    assert!(done.stdout.is_empty());
 }
 
 #[test]

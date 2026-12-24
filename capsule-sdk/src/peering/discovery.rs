@@ -7,19 +7,23 @@
 //! `user@server.tld` or a device name. Whether two advertisements belong to the same user is
 //! established *inside* the encrypted [`channel`](super::channel), never from the broadcast.
 //!
-//! The live mDNS responder is intentionally **not** built into this change: it is inherently
-//! non-deterministic (real multicast, real timing) and belongs behind the [`Discovery`] seam,
-//! exactly as the connection-class detector kept live NIC probing behind a signal seam. Tests
-//! drive a [`MockDiscovery`]; a production responder — pure-Rust `mdns-sd` is the sanctioned
-//! choice — implements [`Discovery`] over the same [`OpaqueAdvertisement`] descriptor.
+//! Multicast has real timing, so it stays behind the [`Discovery`] seam: tests drive a
+//! [`MockDiscovery`], and the `mdns` feature builds the live `MdnsDiscovery`. It is a feature
+//! because an app may use its platform's own responder instead.
+
+#[cfg(feature = "mdns")]
+mod mdns;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use capsule_core::crypto::label::Label;
 use sha2::{Digest, Sha256};
 use tracing::instrument;
 
+#[cfg(feature = "mdns")]
+pub use self::mdns::MdnsDiscovery;
 use super::PeeringError;
 
 /// The mDNS service type peering advertises under. A fixed, non-identifying label shared by
@@ -134,6 +138,28 @@ pub trait Discovery {
     /// Browse the LAN for currently-advertised peers. Never blocks indefinitely and never errors
     /// on "no peers" — an empty vector means fall back to server sync.
     fn browse(&self) -> Result<Vec<DiscoveredPeer>, PeeringError>;
+}
+
+/// Advertise the peering listener at `addr` for as long as the future is polled, under a new name
+/// each day (design/peering, rule D2). `now` gives the UTC time in Unix seconds. It returns only
+/// when advertising fails.
+pub async fn keep_advertised(
+    discovery: &(dyn Discovery + Sync),
+    rotation_seed: &[u8; 32],
+    boot_id: u64,
+    addr: SocketAddr,
+    now: impl Fn() -> i64,
+) -> PeeringError {
+    loop {
+        let unix_secs = now();
+        let epoch = rotation_epoch(boot_id, unix_secs);
+        let advert = OpaqueAdvertisement::for_epoch(rotation_seed, epoch, addr.port());
+        if let Err(error) = discovery.advertise(&advert, addr) {
+            return error;
+        }
+        let left = DAY_SECS - unix_secs.rem_euclid(DAY_SECS);
+        tokio::time::sleep(Duration::from_secs(left.unsigned_abs())).await;
+    }
 }
 
 /// A deterministic in-memory [`Discovery`] for tests: a shared registry of advertised peers.

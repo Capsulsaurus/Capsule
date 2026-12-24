@@ -90,6 +90,7 @@ use crate::peering_state::DbDirectoryVersions;
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
 
+pub mod discover;
 pub mod sync;
 
 pub use sync::{OfferOptions, OfferSummary, PullSummary, ingest_tombstones, offer, pull};
@@ -1056,6 +1057,7 @@ async fn delegate_over_peer(
 pub struct PeerListener {
     listener: TcpListener,
     timeout: Duration,
+    advertising: Option<discover::Advertising>,
 }
 
 impl PeerListener {
@@ -1072,7 +1074,25 @@ impl PeerListener {
                 address: address.to_string(),
                 error: error.to_string(),
             })?;
-        Ok(Self { listener, timeout })
+        Ok(Self {
+            listener,
+            timeout,
+            advertising: None,
+        })
+    }
+
+    /// Let `capsule peer discover` on another device find this listener for as long as it lives.
+    /// One bound to this machine alone stays unannounced, since nobody else can reach it.
+    ///
+    /// # Errors
+    ///
+    /// As [`local_addr`](Self::local_addr). A network that cannot be told is no error.
+    pub fn advertise(&mut self) -> Result<(), PeerError> {
+        let bound = self.local_addr()?;
+        if !bound.ip().is_loopback() {
+            self.advertising = Some(discover::Advertising::start(bound));
+        }
+        Ok(())
     }
 
     /// The address actually bound (port `0` resolved).

@@ -10,9 +10,8 @@
 //! mechanism and a **transport** — and borrows everything else:
 //!
 //! - [`discovery`] — the opaque, rotating mDNS advertisement (it must leak neither a user
-//!   handle nor a device name) and the [`Discovery`] seam. The mDNS
-//!   responder is mocked in tests and is where a real pure-Rust responder (`mdns-sd`) plugs
-//!   in; discovery stays deterministic so every rule is a unit test.
+//!   handle nor a device name) and the [`Discovery`] seam. The live
+//!   responder over `mdns-sd` is built with the `mdns` feature.
 //! - [`channel`] — a mutually-authenticated **TLS 1.3** channel with no CA. The TLS layer
 //!   proves only classical possession; the **hybrid** identity check (that the peer chains to
 //!   the shared User IK exactly as published in the [device directory]) rides *above* the
@@ -64,9 +63,11 @@ pub use delta::{
     OFFER_PAGE_CAP, Offer, OfferPage, decode_offer_page, missing_from, offer_bucket,
     symmetric_difference,
 };
+#[cfg(feature = "mdns")]
+pub use discovery::MdnsDiscovery;
 pub use discovery::{
     DiscoveredPeer, Discovery, MockDiscovery, OpaqueAdvertisement, RotationEpoch, SERVICE_TYPE,
-    new_boot_id, rotation_epoch,
+    keep_advertised, new_boot_id, rotation_epoch,
 };
 pub use session::{
     DirectoryVersions, HandshakeLimiter, MemoryDirectoryVersions, PeerSession, SharedTrust,

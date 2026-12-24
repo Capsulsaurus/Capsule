@@ -1203,6 +1203,18 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Peer ──────────────────────────────────────────────────────────
         Commands::Peer { command } => match command {
+            PeerCommands::Discover { timeout, json } => {
+                let window = std::time::Duration::from_secs(timeout);
+                let report = tokio::task::block_in_place(|| peer::discover::discover(window))
+                    .map_err(|error| peer_run_error("Discover", &error))?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    for line in report.lines() {
+                        println!("{line}");
+                    }
+                }
+            }
             PeerCommands::Delegate {
                 library,
                 to,
@@ -1232,6 +1244,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 from,
                 listen,
                 listen_timeout,
+                no_advertise,
                 staged,
                 passphrase_stdin,
                 json,
@@ -1240,8 +1253,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let push = push_options(false, false, staged, PathArgs::default())?;
                 let listen = match listen {
                     Some(address) => Some(
-                        peer_listen(address, std::time::Duration::from_secs(listen_timeout))
-                            .await?,
+                        peer_listen(
+                            "Accept",
+                            address,
+                            std::time::Duration::from_secs(listen_timeout),
+                            !no_advertise,
+                        )
+                        .await?,
                     ),
                     None => None,
                 };
@@ -1300,6 +1318,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 library,
                 listen,
                 listen_timeout,
+                no_advertise,
                 passphrase_stdin,
                 json,
             } => {
@@ -1308,6 +1327,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     &mut ws,
                     listen,
                     std::time::Duration::from_secs(listen_timeout),
+                    !no_advertise,
                     json,
                 )
                 .await?;
@@ -4193,15 +4213,22 @@ async fn peer_delegate(
 /// Bind `capsule peer accept --listen`, and say on stderr where it listens (stdout stays the
 /// `--json` document).
 async fn peer_listen(
+    command: &str,
     address: std::net::SocketAddr,
     timeout: std::time::Duration,
+    advertise: bool,
 ) -> Result<peer::PeerListener> {
-    let listener = peer::PeerListener::bind(address, timeout)
+    let mut listener = peer::PeerListener::bind(address, timeout)
         .await
-        .map_err(|error| peer_run_error("Accept", &error))?;
+        .map_err(|error| peer_run_error(command, &error))?;
     let bound = listener
         .local_addr()
-        .map_err(|error| peer_run_error("Accept", &error))?;
+        .map_err(|error| peer_run_error(command, &error))?;
+    if advertise {
+        listener
+            .advertise()
+            .map_err(|error| peer_run_error(command, &error))?;
+    }
     eprintln!(
         "Listening for a peer on {bound} for up to {}s",
         timeout.as_secs()
@@ -4467,6 +4494,7 @@ async fn peer_pull(
     workspace: &mut Workspace,
     listen: std::net::SocketAddr,
     timeout: std::time::Duration,
+    advertise: bool,
     json: bool,
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
@@ -4481,16 +4509,7 @@ async fn peer_pull(
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;
     let versions = peer_floor(workspace, &state, "Pull").await?;
-    let listener = peer::PeerListener::bind(listen, timeout)
-        .await
-        .map_err(|error| peer_run_error("Pull", &error))?;
-    let bound = listener
-        .local_addr()
-        .map_err(|error| peer_run_error("Pull", &error))?;
-    eprintln!(
-        "Listening for a peer on {bound} for up to {}s",
-        timeout.as_secs()
-    );
+    let listener = peer_listen("Pull", listen, timeout, advertise).await?;
     let summary = peer::pull(&remote, &store, workspace, &db, &versions, &listener)
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;

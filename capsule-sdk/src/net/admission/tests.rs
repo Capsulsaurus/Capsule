@@ -352,12 +352,10 @@ async fn a_body_in_flight_ends_when_the_path_narrows() {
     let mut body = admission.run(get_blob(&client)).await.unwrap();
     body.next().await.unwrap().unwrap();
     admission.path().observe(sample(PathCost::Metered));
-    let error = loop {
-        match body.next().await {
-            Some(Ok(_)) => panic!("a byte arrived after the path narrowed"),
-            Some(Err(error)) => break error,
-            None => panic!("the body ended as if it were whole"),
-        }
+    let error = match body.next().await {
+        Some(Ok(_)) => panic!("a byte arrived after the path narrowed"),
+        Some(Err(error)) => error,
+        None => panic!("the body ended as if it were whole"),
     };
     assert_eq!(
         not_admitted(&error),

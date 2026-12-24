@@ -40,8 +40,13 @@ http3 = ["dep:quinn", "dep:h3", "dep:h3-quinn", "dep:webpki-roots", "tokio/rt"]
 # host's loopback traffic with `tc` and so needs `CAP_NET_ADMIN`. Never enabled by default CI; the
 # harness is also `#[ignore]`d, so even `--all-features` runs skip it unless asked by name.
 http3-netem = ["http3"]
+# `mdns` builds the live peer discovery (`peering::MdnsDiscovery`). Off by default: an app may use
+# its platform's own responder, and iOS lets only an entitled app send multicast.
+mdns = ["dep:mdns-sd"]
 
 [dependencies]
+# Peer discovery on the local network, behind `mdns`. See capsule-cli's pin for why this crate.
+mdns-sd = { version = "0.21.7", default-features = false, optional = true }
 # capsule-i18n gives the SDK the canonical `error.*` code constants it switches
 # on (clients localize codes, never bare HTTP statuses — see .claude/rules/i18n.md).
 capsule-i18n = { path = "../capsule-i18n" }

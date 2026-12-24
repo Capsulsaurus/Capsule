@@ -3359,6 +3359,15 @@
               ]
             },
             {
+              "help": "Do not tell the local network that a Capsule device is listening here. What it is told is a random name, the address and the port",
+              "id": "no_advertise",
+              "long": "no-advertise",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
               "help": "Open the tier sessions in ladder order, gating the above-index tiers on the connection class, as `capsule push --staged` does",
               "id": "staged",
               "long": "staged",
@@ -3535,6 +3544,36 @@
           "name": "discard"
         },
         {
+          "about": "Look for devices that listen for a peer on the local network, and print the addresses `--peer` takes. It dials none of them: any device on the network can answer",
+          "args": [
+            {
+              "default_values": [
+                "3"
+              ],
+              "help": "Seconds to look",
+              "id": "timeout",
+              "long": "timeout",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            },
+            {
+              "help": "Print the peers as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "discover"
+        },
+        {
           "about": "Stop retrying a delete made after a hand-off that `capsule peer status` keeps reporting as not applied because the library holds neither the asset nor its tombstone. Local only: the server keeps the asset as it holds it. Refused while the library still holds the asset's chain, since `capsule peer status` can then send the delete",
           "args": [
             {
@@ -3694,6 +3733,15 @@
               "value_names": [
                 "SECONDS"
               ]
+            },
+            {
+              "help": "Do not tell the local network that a Capsule device is listening here. What it is told is a random name, the address and the port",
+              "id": "no_advertise",
+              "long": "no-advertise",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             },
             {
               "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",

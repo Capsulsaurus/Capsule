@@ -1490,6 +1490,21 @@ pub(crate) enum DropLinkCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PeerCommands {
+    /// Look for devices that listen for a peer on the local network, and print the addresses
+    /// `--peer` takes. It dials none of them: any device on the network can answer
+    Discover {
+        /// Seconds to look
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = crate::peer::discover::DEFAULT_WINDOW_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=crate::peer::discover::MAX_WINDOW_SECS),
+        )]
+        timeout: u64,
+        /// Print the peers as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Seal assets' uploads for another device of this account to upload later. Each asset is
     /// written to a hand-off file the other device takes with `capsule peer accept`, or with
     /// `--peer` handed over the LAN peering channel to `capsule peer accept --listen`; this
@@ -1566,6 +1581,10 @@ pub(crate) enum PeerCommands {
             requires = "listen"
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long, requires = "listen")]
+        no_advertise: bool,
         /// Open the tier sessions in ladder order, gating the above-index tiers on the
         /// connection class, as `capsule push --staged` does
         #[arg(long)]
@@ -1694,6 +1713,10 @@ pub(crate) enum PeerCommands {
             value_parser = clap::value_parser!(u64).range(1..)
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long)]
+        no_advertise: bool,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]

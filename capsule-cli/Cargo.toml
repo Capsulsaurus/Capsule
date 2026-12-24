@@ -57,7 +57,7 @@ ptpip-rs = { path = "../ptpip-rs" }
 # feed) rides `capsule-sdk`, the sanctioned network path — the CLI never
 # hand-rolls a request. The CLI is English-only; `capsule-i18n` only renders
 # the server's stable `error.*` codes through the English catalog.
-capsule-sdk = { path = "../capsule-sdk" }
+capsule-sdk = { path = "../capsule-sdk", features = ["mdns"] }
 capsule-i18n = { path = "../capsule-i18n" }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
@@ -116,8 +116,8 @@ zeroize = { workspace = true }
 # `_ptp._tcp` for a bounded window, behind a seam its tests script. Pure Rust, no async runtime,
 # builds for every client target; MIT OR Apache-2.0. Not `zeroconf` (binds Avahi/Bonjour) or
 # `libmdns` (responder only). No default features: `logging` pulls the `log` facade and `async`
-# the flume async channel, neither of which the blocking browse needs. Peering's live LAN
-# discovery (`capsule-sdk::peering::Discovery`, a mocked seam today) will use this crate too.
+# the flume async channel, neither of which the blocking browse needs. Peer discovery
+# (`capsule-sdk::peering::MdnsDiscovery`) uses this crate too.
 mdns-sd = { version = "0.21.7", default-features = false }
 
 [dev-dependencies]

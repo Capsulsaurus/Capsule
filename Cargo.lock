@@ -922,6 +922,7 @@ dependencies = [
  "http-body-util",
  "insta",
  "jiff",
+ "mdns-sd",
  "p256",
  "placewise-world-admin",
  "proptest",
