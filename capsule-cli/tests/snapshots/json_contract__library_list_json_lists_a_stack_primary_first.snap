@@ -5,6 +5,7 @@ expression: "library_list(&scratch, &[\"--view\", \"stacks\"])"
 status: 0
 --- stdout ---
 {
+  "schema": 1,
   "stacks": [
     {
       "labels": [

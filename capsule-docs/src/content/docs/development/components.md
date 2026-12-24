@@ -124,7 +124,7 @@ quota, lifecycle and retrieval.
 | [`capsule-swift`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-swift)                 | The SwiftUI app for iPhone, iPad and Mac.                                                                                                                                                                         |
 | [`capsule-android`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-android)             | The Jetpack Compose app.                                                                                                                                                                                          |
 | [`capsule-web`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-web)                     | The web client: share links, guest upload, and an account's albums and counts. It cannot show a signed-in user's photos yet.                                                                                      |
-| [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                     | The `capsule` binary and the reference client: every user flow lands here first. Most commands have `--json`; the ones that do not are listed under [](#gaps).                                                    |
+| [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                     | The `capsule` binary and the reference client: every user flow lands here first. Every command has `--json` ([](/reference/cli/#in-a-script)).                                                    |
 | [`capsule-server`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-server)               | The Kynos REST/OpenAPI server, holding ciphertext and a key-free index ([](#data-flow)).                                                                                                                          |
 | [`capsule-e2e`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-e2e)                     | End-to-end cases over the real SDK, library and server, wired together the way they ship ([](/development/testing/)).                                                                                             |
 | [`capsule-docs`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-docs)                   | This site, including the reference pages generated from the server's and SDK's surfaces.                                                                                                                          |
@@ -162,7 +162,4 @@ deny-check` refuses a source :rule[C3] does not name. :rule[C1] and :rule[C4] ar
 
 ## Gaps
 
-- 12 CLI commands have no `--json`: `auth escrow`, `auth recover`, `cull`, `demo`, `library info`,
-  `library init`, `library rebuild`, `list`, `match`, `repair capture-time`, `reset` and `status`.
-- `--json` output has no version ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
 - The Swift import hashes with its own hasher, against :rule[C2] (:rule[design/threat-model/risks#R6]).

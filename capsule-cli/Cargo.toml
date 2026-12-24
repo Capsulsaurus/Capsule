@@ -64,7 +64,6 @@ serde_json = { workspace = true }
 base64 = { workspace = true }
 # `capsule auth recover` reads a minted recovery secret, which is shown as hex (#544).
 hex = { workspace = true }
-capitalize = "0.3.4"
 jiff = { workspace = true }
 clap = { version = "4.6.7", features = ["derive"] }
 color-eyre = "0.6.5"
@@ -155,5 +154,9 @@ capsule-e2e = { path = "../capsule-e2e" }
 # terminal, so the escrow test hands the spawned binary a pseudo-terminal from `openpty`, not an
 # `expect`-style crate. Already
 # in the graph through tokio and others; unix only, as the PTY calls are.
+# `tests/with_server/main.rs` is the authenticator app: it reads the shared secret from the
+# address `auth two-factor enable` prints and answers with the code an app would show.
+totp-rs = { workspace = true }
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.191"

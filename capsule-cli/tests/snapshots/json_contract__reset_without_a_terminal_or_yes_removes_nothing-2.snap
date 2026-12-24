@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"reset\", \"--yes\", \"--json\"])"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"No directories specified for reset. Use --all or specify at least one of --config, --data, --cache."},"schema":1}

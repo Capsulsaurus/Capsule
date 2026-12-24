@@ -7,6 +7,7 @@ status: 0
 {
   "created": false,
   "guid": "[GUID]",
-  "name": "Contract"
+  "name": "Contract",
+  "schema": 1
 }
 --- stderr ---

@@ -5,9 +5,10 @@ expression: cache_fetch(&scratch)
 status: 0
 --- stdout ---
 {
-  "fetched": 0,
   "already_present": 0,
   "failed": 0,
-  "originals": []
+  "fetched": 0,
+  "originals": [],
+  "schema": 1
 }
 --- stderr ---

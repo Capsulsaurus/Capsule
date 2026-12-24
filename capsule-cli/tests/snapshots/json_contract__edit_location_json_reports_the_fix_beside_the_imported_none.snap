@@ -5,15 +5,16 @@ expression: "run_redacted(&scratch,\n&[\"edit\", \"location\", \"--asset\", &ass
 status: 0
 --- stdout ---
 {
-  "edit": "location",
   "asset_id": "[ASSET]",
   "changed": true,
+  "edit": "location",
   "location": {
+    "datum": "WGS-84",
     "lat": -33.8568,
     "lon": 151.2153,
-    "datum": "WGS-84",
     "source": "manual"
   },
-  "location_imported": null
+  "location_imported": null,
+  "schema": 1
 }
 --- stderr ---

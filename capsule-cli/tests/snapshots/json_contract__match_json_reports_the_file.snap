@@ -1,0 +1,10 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"match\", path(&scratch.0.join(\"missing\")), \"--json\"],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+Matching metadata for file: [SCRATCH]/missing
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"File does not exist: [SCRATCH]/missing"},"schema":1}

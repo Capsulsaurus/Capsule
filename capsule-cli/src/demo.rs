@@ -21,21 +21,37 @@ use eyre::{Result, eyre};
 /// lower cost.
 const DEMO_TIER: DeviceTier = DeviceTier::LowRam;
 
-fn step(n: u32, title: &str) {
-    println!("\n{} {}", format!("[{n}]").bold().cyan(), title.bold());
+/// Tells the steps: on stdout, or on stderr when stdout is for the document.
+struct Narrator {
+    json: bool,
 }
 
-fn ok(msg: impl AsRef<str>) {
-    println!("    {} {}", "✓".green(), msg.as_ref());
-}
+impl Narrator {
+    fn line(&self, line: impl std::fmt::Display) {
+        crate::progress(self.json, line);
+    }
 
-fn info(label: &str, value: impl std::fmt::Display) {
-    println!("    {} {}", format!("{label}:").dimmed(), value);
+    fn step(&self, n: u32, title: &str) {
+        self.line(format!(
+            "\n{} {}",
+            format!("[{n}]").bold().cyan(),
+            title.bold()
+        ));
+    }
+
+    fn ok(&self, msg: impl AsRef<str>) {
+        self.line(format!("    {} {}", "✓".green(), msg.as_ref()));
+    }
+
+    fn info(&self, label: &str, value: impl std::fmt::Display) {
+        self.line(format!("    {} {}", format!("{label}:").dimmed(), value));
+    }
 }
 
 /// Run the showcase. `workdir` defaults to a fresh temp directory; `image` defaults to a
 /// small synthetic file.
-pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()> {
+pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>, json: bool) -> Result<()> {
+    let say = Narrator { json };
     let root = match workdir {
         Some(p) => p,
         None => std::env::temp_dir().join(format!("capsule-demo-{}", std::process::id())),
@@ -45,44 +61,43 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     let fresh_lib = root.join("restored-library");
     let backup_path = root.join("backup.tar");
 
-    println!(
-        "{}",
+    say.line(
         "Capsule offline data-plane showcase (real crypto, no network)"
             .bold()
-            .underline()
+            .underline(),
     );
-    info("workdir", root.display());
+    say.info("workdir", root.display());
 
     // ── 1. Account + device keys ────────────────────────────────────────────
-    step(1, "Create account + device keys");
+    say.step(1, "Create account + device keys");
     // Tag the demo workspace with this CLI's build identity so every manifest it authors reports
     // `capsule-cli/{semver}+{commit}`, the same as a real `capsule import`.
     let mut ws = crate::as_capsule_cli(
         Workspace::create(&source_lib, b"demo-passphrase", DEMO_TIER)
             .map_err(|e| eyre!("create workspace: {e}"))?,
     );
-    ok(
+    say.ok(
         "master key generated; identity (IK), device signing (DSK), and device encryption (DEK) keys created",
     );
-    info("user_id", ws.user_id());
-    info(
+    say.info("user_id", ws.user_id());
+    say.info(
         "default album id (derived from master key)",
         ws.default_album_id(),
     );
 
     // ── 2. Album + MLS-attested authority ───────────────────────────────────
-    step(
+    say.step(
         2,
         "Create a container album (mint AMK + write-tier + admin keys)",
     );
     let album = ws
         .create_album("Trip to the Coast")
         .map_err(|e| eyre!("create album: {e}"))?;
-    ok("AMK_v1 minted; admin-signed authority attests epoch 1");
-    info("album_id", album);
+    say.ok("AMK_v1 minted; admin-signed authority attests epoch 1");
+    say.info("album_id", album);
 
     // ── 3. Import a real file ────────────────────────────────────────────────
-    step(
+    say.step(
         3,
         "Import an asset (encrypt → sign manifest → provenance → signed sidecar → verify_asset)",
     );
@@ -96,7 +111,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         std::fs::write(&p, &bytes)?;
         p
     };
-    info("source file", image_path.display());
+    say.info("source file", image_path.display());
     let asset = ws
         .import_asset(album, &image_path)
         .map_err(|e| eyre!("import: {e}"))?;
@@ -107,26 +122,26 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         .last()
         .expect("provenance chain is never empty")
         .manifest;
-    ok("encrypted with AES-256-GCM STREAM; manifest signed (device + write-tier hybrid sigs)");
-    info("asset_id", asset);
-    info("ciphertext hash", head.core.ciphertext_hash);
-    info(
+    say.ok("encrypted with AES-256-GCM STREAM; manifest signed (device + write-tier hybrid sigs)");
+    say.info("asset_id", asset);
+    say.info("ciphertext hash", head.core.ciphertext_hash);
+    say.info(
         "plaintext size",
         format!("{} bytes", head.core.plaintext_size),
     );
-    ok("signed sidecar + provenance chain written to disk under media/");
+    say.ok("signed sidecar + provenance chain written to disk under media/");
 
     // ── 4. verify_asset chokepoint ───────────────────────────────────────────
-    step(4, "Acknowledge via the verify_asset chokepoint");
+    say.step(4, "Acknowledge via the verify_asset chokepoint");
     match ws.verify(&asset).map_err(|e| eyre!("verify: {e}"))? {
         VerifyOutcome::Accept => {
-            ok("verify_asset → ACCEPT (both signatures, epoch, chain, AMK all valid)");
+            say.ok("verify_asset → ACCEPT (both signatures, epoch, chain, AMK all valid)");
         }
         other => return Err(eyre!("unexpected verify outcome: {other:?}")),
     }
 
     // ── 5. CRDT metadata edits ───────────────────────────────────────────────
-    step(5, "Collaborative metadata edits (CRDT, provenance-tracked)");
+    say.step(5, "Collaborative metadata edits (CRDT, provenance-tracked)");
     ws.tag_add(&asset, "coast").map_err(|e| eyre!("tag: {e}"))?;
     ws.tag_add(&asset, "sunset")
         .map_err(|e| eyre!("tag: {e}"))?;
@@ -134,20 +149,20 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         .map_err(|e| eyre!("caption: {e}"))?;
     let st = ws.asset(&asset).expect("imported asset is present");
     let tags: Vec<String> = st.sidecar.tags_user.value().into_iter().collect();
-    ok(format!("tags (OR-set): {tags:?}"));
-    ok(format!(
+    say.ok(format!("tags (OR-set): {tags:?}"));
+    say.ok(format!(
         "caption (LWW): {:?}",
         st.sidecar.caption.get().cloned().unwrap_or_default()
     ));
-    info("provenance records", st.chain.records().len());
+    say.info("provenance records", st.chain.records().len());
 
     // ── 6. Lifecycle: soft delete + restore ──────────────────────────────────
-    step(6, "Soft-delete (signed retention window) then restore");
+    say.step(6, "Soft-delete (signed retention window) then restore");
     ws.soft_delete(&asset, 30)
         .map_err(|e| eyre!("delete: {e}"))?;
-    ok("delete manifest signed with retention_until = now + 30 days");
+    say.ok("delete manifest signed with retention_until = now + 30 days");
     ws.restore(&asset).map_err(|e| eyre!("restore: {e}"))?;
-    ok("trash-restore appended; the delete record is preserved in the chain (audit trail)");
+    say.ok("trash-restore appended; the delete record is preserved in the chain (audit trail)");
     let st = ws.asset(&asset).expect("imported asset is present");
     let actions: Vec<String> = st
         .chain
@@ -155,10 +170,10 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         .iter()
         .map(|r| format!("{:?}", r.manifest.core.action).to_lowercase())
         .collect();
-    info("chain", actions.join(" → "));
+    say.info("chain", actions.join(" → "));
 
     // ── 7. Culling: flag → filter → reject-sweep ─────────────────────────────
-    step(
+    say.step(
         7,
         "Culling review: flag assets, filter by flag, then sweep rejects to trash",
     );
@@ -173,38 +188,38 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
             .map_err(|e| eyre!("import: {e}"))?;
         ws.set_cull(&id, flag).map_err(|e| eyre!("cull: {e}"))?;
     }
-    ok("flagged sibling frames as pick / reject (signed metadata-update per flag)");
-    info(
+    say.ok("flagged sibling frames as pick / reject (signed metadata-update per flag)");
+    say.info(
         "pick view",
         format!("{} asset(s)", ws.assets_by_cull(CullFlag::Pick).len()),
     );
-    info(
+    say.info(
         "reject view",
         format!("{} asset(s)", ws.assets_by_cull(CullFlag::Reject).len()),
     );
     let swept = ws.reject_sweep(30).map_err(|e| eyre!("sweep: {e}"))?;
-    ok(format!(
+    say.ok(format!(
         "reject-sweep moved {} asset(s) to trash — soft, retention-respecting, the only destructive step",
         swept.len()
     ));
-    ok(format!(
+    say.ok(format!(
         "reject view now {} asset(s); pick untouched (flagging never touches bytes and is reversible)",
         ws.assets_by_cull(CullFlag::Reject).len()
     ));
 
     // ── 8. Backup export ─────────────────────────────────────────────────────
-    step(8, "Export a portable, signed backup artifact");
+    say.step(8, "Export a portable, signed backup artifact");
     ws.export_backup(&backup_path, b"recovery-passphrase")
         .map_err(|e| eyre!("export: {e}"))?;
     let size = std::fs::metadata(&backup_path)?.len();
-    ok("deterministic tar with HMAC + hybrid-signed MANIFEST + sealed AMK ledger");
-    info(
+    say.ok("deterministic tar with HMAC + hybrid-signed MANIFEST + sealed AMK ledger");
+    say.info(
         "backup",
         format!("{} ({} bytes)", backup_path.display(), size),
     );
 
     // ── 9. Restore into a fresh library ──────────────────────────────────────
-    step(9, "Restore into a FRESH library and verify byte-equality");
+    say.step(9, "Restore into a FRESH library and verify byte-equality");
     // A second device of the account, as a recovery makes one: the master key and the sealed
     // identity, then the account's directory, which each restored asset is verified against.
     let secret = [0x2Au8; 32];
@@ -235,7 +250,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
             refused.reason
         ));
     }
-    ok(format!(
+    say.ok(format!(
         "restored {} asset(s) after verifying the exporter signature, AMK completeness and each \
          asset's own provenance",
         import.added
@@ -247,7 +262,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         .read_plaintext(&asset)
         .map_err(|e| eyre!("read restored: {e}"))?;
     if original == restored {
-        ok(format!(
+        say.ok(format!(
             "{} restored plaintext is byte-identical to the source",
             "PASS:".green().bold()
         ));
@@ -259,29 +274,30 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     let mut reject_lib = Workspace::create(&root.join("reject"), b"x", DEMO_TIER)
         .map_err(|e| eyre!("reject ws: {e}"))?;
     match reject_lib.import_backup(&backup_path, b"recovery-passphrase") {
-        Err(_) => ok("a backup signed by an untrusted exporter is refused"),
+        Err(_) => say.ok("a backup signed by an untrusted exporter is refused"),
         Ok(_) => return Err(eyre!("untrusted exporter backup was wrongly accepted")),
     }
 
     // ── 10. Shamir social recovery ───────────────────────────────────────────
-    step(10, "Opt-in Shamir 2-of-3 recovery-seed sharing");
+    say.step(10, "Opt-in Shamir 2-of-3 recovery-seed sharing");
     let seed = [0x5Au8; 32];
     let shares = split_seed_2of3(&seed);
     let recovered =
         recover_seed(&[shares[0].clone(), shares[2].clone()]).map_err(|e| eyre!("shamir: {e}"))?;
     if recovered.as_slice() == seed.as_slice() {
-        ok("split into 3 shares; any 2 reconstruct the seed (1 alone reveals nothing)");
+        say.ok("split into 3 shares; any 2 reconstruct the seed (1 alone reveals nothing)");
     } else {
         return Err(eyre!("shamir reconstruction failed"));
     }
 
-    println!(
+    say.line(format!(
         "\n{}  Every layer of the design exercised offline with real cryptography.",
         "DONE.".green().bold()
-    );
-    println!(
-        "{}",
-        format!("Inspect the on-disk artifacts under {}", root.display()).dimmed()
-    );
+    ));
+    say.line(format!("Inspect the on-disk artifacts under {}", root.display()).dimmed());
+    if json {
+        // Every step above returned early when it failed.
+        crate::output::print_json(&serde_json::json!({ "passed": true, "workdir": root }))?;
+    }
     Ok(())
 }

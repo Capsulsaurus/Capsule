@@ -2,7 +2,7 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "verb(\"check\", &[])"
 ---
-status: 1
+status: 6
 --- stdout ---
 {
   "assets": 0,
@@ -17,8 +17,8 @@ status: 1
       "server_copy": false
     }
   ],
-  "originals_hashed": 0
+  "originals_hashed": 0,
+  "schema": 1
 }
 --- stderr ---
-Error: 
-   0: library check: 1 damaged file(s) left
+{"error":{"code":null,"exit_status":6,"kind":"integrity","message":"library check: 1 damaged file(s) left"},"schema":1}

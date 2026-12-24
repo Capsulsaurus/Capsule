@@ -55,7 +55,7 @@ pub struct CullRequest {
 
 /// What one invocation did: the flags written, the filtered view as it stood **before** any
 /// sweep, and what the sweep moved to trash.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct CullSummary {
     /// How many `cull` registers this invocation wrote, across all three flags.
     pub flagged: usize,

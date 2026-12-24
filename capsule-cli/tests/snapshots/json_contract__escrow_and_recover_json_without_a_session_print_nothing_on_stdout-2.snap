@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"auth\", \"recover\", \"--library\", path(&scratch.0.join(\"recovered\")),\n\"--recovery-secret-stdin\", \"--passphrase-stdin\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"--passphrase-stdin was given but stdin was empty"},"schema":1}

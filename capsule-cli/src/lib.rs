@@ -9,7 +9,6 @@
 
 use std::path::{Path, PathBuf};
 
-use capitalize::Capitalize;
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
@@ -19,8 +18,8 @@ use capsule_library::import::{
     ScanResult, SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata,
     plan, scan_paths as scan_files,
 };
-use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
-use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
+use capsule_library::library::{Library, LibraryError, open_library};
+use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace};
 use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
@@ -32,14 +31,17 @@ use cli::{
     ShareCommands, SyncCommands, TrashCommands,
 };
 use colored::*;
-use dialoguer::{Confirm, Input, Password};
+use dialoguer::{Input, Password};
 use eyre::{Result, eyre};
 
+use crate::failure::{Failure, Kind, after, failed, not_authenticated, of_kind, partial, usage};
 use crate::i18n::error_message;
+use crate::output::{print_json, print_json_list};
 use crate::utils::directories::{
-    get_cache_dir, get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
+    get_config_dir, get_data_dir, get_session_file_path, get_sqlite_db_path,
 };
 
+mod ask;
 pub mod cache;
 pub mod camera_discovery;
 pub mod camera_import;
@@ -53,12 +55,15 @@ mod device;
 mod docs;
 pub mod drop_links;
 pub mod edit;
+mod failure;
 pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
 pub mod integrity;
+mod library;
 pub mod oidc;
+mod output;
 pub mod peer;
 pub mod peering_state;
 pub mod place;
@@ -67,6 +72,7 @@ pub mod reannounce;
 mod recovery_kit;
 pub mod remote;
 pub mod repair;
+mod reset;
 pub mod restore;
 mod server_keys;
 pub mod session;
@@ -76,6 +82,7 @@ pub mod status;
 pub mod syncstore;
 pub mod syncverify;
 pub mod tui;
+mod two_factor;
 pub mod utils;
 pub mod verify;
 
@@ -257,14 +264,54 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
 ///
 /// Bare `capsule` on a terminal opens the TUI ([`tui`]); off a terminal it prints the help and
 /// exits 2, as a missing subcommand always did.
-pub async fn run() -> Result<()> {
-    let cli: Cli = cli::parse(tui::is_interactive());
+///
+/// Returns how it ended, for [`Ending::report`].
+pub async fn run() -> Ending {
+    let json = cli::wants_json(std::env::args_os());
+    let cli: Cli = match cli::try_parse_from(tui::is_interactive(), std::env::args_os()) {
+        Ok(cli) => cli,
+        // Help that was asked for goes to stdout and is a success, as `clap` has it.
+        Err(error) if json && error.use_stderr() => {
+            let message = error.render().to_string().trim_end().to_owned();
+            return Ending {
+                json,
+                failure: Some(usage(message)),
+            };
+        }
+        Err(error) => error.exit(),
+    };
     tracing::trace!("Parsed CLI arguments: {:#?}", cli);
     remote::RemoteConfig::from_env().trust_configured_ca();
-    match cli.command {
+    let outcome = match cli.command {
         Some(command) => Box::pin(dispatch(command)).await,
-        // `cli::parse` lets a bare invocation through only on a terminal.
+        // The parser lets a bare invocation through only on a terminal.
         None => tui::run().await,
+    };
+    Ending {
+        json,
+        failure: outcome.err(),
+    }
+}
+
+/// How a command ended.
+#[derive(Debug)]
+pub struct Ending {
+    json: bool,
+    failure: Option<eyre::Report>,
+}
+
+impl Ending {
+    /// Print what failed on stderr, and return the process's exit status: 0, or that of the
+    /// [`failure::Kind`] the command failed with.
+    ///
+    /// Call it once the runtime is gone. A task that ends with the runtime may log, and the
+    /// failure is the last line of stderr.
+    #[must_use]
+    pub fn report(self) -> std::process::ExitCode {
+        self.failure
+            .map_or(std::process::ExitCode::SUCCESS, |error| {
+                failure::report(self.json, &error).into()
+            })
     }
 }
 
@@ -283,30 +330,35 @@ async fn dispatch(command: Commands) -> Result<()> {
             AuthCommands::Login {
                 oidc: true,
                 device: true,
+                code_stdin,
                 json,
                 ..
-            } => auth_login_oidc_device(json).await?,
+            } => auth_login_oidc_device(code_stdin, json).await?,
             AuthCommands::Login {
                 oidc: true,
                 no_browser,
+                code_stdin,
                 json,
                 ..
-            } => auth_login_oidc(no_browser, json).await?,
+            } => auth_login_oidc(no_browser, code_stdin, json).await?,
             AuthCommands::Login {
                 email,
                 password_stdin,
+                code_stdin,
                 json,
                 ..
-            } => auth_login(email, password_stdin, json).await?,
+            } => auth_login(email, password_stdin, code_stdin, json).await?,
+            AuthCommands::TwoFactor { command } => two_factor::run(command).await?,
             AuthCommands::Escrow {
                 library,
                 passphrase_stdin,
                 replace,
                 current_secret,
                 current_secret_stdin,
+                json,
             } => {
                 let current = CurrentSecret::of(current_secret, current_secret_stdin);
-                auth_escrow(&library, passphrase_stdin, replace, current).await?;
+                auth_escrow(&library, passphrase_stdin, replace, current, json).await?;
             }
             AuthCommands::Recovery {
                 library,
@@ -356,9 +408,10 @@ async fn dispatch(command: Commands) -> Result<()> {
                 kit,
                 recovery_secret_stdin,
                 passphrase_stdin,
+                json,
             } => {
                 let stdin = (recovery_secret_stdin, passphrase_stdin);
-                auth_recover(&library, kit.as_deref(), stdin).await?;
+                auth_recover(&library, kit.as_deref(), stdin, json).await?;
             }
             AuthCommands::Reauth {
                 password_stdin,
@@ -377,18 +430,13 @@ async fn dispatch(command: Commands) -> Result<()> {
             }
             AuthCommands::Logout { json } => auth_logout(json).await?,
             AuthCommands::Activity { limit, json } => auth_activity(limit, json).await?,
-            AuthCommands::Status { json: true } => {
-                // A machine reader gets a failure as a non-zero exit, not a line on stdout.
+            AuthCommands::Status { json } => {
                 let auth_status = status::AuthStatus::check(&session_store()?)
                     .map_err(|e| eyre!("Error checking auth status: {e}"))?;
-                println!("{}", serde_json::to_string_pretty(&auth_status)?);
-            }
-            AuthCommands::Status { json: false } => {
-                println!("{}", "Checking authentication status...".blue());
-                let store = session_store()?;
-                match status::AuthStatus::check(&store) {
-                    Ok(auth_status) => auth_status.display(),
-                    Err(e) => println!("{}", format!("Error checking auth status: {e}").red()),
+                if json {
+                    print_json(&auth_status)?;
+                } else {
+                    auth_status.display();
                 }
             }
         },
@@ -410,57 +458,9 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Library ───────────────────────────────────────────────────────
         Commands::Library { command } => match command {
-            LibraryCommands::Init { path, name } => {
-                println!(
-                    "{}",
-                    format!("Creating library '{}' at {}...", name, path.display()).green()
-                );
-                let lib = init_library(&path, &name)
-                    .map_err(|e| eyre!("Failed to create library: {e}"))?;
-                println!(
-                    "{}",
-                    format!("Library created at {}", path.display()).green()
-                );
-                lib.close()
-                    .map_err(|e| eyre!("Failed to close library: {e}"))?;
-            }
-            LibraryCommands::Info { path } => {
-                let lib = open_library_or_err(&path)?;
-                let cfg = lib.config();
-                println!("{}", "Library info:".green());
-                println!("  Name:            {}", cfg.library_name);
-                println!("  Schema version:  {}", cfg.schema_version);
-                println!("  Last opened:     {}", cfg.last_opened_at);
-                println!(
-                    "  Last scrubbed:   {}",
-                    cfg.last_scrubbed_at
-                        .map_or_else(|| "never".to_string(), |t| t.to_string())
-                );
-                let unanchored = unanchored_sidecars(&path).len();
-                tracing::debug!(
-                    library = %path.display(),
-                    unanchored,
-                    "library info: unanchored-sidecar count"
-                );
-                let (count_line, hint) = library_info_unanchored(unanchored);
-                println!("  {count_line}");
-                if let Some(hint) = hint {
-                    println!("{}", hint.yellow());
-                }
-                lib.close()
-                    .map_err(|e| eyre!("Failed to close library: {e}"))?;
-            }
-            LibraryCommands::Rebuild { path } => {
-                println!(
-                    "{}",
-                    format!("Rebuilding index for {}...", path.display()).yellow()
-                );
-                let lib = open_library_or_err(&path)?;
-                rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
-                println!("{}", "Index rebuilt successfully.".green());
-                lib.close()
-                    .map_err(|e| eyre!("Failed to close library: {e}"))?;
-            }
+            LibraryCommands::Init { path, name, json } => library::init(&path, &name, json)?,
+            LibraryCommands::Info { path, json } => library::info(&path, json)?,
+            LibraryCommands::Rebuild { path, json } => library::rebuild(&path, json)?,
             LibraryCommands::Check {
                 library,
                 content,
@@ -483,7 +483,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 }
                 let held = ws.quarantined();
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&held)?);
+                    print_json_list("quarantined", &held)?;
                 } else {
                     print!("{}", integrity::render_quarantine(&held));
                 }
@@ -507,7 +507,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 drop(ws);
                 tracing::info!(library = %library.display(), ?view, placed = place.is_some(), json, "library list");
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&listing)?);
+                    print_json(&listing)?;
                 } else if place.is_some() && listing.is_empty() {
                     println!("No assets in the timeline were taken there.");
                 } else {
@@ -596,7 +596,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 if json {
                     let report =
                         import_report::ImportReport::new(candidates, files, counts, &skipped);
-                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    print_json(&report)?;
                     return Ok(());
                 }
                 for (path, outcome) in &skipped.outcomes {
@@ -646,7 +646,7 @@ async fn dispatch(command: Commands) -> Result<()> {
 
             let report = import_report::ImportReport::new(candidates, files, counts, &summary);
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 println!("{}", import_report::summary_line(&report).green());
             }
@@ -760,6 +760,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             filter,
             sweep,
             retain_days,
+            json,
         } => {
             let request = cull::CullRequest {
                 pick,
@@ -771,9 +772,13 @@ async fn dispatch(command: Commands) -> Result<()> {
             };
             let mut ws = open_workspace(&library, passphrase_stdin)?;
             match cull::apply(&mut ws, &request) {
+                Ok(summary) if json => print_json(&summary)?,
                 Ok(summary) => cull::render(&request, &summary),
                 Err(error) => {
-                    return Err(eyre!("Cull failed: {}", cull::describe_error(&error)));
+                    return Err(failed(
+                        &error,
+                        format!("Cull failed: {}", cull::describe_error(&error)),
+                    ));
                 }
             }
         }
@@ -827,15 +832,19 @@ async fn dispatch(command: Commands) -> Result<()> {
         } => {
             let languages = Languages::new(languages)?;
             let ws = open_workspace(&library, passphrase_stdin)?;
-            let failed =
-                |error: &show::ShowError| eyre!("Show failed: {}", show::describe_error(error));
+            let failed = |error: &show::ShowError| {
+                failed(
+                    error,
+                    format!("Show failed: {}", show::describe_error(error)),
+                )
+            };
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
             let mut view = show::collect(&ws, &id).ok_or_else(missing)?;
             view.place = ws.place_of(&id, &languages)?.map(Into::into);
             if json {
                 let report = show::report(&ws, &view).ok_or_else(missing)?;
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 print!("{}", show::render(&view));
                 if ws.newer_assets().contains(&id) {
@@ -864,7 +873,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                     progress(json, line);
                 })?;
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    print_json(&report)?;
                 } else {
                     print!("{}", places::render_names(&report));
                 }
@@ -882,22 +891,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 let catalogue = Catalogue::pinned();
                 let store = dataset_store()?;
                 let plan = catalogue.plan(&selection, &store)?;
-                let confirmed = yes
-                    || plan.missing.is_empty()
-                    || Confirm::new()
-                        .with_prompt(places::fetch_prompt(&plan))
-                        .default(false)
-                        .interact()?;
-                if !confirmed {
-                    println!("Nothing fetched.");
-                    return Ok(());
-                }
+                ask::confirm(yes || plan.missing.is_empty(), places::fetch_prompt(&plan))?;
                 let report = places::fetch(&plan, catalogue, &store, |line| {
                     progress(json, line);
                 })
                 .await?;
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    print_json(&report)?;
                 } else {
                     print!("{}", places::render_fetch(&report));
                 }
@@ -905,7 +905,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             PlacesCommands::Credits { json } => {
                 let credits = dataset_store()?.credits(Catalogue::pinned())?;
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&credits)?);
+                    print_json(&credits)?;
                 } else {
                     print!("{}", places::render_credits(&credits));
                 }
@@ -919,12 +919,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 passphrase_stdin,
                 apply,
                 limit,
+                json,
             } => {
                 // `--limit` bounds what `--apply` writes; alone it would silently do nothing.
                 if limit.is_some() && !apply {
-                    return Err(eyre!(
+                    return Err(usage(
                         "--limit only bounds what --apply writes; give --apply as well, or drop \
-                         --limit."
+                         --limit.",
                     ));
                 }
                 let request = repair::RepairRequest {
@@ -933,9 +934,13 @@ async fn dispatch(command: Commands) -> Result<()> {
                 };
                 let mut ws = open_workspace(&library, passphrase_stdin)?;
                 match repair::run(&mut ws, request) {
+                    Ok(summary) if json => print_json(&repair::document(&summary))?,
                     Ok(summary) => print!("{}", repair::render(request, &summary)),
                     Err(error) => {
-                        return Err(eyre!("Repair failed: {}", repair::describe_error(&error)));
+                        return Err(failed(
+                            &error,
+                            format!("Repair failed: {}", repair::describe_error(&error)),
+                        ));
                     }
                 }
             }
@@ -985,7 +990,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             } => {
                 let shape = circle
                     .or(rect)
-                    .ok_or_else(|| eyre!("give --circle or --rect"))?;
+                    .ok_or_else(|| usage("give --circle or --rect"))?;
                 edit_library(&library, |ws| {
                     Ok(edit::Edit::AddRegion {
                         asset_id: show::resolve(ws, &asset)?,
@@ -1161,9 +1166,9 @@ async fn dispatch(command: Commands) -> Result<()> {
                     (Some(peer), _, to) => peer::DelegateOptions::over_peer(peer, to, asset),
                     (None, Some(out), Some(to)) => peer::DelegateOptions::new(to, asset, out),
                     _ => {
-                        return Err(eyre!(
+                        return Err(usage(
                             "Name where the hand-offs go: --out DIR with --to DEVICE_ID, or \
-                             --peer HOST:PORT"
+                             --peer HOST:PORT",
                         ));
                     }
                 };
@@ -1259,8 +1264,12 @@ async fn dispatch(command: Commands) -> Result<()> {
         },
 
         // ── Demo ──────────────────────────────────────────────────────────
-        Commands::Demo { workdir, image } => {
-            demo::run(workdir, image)?;
+        Commands::Demo {
+            workdir,
+            image,
+            json,
+        } => {
+            demo::run(workdir, image, json)?;
         }
 
         // ── Sync ──────────────────────────────────────────────────────────
@@ -1300,11 +1309,13 @@ async fn dispatch(command: Commands) -> Result<()> {
         }
 
         // ── Status ────────────────────────────────────────────────────────
-        Commands::Status => {
-            println!("{}", "Checking Capsule status...".blue());
-            match status::StatusInfo::collect().await {
-                Ok(status_info) => status_info.display(),
-                Err(e) => println!("{}", format!("Error collecting status: {e}").red()),
+        Commands::Status { json } => {
+            progress(json, "Checking Capsule status...".blue());
+            let status = status::StatusInfo::collect().await?;
+            if json {
+                print_json(&status)?;
+            } else {
+                status.display();
             }
         }
 
@@ -1318,9 +1329,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             let remote = remote::RemoteConfig::from_env();
             let report = server_keys::run(&remote, &library, trust.as_deref())
                 .await
-                .map_err(|error| eyre!("{error}"))?;
+                .map_err(|error| failed(&error, error.to_string()))?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 for line in server_keys::lines(&report) {
                     println!("{line}");
@@ -1331,39 +1342,44 @@ async fn dispatch(command: Commands) -> Result<()> {
             let report = docs::DocsReport::current();
             tracing::debug!(url = report.url(), "documentation address for this build");
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 println!("{}", report.url());
             }
         }
 
         // ── List ──────────────────────────────────────────────────────────
-        Commands::List { include_deleted } => list(include_deleted).await?,
+        Commands::List {
+            include_deleted,
+            json,
+        } => list(include_deleted, json).await?,
 
         // ── Match ─────────────────────────────────────────────────────────
-        Commands::Match { path } => {
-            println!(
-                "{}",
+        Commands::Match { path, json } => {
+            progress(
+                json,
                 format!(
                     "Matching metadata for file: {}",
                     path.to_string_lossy().blue()
                 )
-                .green()
+                .green(),
             );
 
             if !path.exists() {
-                return Err(eyre!("File does not exist: {}", path.to_string_lossy()));
+                return Err(usage(format!("File does not exist: {}", path.display())));
             }
             if !path.is_file() {
-                return Err(eyre!("Path is not a file: {}", path.to_string_lossy()));
+                return Err(usage(format!("Path is not a file: {}", path.display())));
             }
 
-            match FileMetadata::from_file_path(&path).await {
-                Ok(metadata) => {
-                    println!("{}", "File metadata:".green());
-                    println!("{metadata:#?}");
-                }
-                Err(e) => return Err(eyre!("Failed to get file metadata: {}", e)),
+            let metadata = FileMetadata::from_file_path(&path)
+                .await
+                .map_err(|e| eyre!("Failed to get file metadata: {e}"))?;
+            if json {
+                print_json(&metadata)?;
+            } else {
+                println!("{}", "File metadata:".green());
+                println!("{metadata:#?}");
             }
         }
 
@@ -1373,79 +1389,15 @@ async fn dispatch(command: Commands) -> Result<()> {
             data,
             cache,
             all,
+            yes,
+            json,
         } => {
-            if !config && !data && !cache && !all {
-                return Err(eyre!(
-                    "No directories specified for reset. Use --all or specify at least one of \
-                     --config, --data, --cache."
-                ));
-            }
-
-            println!("{}", "Resetting all local CLI data...".red());
-            let config_dir = get_config_dir().ok_or(eyre!("Failed to get config directory"))?;
-            let data_dir = get_data_dir().ok_or(eyre!("Failed to get data directory"))?;
-            let cache_dir = get_cache_dir().ok_or(eyre!("Failed to get cache directory"))?;
-
-            let mut paths_to_remove = Vec::new();
-            if all {
-                paths_to_remove.push(("config", config_dir));
-                paths_to_remove.push(("data", data_dir));
-                paths_to_remove.push(("cache", cache_dir));
-            } else {
-                if config {
-                    paths_to_remove.push(("config", config_dir));
-                }
-                if data {
-                    paths_to_remove.push(("data", data_dir));
-                }
-                if cache {
-                    paths_to_remove.push(("cache", cache_dir));
-                }
-            }
-
-            for (label, path) in paths_to_remove {
-                if path.exists() {
-                    assert!(
-                        path.is_dir(),
-                        "Path {} is not a directory",
-                        path.to_string_lossy()
-                    );
-                    let prompt = format!(
-                        "Are you sure you want to delete the {} directory?\n  Path: {}",
-                        label,
-                        path.to_string_lossy()
-                    );
-                    if Confirm::new()
-                        .with_prompt(&prompt)
-                        .default(false)
-                        .interact()?
-                    {
-                        println!("{}", format!("Removing {label} directory...").yellow());
-                        match std::fs::remove_dir_all(&path) {
-                            Ok(()) => println!(
-                                "{}",
-                                format!("Successfully removed {label} directory").green()
-                            ),
-                            Err(e) => println!(
-                                "{}",
-                                format!("Failed to remove {label} directory: {e}").red()
-                            ),
-                        }
-                    } else {
-                        println!("{}", format!("Skipping {label} directory").cyan());
-                    }
-                } else {
-                    println!(
-                        "{}",
-                        format!(
-                            "{} directory {} does not exist, skipping...",
-                            label.capitalize_first_only(),
-                            path.to_string_lossy()
-                        )
-                        .yellow()
-                    );
-                }
-            }
+            let chosen = reset::Chosen {
+                config: config || all,
+                data: data || all,
+                cache: cache || all,
+            };
+            reset::run(chosen, yes, json)?;
         }
     }
 
@@ -1491,7 +1443,7 @@ fn read_stdin_secret(reader: &mut impl std::io::BufRead, flag: &str) -> Result<S
         .map_err(|e| eyre!("Failed to read password from stdin: {e}"))?;
     let secret = line.trim_end_matches(['\n', '\r']).to_string();
     if secret.is_empty() {
-        return Err(eyre!("{flag} was given but stdin was empty"));
+        return Err(usage(format!("{flag} was given but stdin was empty")));
     }
     Ok(secret)
 }
@@ -1516,7 +1468,11 @@ async fn refuse_password_if_disabled(remote: &remote::RemoteConfig) -> Result<bo
     let disabled = remote::password_sign_in_disabled(remote).await;
     if disabled {
         tracing::info!("server refuses passwords; not asking for one");
-        return Err(eyre!(password_disabled_refusal()));
+        return Err(eyre::Report::new(Failure {
+            kind: Kind::Refused,
+            code: Some(capsule_i18n::error_codes::AUTH_PASSWORD_DISABLED.to_owned()),
+            message: password_disabled_refusal(),
+        }));
     }
     Ok(disabled)
 }
@@ -1537,7 +1493,7 @@ async fn auth_register(
     let store = session_store()?;
     refuse_password_if_disabled(&remote)
         .await
-        .map_err(|refusal| eyre!("Could not create the account: {refusal}"))?;
+        .map_err(|refusal| after("Could not create the account: ", &refusal))?;
 
     // An address and a password, and nothing else. The server takes nothing else: a
     // display name is a fact about a person, and the profile surface that would hold one is
@@ -1556,30 +1512,37 @@ async fn auth_register(
     // Before the server hears of the account: opening writes the library's keys if it has none.
     let mut workspace = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| eyre!("Could not create the account: {e}"))?,
+            .map_err(|e| failed(&e, format!("Could not create the account: {e}")))?,
     );
 
     progress(json, "Creating your Capsule account…".green());
-    let registered =
-        match remote::auth_register(&remote, &store, &mut workspace, &email, &password).await {
-            Ok(registered) => registered,
-            Err(error @ remote::RemoteError::Auth(_)) => {
-                return Err(eyre!(
+    let registered = match remote::auth_register(&remote, &store, &mut workspace, &email, &password)
+        .await
+    {
+        Ok(registered) => registered,
+        Err(error @ remote::RemoteError::Auth(_)) => {
+            return Err(failed(
+                &error,
+                format!(
                     "Could not create the account: {}",
                     describe_remote_error(&error)
-                ));
-            }
-            Err(error) => {
-                return Err(eyre!(
+                ),
+            ));
+        }
+        Err(error) => {
+            return Err(failed(
+                &error,
+                format!(
                     "The account was created and its key is in the library at {}, but this device \
                      is not listed on the server yet: {} Run 'capsule auth escrow --library {}' to \
                      finish.",
                     library.display(),
                     describe_remote_error(&error),
                     library.display()
-                ));
-            }
-        };
+                ),
+            ));
+        }
+    };
     let report = RegisterReport {
         registered: true,
         email,
@@ -1588,7 +1551,7 @@ async fn auth_register(
         directory_version: registered.directory_version,
     };
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!(
             "{}",
@@ -1635,12 +1598,17 @@ const PASSWORD_PROMPT: &str = "Password";
 ///
 /// With `json`, stdout carries exactly one document, [`LoginReport`]; the progress lines and the
 /// second-factor notice go to stderr, beside the prompts.
-async fn auth_login(email: Option<String>, password_stdin: bool, json: bool) -> Result<()> {
+async fn auth_login(
+    email: Option<String>,
+    password_stdin: bool,
+    code_stdin: bool,
+    json: bool,
+) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let password_disabled = refuse_password_if_disabled(&remote)
         .await
-        .map_err(|refusal| login_failed(&refusal.to_string()))?;
+        .map_err(|refusal| after(LOGIN_FAILED, &refusal))?;
 
     let email = flag_or_prompt(email, EMAIL_PROMPT.to_owned())?;
     let password = read_password(
@@ -1651,10 +1619,15 @@ async fn auth_login(email: Option<String>, password_stdin: bool, json: bool) -> 
     progress(json, "Logging in to Capsule…".green());
     let step = match remote::auth_login(&remote, &store, &email, &password).await {
         Ok(step) => step,
-        Err(error) => return Err(login_failed(&describe_remote_error(&error))),
+        Err(error) => {
+            return Err(failed(
+                &error,
+                format!("{LOGIN_FAILED}{}", describe_remote_error(&error)),
+            ));
+        }
     };
 
-    let second_factor = finish_second_factor(&remote, &store, step, json).await?;
+    let second_factor = finish_second_factor(&remote, &store, step, code_stdin, json).await?;
 
     if json {
         let report = LoginReport {
@@ -1663,7 +1636,7 @@ async fn auth_login(email: Option<String>, password_stdin: bool, json: bool) -> 
             second_factor,
             password_disabled,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!("{}", format!("Logged in as {email}.").green());
     }
@@ -1739,13 +1712,16 @@ async fn server_info(json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let report =
         ServerInfoReport::from(remote::sign_in_options(&remote).await.map_err(|error| {
-            eyre!(
-                "Could not read the server's info: {}",
-                describe_remote_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Could not read the server's info: {}",
+                    describe_remote_error(&error)
+                ),
             )
         })?);
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         for line in server_info_lines(&report) {
             println!("{line}");
@@ -1805,10 +1781,8 @@ fn progress(json: bool, line: impl std::fmt::Display) {
 
 /// Finish a sign-in that answered a second-factor challenge, by asking for the code.
 ///
-/// The first factor verified and the sign-in may not be finished. The CLI is
-/// interactive, so it asks — a client that could not would have to report a second factor as
-/// a failure, which is what the SDK's `LoginOutcome::into_session` is for and what this is
-/// deliberately not. Shared by the password and the identity-provider sign-ins, which honour the
+/// The first factor verified and the sign-in may not be finished. The code comes from a prompt, or
+/// with `code_stdin` from the next line of stdin. Shared by the password and the identity-provider sign-ins, which honour the
 /// same factor.
 ///
 /// Returns whether a code was asked for. With `json` the notice goes to stderr.
@@ -1816,6 +1790,7 @@ async fn finish_second_factor(
     remote: &remote::RemoteConfig,
     store: &session::SessionStore,
     step: remote::LoginStep,
+    code_stdin: bool,
     json: bool,
 ) -> Result<bool> {
     let remote::LoginStep::SecondFactorRequired { mfa_token } = step else {
@@ -1825,9 +1800,12 @@ async fn finish_second_factor(
         json,
         "This account has two-factor authentication switched on.".yellow(),
     );
-    let code = flag_or_prompt(None, "Authenticator code".to_owned())?;
+    let code = two_factor::read_code(code_stdin)?;
     if let Err(error) = remote::auth_verify_totp(remote, store, &mfa_token, code.trim()).await {
-        return Err(login_failed(&describe_remote_error(&error)));
+        return Err(failed(
+            &error,
+            format!("{LOGIN_FAILED}{}", describe_remote_error(&error)),
+        ));
     }
     Ok(true)
 }
@@ -1906,16 +1884,16 @@ async fn finish_oidc_login(
     store: &session::SessionStore,
     step: remote::LoginStep,
     flow: &'static str,
-    json: bool,
+    (code_stdin, json): (bool, bool),
 ) -> Result<()> {
-    let second_factor = finish_second_factor(remote, store, step, json).await?;
+    let second_factor = finish_second_factor(remote, store, step, code_stdin, json).await?;
     if json {
         let report = OidcLoginReport {
             signed_in: true,
             flow,
             second_factor,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!("{}", OIDC_SUCCESS.green());
     }
@@ -1927,11 +1905,15 @@ async fn finish_oidc_login(
 ///
 /// With `json`, the address and the progress lines go to stderr and stdout carries exactly one
 /// document, [`OidcLoginReport`].
-async fn auth_login_oidc(no_browser: bool, json: bool) -> Result<()> {
+async fn auth_login_oidc(no_browser: bool, code_stdin: bool, json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let ceremony = oidc::SdkCeremony::new(&remote, &store)
-        .map_err(|error| login_failed(&describe_remote_error(&error)))?;
+    let ceremony = oidc::SdkCeremony::new(&remote, &store).map_err(|error| {
+        failed(
+            &error,
+            format!("{LOGIN_FAILED}{}", describe_remote_error(&error)),
+        )
+    })?;
 
     progress(
         json,
@@ -1939,9 +1921,14 @@ async fn auth_login_oidc(no_browser: bool, json: bool) -> Result<()> {
     );
     let step = oidc_in_browser(&ceremony, no_browser, json)
         .await
-        .map_err(|error| login_failed(&describe_oidc_error(&error)))?;
+        .map_err(|error| {
+            failed(
+                &error,
+                format!("{LOGIN_FAILED}{}", describe_oidc_error(&error)),
+            )
+        })?;
 
-    finish_oidc_login(&remote, &store, step, "browser", json).await
+    finish_oidc_login(&remote, &store, step, "browser", (code_stdin, json)).await
 }
 
 /// Run `ceremony` through a browser over the loopback listener, printing its address.
@@ -1988,24 +1975,38 @@ enum ReauthProof {
 ///
 /// With `json`, stdout carries exactly one document, [`ReauthReport`].
 async fn auth_reauth(proof: ReauthProof, json: bool) -> Result<()> {
-    let failed = |reason: String| eyre!("Could not confirm it is you: {reason}");
+    let refused = |error: &remote::RemoteError| {
+        failed(
+            error,
+            format!(
+                "Could not confirm it is you: {}",
+                describe_remote_error(error)
+            ),
+        )
+    };
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     match proof {
         ReauthProof::Provider { no_browser } => {
             let ceremony = oidc::SdkReauthentication::new(&remote, &store)
                 .await
-                .map_err(|error| failed(describe_remote_error(&error)))?;
+                .map_err(|error| refused(&error))?;
             oidc_in_browser(&ceremony, no_browser, json)
                 .await
-                .map_err(|error| failed(describe_oidc_error(&error)))?;
+                .map_err(|error| {
+                    failed(
+                        &error,
+                        format!(
+                            "Could not confirm it is you: {}",
+                            describe_oidc_error(&error)
+                        ),
+                    )
+                })?;
         }
         ReauthProof::Password { stdin } => {
             // Before the prompt: a password typed for a session that is not there is wasted.
             if store.load()?.is_none() {
-                return Err(failed(describe_remote_error(
-                    &remote::RemoteError::NotAuthenticated,
-                )));
+                return Err(refused(&remote::RemoteError::NotAuthenticated));
             }
             let password = read_password(
                 stdin.then_some("--password-stdin"),
@@ -2013,14 +2014,14 @@ async fn auth_reauth(proof: ReauthProof, json: bool) -> Result<()> {
             )?;
             remote::auth_reauth(&remote, &store, &password)
                 .await
-                .map_err(|error| failed(describe_remote_error(&error)))?;
+                .map_err(|error| refused(&error))?;
         }
     }
     if json {
         let report = ReauthReport {
             reauthenticated: true,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!("{}", "Confirmed. Run the command that asked again.".green());
     }
@@ -2033,11 +2034,15 @@ async fn auth_reauth(proof: ReauthProof, json: bool) -> Result<()> {
 ///
 /// With `json`, the address, the code and the progress lines go to stderr and stdout carries
 /// exactly one document, [`OidcLoginReport`].
-async fn auth_login_oidc_device(json: bool) -> Result<()> {
+async fn auth_login_oidc_device(code_stdin: bool, json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let ceremony = oidc::SdkCeremony::new(&remote, &store)
-        .map_err(|error| login_failed(&describe_remote_error(&error)))?;
+    let ceremony = oidc::SdkCeremony::new(&remote, &store).map_err(|error| {
+        failed(
+            &error,
+            format!("{LOGIN_FAILED}{}", describe_remote_error(&error)),
+        )
+    })?;
 
     progress(
         json,
@@ -2061,15 +2066,18 @@ async fn auth_login_oidc_device(json: bool) -> Result<()> {
     };
     let step = oidc::login_device(&ceremony, show, oidc::DEVICE_TIMEOUT)
         .await
-        .map_err(|error| login_failed(&describe_oidc_error(&error)))?;
+        .map_err(|error| {
+            failed(
+                &error,
+                format!("{LOGIN_FAILED}{}", describe_oidc_error(&error)),
+            )
+        })?;
 
-    finish_oidc_login(&remote, &store, step, "device", json).await
+    finish_oidc_login(&remote, &store, step, "device", (code_stdin, json)).await
 }
 
-/// The `capsule auth login` failure line, carrying `reason`.
-fn login_failed(reason: &str) -> eyre::Report {
-    eyre!("Login failed: {reason}")
-}
+/// What a failed `capsule auth login` starts its reason with.
+const LOGIN_FAILED: &str = "Login failed: ";
 
 /// A human-readable reason for an OIDC sign-in failure.
 ///
@@ -2113,11 +2121,16 @@ pub(crate) fn describe_oidc_error(error: &oidc::OidcLoginError) -> String {
 /// `capsule auth escrow`: set recovery up for the library at `library`, as the signed-in
 /// account (#624). [`remote::auth_escrow`] owns the flow; this is its terminal: the library
 /// passphrase, the one showing of the minted secret, and the type-back gate.
+///
+/// Without a terminal the gate reads the next line of stdin. With `json` the secret is an event
+/// line on stdout, [`EscrowEvent::Secret`], and the last line is [`EscrowEvent::Stored`]. The
+/// secret is never logged.
 async fn auth_escrow(
     library: &Path,
     passphrase_stdin: bool,
     replace: bool,
     current: CurrentSecret,
+    json: bool,
 ) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
@@ -2128,7 +2141,7 @@ async fn auth_escrow(
     )?;
     let mut workspace = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| eyre!("{}", escrow_failed(&e.to_string())))?,
+            .map_err(|e| failed(&e, escrow_failed(&e.to_string())))?,
     );
 
     let current = match current {
@@ -2145,16 +2158,26 @@ async fn auth_escrow(
     };
 
     let path = library.display().to_string();
-    println!(
-        "{}",
-        format!("Setting up recovery for the library at {path}…").green()
+    progress(
+        json,
+        format!("Setting up recovery for the library at {path}…").green(),
     );
     let confirm = |secret: &capsule_sdk::recovery::MintedSecret| {
-        let hex = secret.to_hex();
+        let hex = zeroize::Zeroizing::new(secret.to_hex());
+        if json {
+            output::print_event(&EscrowEvent::Secret {
+                recovery_secret: &hex,
+            });
+            return typed_back(secret);
+        }
         println!(
             "Your recovery secret is shown once and never again. Write it down and keep it \
-             somewhere safe:\n\n    {hex}\n"
+             somewhere safe:\n\n    {}\n",
+            *hex
         );
+        if !ask::can_ask() {
+            return typed_back(secret);
+        }
         match Input::<String>::new()
             .with_prompt("Type the recovery secret back to confirm you saved it")
             .interact_text()
@@ -2166,7 +2189,7 @@ async fn auth_escrow(
             }
         }
     };
-    match remote::auth_escrow(
+    let stored = remote::auth_escrow(
         &remote,
         &store,
         &mut workspace,
@@ -2174,8 +2197,16 @@ async fn auth_escrow(
         DeviceTier::Normal,
         confirm,
     )
-    .await
-    {
+    .await;
+    match stored {
+        Ok(setup) if json => {
+            output::print_event(&EscrowEvent::Stored {
+                user_id: setup.user_id,
+                replaced: setup.replaced,
+                effective_in_seconds: setup.effective_in,
+            });
+            Ok(())
+        }
         Ok(remote::EscrowSetup {
             effective_in: Some(seconds),
             ..
@@ -2199,8 +2230,39 @@ async fn auth_escrow(
             println!("{}", recovery_kit::OFFER);
             Ok(())
         }
-        Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),
-        Err(error) => Err(eyre!("{}", describe_escrow_error(&error))),
+        Err(remote::RemoteError::NotAuthenticated) => Err(not_authenticated()),
+        Err(error) => Err(failed(&error, describe_escrow_error(&error))),
+    }
+}
+
+/// One line of `capsule auth escrow --json`.
+#[derive(serde::Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum EscrowEvent<'a> {
+    /// The new recovery secret, shown this once. The next line of stdin is the secret again.
+    Secret {
+        /// The secret, in hex.
+        recovery_secret: &'a str,
+    },
+    /// The backup is stored.
+    Stored {
+        /// The server's id for the account, which the library is bound to.
+        user_id: uuid::Uuid,
+        /// Whether an earlier backup was replaced.
+        replaced: bool,
+        /// The seconds until the backup takes effect, when it waits.
+        effective_in_seconds: Option<u64>,
+    },
+}
+
+/// Whether the next line of stdin is `secret`: the type-back gate for a script.
+fn typed_back(secret: &capsule_sdk::recovery::MintedSecret) -> bool {
+    match ask::answer() {
+        Ok(typed) => typed_back_matches(secret, &typed),
+        Err(error) => {
+            tracing::warn!(%error, "escrow: the secret could not be read back");
+            false
+        }
     }
 }
 
@@ -2257,15 +2319,14 @@ async fn auth_recovery(
         (_, library) => remote::auth_recovery(&remote, &store, library).await,
     };
     let report = outcome.map_err(|error| match error {
-        remote::RemoteError::NotAuthenticated => eyre!(NOT_AUTHENTICATED),
+        remote::RemoteError::NotAuthenticated => not_authenticated(),
         remote::RemoteError::NoRecoveryChange => {
             eyre!("No change to the recovery backup is waiting; there is nothing to stop.")
         }
-        other => eyre!("{}", describe_remote_error(&other)),
+        other => failed(&other, describe_remote_error(&other)),
     })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+        return print_json(&report);
     }
     if cancel.is_some() {
         println!(
@@ -2314,18 +2375,11 @@ async fn auth_rotate_keys(
         stdin.1.then_some("--recovery-secret-stdin"),
         "Recovery secret".to_owned(),
     )?);
-    let confirmed = yes
-        || Confirm::new()
-            .with_prompt(
-                "Every other device is removed from the account, and what it has not pushed stays \
-                 only there. Replace the account's keys?",
-            )
-            .default(false)
-            .interact()?;
-    if !confirmed {
-        println!("Nothing changed.");
-        return Ok(());
-    }
+    ask::confirm(
+        yes,
+        "Every other device is removed from the account, and what it has not pushed stays only \
+         there. Replace the account's keys?",
+    )?;
     let done = remote::new_keys::auth_rotate_keys(
         &remote,
         &store,
@@ -2336,8 +2390,8 @@ async fn auth_rotate_keys(
     )
     .await
     .map_err(|error| {
-        let reason = match error {
-            remote::RemoteError::NotAuthenticated => return eyre!(NOT_AUTHENTICATED),
+        let reason = match &error {
+            remote::RemoteError::NotAuthenticated => return not_authenticated(),
             remote::RemoteError::WrongRecoverySecret => {
                 "That recovery secret does not open this account's recovery backup.".to_owned()
             }
@@ -2346,13 +2400,17 @@ async fn auth_rotate_keys(
                  escrow --replace' first."
                     .to_owned()
             }
-            other => describe_remote_error(&other),
+            other => describe_remote_error(other),
         };
-        eyre!("Replacing the account's keys stopped: {reason} Run the command again to finish it.")
+        failed(
+            &error,
+            format!(
+                "Replacing the account's keys stopped: {reason} Run the command again to finish it."
+            ),
+        )
     })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&done)?);
-        return Ok(());
+        return print_json(&done);
     }
     println!("{}", keys_replaced(&done).green());
     println!("{}", OLD_UPLOAD_LINKS.yellow());
@@ -2417,6 +2475,7 @@ async fn auth_recover(
     library: &Path,
     kit: Option<&Path>,
     (recovery_secret_stdin, passphrase_stdin): (bool, bool),
+    json: bool,
 ) -> Result<()> {
     let kit = kit.map(recovery_kit::read).transpose()?;
 
@@ -2438,13 +2497,14 @@ async fn auth_recover(
     };
 
     let path = library.display().to_string();
-    println!(
-        "{}",
-        format!("Recovering your account into {path}…").green()
+    progress(
+        json,
+        format!("Recovering your account into {path}…").green(),
     );
     let params = DeviceTier::Normal.params();
     if let Some(kit) = kit {
-        return recovery_kit::recover(&kit, library, &secret, passphrase.as_bytes(), params);
+        let passphrase = passphrase.as_bytes();
+        return recovery_kit::recover(&kit, library, &secret, passphrase, params, json);
     }
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
@@ -2458,6 +2518,13 @@ async fn auth_recover(
     )
     .await
     {
+        Ok(workspace) if json => print_json(&RecoverReport {
+            library,
+            user_id: workspace.user_id(),
+            device_id: workspace.device_id(),
+            album_keys: true,
+            key_replacement_unfinished: workspace.key_replacement_unfinished(),
+        }),
         Ok(workspace) => {
             let device = workspace.device_id();
             println!(
@@ -2473,17 +2540,33 @@ async fn auth_recover(
             }
             Ok(())
         }
-        Err(remote::RemoteError::NotAuthenticated) => Err(eyre!(NOT_AUTHENTICATED)),
+        Err(remote::RemoteError::NotAuthenticated) => Err(not_authenticated()),
         Err(error) => {
-            let reason = match error {
+            let reason = match &error {
                 remote::RemoteError::WrongRecoverySecret => {
                     "That recovery secret does not open this account's recovery backup.".to_owned()
                 }
-                other => describe_remote_error(&other),
+                other => describe_remote_error(other),
             };
-            Err(eyre!("Recovery failed: {reason}"))
+            Err(failed(&error, format!("Recovery failed: {reason}")))
         }
     }
+}
+
+/// What `capsule auth recover --json` prints.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct RecoverReport<'a> {
+    /// The recovered library.
+    pub(crate) library: &'a Path,
+    /// The account.
+    pub(crate) user_id: uuid::Uuid,
+    /// This device's new id.
+    pub(crate) device_id: uuid::Uuid,
+    /// Whether the backup had a place for album keys. The printed part of a kit has none.
+    pub(crate) album_keys: bool,
+    /// Whether a replacement of the account's keys was cut short and `capsule auth rotate-keys`
+    /// has to finish it.
+    pub(crate) key_replacement_unfinished: bool,
 }
 
 /// `capsule auth logout`: revoke the session over the SDK and clear local state.
@@ -2496,10 +2579,7 @@ async fn auth_logout(json: bool) -> Result<()> {
     progress(json, "Logging out from Capsule…".yellow());
     match remote::auth_logout(&remote, &store).await {
         Ok(signed_out) if json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&LogoutReport { signed_out })?
-            );
+            print_json(&LogoutReport { signed_out })?;
             Ok(())
         }
         Ok(true) => {
@@ -2510,7 +2590,7 @@ async fn auth_logout(json: bool) -> Result<()> {
             println!("{}", "You are not logged in.".yellow());
             Ok(())
         }
-        Err(error) => Err(eyre!("{}", describe_remote_error(&error))),
+        Err(error) => Err(failed(&error, describe_remote_error(&error))),
     }
 }
 
@@ -2522,12 +2602,9 @@ async fn auth_activity(limit: Option<u32>, json: bool) -> Result<()> {
     let store = session_store()?;
     let events = remote::auth_activity(&remote, &store, limit)
         .await
-        .map_err(|error| eyre!("{}", describe_remote_error(&error)))?;
+        .map_err(|error| failed(&error, describe_remote_error(&error)))?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&ActivityReport { events })?
-        );
+        print_json(&ActivityReport { events })?;
         return Ok(());
     }
     if events.is_empty() {
@@ -2609,15 +2686,15 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                 remote::reannounce(&remote, &store, ws, dry_run)
                     .await
                     .map_err(|error| {
-                        eyre!("Re-announce failed: {}", describe_remote_error(&error))
+                        failed(
+                            &error,
+                            format!("Re-announce failed: {}", describe_remote_error(&error)),
+                        )
                     })?,
             ),
             _ => None,
         };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&SyncReport { sync, reannounce })?
-        );
+        print_json(&SyncReport { sync, reannounce })?;
         return Ok(());
     }
     match outcome {
@@ -2689,7 +2766,7 @@ async fn sync_forget(asset: &str, entry: Option<&str>, json: bool) -> Result<()>
         .await
         .map_err(|error| eyre!("Forget failed: {error}"))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&forgotten)?);
+        print_json(&forgotten)?;
     } else {
         println!(
             "{}",
@@ -2744,9 +2821,12 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
 /// with.
 fn sync_run_error(error: &remote::RemoteError) -> eyre::Report {
     if matches!(error, remote::RemoteError::NotAuthenticated) {
-        return eyre!(NOT_AUTHENTICATED);
+        return not_authenticated();
     }
-    eyre!("Sync failed: {}", describe_remote_error(error))
+    failed(
+        error,
+        format!("Sync failed: {}", describe_remote_error(error)),
+    )
 }
 
 /// Open a Capsule library as a signed workspace.
@@ -2782,9 +2862,14 @@ fn edit_library(
     let mut ws = open_workspace(&args.library, args.passphrase_stdin)?;
     let report = build(&ws).and_then(|edit| edit::apply(&mut ws, &edit));
     match report {
-        Ok(report) if args.json => println!("{}", serde_json::to_string_pretty(&report)?),
+        Ok(report) if args.json => print_json(&report)?,
         Ok(report) => println!("{}", edit::summary(&report).green()),
-        Err(error) => return Err(eyre!("Edit failed: {}", edit::describe_error(&error))),
+        Err(error) => {
+            return Err(failed(
+                &error,
+                format!("Edit failed: {}", edit::describe_error(&error)),
+            ));
+        }
     }
     Ok(())
 }
@@ -2813,7 +2898,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
             }
             let report = camera_discovery::discover(window)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 for line in camera_discovery::summary_lines(&report) {
                     println!("{}", line.green());
@@ -2831,7 +2916,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                     "name": pairing.name,
                     "created": created,
                 });
-                println!("{}", serde_json::to_string_pretty(&document)?);
+                print_json(&document)?;
             } else {
                 println!("Camera identity: {} ({})", pairing.name, pairing.guid);
                 if created {
@@ -2911,7 +2996,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                 }
             })?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                print_json(&report)?;
             } else {
                 for outcome in &report.import.outcomes {
                     if outcome.status != import_report::FileImportStatus::Imported {
@@ -2941,14 +3026,14 @@ fn camera_command(command: CameraCommands) -> Result<()> {
 fn open_workspace_with(library: &Path, passphrase: &str) -> Result<Workspace> {
     let mut ws = as_capsule_cli(
         Workspace::open(library, passphrase.as_bytes(), DeviceTier::Normal.params())
-            .map_err(|e| eyre!("Failed to open signed workspace: {e}"))?,
+            .map_err(|e| failed(&e, format!("Failed to open signed workspace: {e}")))?,
     );
     if let Some(store) = get_sqlite_db_path() {
         ws.hold_newer(syncstore::newer_held(&store));
     }
     let default_album = ws.default_album_id();
     ws.ensure_album(default_album, "Imports")
-        .map_err(|e| eyre!("Failed to resolve the default album: {e}"))?;
+        .map_err(|e| failed(&e, format!("Failed to resolve the default album: {e}")))?;
     Ok(ws)
 }
 
@@ -3032,8 +3117,7 @@ fn cache_sweep_library(library: &Path, json: bool) -> Result<()> {
     lib.close()
         .map_err(|e| eyre!("Failed to close library: {e}"))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+        return print_json(&report);
     }
     println!("{}", "Cache sweep:".green());
     print_cache_plan(&report.plan);
@@ -3059,8 +3143,7 @@ fn cache_budget(set: Option<u64>, reset: bool, json: bool) -> Result<()> {
     }
     let plan = cache::current_plan(DesktopConnectionClass::new(), base_cache_budget()?);
     if json {
-        println!("{}", serde_json::to_string_pretty(&plan)?);
-        return Ok(());
+        return print_json(&plan);
     }
     println!("{}", "Cache budget:".green());
     print_cache_plan(&plan);
@@ -3077,17 +3160,19 @@ async fn reannounce_workspace(workspace: &Workspace, dry_run: bool, json: bool) 
     let store = session_store()?;
     let run_error = |error: &remote::RemoteError| {
         if matches!(error, remote::RemoteError::NotAuthenticated) {
-            return eyre!(NOT_AUTHENTICATED);
+            return not_authenticated();
         }
-        eyre!("Re-announce failed: {}", describe_remote_error(error))
+        failed(
+            error,
+            format!("Re-announce failed: {}", describe_remote_error(error)),
+        )
     };
 
     if json {
         let summary = remote::reannounce(&remote, &store, workspace, dry_run)
             .await
             .map_err(|error| run_error(&error))?;
-        println!("{}", serde_json::to_string_pretty(&summary)?);
-        return Ok(());
+        return print_json(&summary);
     }
 
     println!(
@@ -3190,7 +3275,7 @@ async fn push_workspace(
                 .await
                 .map_err(|error| push_run_error(&error))?
         };
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
         return push_failures(&summary);
     }
 
@@ -3263,16 +3348,19 @@ async fn push_workspace(
 /// the command exits with.
 fn push_run_error(error: &remote::RemoteError) -> eyre::Report {
     if matches!(error, remote::RemoteError::NotAuthenticated) {
-        return eyre!(NOT_AUTHENTICATED);
+        return not_authenticated();
     }
-    eyre!("Push failed: {}", describe_remote_error(error))
+    failed(
+        error,
+        format!("Push failed: {}", describe_remote_error(error)),
+    )
 }
 
 /// The exit status of a finished push: an error naming how many assets failed when any did,
 /// so the process exits non-zero after every asset has been tried and reported.
 fn push_failures(summary: &remote::PushSummary) -> Result<()> {
     match remote::failed_run_reason(summary) {
-        Some(reason) => Err(eyre!("Push failed: {reason}")),
+        Some(reason) => Err(partial(format!("Push failed: {reason}"))),
         None => Ok(()),
     }
 }
@@ -3305,8 +3393,9 @@ async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> 
             // Printed here as well as returned: a failed push is reported first and would
             // otherwise hide that every source was kept.
             println!("{}", line.yellow());
-            Err(eyre!(
-                "the --move release did not run; every source was kept"
+            Err(failed(
+                &error,
+                "the --move release did not run; every source was kept",
             ))
         }
     }
@@ -3338,12 +3427,15 @@ async fn restore_workspace(
         .await
         .map_err(|error| {
             if matches!(error, remote::RemoteError::NotAuthenticated) {
-                return eyre!(NOT_AUTHENTICATED);
+                return not_authenticated();
             }
-            eyre!("restore failed: {}", describe_remote_error(&error))
+            failed(
+                &error,
+                format!("restore failed: {}", describe_remote_error(&error)),
+            )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         println!("{}", restore::summary_line(&summary).cyan());
         for failed in summary.failures() {
@@ -3351,7 +3443,7 @@ async fn restore_workspace(
         }
     }
     match restore::failed_run_reason(&summary) {
-        Some(reason) => Err(eyre!("restore failed: {reason}")),
+        Some(reason) => Err(partial(format!("restore failed: {reason}"))),
         None => Ok(()),
     }
 }
@@ -3361,14 +3453,14 @@ async fn restore_workspace(
 async fn fetch_originals(
     workspace: &Workspace,
     wanted: &std::collections::BTreeSet<uuid::Uuid>,
-) -> Result<std::result::Result<integrity::FetchedOriginals, String>> {
+) -> Result<std::result::Result<integrity::FetchedOriginals, Failure>> {
     let options = restore_options(restore::RestoreScope::Library, workspace.fetch_dir());
     let remote = remote::RemoteConfig::from_env();
     let fetched =
         remote::fetch_originals(&remote, &session_store()?, workspace, &options, wanted).await;
     Ok(fetched.map_err(|error| match error {
-        remote::RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),
-        error => describe_remote_error(&error),
+        remote::RemoteError::NotAuthenticated => Failure::of(&not_authenticated()),
+        error => Failure::of(&failed(&error, describe_remote_error(&error))),
     }))
 }
 
@@ -3381,11 +3473,11 @@ async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -
     if !wanted.is_empty() {
         let fetched = fetch_originals(workspace, &wanted)
             .await?
-            .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
+            .map_err(|failure| after("cache fetch failed: ", &failure.into()))?;
         report.settle(&fetched);
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!(
             "{}",
@@ -3405,7 +3497,7 @@ async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -
         }
     }
     match report.failed_run_reason() {
-        Some(reason) => Err(eyre!("cache fetch failed: {reason}")),
+        Some(reason) => Err(partial(format!("cache fetch failed: {reason}"))),
         None => Ok(()),
     }
 }
@@ -3418,20 +3510,20 @@ async fn check_workspace(
     json: bool,
 ) -> Result<()> {
     let mut report = integrity::check(workspace, content, repair)
-        .map_err(|error| eyre!("library check failed: {error}"))?;
+        .map_err(|error| failed(&error, format!("library check failed: {error}")))?;
     if repair && !report.originals_wanted().is_empty() {
         match fetch_originals(workspace, &report.originals_wanted()).await? {
             Ok(fetched) => report.settle_originals(&fetched),
-            Err(reason) => report.originals_unavailable(&reason),
+            Err(failure) => report.originals_unavailable(&failure.message),
         }
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         print!("{}", integrity::render(&report, repair));
     }
     match integrity::failed_run_reason(&report) {
-        Some(reason) => Err(eyre!("library check: {reason}")),
+        Some(reason) => Err(of_kind(Kind::Integrity, format!("library check: {reason}"))),
         None => Ok(()),
     }
 }
@@ -3468,12 +3560,15 @@ async fn verify_workspace(
         .await
         .map_err(|error| {
             if matches!(error, remote::RemoteError::NotAuthenticated) {
-                return eyre!(NOT_AUTHENTICATED);
+                return not_authenticated();
             }
-            eyre!("verify failed: {}", describe_remote_error(&error))
+            failed(
+                &error,
+                format!("verify failed: {}", describe_remote_error(&error)),
+            )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         println!("{}", verify::summary_line(&summary).cyan());
         for problem in summary.problems() {
@@ -3481,7 +3576,11 @@ async fn verify_workspace(
         }
     }
     match verify::failed_run_reason(&summary) {
-        Some(reason) => Err(eyre!("verify failed: {reason}")),
+        // Without a loss among them, all that is wrong is that some got no answer.
+        Some(reason) if summary.not_durable_assets == 0 => {
+            Err(partial(format!("verify failed: {reason}")))
+        }
+        Some(reason) => Err(of_kind(Kind::Integrity, format!("verify failed: {reason}"))),
         None => Ok(()),
     }
 }
@@ -3500,12 +3599,15 @@ async fn trash_workspace(
         .await
         .map_err(|error| {
             if matches!(error, remote::RemoteError::NotAuthenticated) {
-                return eyre!(NOT_AUTHENTICATED);
+                return not_authenticated();
             }
-            eyre!("trash failed: {}", describe_remote_error(&error))
+            failed(
+                &error,
+                format!("trash failed: {}", describe_remote_error(&error)),
+            )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         println!("{}", remote::trash_line(&summary).cyan());
         for outcome in summary.failures() {
@@ -3513,11 +3615,11 @@ async fn trash_workspace(
         }
     }
     if summary.failed > 0 {
-        return Err(eyre!(
+        return Err(partial(format!(
             "trash failed: {} of {} assets were not applied",
             summary.failed,
             summary.outcomes.len()
-        ));
+        )));
     }
     Ok(())
 }
@@ -3563,13 +3665,16 @@ async fn drop_link_create(
     let issued = drop_links::create(&remote, &store, ws, caps, passphrase, now)
         .await
         .map_err(|error| {
-            eyre!(
-                "Upload link not issued: {}",
-                drop_links::describe_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Upload link not issued: {}",
+                    drop_links::describe_error(&error)
+                ),
             )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&issued)?);
+        print_json(&issued)?;
     } else {
         drop_links::render_issued(&issued);
     }
@@ -3581,13 +3686,16 @@ async fn drop_link_list(json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let links = drop_links::list(&remote, &store).await.map_err(|error| {
-        eyre!(
-            "Upload links not listed: {}",
-            drop_links::describe_error(&error)
+        failed(
+            &error,
+            format!(
+                "Upload links not listed: {}",
+                drop_links::describe_error(&error)
+            ),
         )
     })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&links)?);
+        print_json_list("links", &links)?;
     } else {
         drop_links::render_list(&links, jiff::Timestamp::now());
     }
@@ -3601,9 +3709,12 @@ async fn drop_link_revoke(opaque_id: &str, json: bool) -> Result<()> {
     let opaque_id = drop_links::revoke(&remote, &store, opaque_id)
         .await
         .map_err(|error| {
-            eyre!(
-                "Upload link not revoked: {}",
-                drop_links::describe_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Upload link not revoked: {}",
+                    drop_links::describe_error(&error)
+                ),
             )
         })?;
     if json {
@@ -3611,7 +3722,7 @@ async fn drop_link_revoke(opaque_id: &str, json: bool) -> Result<()> {
             opaque_id,
             revoked: true,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!(
             "{}",
@@ -3669,16 +3780,16 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     );
     match share::create(&remote, &store, &mut ws, &request, jiff::Timestamp::now()).await {
         Ok(issued) if json => {
-            println!("{}", serde_json::to_string_pretty(&issued)?);
+            print_json(&issued)?;
             Ok(())
         }
         Ok(issued) => {
             share::render_issued(&issued);
             Ok(())
         }
-        Err(error) => Err(eyre!(
-            "Share link not issued: {}",
-            share::describe_error(&error)
+        Err(error) => Err(failed(
+            &error,
+            format!("Share link not issued: {}", share::describe_error(&error)),
         )),
     }
 }
@@ -3699,16 +3810,16 @@ async fn share_open(url: &str, out: &Path, passphrase_stdin: bool, json: bool) -
     };
     match share::open(url, out, passphrase).await {
         Ok(opened) if json => {
-            println!("{}", serde_json::to_string_pretty(&opened)?);
+            print_json(&opened)?;
             Ok(())
         }
         Ok(opened) => {
             share::render_opened(&opened, out);
             Ok(())
         }
-        Err(error) => Err(eyre!(
-            "Share link not opened: {}",
-            share::describe_error(&error)
+        Err(error) => Err(failed(
+            &error,
+            format!("Share link not opened: {}", share::describe_error(&error)),
         )),
     }
 }
@@ -3725,7 +3836,7 @@ async fn share_revoke(opaque_id: &str, json: bool) -> Result<()> {
                 opaque_id,
                 revoked: true,
             };
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            print_json(&report)?;
             Ok(())
         }
         Ok(id) => {
@@ -3735,9 +3846,9 @@ async fn share_revoke(opaque_id: &str, json: bool) -> Result<()> {
             );
             Ok(())
         }
-        Err(error) => Err(eyre!(
-            "Share link not revoked: {}",
-            share::describe_error(&error)
+        Err(error) => Err(failed(
+            &error,
+            format!("Share link not revoked: {}", share::describe_error(&error)),
         )),
     }
 }
@@ -3775,14 +3886,16 @@ async fn federation_subscribe(
     let subscribed = federation::subscribe(&remote, &store, issuer, &token)
         .await
         .map_err(|error| {
-            eyre!(
-                "Subscription not recorded: {}",
-                federation::describe_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Subscription not recorded: {}",
+                    federation::describe_error(&error)
+                ),
             )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&subscribed)?);
-        return Ok(());
+        return print_json(&subscribed);
     }
     let entry = &subscribed.subscription;
     let line = if subscribed.created {
@@ -3806,16 +3919,16 @@ async fn federation_list(json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let subscriptions = federation::list(&remote, &store).await.map_err(|error| {
-        eyre!(
-            "Subscriptions not listed: {}",
-            federation::describe_error(&error)
+        failed(
+            &error,
+            format!(
+                "Subscriptions not listed: {}",
+                federation::describe_error(&error)
+            ),
         )
     })?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&SubscriptionsReport { subscriptions })?
-        );
+        print_json(&SubscriptionsReport { subscriptions })?;
         return Ok(());
     }
     if subscriptions.is_empty() {
@@ -3859,15 +3972,19 @@ async fn federation_unsubscribe(peer: &str, album_id: &str, json: bool) -> Resul
     let store = session_store()?;
     federation::unsubscribe(&remote, &store, peer, album_id)
         .await
-        .map_err(|error| eyre!("Not unsubscribed: {}", federation::describe_error(&error)))?;
+        .map_err(|error| {
+            failed(
+                &error,
+                format!("Not unsubscribed: {}", federation::describe_error(&error)),
+            )
+        })?;
     if json {
         let report = UnsubscribeReport {
             peer: peer.to_owned(),
             album_id: album_id.to_owned(),
             unsubscribed: true,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+        return print_json(&report);
     }
     println!(
         "{}",
@@ -3886,14 +4003,16 @@ async fn federation_assets(peer: &str, album_id: &str, json: bool) -> Result<()>
     let pulled = federation::assets(&remote, &store, peer, album_id)
         .await
         .map_err(|error| {
-            eyre!(
-                "Pulled assets not listed: {}",
-                federation::describe_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Pulled assets not listed: {}",
+                    federation::describe_error(&error)
+                ),
             )
         })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&pulled)?);
-        return Ok(());
+        return print_json(&pulled);
     }
     if pulled.assets.is_empty() {
         println!(
@@ -3950,9 +4069,12 @@ async fn federation_metadata(
     let bytes = federation::metadata(&remote, &store, peer, album_id, asset_id)
         .await
         .map_err(|error| {
-            eyre!(
-                "Pulled metadata not fetched: {}",
-                federation::describe_error(&error)
+            failed(
+                &error,
+                format!(
+                    "Pulled metadata not fetched: {}",
+                    federation::describe_error(&error)
+                ),
             )
         })?;
     std::fs::write(out, &bytes)
@@ -3968,8 +4090,7 @@ async fn federation_metadata(
             hash,
             out: out.to_path_buf(),
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+        return print_json(&report);
     }
     println!(
         "{}",
@@ -3986,11 +4107,12 @@ async fn federation_metadata(
 /// A whole-run `capsule peer` failure, as the line the process exits with.
 fn peer_run_error(command: &str, error: &peer::PeerError) -> eyre::Report {
     match error {
-        peer::PeerError::Remote(remote::RemoteError::NotAuthenticated) => eyre!(NOT_AUTHENTICATED),
-        peer::PeerError::Remote(remote) => {
-            eyre!("{command} failed: {}", describe_remote_error(remote))
-        }
-        other => eyre!("{command} failed: {other}"),
+        peer::PeerError::Remote(remote::RemoteError::NotAuthenticated) => not_authenticated(),
+        peer::PeerError::Remote(remote) => failed(
+            remote,
+            format!("{command} failed: {}", describe_remote_error(remote)),
+        ),
+        other => failed(other, format!("{command} failed: {other}")),
     }
 }
 
@@ -4042,7 +4164,7 @@ async fn peer_delegate(
     .await
     .map_err(|error| peer_run_error("Hand-off", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         let delegate = summary.delegate.map_or_else(
             || "the other device".to_owned(),
@@ -4072,10 +4194,10 @@ async fn peer_delegate(
     if summary.failed.is_empty() {
         Ok(())
     } else {
-        Err(eyre!(
+        Err(partial(format!(
             "Hand-off failed for {} asset(s)",
             summary.failed.len()
-        ))
+        )))
     }
 }
 
@@ -4113,7 +4235,7 @@ async fn peer_accept(
         .await
         .map_err(|error| peer_run_error("Accept", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         for accepted in &summary.accepted {
             let line = match (&accepted.ack_file, accepted.peer, accepted.acknowledged) {
@@ -4168,7 +4290,7 @@ async fn peer_accept(
         }
     }
     if summary.has_failures() {
-        Err(eyre!("Accept finished with refused or failed hand-offs"))
+        Err(partial("Accept finished with refused or failed hand-offs"))
     } else {
         Ok(())
     }
@@ -4193,7 +4315,7 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
     .await
     .map_err(|error| peer_run_error("Status", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         if summary.delegations.is_empty() {
             println!("{}", "Nothing is handed to another device.".yellow());
@@ -4261,7 +4383,7 @@ async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Res
     if summary.refused_acks.is_empty() {
         Ok(())
     } else {
-        Err(eyre!("Some acknowledgements were refused"))
+        Err(partial("Some acknowledgements were refused"))
     }
 }
 
@@ -4272,7 +4394,7 @@ fn peer_discard(workspace: &Workspace, hand_off: &str, json: bool) -> Result<()>
     let discarded =
         peer::discard(&state, hand_off).map_err(|error| peer_run_error("Discard", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&discarded)?);
+        print_json(&discarded)?;
     } else {
         println!(
             "{}",
@@ -4293,7 +4415,7 @@ fn peer_forget_delete(workspace: &Workspace, asset: uuid::Uuid, json: bool) -> R
     let forgotten = peer::forget_delete(&state, workspace, asset)
         .map_err(|error| peer_run_error("Forget", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&forgotten)?);
+        print_json(&forgotten)?;
     } else {
         println!(
             "{}",
@@ -4318,7 +4440,7 @@ async fn peer_offer(workspace: &Workspace, options: &peer::OfferOptions, json: b
         .await
         .map_err(|error| peer_run_error("Offer", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         if let (Some(receiver), Some(artifact)) = (summary.receiver, &summary.artifact) {
             println!(
@@ -4343,10 +4465,10 @@ async fn peer_offer(workspace: &Workspace, options: &peer::OfferOptions, json: b
     if summary.failed.is_empty() {
         Ok(())
     } else {
-        Err(eyre!(
+        Err(partial(format!(
             "Offer finished with {} failure(s)",
             summary.failed.len()
-        ))
+        )))
     }
 }
 
@@ -4384,7 +4506,7 @@ async fn peer_pull(
         .await
         .map_err(|error| peer_run_error("Pull", &error))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         let peer = summary
             .peer
@@ -4410,55 +4532,93 @@ async fn peer_pull(
         }
     }
     if summary.has_failures() {
-        Err(eyre!(
+        Err(partial(format!(
             "Pull finished with {} failure(s)",
             summary.failed.len()
-        ))
+        )))
     } else {
         Ok(())
     }
 }
 
-/// The line for each synced asset: those verified, and those a newer version wrote, which are held
-/// and listed all the same.
-fn listed_lines(
+/// One asset as `capsule list` shows it.
+#[derive(Debug, serde::Serialize)]
+struct ListedAsset {
+    asset_id: String,
+    /// `None`, as `sync_seq`, for an asset known only from an entry this version cannot read.
+    album_id: Option<String>,
+    sync_seq: Option<u64>,
+    /// `active`, `awaiting-original`, or `newer-version` when a newer Capsule wrote to it.
+    state: &'static str,
+    /// Whether the server has deleted it.
+    deleted: bool,
+}
+
+/// What `capsule list --json` prints.
+#[derive(Debug, serde::Serialize)]
+struct ListReport<'a> {
+    assets: Vec<ListedAsset>,
+    /// The entries that are not settled, and why.
+    unverified: &'a [syncstore::Unverified],
+}
+
+/// The assets `capsule list` shows, those a newer version wrote last.
+fn listed_assets(
     rows: &[syncstore::SyncedAssetView],
     unverified: &[syncstore::Unverified],
-) -> Vec<String> {
+) -> Vec<ListedAsset> {
     let mut newer: std::collections::BTreeSet<&str> = unverified
         .iter()
         .filter(|held| held.newer_version)
         .map(|held| held.asset.as_str())
         .collect();
-    let mut lines: Vec<String> = rows
+    let mut assets: Vec<ListedAsset> = rows
         .iter()
-        .map(|row| {
-            let asset = String::from_utf8_lossy(&row.asset_id);
-            let state = if newer.remove(asset.as_ref()) {
+        .map(|row| ListedAsset {
+            state: if newer.remove(String::from_utf8_lossy(&row.asset_id).as_ref()) {
                 "newer-version"
             } else if row.original_held {
                 "active"
             } else {
                 "awaiting-original"
-            };
-            format!(
-                "  {}  album={}  seq={}  {state}",
-                display_id(&row.asset_id),
-                display_id(&row.album_id),
-                row.sync_seq
-            )
+            },
+            asset_id: display_id(&row.asset_id),
+            album_id: Some(display_id(&row.album_id)),
+            sync_seq: Some(row.sync_seq),
+            deleted: row.tombstoned,
         })
         .collect();
-    lines.extend(
-        newer
-            .into_iter()
-            .map(|asset| format!("  {}  newer-version", display_id(asset.as_bytes()))),
-    );
-    lines
+    assets.extend(newer.into_iter().map(|asset| ListedAsset {
+        asset_id: display_id(asset.as_bytes()),
+        album_id: None,
+        sync_seq: None,
+        state: "newer-version",
+        deleted: false,
+    }));
+    assets
+}
+
+/// The lines of `capsule list`.
+fn listed_lines(
+    rows: &[syncstore::SyncedAssetView],
+    unverified: &[syncstore::Unverified],
+) -> Vec<String> {
+    listed_assets(rows, unverified)
+        .into_iter()
+        .map(|asset| match (asset.album_id, asset.sync_seq) {
+            (Some(album), Some(seq)) => {
+                format!(
+                    "  {}  album={album}  seq={seq}  {}",
+                    asset.asset_id, asset.state
+                )
+            }
+            _ => format!("  {}  {}", asset.asset_id, asset.state),
+        })
+        .collect()
 }
 
 /// `capsule list`: query the sync-fed local store and render it.
-async fn list(include_deleted: bool) -> Result<()> {
+async fn list(include_deleted: bool, json: bool) -> Result<()> {
     let db = db::init_sqlite()
         .await
         .map_err(|e| eyre!("Failed to open local database: {e}"))?;
@@ -4466,16 +4626,25 @@ async fn list(include_deleted: bool) -> Result<()> {
     let rows = match remote::list(&db, include_deleted).await {
         Ok(rows) => rows,
         Err(error) => {
-            return Err(eyre!(
-                "Failed to list the library: {}",
-                describe_remote_error(&error)
+            return Err(failed(
+                &error,
+                format!(
+                    "Failed to list the library: {}",
+                    describe_remote_error(&error)
+                ),
             ));
         }
     };
 
     let unverified = syncstore::unverified(&db)
         .await
-        .map_err(|error| eyre!("Failed to read the local store: {error}"))?;
+        .map_err(|error| failed(&error, format!("Failed to read the local store: {error}")))?;
+    if json {
+        return print_json(&ListReport {
+            assets: listed_assets(&rows, &unverified),
+            unverified: &unverified,
+        });
+    }
     for line in syncstore::unverified_advice(&unverified) {
         println!("{}", line.yellow());
     }

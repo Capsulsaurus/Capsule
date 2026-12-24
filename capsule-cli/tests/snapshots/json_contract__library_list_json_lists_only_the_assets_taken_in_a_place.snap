@@ -17,6 +17,7 @@ status: 0
     }
   ],
   "newer_version": [],
+  "schema": 1,
   "view": "timeline"
 }
 --- stderr ---

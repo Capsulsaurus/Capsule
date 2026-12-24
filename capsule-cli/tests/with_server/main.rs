@@ -1,7 +1,9 @@
-//! The `--json` contract of the commands for recovery, devices, contacts and the end of an account:
+//! The `--json` contract of the commands that need a server. Here, those for recovery, devices,
+//! contacts and the end of an account:
 //! `auth recovery` with `--check` and `--restore`, `auth recovery-kit`, `auth rotate-keys`,
 //! `auth end-account`, `device add`, `device join`, `device list`, `device remove`,
-//! `contact show` and `contact verify`.
+//! `contact show` and `contact verify`; and `auth escrow` and `auth two-factor` as a script runs
+//! them.
 //!
 //! `tests/json_contract.rs` runs without a server. These commands do nothing without one, so each is
 //! spawned here against `capsule-e2e`'s [`Server`], in a scratch home. A success is one JSON document
@@ -29,6 +31,7 @@ const NEW_PASSPHRASE: &str = "the new device's passphrase";
 struct Machine {
     home: PathBuf,
     endpoint: String,
+    log: &'static str,
 }
 
 impl Machine {
@@ -36,6 +39,7 @@ impl Machine {
         Self {
             home: scratch.path().join(name),
             endpoint: server.base_url().to_owned(),
+            log: "off",
         }
     }
 
@@ -53,7 +57,7 @@ impl Machine {
             .args(args)
             .env("CAPSULE_ENDPOINT", &self.endpoint)
             .env("NO_COLOR", "1")
-            .env("RUST_LOG", "off")
+            .env("RUST_LOG", self.log)
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join("config"))
             .env("XDG_DATA_HOME", self.home.join("data"))
@@ -87,17 +91,23 @@ impl Machine {
         document
     }
 
-    /// `args` fail with `reason` on stderr and nothing on stdout.
+    /// `args` fail with `reason` in the JSON line that ends stderr, and nothing on stdout.
     fn refuses(&self, args: &[&str], stdin: &str, reason: &str) {
         let out = self.run(args, stdin);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "capsule {args:?} succeeded");
         assert_eq!(out.stdout, b"", "capsule {args:?}");
-        let words: Vec<_> = stderr.split_whitespace().collect();
-        assert!(
-            words.join(" ").contains(reason),
-            "capsule {args:?}: {stderr}"
+        let line = stderr.lines().last().expect("a line on stderr");
+        let failure: Value = serde_json::from_str(line)
+            .unwrap_or_else(|_| panic!("capsule {args:?} ends stderr with no JSON: {stderr:?}"));
+        assert_eq!(failure["schema"], 1, "{failure}");
+        let failure = &failure["error"];
+        assert_eq!(
+            failure["exit_status"].as_i64(),
+            out.status.code().map(i64::from)
         );
+        let message = failure["message"].as_str().expect("a message");
+        assert!(message.contains(reason), "capsule {args:?}: {stderr}");
     }
 
     async fn sign_in(&self, email: &str) {
@@ -115,23 +125,24 @@ impl Machine {
     }
 }
 
-/// `document`, or each element of a list, has exactly `fields`.
+/// `document` has the schema number and exactly `fields`.
 fn assert_fields(document: &Value, fields: &[&str]) {
-    let objects: Vec<_> = document
-        .as_array()
-        .map_or_else(|| vec![document], |list| list.iter().collect());
+    assert_eq!(document["schema"], 1, "{document}");
+    assert_members(document, &[fields, &["schema"]].concat());
+}
+
+/// `object` has exactly `fields`.
+fn assert_members(object: &Value, fields: &[&str]) {
     let mut fields = fields.to_vec();
     fields.sort_unstable();
-    for object in objects {
-        let mut found: Vec<_> = object
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        found.sort_unstable();
-        assert_eq!(found, fields);
-    }
+    let mut found: Vec<_> = object
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    found.sort_unstable();
+    assert_eq!(found, fields);
 }
 
 /// Every run blocks on a child process, and the server answers on the test's runtime.
@@ -153,6 +164,16 @@ fn pipes(child: &mut Child) -> (ChildStdin, BufReader<ChildStdout>) {
     let stdin = child.stdin.take().expect("stdin is piped");
     let stdout = child.stdout.take().expect("stdout is piped");
     (stdin, BufReader::new(stdout))
+}
+
+/// Everything `child` writes on stderr, read as it comes: a full pipe would stop the run.
+fn logs(child: &mut Child) -> std::thread::JoinHandle<String> {
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        stderr.read_to_string(&mut text).expect("UTF-8");
+        text
+    })
 }
 
 fn text(path: &Path) -> &str {
@@ -365,8 +386,11 @@ async fn devices_print_documents_or_a_reason() {
         let id = joined["device_id"].as_str().expect("an id").to_owned();
         let list = [&["device", "list"][..], &common].concat();
         let fields = ["device_id", "this_device", "added_at", "removed_at"];
-        let listed = old.document(&list, PASS, &fields);
-        let listed = listed.as_array().expect("a list");
+        let listed = old.document(&list, PASS, &["devices"]);
+        let listed = listed["devices"].as_array().expect("a list");
+        for device in listed {
+            assert_members(device, &fields);
+        }
         assert!(listed.iter().any(|device| device["device_id"] == *id));
         stranger.refuses(&list, PASS, signed_out);
 
@@ -471,6 +495,105 @@ async fn contacts_and_the_end_of_an_account_print_one_document_or_a_reason() {
         stranger.refuses(&end, PASS, "The account was not ended");
         let ended = machine.document(&end, PASS, &["user_id", "ended"]);
         assert_eq!(ended["ended"], true, "{ended}");
+    })
+    .await;
+}
+
+/// The code an authenticator app shows `later` steps from now, for the address it was given.
+fn app_code(provisioning_uri: &str, later: u64) -> String {
+    let base32 = provisioning_uri
+        .split(['?', '&'])
+        .find_map(|part| part.strip_prefix("secret="))
+        .expect("the address holds the secret");
+    let secret = totp_rs::Secret::try_from_base32(base32).expect("a secret");
+    let now = u64::try_from(jiff::Timestamp::now().as_second()).expect("after 1970");
+    totp_rs::Builder::new()
+        .with_secret(secret)
+        .build()
+        .expect("an authenticator")
+        .generate(now + 30 * later)
+        .to_string()
+}
+
+/// Recovery set up, a second factor enrolled and a sign-in answered, all without a terminal. The
+/// secrets are in the lines printed and in nothing logged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn escrow_and_two_factor_run_without_a_terminal() {
+    let server = Box::pin(Server::boot()).await;
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let owner = Box::pin(Device::register_at(
+        server.base_url(),
+        "json-unattended",
+        SHIPPED_KDF,
+    ))
+    .await;
+    let mut machine = Machine::new(&scratch, "home", &server);
+    machine.log = "trace";
+    machine.sign_in(&owner.email).await;
+    let Device {
+        workspace,
+        root,
+        email,
+        ..
+    } = owner;
+    drop(workspace);
+
+    off_the_runtime(move || {
+        let escrow = [
+            "auth",
+            "escrow",
+            "--library",
+            text(root.path()),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        // A wrong answer stores nothing, so the next run finds no backup in its way.
+        for wrong in [true, false] {
+            let mut child = machine.spawn(&escrow);
+            let (mut stdin, mut stdout) = pipes(&mut child);
+            let logged = logs(&mut child);
+            stdin.write_all(PASS.as_bytes()).expect("the passphrase");
+            let shown = event(&mut stdout, "secret", &["event", "recovery_secret"]);
+            let secret = shown["recovery_secret"].as_str().expect("a secret");
+            let answer = if wrong { "not it" } else { secret };
+            writeln!(stdin, "{answer}").expect("the answer");
+            if !wrong {
+                let fields = ["event", "user_id", "replaced", "effective_in_seconds"];
+                let stored = event(&mut stdout, "stored", &fields);
+                assert_eq!(stored["replaced"], false, "{stored}");
+            }
+            assert_eq!(child.wait().expect("the run ends").success(), !wrong);
+            let logged = logged.join().expect("the log");
+            assert!(!logged.contains(secret), "the secret was logged");
+        }
+
+        let mut child = machine.spawn(&["auth", "two-factor", "enable", "--json"]);
+        let (mut stdin, mut stdout) = pipes(&mut child);
+        let logged = logs(&mut child);
+        let begun = event(&mut stdout, "enrollment", &["event", "provisioning_uri"]);
+        let uri = begun["provisioning_uri"].as_str().expect("an address");
+        writeln!(stdin, "{}", app_code(uri, 0)).expect("the code");
+        event(&mut stdout, "enabled", &["event"]);
+        assert!(child.wait().expect("the run ends").success());
+        assert!(!logged.join().expect("the log").contains(uri));
+
+        // A code opens one session, so the sign-in takes the next one.
+        let login = [
+            "auth",
+            "login",
+            "--email",
+            &email,
+            "--password-stdin",
+            "--json",
+        ];
+        machine.refuses(&login, &format!("{PASSWORD}\n"), "--code-stdin");
+        let with_code = [&login[..], &["--code-stdin"]].concat();
+        let typed = format!("{PASSWORD}\n{}\n", app_code(uri, 1));
+        let fields = ["signed_in", "email", "second_factor", "password_disabled"];
+        let signed_in = machine.document(&with_code, &typed, &fields);
+        assert_eq!(signed_in["second_factor"], true, "{signed_in}");
+        let disable = ["auth", "two-factor", "disable", "--code-stdin", "--json"];
+        machine.refuses(&disable, "000000\n", "not turned off");
     })
     .await;
 }

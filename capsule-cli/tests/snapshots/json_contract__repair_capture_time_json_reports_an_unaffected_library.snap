@@ -1,0 +1,19 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"repair\", \"capture-time\", \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
+---
+status: 0
+--- stdout ---
+{
+  "affected": [],
+  "already_correct": 0,
+  "applied": false,
+  "corrected": [],
+  "in_trash": [],
+  "limit_reached": false,
+  "scanned": 1,
+  "schema": 1,
+  "unreadable": [],
+  "without_capture_time": 1
+}
+--- stderr ---

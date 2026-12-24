@@ -131,6 +131,15 @@
               "repeatable": false,
               "required": false,
               "takes_value": false
+            },
+            {
+              "help": "Print one JSON line per step on stdout: first `secret`, with the new `recovery_secret`, which is never shown again. Save it, then write it back as the next line of stdin. The last line is `stored`. Without a terminal the secret is read back from stdin with or without this",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "escrow"
@@ -181,6 +190,15 @@
               "help": "With --oidc, sign in from another device: print an address and a code instead of using a browser here",
               "id": "device",
               "long": "device",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the authenticator code from the next line of stdin instead of prompting, when the account asks for one",
+              "id": "code_stdin",
+              "long": "code-stdin",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -296,6 +314,15 @@
               "help": "Read the new library passphrase from the next line of stdin instead of prompting",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: this device's new id",
+              "id": "json",
+              "long": "json",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -553,6 +580,52 @@
             }
           ],
           "name": "status"
+        },
+        {
+          "about": "Turn two-factor authentication with an authenticator app on or off",
+          "name": "two-factor",
+          "subcommands": [
+            {
+              "about": "Remove the authenticator app. Needs a code from it",
+              "args": [
+                {
+                  "help": "Read the authenticator code from stdin instead of prompting",
+                  "id": "code_stdin",
+                  "long": "code-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print the outcome as one JSON document on stdout",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "disable"
+            },
+            {
+              "about": "Add an authenticator app: every sign-in then asks for a code from it",
+              "args": [
+                {
+                  "help": "Print one JSON line per step on stdout: `enrollment` with the `provisioning_uri`, then `enabled` once the code on the next line of stdin was right",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "long_about": "Add an authenticator app: every sign-in then asks for a code from it\n\nPrints an address for the app, and reads the first code it shows: from a prompt, or without a terminal from the next line of stdin.",
+              "name": "enable"
+            }
+          ]
         }
       ]
     },
@@ -1005,6 +1078,15 @@
           "value_names": [
             "DAYS"
           ]
+        },
+        {
+          "help": "Print the run as one JSON document on stdout: how many flags were written, the assets under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "cull"
@@ -1035,6 +1117,15 @@
           "value_names": [
             "PATH"
           ]
+        },
+        {
+          "help": "Print the outcome as one JSON document on stdout; the steps go to stderr",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "demo"
@@ -2112,6 +2203,15 @@
               "value_names": [
                 "PATH"
               ]
+            },
+            {
+              "help": "Print the information as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "info"
@@ -2144,6 +2244,15 @@
               "value_names": [
                 "NAME"
               ]
+            },
+            {
+              "help": "Print the new library as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "init"
@@ -2298,6 +2407,15 @@
               "value_names": [
                 "PATH"
               ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "rebuild"
@@ -2311,6 +2429,15 @@
           "help": "Include assets the server has tombstoned (deleted) as well as live ones",
           "id": "include_deleted",
           "long": "include-deleted",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the assets as one JSON document on stdout, and the entries of the feed that are not settled",
+          "id": "json",
+          "long": "json",
           "positional": false,
           "repeatable": false,
           "required": false,
@@ -2332,6 +2459,15 @@
           "value_names": [
             "PATH"
           ]
+        },
+        {
+          "help": "Print the metadata as one JSON document on stdout",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "match"
@@ -3315,6 +3451,15 @@
               "value_names": [
                 "COUNT"
               ]
+            },
+            {
+              "help": "Print the run as one JSON document on stdout: each `affected` asset with the recorded and the recovered time, those `corrected`, `unreadable` or `in_trash`, and the other counts",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "capture-time"
@@ -3322,7 +3467,7 @@
       ]
     },
     {
-      "about": "Reset all local CLI data",
+      "about": "Delete the CLI's own directories: its configuration with the session, its data and its cache. Libraries are never touched",
       "args": [
         {
           "help": "Reset configuration",
@@ -3355,6 +3500,24 @@
           "help": "Reset all data",
           "id": "all",
           "long": "all",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Delete without asking, for a script",
+          "id": "yes",
+          "long": "yes",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the run as one JSON document on stdout: each directory with its `path`, its `outcome` (`removed`, `absent`, `kept` or `failed`) and the `error`",
+          "id": "json",
+          "long": "json",
           "positional": false,
           "repeatable": false,
           "required": false,
@@ -3719,6 +3882,17 @@
     },
     {
       "about": "Show current status",
+      "args": [
+        {
+          "help": "Print the status as one JSON document on stdout: the session, the directories, the server's answer and the local store",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
       "name": "status"
     },
     {

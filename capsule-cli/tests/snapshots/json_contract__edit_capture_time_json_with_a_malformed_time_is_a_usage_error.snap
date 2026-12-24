@@ -6,6 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: invalid value 'yesterday' for '<TIME>': failed to parse four digit integer as year: invalid digit, expected 0-9 but got y
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: invalid value 'yesterday' for '<TIME>': failed to parse four digit integer as year: invalid digit, expected 0-9 but got y\n\nFor more information, try '--help'."},"schema":1}

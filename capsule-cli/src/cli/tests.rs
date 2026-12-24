@@ -92,7 +92,7 @@ fn arguments_keep_declaration_order_so_positionals_stay_in_position() {
         .iter()
         .filter_map(|entry| entry.get("id").and_then(Value::as_str))
         .collect();
-    assert_eq!(ids, vec!["path", "name"]);
+    assert_eq!(ids, vec!["path", "name", "json"]);
     assert_eq!(
         arg(init, "path").get("positional"),
         Some(&Value::from(true))
@@ -262,7 +262,10 @@ fn a_long_form_is_carried_only_when_it_differs_from_the_short_one() {
 #[test]
 fn the_tree_omits_claps_synthesized_help_argument() {
     let tree = command_tree();
-    assert!(subcommand(&tree, "status").get("args").is_none());
+    let args = subcommand(&tree, "status")
+        .get("args")
+        .and_then(Value::as_array);
+    assert_eq!(args.map(Vec::len), Some(1), "only `--json`");
     assert!(
         !serde_json::to_string(&tree)
             .expect("the tree serializes")
@@ -397,4 +400,24 @@ fn a_subcommand_parses_the_same_on_and_off_a_terminal() {
             })
         ));
     }
+}
+
+/// Every command a script can run has `--json`. The TUI is not one.
+#[test]
+fn every_command_has_json() {
+    fn walk(command: &Command, name: &str, missing: &mut Vec<String>) {
+        let children: Vec<_> = command.get_subcommands().collect();
+        let runs_itself = children.is_empty() || !command.is_subcommand_required_set();
+        if runs_itself && !command.get_arguments().any(|arg| arg.get_id() == "json") {
+            missing.push(name.to_owned());
+        }
+        for child in children {
+            walk(child, &format!("{name} {}", child.get_name()), missing);
+        }
+    }
+    let mut missing = Vec::new();
+    for command in Cli::command().get_subcommands() {
+        walk(command, command.get_name(), &mut missing);
+    }
+    assert!(missing.is_empty(), "no --json: {missing:?}");
 }

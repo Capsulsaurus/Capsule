@@ -17,9 +17,9 @@ and the diagnostics in the first section are what a bug report needs.
 <!-- pre-release-only -->
 
 No release has been published, so the version number does not tell builds apart. Everything is
-built from source, so report the commit you built from: `git rev-parse --short HEAD` in your
-checkout. The CLI has no version flag, and `capsule-server --version` prints only the crate version,
-which every build shares.
+built from source, so report the commit too: `capsule --version` prints it after the `+`.
+`capsule-server --version` prints only the crate version, which every build shares, so for the server
+give the output of `git rev-parse --short HEAD` in the checkout it was built from.
 
 ### Logs
 
@@ -39,7 +39,8 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
   writes `tui.log` to the CLI's cache directory, which `capsule status` prints as its Cache
   Directory. The file is overwritten each session, so copy it before you start the TUI again.
 - `--json` output is the most precise record of what a command did, because it reports each asset's
-  outcome. Attach it when a command reports failures.
+  outcome. Attach it when a command reports failures. The exit status and the last line of stderr
+  say what kind of failure it was ([](/reference/cli/#in-a-script)).
 
 **Redact before you share.** Remove passphrases, recovery secrets, tokens, keys, server addresses
 and personal file paths. Never paste a library passphrase or a recovery secret anywhere, including

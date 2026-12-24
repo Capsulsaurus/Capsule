@@ -5,10 +5,11 @@ expression: "run_at(&scratch,\n&[\"auth\", \"login\", \"--email\", \"me@example.
 status: 0
 --- stdout ---
 {
-  "signed_in": true,
   "email": "me@example.test",
+  "password_disabled": false,
+  "schema": 1,
   "second_factor": false,
-  "password_disabled": false
+  "signed_in": true
 }
 --- stderr ---
 Logging in to Capsule…

@@ -212,6 +212,10 @@ pub(crate) enum Commands {
         /// Retention window, in days, the sweep's soft delete stamps
         #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
         retain_days: i64,
+        /// Print the run as one JSON document on stdout: how many flags were written, the assets
+        /// under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`
+        #[arg(long)]
+        json: bool,
     },
     /// Move assets to the trash or restore them from it, in the library and on the server
     Trash {
@@ -308,6 +312,9 @@ pub(crate) enum Commands {
         /// A real image/file to import (a small synthetic file is used if omitted)
         #[arg(long, value_name = "PATH")]
         image: Option<PathBuf>,
+        /// Print the outcome as one JSON document on stdout; the steps go to stderr
+        #[arg(long)]
+        json: bool,
     },
     /// Sync local and remote data
     #[command(args_conflicts_with_subcommands = true)]
@@ -336,7 +343,12 @@ pub(crate) enum Commands {
         json: bool,
     },
     /// Show current status
-    Status,
+    Status {
+        /// Print the status as one JSON document on stdout: the session, the directories, the
+        /// server's answer and the local store
+        #[arg(long)]
+        json: bool,
+    },
     /// Show how the server signs people in: its identity provider, and whether it accepts
     /// passwords, from its public server-info record
     ServerInfo {
@@ -371,13 +383,21 @@ pub(crate) enum Commands {
         /// Include assets the server has tombstoned (deleted) as well as live ones.
         #[arg(long)]
         include_deleted: bool,
+        /// Print the assets as one JSON document on stdout, and the entries of the feed that are
+        /// not settled
+        #[arg(long)]
+        json: bool,
     },
     /// Match metadata for current file
     Match {
         /// Path to the file to match metadata for
         path: PathBuf,
+        /// Print the metadata as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
-    /// Reset all local CLI data
+    /// Delete the CLI's own directories: its configuration with the session, its data and its cache.
+    /// Libraries are never touched
     Reset {
         /// Reset configuration
         #[arg(long)]
@@ -391,6 +411,13 @@ pub(crate) enum Commands {
         /// Reset all data
         #[arg(long)]
         all: bool,
+        /// Delete without asking, for a script
+        #[arg(long)]
+        yes: bool,
+        /// Print the run as one JSON document on stdout: each directory with its `path`, its
+        /// `outcome` (`removed`, `absent`, `kept` or `failed`) and the `error`
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -597,16 +624,25 @@ pub(crate) enum LibraryCommands {
         /// Human-readable library name
         #[arg(long, default_value = "My Library")]
         name: String,
+        /// Print the new library as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Show library information
     Info {
         /// Path to the library
         path: PathBuf,
+        /// Print the information as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Rebuild the SQLite index from sidecar files
     Rebuild {
         /// Path to the library
         path: PathBuf,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Check every asset's files for damage, and with --repair put back what can be: a damaged
     /// sidecar from its sealed metadata, a damaged original from the server. Damaged files are
@@ -773,6 +809,10 @@ pub(crate) enum RepairCommands {
         /// covers the whole library); only meaningful with --apply
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
+        /// Print the run as one JSON document on stdout: each `affected` asset with the recorded and
+        /// the recovered time, those `corrected`, `unreadable` or `in_trash`, and the other counts
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1498,6 +1538,10 @@ pub(crate) enum AuthCommands {
             conflicts_with_all = ["no_browser", "email", "password_stdin"]
         )]
         device: bool,
+        /// Read the authenticator code from the next line of stdin instead of prompting, when the
+        /// account asks for one
+        #[arg(long)]
+        code_stdin: bool,
         /// Print the outcome as one JSON document on stdout; prompts, progress and, with
         /// --oidc, the sign-in address and code go to stderr
         #[arg(long)]
@@ -1523,6 +1567,11 @@ pub(crate) enum AuthCommands {
         /// Read the current recovery secret from the next line of stdin instead of prompting
         #[arg(long, requires = "replace", conflicts_with = "current_secret")]
         current_secret_stdin: bool,
+        /// Print one JSON line per step on stdout: first `secret`, with the new `recovery_secret`,
+        /// which is never shown again. Save it, then write it back as the next line of stdin. The last
+        /// line is `stored`. Without a terminal the secret is read back from stdin with or without this
+        #[arg(long)]
+        json: bool,
     },
     /// Show how the account's recovery backup stands, or stop a change to it
     ///
@@ -1630,6 +1679,14 @@ pub(crate) enum AuthCommands {
         /// Read the new library passphrase from the next line of stdin instead of prompting
         #[arg(long)]
         passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: this device's new id
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn two-factor authentication with an authenticator app on or off
+    TwoFactor {
+        #[command(subcommand)]
+        command: TwoFactorCommands,
     },
     /// Prove your password again on the current session
     ///
@@ -1671,6 +1728,29 @@ pub(crate) enum AuthCommands {
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
         /// Print the events as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum TwoFactorCommands {
+    /// Add an authenticator app: every sign-in then asks for a code from it
+    ///
+    /// Prints an address for the app, and reads the first code it shows: from a prompt, or
+    /// without a terminal from the next line of stdin.
+    Enable {
+        /// Print one JSON line per step on stdout: `enrollment` with the `provisioning_uri`, then
+        /// `enabled` once the code on the next line of stdin was right
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the authenticator app. Needs a code from it
+    Disable {
+        /// Read the authenticator code from stdin instead of prompting
+        #[arg(long)]
+        code_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

@@ -7,6 +7,9 @@
 
 pub(crate) mod commands;
 
+use std::sync::LazyLock;
+
+use capsule_core::client_build::{BUILD_COMMIT, BUILD_DIRTY_SUFFIX};
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 pub(crate) use commands::*;
 use serde_json::{Map, Value};
@@ -46,8 +49,17 @@ mod field {
 /// a version it was not written against rather than rendering a half-understood document.
 const COMMAND_TREE_SCHEMA: u32 = 1;
 
+/// This build for `capsule --version`: its version and the source commit it was built from, with
+/// `.dirty` when tracked files had changes. An all-zero commit is an unknown one.
+static REVISION: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{}+{BUILD_COMMIT}{BUILD_DIRTY_SUFFIX}",
+        env!("CARGO_PKG_VERSION")
+    )
+});
+
 #[derive(Parser, Debug)]
-#[command(name = "capsule")]
+#[command(name = "capsule", version = REVISION.as_str())]
 #[command(about = "A command line interface for Capsule - the photo management platform")]
 #[command(
     // Markdown list markers, not `•`: this text is the root `long_about` in the committed
@@ -58,22 +70,25 @@ const COMMAND_TREE_SCHEMA: u32 = 1;
 )]
 pub(crate) struct Cli {
     /// The command to run. Absent only for a bare `capsule`, which opens the TUI on a terminal
-    /// and prints this help anywhere else ([`parse`]).
+    /// and prints this help anywhere else ([`try_parse_from`]).
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
 
-/// Parse the process arguments.
+/// Whether `args` ask for JSON, before they are parsed: a line the parser refuses still has to be
+/// refused as JSON to a caller that reads JSON. What follows `--` is an operand.
+pub(crate) fn wants_json(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter()
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+/// Parse `args`, or return the usage error.
 ///
 /// Bare `capsule` gets through only when `interactive` (stdin and stdout are terminals), and the
 /// caller opens the TUI for it. Off a terminal it is what a missing subcommand always was for a
 /// script: clap's help on stderr and exit status 2, so a pipeline never blocks on a full-screen
 /// UI.
-pub(crate) fn parse(interactive: bool) -> Cli {
-    try_parse_from(interactive, std::env::args_os()).unwrap_or_else(|e| e.exit())
-}
-
-/// [`parse`] over explicit arguments, returning the usage error instead of exiting.
 pub(crate) fn try_parse_from<I, T>(interactive: bool, args: I) -> Result<Cli, clap::Error>
 where
     I: IntoIterator<Item = T>,

@@ -17,6 +17,7 @@ status: 0
       "server_copy": false
     }
   ],
-  "originals_hashed": 0
+  "originals_hashed": 0,
+  "schema": 1
 }
 --- stderr ---

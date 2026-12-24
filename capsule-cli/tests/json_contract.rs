@@ -6,23 +6,12 @@
 //! and snapshots one rendering of the run: its exit status, its stdout and its stderr. A change
 //! to any of the three is a snapshot diff a reviewer accepts (`cargo insta review`, or
 //! `INSTA_UPDATE=always` on the test run) or refuses; CI never writes one. Scratch paths are
-//! redacted, and stderr stops at color-eyre's `Location:` section, whose line numbers are not
-//! part of the contract.
+//! redacted.
 //!
-//! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `sync forget`, `share create`, `share open`,
-//! `share revoke`,
-//! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
-//! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
-//! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
-//! `camera import`,
-//! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
-//! `server-info` and `docs`; each has its offline cases
-//! here, and every `--json`
-//! subcommand that lands joins this file the same way.
+//! Every command has `--json` (`cli::tests` walks the tree); each has its offline cases here, and
+//! one that lands joins this file the same way.
 //! The commands for recovery, devices, contacts and the end of an account are in
-//! `tests/recovery_and_devices_json.rs`, because they do nothing without a server.
+//! `tests/with_server/main.rs`, because they do nothing without a server.
 //! What needs a live server (a push or restore that reaches its assets) is the end-to-end
 //! suites' to cover.
 //!
@@ -184,6 +173,17 @@
 //!   failure.
 //! - `federation_unsubscribe_json_without_an_album_is_a_usage_error` — the parser's exit
 //!   status 2.
+//! - `library_init_info_and_rebuild_json_describe_the_library` — exit 0, one JSON document each.
+//! - `list_and_status_json_without_a_session_describe_an_empty_store` — exit 0, one JSON document
+//!   each; `status` with a server that does not answer.
+//! - `match_json_reports_the_file` — exit 0, one JSON document; a missing file is exit status 2.
+//! - `cull_json_reports_the_flags_and_the_sweep` — exit 0, one JSON document.
+//! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
+//! - `demo_json_passes_and_tells_its_steps_on_stderr` — exit 0, one JSON document.
+//! - `escrow_and_recover_json_without_a_session_print_nothing_on_stdout` — exit status 5.
+//! - `reset_*` — a script gives `--yes`; the directories of the scratch home go, the library
+//!   stays, and a directory that cannot be deleted fails the run.
+//! - `version_names_the_source_revision` — `capsule --version`.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -233,8 +233,7 @@ fn path(p: &Path) -> &str {
     p.to_str().expect("scratch paths are UTF-8")
 }
 
-/// `text` without its ANSI SGR sequences: color-eyre tints its report whatever `NO_COLOR` says,
-/// and the tint is not part of the contract.
+/// `text` without its ANSI SGR sequences: a tint is not part of the contract.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -307,17 +306,13 @@ fn run_at(scratch: &Scratch, args: &[&str], endpoint: &str) -> String {
 }
 
 /// A finished run as the snapshot sees it: its exit status, stdout and stderr, scratch paths
-/// redacted and stderr cut at color-eyre's `Location:` section.
+/// redacted.
 fn render(scratch: &Scratch, out: &Output) -> String {
     let redact = |text: &[u8]| {
         strip_ansi(&String::from_utf8_lossy(text)).replace(path(&scratch.0), "[SCRATCH]")
     };
     let stderr = redact(&out.stderr);
-    let stderr = stderr
-        .split("\nLocation:")
-        .next()
-        .unwrap_or_default()
-        .trim_end();
+    let stderr = stderr.trim_end();
     format!(
         "status: {}\n--- stdout ---\n{}\n--- stderr ---\n{stderr}\n",
         out.status
@@ -2043,4 +2038,211 @@ fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     );
     assert!(over.starts_with("status: 2"), "{over}");
     insta::assert_snapshot!(zero);
+}
+
+/// `out`'s one document, without the members a run decides.
+fn document(out: &Output) -> Value {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(document["schema"], 1, "{document}");
+    document
+}
+
+#[test]
+fn library_init_info_and_rebuild_json_describe_the_library() {
+    let scratch = Scratch::new();
+    let library = scratch.library();
+    let at = path(&library);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["library", "init", at, "--name", "Contract", "--json"],
+    ));
+    let info = document(&spawn(&scratch, &["library", "info", at, "--json"], "off"));
+    assert_eq!(info["name"], "Contract");
+    assert_eq!(info["unanchored_sidecars"], 0);
+    assert!(info["last_opened_at"].is_string(), "{info}");
+    insta::assert_snapshot!(run(&scratch, &["library", "rebuild", at, "--json"]));
+}
+
+#[test]
+fn list_and_status_json_without_a_session_describe_an_empty_store() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(&scratch, &["list", "--json"]));
+    let status = document(&spawn(&scratch, &["status", "--json"], "off"));
+    assert_eq!(status["auth"]["signed_in"], false);
+    assert_eq!(status["server"]["connection"], "error");
+    assert_eq!(status["sync"]["local_assets"], 0);
+}
+
+#[test]
+fn match_json_reports_the_file() {
+    let scratch = Scratch::new();
+    let file = scratch.0.join("note.txt");
+    std::fs::write(&file, b"note").expect("write the file");
+    let found = document(&spawn(&scratch, &["match", path(&file), "--json"], "off"));
+    assert_eq!(found["original_filename"], "note.txt");
+    assert_eq!(found["size"], 4);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["match", path(&scratch.0.join("missing")), "--json"],
+    ));
+}
+
+#[test]
+fn cull_json_reports_the_flags_and_the_sweep() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let base = [
+        "cull",
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let before = document(&spawn(&scratch, &base, "off"));
+    let id = before["neutrals"][0]
+        .as_str()
+        .expect("one asset")
+        .to_owned();
+    let swept = [&base[..], &["--reject", &id, "--sweep"]].concat();
+    let after = document(&spawn(&scratch, &swept, "off"));
+    assert_eq!(after["flagged"], 1);
+    assert_eq!(after["rejects"], serde_json::json!([id]));
+    assert_eq!(after["swept"], serde_json::json!([id]));
+}
+
+#[test]
+fn repair_capture_time_json_reports_an_unaffected_library() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "repair",
+            "capture-time",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+#[test]
+fn demo_json_passes_and_tells_its_steps_on_stderr() {
+    let scratch = Scratch::new();
+    let workdir = scratch.0.join("demo");
+    let out = spawn(
+        &scratch,
+        &["demo", "--workdir", path(&workdir), "--json"],
+        "off",
+    );
+    assert_eq!(document(&out)["passed"], true);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("DONE."));
+}
+
+#[test]
+fn escrow_and_recover_json_without_a_session_print_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "auth",
+            "escrow",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+    // The secret takes the one line of stdin, so the passphrase is missing.
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "auth",
+            "recover",
+            "--library",
+            path(&scratch.0.join("recovered")),
+            "--recovery-secret-stdin",
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+/// The scratch home's three directories, each with a file. Only Linux takes them from `XDG_*`.
+#[cfg(target_os = "linux")]
+fn filled_home(scratch: &Scratch) -> Vec<PathBuf> {
+    let dirs = ["config", "data", "cache"].map(|name| scratch.home().join(name).join("capsulecli"));
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).expect("create the directory");
+        std::fs::write(dir.join("file"), b"x").expect("write a file");
+    }
+    dirs.to_vec()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_yes_json_removes_the_directories_and_not_the_library() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let dirs = filled_home(&scratch);
+    insta::assert_snapshot!(run(&scratch, &["reset", "--all", "--yes", "--json"]));
+    assert!(dirs.iter().all(|dir| !dir.exists()), "{dirs:?}");
+    assert!(scratch.library().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_without_a_terminal_or_yes_removes_nothing() {
+    let scratch = Scratch::new();
+    let dirs = filled_home(&scratch);
+    insta::assert_snapshot!(run(&scratch, &["reset", "--all", "--json"]));
+    insta::assert_snapshot!(run(&scratch, &["reset", "--yes", "--json"]));
+    assert!(dirs.iter().all(|dir| dir.exists()), "{dirs:?}");
+}
+
+/// A directory that cannot be deleted is named and fails the run; the others still go.
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_that_cannot_delete_a_directory_fails() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let dirs = filled_home(&scratch);
+    let locked = |mode| {
+        std::fs::set_permissions(&dirs[1], std::fs::Permissions::from_mode(mode))
+            .expect("set the mode");
+    };
+    locked(0o500);
+    // Whoever may write anywhere, as root may, cannot be refused.
+    let refused = std::fs::write(dirs[1].join("probe"), b"").is_err();
+    let out = refused.then(|| spawn(&scratch, &["reset", "--all", "--yes", "--json"], "off"));
+    locked(0o700);
+    let Some(out) = out else { return };
+    assert_eq!(out.status.code(), Some(8));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let outcomes: Vec<_> = report["directories"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|dir| dir["outcome"].clone())
+        .collect();
+    assert_eq!(outcomes, ["removed", "failed", "removed"]);
+}
+
+#[test]
+fn version_names_the_source_revision() {
+    let scratch = Scratch::new();
+    let out = spawn(&scratch, &["--version"], "off");
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    let (version, commit) = text.trim_end().split_once('+').expect("a revision");
+    assert_eq!(version, format!("capsule {}", env!("CARGO_PKG_VERSION")));
+    let commit = commit.trim_end_matches(".dirty");
+    assert!(commit.len() >= 12 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
 }

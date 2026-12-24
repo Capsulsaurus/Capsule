@@ -26,12 +26,17 @@ CLI reference ([](/reference/cli/)) lists them all.
    proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
-4. Set up recovery: `capsule auth escrow --library ./photos`, in a
-   terminal. This step also ties the library to your account where step 3 has not, so `capsule push`
+4. Set up recovery: `capsule auth escrow --library ./photos`. It shows a secret once and asks you
+   to type it back. This step also ties the library to your account where step 3 has not, so `capsule push`
    needs it. A library that already holds photos can be tied to an account that nothing uses yet, so
    register one for it in step 3. Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
+5. If you like, `capsule auth two-factor enable` adds an authenticator app: every password sign-in
+   then asks for a code from it, and so does single sign-on. `capsule auth two-factor disable` takes
+   it away again, with a code.
+
+To run any of this from a script, see [](/reference/cli/#in-a-script).
 
 ## Import and back up
 
