@@ -242,56 +242,79 @@ fn provenance_tuple_is_preserved() {
     assert_eq!(recs[0].platform, PLATFORM);
 }
 
+/// Until a regeneration covers every asset, the old generation answers alone; then the new one does.
 #[test]
-fn version_bump_flags_stale_excludes_from_queries_and_regenerates_per_asset() {
+fn a_new_version_answers_only_once_it_covers_what_the_old_one_did() {
     let db = db();
     let mut reg = FakeInventory::canonical();
     let dim = reg.dim_for(sem()).unwrap().get();
-
+    let found = |reg: &FakeInventory| -> Vec<String> {
+        let hits = db.knn(reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap();
+        hits.into_iter().map(|hit| hit.asset_id).collect()
+    };
+    let answers = |reg: &FakeInventory| {
+        let model = db.answering_model(reg, sem(), PLATFORM).unwrap();
+        model.unwrap().1.to_string()
+    };
     ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
-    assert_eq!(
-        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        db.stale_embedding_assets(&reg, sem(), PLATFORM)
-            .unwrap()
-            .is_empty()
-    );
+    ins(&db, &reg, "b", "1", PLATFORM, &unit(1, dim)).unwrap();
 
-    // Swap the model: bump the canonical version. The v1 embedding is now stale.
     reg.set_canonical_version(ModelVersion::from("2"));
+    let stale = |reg: &FakeInventory| db.stale_embedding_assets(reg, sem(), PLATFORM).unwrap();
+    assert_eq!(stale(&reg), ["a", "b"]);
     assert_eq!(
-        db.stale_embedding_assets(&reg, sem(), PLATFORM).unwrap(),
-        vec!["a".to_string()]
-    );
-    // A query at the new canonical version excludes the stale v1 embedding (different
-    // partition) — even though it is geometrically identical to the query.
-    assert!(
-        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM)
-            .unwrap()
-            .is_empty(),
-        "stale embeddings must be excluded from queries until regenerated"
+        (answers(&reg), found(&reg)),
+        ("1".into(), vec!["a".into(), "b".into()])
     );
 
-    // Regenerate per-asset at the new version: the old vector is replaced, not truncated.
-    ins(&db, &reg, "a", "2", PLATFORM, &unit(0, dim)).unwrap();
-    assert!(
-        db.stale_embedding_assets(&reg, sem(), PLATFORM)
-            .unwrap()
-            .is_empty()
-    );
-    let hits = db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].asset_id, "a");
-    // Still exactly one stored embedding for the asset (replace, not accumulate).
-    assert_eq!(db.embedding_count(sem()).unwrap(), 1);
+    let mut tilted = unit(0, dim);
+    tilted[1] = 0.5;
+    // One of two is done, and a photo imported meanwhile has only the new vector.
+    ins(&db, &reg, "a", "2", PLATFORM, &tilted).unwrap();
+    ins(&db, &reg, "new", "2", PLATFORM, &unit(0, dim)).unwrap();
+    assert_eq!(stale(&reg), ["b"]);
+    assert!(!db.cut_over(&reg, sem(), PLATFORM).unwrap());
     assert_eq!(
-        db.embeddings_for("a").unwrap()[0].model_version,
-        ModelVersion::from("2")
+        (answers(&reg), found(&reg)),
+        ("1".into(), vec!["a".into(), "b".into()])
     );
+    assert_eq!(db.embedding_count(sem()).unwrap(), 4);
+
+    ins(&db, &reg, "b", "2", PLATFORM, &unit(1, dim)).unwrap();
+    assert_eq!(answers(&reg), "1", "covering it all is not yet the cutover");
+    assert!(db.cut_over(&reg, sem(), PLATFORM).unwrap());
+    assert_eq!(answers(&reg), "2");
+    assert_eq!(found(&reg), ["new", "a", "b"]);
+    assert_eq!(
+        db.embedding_count(sem()).unwrap(),
+        3,
+        "the old vectors are gone"
+    );
+    let table = vec_table(sem(), &lineage());
+    assert_eq!(vec_rows(&db, &table), 3);
+
+    // A late vector of the old generation neither answers nor displaces the new one.
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+    ins(&db, &reg, "late", "1", PLATFORM, &unit(0, dim)).unwrap();
+    assert_eq!(
+        (answers(&reg), stale(&reg)),
+        ("2".into(), vec!["late".into()])
+    );
+    assert_eq!(found(&reg), ["new", "a", "b"]);
+}
+
+/// When every asset of the old generation is purged, nothing is left for it to answer.
+#[test]
+fn an_old_generation_with_no_vector_left_does_not_answer() {
+    let db = db();
+    let mut reg = FakeInventory::canonical();
+    let dim = FAKE_DIM.get();
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+    reg.set_canonical_version(ModelVersion::from("2"));
+    ins(&db, &reg, "b", "2", PLATFORM, &unit(0, dim)).unwrap();
+    db.delete_embeddings_for("a").unwrap();
+    let hits = db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap();
+    assert_eq!(hits[0].asset_id, "b");
 }
 
 #[test]
@@ -496,29 +519,31 @@ fn two_heads_of_one_lineage_do_not_share_a_table_or_a_ranking() {
     );
 }
 
+/// A new lineage is another vector space, and may have another dimension: the old one still answers
+/// queries of its own dimension, and is compared with no other.
 #[test]
-fn a_lineage_swap_flags_stale_excludes_from_queries_and_regenerates_into_the_new_table() {
+fn a_new_lineage_takes_over_from_a_table_of_another_dimension() {
     let db = db();
     let mut reg = FakeInventory::canonical();
-    let dim = FAKE_DIM.get();
-    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, 8)).unwrap();
 
-    // A new lineage at the *same* version string: comparing across it would be comparing two
-    // vector spaces, so the old vector must be stale and invisible.
     reg.set_lineage("lineage-b");
+    for row in &mut reg.rows {
+        row.spec = row.spec.map(|(_, metric)| (EmbeddingDim(4), metric));
+    }
     let new = ModelId::from("lineage-b");
-    assert_eq!(
-        db.stale_embedding_assets(&reg, sem(), PLATFORM).unwrap(),
-        vec!["a".to_string()]
-    );
-    assert!(
-        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM)
-            .unwrap()
-            .is_empty(),
-        "a retired lineage's vector must not answer a query"
-    );
+    let hits = db.knn(&reg, sem(), &unit(0, 8), 5, PLATFORM).unwrap();
+    assert_eq!(hits[0].asset_id, "a");
+    let refused = db.knn(&reg, sem(), &unit(0, 4), 5, PLATFORM);
+    assert!(matches!(
+        refused,
+        Err(VectorIndexError::DimMismatch {
+            expected: 8,
+            got: 4,
+            ..
+        })
+    ));
 
-    // Regeneration under the new lineage replaces the vector across tables.
     db.insert_embedding(
         &reg,
         EmbeddingInsert {
@@ -527,22 +552,15 @@ fn a_lineage_swap_flags_stale_excludes_from_queries_and_regenerates_into_the_new
             model_id: &new,
             model_version: &ModelVersion::from("1"),
             platform: PLATFORM,
-            vector: &unit(0, dim),
+            vector: &unit(0, 4),
         },
     )
     .unwrap();
+    assert!(db.cut_over(&reg, sem(), PLATFORM).unwrap());
     assert_eq!(vec_rows(&db, &vec_table(sem(), &lineage())), 0);
     assert_eq!(vec_rows(&db, &vec_table(sem(), &new)), 1);
-    assert!(
-        db.stale_embedding_assets(&reg, sem(), PLATFORM)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(db.embeddings_for("a").unwrap()[0].model_id, new);
-    assert_eq!(
-        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap()[0].asset_id,
-        "a"
-    );
+    let hits = db.knn(&reg, sem(), &unit(0, 4), 5, PLATFORM).unwrap();
+    assert_eq!(hits[0].asset_id, "a");
 }
 
 #[test]

@@ -1,27 +1,26 @@
-//! Version-bump regeneration — the background work-loop that rebuilds stale embeddings (SSoT:
-//! [AI/ML — Embedding Provenance]).
+//! Regeneration of stale embeddings, which only a user's decision starts (SSoT: [AI/ML —
+//! Generation Cutover], and design/core/media/derivative-versions § Policy).
 //!
 //! Pinning a new engine release [increments](crate::ml::Registry::bump_version) the lineage's
-//! canonical `model_version` for every head at once; every embedding stored at the prior version is left **stale-flagged** and excluded from queries
-//! ([`stale_embedding_assets`](crate::ml::VectorIndex::stale_embedding_assets) is the resulting
-//! work-list). This module walks that list and re-embeds each asset at the new canonical version,
-//! **replacing** the old vector per-asset — never a global truncate-and-rebuild — so
-//! already-regenerated assets stay queryable throughout and the not-yet-done ones stay excluded
-//! (the contract's "old entries are removed only after new ones persist").
+//! canonical `model_version`. The embeddings stored before it are then stale, and nothing else
+//! happens: they go on answering queries. [`plan_regeneration`] says what a run would do, and
+//! [`RegenPlan::confirm`] turns that into the [`RegenDecision`] without which [`regenerate_stale`]
+//! does nothing. A decision covers the assets it counted at the version it named, so a later
+//! release or an asset that went stale since needs another.
 //!
-//! The loop is **resumable by construction**: it holds no cursor. The work-list is *derived* from
-//! current staleness, so a run killed mid-loop simply re-derives the remaining stale assets on the
-//! next call — a completed asset is no longer stale and never reappears; a not-yet-started one
-//! still does. Passing a `budget` bounds each invocation (the background-task shape: call until
-//! `remaining == 0`, yielding between chunks for the [thermal-throttle
-//! pause](crate::ml) and micro-batch ceiling).
+//! A run writes new vectors beside the old ones, one asset at a time. Once the new generation covers
+//! every asset the old one covers, the index [cuts over](crate::ml::VectorIndex::cut_over) in one
+//! step and the old vectors go. A run keeps no cursor: what is left is what is still stale, so one
+//! that is stopped goes on under the same decision, and a `budget` bounds each call.
 //!
 //! Real per-platform inference is deferred behind the [`Embedder`] seam exactly as live MLS state
 //! is deferred behind [`AlbumAuthority`](crate::crypto::authority::AlbumAuthority): the
 //! deterministic [`DeterministicEmbedder`] reference double drives the loop end-to-end with no
 //! model weights, and a later slice supplies the on-device runner.
 //!
-//! [AI/ML — Embedding Provenance]: https://docs/design/ai/#embedding-provenance
+//! [AI/ML — Generation Cutover]: https://docs/design/ai/#generation-cutover
+
+use std::collections::BTreeSet;
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -89,6 +88,14 @@ pub enum RegenError {
         /// The registry's canonical model version.
         canonical_version: ModelVersion,
     },
+    /// The user decided on another model version, or on another partition.
+    #[error("the decision covers {decided}, and this run would be for {wanted}")]
+    NotDecided {
+        /// What was decided on.
+        decided: String,
+        /// What the run would do.
+        wanted: String,
+    },
     /// Producing an embedding failed.
     #[error(transparent)]
     Embed(#[from] EmbedError),
@@ -104,39 +111,140 @@ pub struct RegenReport {
     pub task: TaskKind,
     /// How many stale embeddings were rebuilt in this invocation.
     pub regenerated: usize,
-    /// How many stale embeddings remain in the partition after this invocation (`0` when drained).
+    /// How many assets of the decision are still stale after this invocation.
     pub remaining: usize,
+    /// Whether the new generation answers queries now. A finished run leaves this `false` only when
+    /// assets that the decision did not cover went stale meanwhile.
+    pub cut_over: bool,
 }
 
 impl RegenReport {
-    /// Whether the partition is fully regenerated (no stale entries remain).
+    /// Whether everything decided on is regenerated.
     pub fn is_complete(&self) -> bool {
         self.remaining == 0
     }
 }
 
-/// Regenerate stale embeddings for `task` in `embedder`'s platform partition, re-deriving the
-/// work-list from [`stale_embedding_assets`](VectorIndex::stale_embedding_assets) on each call.
+/// What a regeneration would do, for the user to decide on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegenPlan {
+    task: TaskKind,
+    platform: String,
+    model_id: ModelId,
+    model_version: ModelVersion,
+    assets: BTreeSet<String>,
+}
+
+impl RegenPlan {
+    /// The task whose embeddings are stale.
+    #[must_use]
+    pub fn task(&self) -> TaskKind {
+        self.task
+    }
+
+    /// How many assets would be embedded again.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.assets.len()
+    }
+
+    /// The model they would be embedded with.
+    #[must_use]
+    pub fn target(&self) -> (&ModelId, &ModelVersion) {
+        (&self.model_id, &self.model_version)
+    }
+
+    /// The user agreed to exactly this. Call it for nothing else.
+    #[must_use]
+    pub fn confirm(self) -> RegenDecision {
+        tracing::info!(
+            task = ?self.task,
+            assets = self.assets.len(),
+            model_version = %self.model_version,
+            "ml regen: the user decided on a regeneration"
+        );
+        RegenDecision(self)
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "{:?} by {} {} in `{}`",
+            self.task, self.model_id, self.model_version, self.platform
+        )
+    }
+}
+
+/// A user's decision to regenerate what one [`RegenPlan`] counted. It is never stored, so nothing
+/// can start a run on its strength later.
+#[derive(Debug)]
+pub struct RegenDecision(RegenPlan);
+
+/// What regenerating `task`'s stale embeddings in `platform` would do, or `None` when none is
+/// stale. It changes nothing.
 ///
-/// `budget` bounds the invocation: `Some(n)` rebuilds up to `n` assets (the background chunk;
-/// call again until [`RegenReport::is_complete`]); `None` drains the whole partition. Assets are
-/// processed in the work-list's sorted order, so a bounded run is deterministic and its remainder
-/// is exactly the tail. Each asset's fresh vector is inserted with a per-asset replace before the
-/// next is processed, so the run is safe to interrupt at any point.
+/// # Errors
 ///
-/// Refuses a `NonCanonicalEmbedder` (an embedder not producing the current canonical tuple) before
-/// touching the index.
+/// [`RegenError::NotAnEmbeddingTask`], or the index's failure.
+pub fn plan_regeneration<I: VectorIndex>(
+    db: &I,
+    registry: &Registry,
+    task: TaskKind,
+    platform: &str,
+) -> Result<Option<RegenPlan>, RegenError> {
+    let canon = registry
+        .canonical_for(task)
+        .filter(|row| row.embedding_spec().is_some())
+        .ok_or(RegenError::NotAnEmbeddingTask { task })?;
+    let assets: BTreeSet<String> = db
+        .stale_embedding_assets(registry, task, platform)?
+        .into_iter()
+        .collect();
+    Ok((!assets.is_empty()).then(|| RegenPlan {
+        task,
+        platform: platform.to_owned(),
+        model_id: canon.model_id.clone(),
+        model_version: canon.canonical_version.clone(),
+        assets,
+    }))
+}
+
+/// Embed the assets of `decision` that are still stale, and cut over once the new generation covers
+/// what the old one does.
+///
+/// `budget` bounds the invocation: `Some(n)` embeds up to `n` assets (call again until
+/// [`RegenReport::is_complete`]); `None` embeds all. Assets are taken in sorted order, and each is
+/// stored before the next is begun, so a run can be interrupted at any point.
+///
+/// # Errors
+///
+/// [`RegenError::NotDecided`] when the canonical model or the embedder's partition is no longer what
+/// the user decided on, and [`RegenError::NonCanonicalEmbedder`]; both before the index is touched.
 pub fn regenerate_stale<I: VectorIndex, E: Embedder>(
     db: &I,
     registry: &Registry,
     embedder: &E,
-    task: TaskKind,
+    decision: &RegenDecision,
     budget: Option<usize>,
 ) -> Result<RegenReport, RegenError> {
+    let RegenDecision(decided) = decision;
+    let task = decided.task;
     let canon = registry
         .canonical_for(task)
         .filter(|r| r.embedding_spec().is_some())
         .ok_or(RegenError::NotAnEmbeddingTask { task })?;
+    let wanted = RegenPlan {
+        platform: embedder.platform().to_owned(),
+        model_id: canon.model_id.clone(),
+        model_version: canon.canonical_version.clone(),
+        assets: BTreeSet::new(),
+        task,
+    };
+    if wanted.describe() != decided.describe() {
+        return Err(RegenError::NotDecided {
+            decided: decided.describe(),
+            wanted: wanted.describe(),
+        });
+    }
 
     // The embedder must declare the current canonical tuple, or its outputs are refused wholesale.
     match embedder.model(task) {
@@ -155,7 +263,8 @@ pub fn regenerate_stale<I: VectorIndex, E: Embedder>(
     }
 
     let platform = embedder.platform().to_string();
-    let worklist = db.stale_embedding_assets(registry, task, &platform)?;
+    let mut worklist = db.stale_embedding_assets(registry, task, &platform)?;
+    worklist.retain(|asset| decided.assets.contains(asset));
     let total = worklist.len();
     let take = budget.unwrap_or(total);
     tracing::info!(
@@ -188,22 +297,25 @@ pub fn regenerate_stale<I: VectorIndex, E: Embedder>(
             ?task,
             asset_id,
             model_version = %canon.canonical_version,
-            "ml regen: stale embedding replaced at the canonical version"
+            "ml regen: embedded at the canonical version"
         );
     }
 
     let remaining = total - regenerated;
+    let cut_over = remaining == 0 && db.cut_over(registry, task, &platform)?;
     tracing::info!(
         ?task,
         platform = %platform,
         regenerated,
         remaining,
+        cut_over,
         "ml regen: chunk complete"
     );
     Ok(RegenReport {
         task,
         regenerated,
         remaining,
+        cut_over,
     })
 }
 
@@ -211,7 +323,7 @@ pub fn regenerate_stale<I: VectorIndex, E: Embedder>(
 ///
 /// This is the adapter that makes regeneration mean what [AI/ML — Embedding
 /// Provenance](https://docs/design/ai/#embedding-provenance) says it means. The vector index is
-/// derived state: a version bump invalidates it, and it is rebuilt by re-reading each asset's
+/// derived state, and a new generation of it is made by re-reading each asset's
 /// original plaintext through the [`AssetSource`] seam and re-running the canonical model through
 /// the [`ModelRunner`] seam — never by copying, re-labelling, or restoring the stale vector. It is
 /// the same pair of seams [`embed_and_store`](crate::ml::embed_and_store) uses for first-time

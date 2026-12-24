@@ -95,13 +95,15 @@ D3. A fetched release first runs its known-answer input on this device. An exact
 
 A new release must not break the index a user already has.
 
-:::rules[Cutover]{planned="#1276" complete}
+:::rules[Cutover]{complete}
 
-G1. Regenerating a library that has an index starts only on the user's explicit decision, after the new release passes readiness ([](/design/core/media/derivative-versions/#policy)). Today a raised version makes old vectors stale at once.
+G1. Regenerating a library that has an index starts only on the user's explicit decision ([](/design/core/media/derivative-versions/#policy)). A raised version starts nothing.
 
-G2. Regeneration goes asset by asset over originals and writes new rows beside the old ones. Assets imported meanwhile are processed by both generations.
+G2. Regeneration goes asset by asset over originals and writes new rows beside the old ones.
 
-G3. The previous generation answers queries until the new one covers every asset it covers. Cutover is atomic per task. Old rows go only after it, never by truncating first. "Superseded" in :rule[O2] means superseded by a completed cutover, and smart albums follow the current generation.
+G3. The previous generation answers queries until the new one covers every asset it covers. A query is encoded by the generation that answers, and any other runner is refused. Cutover is atomic per task and platform partition. Old rows go only in it, never by truncating first. "Superseded" in :rule[O2] means superseded by a completed cutover, and smart albums follow the current generation.
+
+G4 (planned #1276). A decision is asked for only after the new release passes readiness, the previous release stays installed until the cutover, and assets imported meanwhile are processed by both. Today they are embedded by the new one alone, so a search finds them after the cutover.
 
 :::
 
@@ -115,7 +117,7 @@ Vectors are comparable only if the same release and head produced them in the sa
 
 E1. Every stored embedding carries its `(model_id, model_version)` and its task, and embeddings of two pairs or two tasks are never compared. A single ranking or grouping never mixes generations.
 
-E2. The index refuses an insert whose model is unknown to it. A known, superseded version is admitted as stale, which is the regeneration queue, and is excluded from queries.
+E2. The index refuses an insert whose model is unknown to it. A known, superseded version is admitted as stale, which is what a regeneration would embed, and is excluded from queries unless its generation still answers (:rule[G3]).
 
 E3 (planned #1276). The refusal covers the whole pair, against the pinned manifests. Today any version of a known model is admitted.
 
@@ -241,13 +243,14 @@ A2. Its only durable outcome is the `role = primary` pointer ([](/design/organiz
 
 - Containment: `capsule-library/tests/ml_orchestrator.rs::auto_tag_lands_matching_labels_in_the_ai_namespace_only`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_stale_ai_tags_are_excluded_until_regenerated`, `capsule-library/src/lifecycle/metadata/tests.rs::promote_ai_tag_applies_the_label_rule`.
 - Provenance: `capsule-library/src/db/vector/tests.rs::insert_refuses_unknown_model`, `capsule-library/src/db/vector/tests.rs::superseded_but_known_version_is_admitted_as_stale`, `capsule-library/src/db/vector/tests.rs::platform_partitions_are_not_merged`, `capsule-library/tests/ml_orchestrator.rs::embed_and_store_refuses_a_non_canonical_runner`.
+- Cutover: `capsule-library/src/db/vector/tests.rs::a_new_version_answers_only_once_it_covers_what_the_old_one_did`, `capsule-library/src/db/vector/tests.rs::a_new_lineage_takes_over_from_a_table_of_another_dimension`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_regeneration_is_resumable_and_the_old_index_answers_meanwhile`.
 - Known answer and batching: `capsule-core/src/ml/orchestrator/tests.rs::a_non_bit_exact_device_falls_back_to_its_own_partition`, `capsule-core/src/ml/orchestrator/tests.rs::thermal_pause_triggers_at_threshold`.
-- Not tested: a real Ocelia release on any platform, pinning, cutover, readiness, synced embeddings, sensitivity and recognised text. All are unbuilt.
+- Not tested: a real Ocelia release on any platform, pinning, readiness, synced embeddings, sensitivity and recognised text. All are unbuilt.
 
 ### Implementation Status
 
-Built, against the fixture runner and the fixture lineage `ocelia-dev`: the registry gate, the orchestrator, the vector index, tagging, search and the regeneration loop. Nothing else on this page is.
+Built, against the fixture runner and the fixture lineage `ocelia-dev`: the registry gate, the orchestrator, the vector index, tagging, search, and the regeneration loop with its decision and cutover. Nothing else on this page is.
 
 ## Gaps
 
-Pinning, fetching and calling Ocelia [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), synced embeddings [#1286](https://github.com/Capsulsaurus/Capsule/issues/1286), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), recognised text [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), near-duplicates [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289), decision before regeneration [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), licence gate [#1453](https://github.com/Capsulsaurus/Capsule/issues/1453), sensitivity [#1621](https://github.com/Capsulsaurus/Capsule/issues/1621).
+Pinning, fetching and calling Ocelia [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), synced embeddings [#1286](https://github.com/Capsulsaurus/Capsule/issues/1286), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), recognised text [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), near-duplicates [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289), licence gate [#1453](https://github.com/Capsulsaurus/Capsule/issues/1453), sensitivity [#1621](https://github.com/Capsulsaurus/Capsule/issues/1621).

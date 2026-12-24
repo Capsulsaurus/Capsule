@@ -34,7 +34,7 @@ M2. A derivative never replaces an original. In v1 no setting, server policy, qu
 
 M3. A missing derivative is never silent. An absent codec is a typed refusal. An unencodable tier and format pair is recorded as deferred and counted in the import summary, and the asset's other derivatives still ship.
 
-M4 (planned #1429). A deferred derivative is generated when a later build can make it, by a decision of the user ([](/design/core/media/derivative-versions/#policy)).
+M4 (planned #1813). A deferred derivative is generated when a later build can make it, by a decision of the user ([](/design/core/media/derivative-versions/#policy)).
 
 M5. Derivatives carry no EXIF, XMP or GPS.
 
@@ -158,7 +158,7 @@ D1. A derivative whose manifest fails verification is quarantined and surfaced, 
 
 D2. A blob that does not match its manifest or does not open is discarded, and the view falls back ([](/design/transfer/download/#fallback-ladder)).
 
-D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `derivative-replace` link: fetched first, and generated from the original only where no valid copy exists.
+D3 (planned #1813). A derivative sealed bad at its source is replaced by a new `derivative-replace` link: fetched first, and generated from the original only where no valid copy exists.
 
 :::
 
@@ -175,4 +175,4 @@ D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `
 
 ## Gaps
 
-Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499), video formats [#1500](https://github.com/Capsulsaurus/Capsule/issues/1500).
+Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1813](https://github.com/Capsulsaurus/Capsule/issues/1813), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499), video formats [#1500](https://github.com/Capsulsaurus/Capsule/issues/1500).

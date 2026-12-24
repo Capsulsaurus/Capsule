@@ -135,7 +135,7 @@ V8. Bytes that do not hash to their address are discarded and fetched once more 
 
 V9. A blob that will not open is classified into one of the six states of [](/design/cryptography/encryption/#reading-a-blob), each with its own action. A fetch never reports one undifferentiated failure.
 
-V10 (planned #1429). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
+V10 (planned #1813). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
 
 V11. Plaintext lands under its final name only after the whole blob verified.
 

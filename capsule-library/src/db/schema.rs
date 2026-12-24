@@ -39,10 +39,13 @@
 ///     the naming pass, from the location index and the offline geocoder.
 /// v11: added the `search_*` tables — the search index and the recent searches (SSoT: design/search
 ///     § The Index). Derived state but for the recent searches: filled when the workspace next opens.
+/// v12: an asset may have one embedding per model generation, and the `embedding_generations` table
+///     names the generation that answers queries (SSoT: design/ai § Generation Cutover). Derived
+///     state.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 11;
+pub(crate) const SCHEMA_VERSION: u32 = 12;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;
@@ -166,11 +169,21 @@ CREATE TABLE IF NOT EXISTS embeddings (
     model_version TEXT    NOT NULL,
     vec_rowid     INTEGER NOT NULL,
     created_at    INTEGER NOT NULL,
-    PRIMARY KEY (asset_id, task, platform)
+    PRIMARY KEY (asset_id, task, platform, model_id, model_version)
 );
 
 CREATE INDEX IF NOT EXISTS idx_embeddings_asset ON embeddings(asset_id);
 CREATE INDEX IF NOT EXISTS idx_embeddings_task  ON embeddings(task, platform, model_version);
+
+-- The model whose vectors answer queries for a task and platform. A new release does not change it;
+-- a completed regeneration does. SSoT: design/ai § Generation Cutover.
+CREATE TABLE IF NOT EXISTS embedding_generations (
+    task          TEXT NOT NULL,
+    platform      TEXT NOT NULL,
+    model_id      TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    PRIMARY KEY (task, platform)
+) WITHOUT ROWID;
 
 -- The source guard of an original whose upload bundle was built: what the bundle's hashing
 -- pass recorded of the plaintext (its length, modification time, file id and status-change

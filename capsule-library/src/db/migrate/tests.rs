@@ -1001,12 +1001,12 @@ fn v10_catalog_gains_an_empty_search_index_and_keeps_its_rows() {
     insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        [Applied {
+        outcome.applied[0],
+        Applied {
             from: 10,
             to: 11,
             name: "v10_to_v11_search_index"
-        }]
+        }
     );
     let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(count("SELECT COUNT(*) FROM assets"), 1);
@@ -1017,6 +1017,33 @@ fn v10_catalog_gains_an_empty_search_index_and_keeps_its_rows() {
     .unwrap();
     let matches = "SELECT COUNT(*) FROM search_names_fts WHERE key MATCH '\"g be\"'";
     assert_eq!(count(matches), 1);
+}
+
+/// The v12 step keeps every embedding, and the generation most of a task's vectors have answers.
+#[test]
+fn a_catalog_with_embeddings_keeps_them_and_names_the_one_that_answers() {
+    let conn = historical_conn(&FIXTURES[11]);
+    conn.execute_batch(
+        "INSERT INTO embeddings
+             (asset_id, task, platform, model_id, model_version, vec_rowid, created_at)
+         VALUES ('a', 'semantic_search', 'p', 'm', '1', 1, 5),
+                ('b', 'semantic_search', 'p', 'm', '1', 2, 5),
+                ('c', 'semantic_search', 'p', 'm', '2', 3, 9),
+                ('a', 'face_recognition', 'p', 'm', '2', 1, 9);",
+    )
+    .unwrap();
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(outcome.applied[1].name, "v11_to_v12_embedding_generations");
+    let kept: i64 = conn
+        .query_row("SELECT SUM(vec_rowid) FROM embeddings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 7);
+    let answering = |task: &str| -> String {
+        let sql = "SELECT model_version FROM embedding_generations WHERE task = ?1";
+        conn.query_row(sql, [task], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(answering("semantic_search"), "1");
+    assert_eq!(answering("face_recognition"), "2");
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {
