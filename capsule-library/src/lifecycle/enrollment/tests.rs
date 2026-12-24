@@ -91,6 +91,14 @@ fn an_untampered_ceremony_admits_the_new_device() {
     assert_eq!(library.user_ik_public(), a.user_ik_public());
     assert_eq!(library.default_album_id(), a.default_album_id());
     assert_eq!(library.device_directory(), &received);
+    // The server goes back to the directory from before this device: what the code covered stands.
+    let mut older = received.core.clone();
+    older.directory_version -= 1;
+    let older = older.sign(&a.account.user_ik);
+    assert!(matches!(
+        library.check_published_directory(&older),
+        Err(LifecycleError::DirectoryRolledBack { .. })
+    ));
 }
 
 /// **The MITM abort.** A relay that swaps in its own device's keys toward A leaves the two

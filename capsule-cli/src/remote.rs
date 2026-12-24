@@ -1615,6 +1615,10 @@ pub struct SyncSummary {
 }
 
 /// Drain the sync feed into the local store.
+            // A library that is not bound to the account yet has seen no directory of it.
+            if workspace.user_id() == user_id {
+                workspace.note_published_directory(&published)?;
+            }
 ///
 /// With `library`, every entry's records are verified before it is applied ([`crate::syncverify`]),
 /// after the account's device directory is brought up to date, and what an earlier run could not
@@ -1868,7 +1872,13 @@ async fn refresh_directory(
         Err(DirectoryError::NotPublished) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    library.check_published_directory(&published)?;
+    // Remembered even when nothing here is taken from it, such as one that no longer lists this
+    // device: the server does not go back behind it.
+    if dry_run {
+        library.check_published_directory(&published)?;
+    } else {
+        library.note_published_directory(&published)?;
+    }
     let own = library.device_id();
     let newer =
         published.core.directory_version > library.device_directory().core.directory_version;

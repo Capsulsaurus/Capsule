@@ -97,7 +97,7 @@ D2. `directory_version` rises on every change. The server refuses a publish that
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
-D4. Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one: the peering handshake, a reader of another account's directory (:rule[D10]), and a device that fetches its own account's. For its own account a device also refuses another directory of the version it holds, and remembers only what the server served or accepted, since its own copy may be ahead.
+D4. Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one: the peering handshake, a reader of another account's directory (:rule[D10]), and a device that fetches its own account's. A device that joins takes the version its ceremony gave it as the first one. For its own account a device also refuses another directory of the version it holds, and remembers only what the server served or accepted, since its own copy may be ahead.
 
 D5. Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
@@ -213,7 +213,8 @@ An operator who restores the server from an old backup brings an old directory b
 - Rollback, in peering: `capsule-sdk/src/peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`.
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
-- The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`.
+- The own account's directory: `capsule-library/src/lifecycle/own_directory/tests.rs::an_older_directory_of_the_own_account_is_refused_across_a_restart`, `capsule-library/src/lifecycle/key_rotation/tests.rs::a_directory_that_went_back_is_not_rotated_nor_taken`, and while a device joins `capsule-library/src/lifecycle/enrollment/tests.rs`.
+- The bound on a version's jump: `capsule-server/src/directory/succession/tests.rs::a_version_does_not_jump_out_of_the_owners_reach`.
 - Removing a device: `capsule-e2e/tests/case_20_add_device.rs::e2e_case_20_a_removed_device_adds_nothing_more`.
 - Safety number: `capsule-core/src/crypto/keys/safety_number/tests.rs::the_number_is_pinned`, `capsule-library/src/lifecycle/authors/tests.rs::a_verified_persons_changed_key_is_refused_until_it_is_compared_again`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.

@@ -88,6 +88,9 @@ impl NewDevice {
         let keys = sealed.open(&self.keys.dek, initiator, &self.advertised)?;
         let account = Account::with_device(initiator.user_id, keys, self.keys);
         let mut workspace = Workspace::create_from_account(root, passphrase, params, account)?;
+        // The other device published it before it sent it, so a server that serves an older one
+        // from here on is going back.
+        workspace.note_published_directory(directory)?;
         workspace.adopt_directory(directory.clone())?;
         tracing::info!("enrollment: this device has a library of the account");
         Ok(workspace)

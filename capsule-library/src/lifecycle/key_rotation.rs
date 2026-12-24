@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
-use capsule_core::crypto::escrow_write::{RootAuthority, RootBlobs, RootEscrow};
+use capsule_core::crypto::escrow_write::{RootAuthority, RootBlobs, RootEscrow, next_generation};
 use capsule_core::crypto::keys::directory::DirectoryError;
 use capsule_core::crypto::keys::{
     Account, AccountFile, AccountKeys, AlbumStore, AlbumStoreError, DeviceDirectory,
@@ -151,7 +151,7 @@ impl Workspace {
         Ok(RootEscrow::sign(
             blobs,
             user_id,
-            current.generation() + 1,
+            next_generation(current.generation(), 0),
             write.recovery.clone(),
             recovery,
             RootAuthority::Recovery,
@@ -166,7 +166,8 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::UntrustedDirectory`] when `published` is not this account's, or does not
-    /// name `recovery`, without which neither the server nor a peer follows the change, and
+    /// name `recovery`, without which neither the server nor a peer follows the change,
+    /// [`LifecycleError::DirectoryRolledBack`] when it is older than one this library took, and
     /// [`LifecycleError::Directory`] when it lists this device as revoked.
     pub fn rotated_directory(
         &self,
@@ -184,6 +185,8 @@ impl Workspace {
         if !published.verify(before) || published.core.user_id != self.account.user_id {
             return Err(untrusted("it is not signed by the identity key replaced"));
         }
+        // What is signed here lists the devices of `published`, so an older one would drop some.
+        self.note_floor(published)?;
         let own = self.device_id();
         let mut core = published.core.clone();
         match core.devices.iter().find(|device| device.device_id == own) {
@@ -266,6 +269,7 @@ impl Workspace {
                 "it does not list this device".to_owned(),
             ));
         }
+        self.note_floor(published)?;
         let before = self.account.keys();
         self.account.take_keys(keys.0);
         let written = self

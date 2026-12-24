@@ -242,3 +242,33 @@ fn a_hardware_signed_library_keeps_its_device_key() {
     drop(ws);
     assert_eq!(open().exporter_verifying_key(), device);
 }
+
+/// A run that goes on after it stopped reads the directory under the old key again. An older one
+/// there would drop the devices added since from what is signed, and their signatures with them.
+#[test]
+fn a_directory_that_went_back_is_not_rotated_nor_taken() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let (_, key) = set_up(&mut ws);
+    let older = ws.device_directory().clone();
+    let mut core = older.core.clone();
+    core.directory_version += 1;
+    let newer = core.sign(&ws.account.user_ik);
+    ws.note_published_directory(&newer).unwrap();
+    let next = ws.new_root_keys();
+    let back = |result: Result<()>| {
+        assert!(matches!(
+            result,
+            Err(LifecycleError::DirectoryRolledBack { .. })
+        ));
+    };
+    back(ws.rotated_directory(&older, &next, &key).map(drop));
+    let rotated = ws.rotated_directory(&newer, &next, &key).unwrap();
+    let mut stale = rotated.core.clone();
+    stale.directory_version = older.core.directory_version;
+    let stale = stale.sign(&next.0.identity.key);
+    let before = ws.user_ik_public();
+    back(ws.take_root_keys(PASS, next.clone(), &stale));
+    assert_eq!(ws.user_ik_public(), before, "the library keeps its keys");
+    ws.take_root_keys(PASS, next, &rotated).unwrap();
+}

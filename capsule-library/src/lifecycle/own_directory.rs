@@ -51,7 +51,8 @@ impl Workspace {
     /// [`LifecycleError::Cbor`] when what this library remembers does not read, which is no first
     /// contact.
     pub fn check_published_directory(&self, published: &DeviceDirectory) -> Result<()> {
-        self.judge_published(published).map(|_| ())
+        self.require_own_directory(published)?;
+        self.judge_floor(published).map(|_| ())
     }
 
     /// Take note that `published` is on the server: it was served, or a publish of it was accepted.
@@ -62,7 +63,14 @@ impl Workspace {
     /// Those of [`check_published_directory`](Self::check_published_directory), and
     /// [`LifecycleError::Io`] when it cannot be written.
     pub fn note_published_directory(&self, published: &DeviceDirectory) -> Result<()> {
-        let Some(offered) = self.judge_published(published)? else {
+        self.require_own_directory(published)?;
+        self.note_floor(published)
+    }
+
+    /// [`note_published_directory`](Self::note_published_directory), of a directory the caller
+    /// verified under the identity key it was signed with, which need not be the one in force here.
+    pub(super) fn note_floor(&self, published: &DeviceDirectory) -> Result<()> {
+        let Some(offered) = self.judge_floor(published)? else {
             return Ok(());
         };
         let bytes = cbor::to_canonical_vec(&offered)
@@ -76,9 +84,9 @@ impl Workspace {
         Ok(())
     }
 
-    /// What to remember of `published`, or `None` when it is what is remembered.
-    fn judge_published(&self, published: &DeviceDirectory) -> Result<Option<SeenDirectory>> {
-        self.require_own_directory(published)?;
+    /// What to remember of `published`, or `None` when it is what is remembered. Its signature is
+    /// the caller's to check.
+    fn judge_floor(&self, published: &DeviceDirectory) -> Result<Option<SeenDirectory>> {
         let offered = SeenDirectory::of(published)?;
         let Some(seen) = self.seen_directory()? else {
             return Ok(Some(offered));

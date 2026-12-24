@@ -117,9 +117,9 @@ const CLIENT: &[Row<5>] = &[
         cells: &[
             "User IK",
             "Core",
-            "IK. Version floor in peering only",
-            "IK anchor, version advance",
-            "Built in part",
+            "IK, or a rotation the pinned recovery key signed. Version floor kept across restarts",
+            "IK anchor, version advance of at most 65,536",
+            "Built",
         ],
     },
     Row {
