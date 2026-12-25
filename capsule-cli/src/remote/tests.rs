@@ -3642,6 +3642,46 @@ async fn not_listed(
         .collect()
 }
 
+/// T1 of the download design: a sync lists an asset whose original is not on this device, and leaves
+/// it on the server, which holds it. Only an explicit request fetches one.
+#[tokio::test]
+async fn a_sync_lists_an_asset_and_never_asks_for_its_original() {
+    let scratch = Scratch::new();
+    let (ws, asset) = trash_library(&scratch);
+    let entry = listed_with_original(&ws, &asset, 0);
+    let original = entry["blobs"][0]["hash"]
+        .as_str()
+        .expect("a hash")
+        .to_owned();
+    std::fs::remove_file(ws.original_path(&asset).expect("held")).expect("it is not here");
+    let asked = Seen::default();
+    let sink = asked.clone();
+    let (remote, session) = remote_at(
+        &serve_mock(move |line| {
+            sink.lock().unwrap().push(line.to_owned());
+            feed_answer(line, std::slice::from_ref(&entry)).unwrap_or((
+                404,
+                "application/json",
+                "{}".to_owned(),
+            ))
+        })
+        .await,
+    );
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
+        .await
+        .expect("the sync");
+
+    assert_eq!(summary.applied, 1, "{summary:?}");
+    let asked = asked.lock().unwrap();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|line| !line.contains(&original)),
+        "{asked:?}"
+    );
+}
+
 /// W1: a record another account signed, offered as one of this album's, is kept and not listed.
 /// So is one served under another asset's id. The honest entry beside them is listed.
 #[tokio::test]
