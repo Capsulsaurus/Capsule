@@ -417,6 +417,63 @@ fn an_unrelated_edit_elsewhere_brings_back_nothing_removed_from_the_entry() {
     }
 }
 
+/// A device that never saw the entry's edits holds its create and the checkpoint that stands for
+/// them. An edit of the old entry there still comes after them all, because it counts the records
+/// that were replaced.
+#[test]
+fn an_edit_goes_with_the_photo_to_an_entry_known_from_its_checkpoint() {
+    let (mut pair, family) = two_devices();
+    let asset = pair.asset;
+    let entry = pair.a.move_to_album(&asset, family).unwrap().asset_id;
+    let ends_in_a_checkpoint = |ws: &Workspace| {
+        let last = ws.asset(&entry).unwrap().chain.records().last().cloned();
+        last.unwrap().manifest.core.checkpoint.is_some()
+    };
+    for nth in 0..60 {
+        pair.a.set_rating(&entry, nth % 4 + 1).unwrap();
+    }
+    // The last ones are edits of the old entry, which the new one takes.
+    for nth in 0..10 {
+        if ends_in_a_checkpoint(&pair.a) {
+            break;
+        }
+        let caption = format!("caption {nth}");
+        pair.a.set_caption(&asset, &caption).unwrap();
+    }
+    assert!(ends_in_a_checkpoint(&pair.a));
+    pull(&pair.a, &mut pair.b, asset);
+
+    let wire = live_wire(&pair.a, entry);
+    let signed = pair.a.asset(&entry).unwrap().chain.records().to_vec();
+    let create = capsule_core::cbor::to_canonical_vec(&signed[0]).unwrap();
+    let prior = signed.last().unwrap().prior_provenance_hash;
+    let original = pair.a.original_path(&entry).unwrap();
+    let feed = sent(family, &wire, prior);
+    let (outcome, _) = (pair.b)
+        .adopt_remote_history(feed.head(), &[create], &original)
+        .unwrap();
+    assert!(outcome.facts().is_some(), "{outcome:?}");
+    assert_eq!(records(&pair.b, &entry), 2);
+    assert_eq!(wrote(&pair.b, &entry), wrote(&pair.a, &entry));
+
+    pair.b.set_caption(&asset, "from b").unwrap();
+    let caption = |ws: &Workspace| ws.asset(&entry).unwrap().sidecar.caption.get().cloned();
+    assert_eq!(caption(&pair.b).as_deref(), Some("from b"));
+    pair.b.set_rating(&asset, 5).unwrap();
+    let rating = |ws: &Workspace| ws.asset(&entry).unwrap().sidecar.rating.get().copied();
+    assert_eq!(
+        rating(&pair.b),
+        Some(5),
+        "the higher one is the later write"
+    );
+    // One record each: a write that counted only what is held would lose to those replaced, and be
+    // tried again until it had passed them all.
+    assert_eq!(records(&pair.b, &entry), 4);
+    pull(&pair.b, &mut pair.a, asset);
+    assert_eq!(caption(&pair.a).as_deref(), Some("from b"));
+    assert_eq!(rating(&pair.a), Some(5));
+}
+
 /// An edit of the old entry after the move, by an app that still showed it, also when the photo
 /// has moved on.
 #[test]
