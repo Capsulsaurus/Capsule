@@ -38,7 +38,9 @@ fn upload_link_seal_stage_and_adopt() {
         link.passphrase.as_ref()
     );
     assert!(link.passphrase.is_some());
-    assert!(ws.upload_link_is_live(&link.link_id, Timestamp::now()));
+    // The link has no expiry, so it is live at any time until it is revoked.
+    let any_time = Timestamp::UNIX_EPOCH;
+    assert!(ws.upload_link_is_live(&link.link_id, any_time));
 
     // A guest seals an asset to the link's Drop Key public half (no account, no album key).
     let plaintext = b"\xFF\xD8\xFF a guest-uploaded photo, sealed in the browser";
@@ -129,7 +131,7 @@ fn upload_link_seal_stage_and_adopt() {
 
     // Revocation makes the link non-live and refuses further drops.
     UploadLinkIssuer::revoke_link(&mut ws, link.link_id).unwrap();
-    assert!(!ws.upload_link_is_live(&link.link_id, Timestamp::now()));
+    assert!(!ws.upload_link_is_live(&link.link_id, any_time));
     let sealed2 = seal_drop(
         b"late drop",
         &link.drop_pubkey,

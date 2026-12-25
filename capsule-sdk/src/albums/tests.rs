@@ -867,7 +867,7 @@ async fn a_401_under_a_session_is_refreshed_and_the_op_replayed_once() {
             access_token: "access-1".to_owned().into(),
             refresh_token: "refresh-1".to_owned().into(),
             // Far from expiry, so only the reactive `401` path can refresh.
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3_600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .expect("session");
     let client = AlbumClient::new(AlbumTransport::with_session(

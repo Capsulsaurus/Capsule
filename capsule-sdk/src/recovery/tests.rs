@@ -307,12 +307,12 @@ fn session_for(base: &str) -> Session {
         .resume(PersistedSession {
             access_token: "test-access".to_string().into(),
             refresh_token: "test-refresh".to_string().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3_600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .unwrap()
 }
 
-/// A session over the mock whose access token expired an hour ago, so any call
+/// A session over the mock whose access token expired long ago, so any call
 /// pre-flight-refreshes — and the escrow mock serves no `/refresh`, so that refresh fails.
 /// The result is a [`Session`] that cannot produce a bearer at all.
 fn dead_session_for(base: &str) -> Session {
@@ -321,7 +321,7 @@ fn dead_session_for(base: &str) -> Session {
         .resume(PersistedSession {
             access_token: "test-access".to_string().into(),
             refresh_token: "test-refresh".to_string().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() - 3_600,
+            access_expires_at_unix: crate::testmock::LONG_PAST_UNIX,
         })
         .unwrap()
 }

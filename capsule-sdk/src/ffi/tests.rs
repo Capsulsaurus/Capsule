@@ -3679,7 +3679,7 @@ fn ffi_trash_refuses_a_restore_after_retention_until() {
 
     let entry = workspace.delete_asset(asset.clone(), 0).unwrap();
     assert!(!entry.restorable);
-    let server_now = Some(jiff::Timestamp::now().to_string());
+    let server_now = Some("2100-01-01T00:00:00Z".to_owned());
     assert_eq!(
         workspace
             .expired_trash(Some(drained(&workspace, &asset, server_now)))

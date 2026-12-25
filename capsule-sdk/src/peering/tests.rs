@@ -565,12 +565,18 @@ async fn handshake_rate_limit_refuses_over_budget() {
     assert!(client_res.is_err(), "the refused client gets no channel");
 }
 
+/// The instant a limiter test counts from: the standard library makes one only from its clock,
+/// and every later time is this one plus a fixed time.
+fn start() -> Instant {
+    Instant::now()
+}
+
 /// The limiter admits a budget per source within the window, keeps sources apart, and admits again
 /// once the window has passed.
 #[test]
 fn handshake_limiter_is_per_source_and_slides() {
     let limiter = HandshakeLimiter::new(2, Duration::from_secs(10));
-    let t0 = Instant::now();
+    let t0 = start();
     assert!(limiter.admit(ip(1), t0));
     assert!(limiter.admit(ip(1), t0 + Duration::from_secs(1)));
     assert!(
@@ -597,7 +603,7 @@ fn handshake_limiter_is_per_source_and_slides() {
 #[test]
 fn handshake_limiter_caps_tracked_sources() {
     let limiter = HandshakeLimiter::new(2, Duration::from_secs(10));
-    let t0 = Instant::now();
+    let t0 = start();
     let at = |n: usize| t0 + Duration::from_millis(n as u64);
     let source = |n: usize| IpAddr::from((n as u32 + 0x0A00_0000).to_be_bytes());
     for n in 0..MAX_TRACKED_SOURCES {
@@ -652,7 +658,7 @@ fn handshake_limiter_caps_tracked_sources() {
 #[test]
 fn handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out() {
     let limiter = HandshakeLimiter::new(2, Duration::from_secs(60));
-    let t0 = Instant::now();
+    let t0 = start();
     let in_prefix = |n: usize| {
         let mut octets = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         octets[8..].copy_from_slice(&(n as u64).to_be_bytes());
@@ -1142,7 +1148,7 @@ fn a_receivers_offer_cuts_the_assets_to_what_it_is_missing() {
     );
 }
 
-// ── Ingest (smoke) ────────────────────────────────────────────────────────────
+// ── Ingest ────────────────────────────────────────────────────────────
 
 /// [`ingest`] over an artifact in memory, for a test that reads no original.
 fn ingest_bytes(
@@ -1441,7 +1447,7 @@ async fn stale_revival_is_quarantined_not_overwritten() {
     );
 }
 
-// ── Revocation mid-session (smoke) ────────────────────────────────────────────
+// ── Revocation mid-session ────────────────────────────────────────────
 
 /// A peer revoked during a session is cut off at its next request, stays cut off, and everything
 /// it delivered at or after its revocation took effect is quarantined.
@@ -1528,7 +1534,7 @@ async fn unknown_or_unparseable_revocation_quarantines_everything() {
     );
 }
 
-// ── Resume (smoke) ────────────────────────────────────────────────────────────
+// ── Resume ────────────────────────────────────────────────────────────
 
 /// Start a large artifact transfer, sever the LAN mid-transfer, reconnect; assert a Range-resumed
 /// transfer that re-fetches **zero** bytes already held.

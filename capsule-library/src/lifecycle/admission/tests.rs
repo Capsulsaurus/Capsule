@@ -57,8 +57,8 @@ fn a_rotation_admits_the_create_of_a_purged_asset() {
     let mut pair = pair();
     let hash = create_hash(&pair);
     pair.a.soft_delete(&pair.asset, 30).unwrap();
-    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 31);
-    pair.a.purge_at(&pair.asset, later).unwrap();
+    let long_after = "2100-01-01T00:00:00Z".parse().unwrap();
+    pair.a.purge_at(&pair.asset, long_after).unwrap();
     assert!(pair.a.asset(&pair.asset).is_none());
     pair.a
         .rotate_epoch(pair.album, &FeedCreates::default())

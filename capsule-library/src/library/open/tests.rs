@@ -42,14 +42,10 @@ fn test_open_updates_last_opened_at() {
     let t0 = lib.config().last_opened_at;
     lib.close().unwrap();
 
-    // Small sleep to ensure time advances.
-    std::thread::sleep(std::time::Duration::from_millis(10));
-
-    let lib2 = open_library(&root).unwrap();
-    assert!(
-        lib2.config().last_opened_at >= t0,
-        "last_opened_at should be updated"
-    );
+    let lib2 = open_library_at(&root, t0 + 5).unwrap();
+    assert_eq!(lib2.config().last_opened_at, t0 + 5);
+    let written = read_library_config(&root.join(".library/config.cbor")).unwrap();
+    assert_eq!(written.last_opened_at, t0 + 5, "on disk too");
 }
 
 #[test]

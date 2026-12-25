@@ -519,8 +519,9 @@ async fn dispatch(command: Commands) -> Result<()> {
             AuthCommands::Logout { json } => auth_logout(json).await?,
             AuthCommands::Activity { limit, json } => auth_activity(limit, json).await?,
             AuthCommands::Status { json } => {
-                let auth_status = status::AuthStatus::check(&session_store()?)
-                    .map_err(|e| eyre!("Error checking auth status: {e}"))?;
+                let auth_status =
+                    status::AuthStatus::check(&session_store()?, jiff::Timestamp::now())
+                        .map_err(|e| eyre!("Error checking auth status: {e}"))?;
                 if json {
                     print_json(&auth_status)?;
                 } else {

@@ -349,9 +349,7 @@ mod postgres_conformance {
         environment.insert("DATABASE_URL".to_owned(), database.url().to_owned());
         let config = Config::load(&environment, &Overrides::default(), Demands::Serve)
             .expect("it is well-formed");
-        let clock = std::sync::Arc::new(crate::store::memory::ManualClock::new(
-            jiff::Timestamp::now(),
-        ));
+        let clock = std::sync::Arc::new(crate::store::memory::ManualClock::new(super::new_year()));
         let base = super::super::base(&config, clock.clone())
             .await
             .expect("the base opens");
@@ -789,6 +787,11 @@ async fn a_new_pulled_blob_is_refused_at_a_zero_budget(stores: &super::Stores) {
     );
 }
 
+/// 2026-01-01, for a clock that only has to move on from where it starts.
+fn new_year() -> jiff::Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a timestamp")
+}
+
 /// The bytes [`a_pulled_blob_outlives_the_assembled_collector`] pulls.
 const PULLED_METADATA: &[u8] = b"a pulled metadata blob the assembled collector must keep";
 
@@ -874,7 +877,7 @@ async fn the_in_memory_collector_keeps_the_blobs_pulled_albums_hold() {
 
     let root = tempfile::tempdir().expect("a scratch directory");
     let config = memory_config(root.path());
-    let clock = std::sync::Arc::new(ManualClock::new(jiff::Timestamp::now()));
+    let clock = std::sync::Arc::new(ManualClock::new(new_year()));
     let stores = super::base(&config, clock.clone())
         .await
         .expect("the base opens")
@@ -1449,7 +1452,7 @@ async fn the_assembled_collector_sweeps_the_activity_the_application_records() {
         )
         .await
         .expect("a record");
-    let horizon = crate::activity::horizon(jiff::Timestamp::now());
+    let horizon = crate::activity::horizon(new_year());
 
     let dry = crate::gc::collect(&assembled.maintenance.collection, crate::gc::Mode::DryRun)
         .await

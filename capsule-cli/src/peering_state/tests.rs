@@ -477,7 +477,7 @@ async fn a_purged_asset_stays_tombstoned_after_a_restart() {
         )
         .await
         .expect("lands the deletes");
-        record_purged(&db, &[purged, by_text], Timestamp::now())
+        record_purged(&db, &[purged, by_text], Timestamp::UNIX_EPOCH)
             .await
             .expect("purges");
     }
@@ -502,7 +502,7 @@ async fn a_purged_asset_the_sync_store_holds_live_is_not_returned() {
     let file = TempDb::new();
     let db = file.connect().await;
     let asset = Uuid::from_u128(3);
-    record_purged(&db, &[asset], Timestamp::now())
+    record_purged(&db, &[asset], Timestamp::UNIX_EPOCH)
         .await
         .expect("purges");
     persist_page(
@@ -523,7 +523,8 @@ async fn a_tombstone_keeps_its_first_record() {
     let asset = Uuid::from_u128(4);
     let first: Timestamp = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
     record_purged(&db, &[asset], first).await.expect("records");
-    record_purged(&db, &[asset], Timestamp::now())
+    let second = first + jiff::SignedDuration::from_hours(1);
+    record_purged(&db, &[asset], second)
         .await
         .expect("recording again is not an error");
     let row = tombstone_row(&db, &asset.hyphenated().to_string())

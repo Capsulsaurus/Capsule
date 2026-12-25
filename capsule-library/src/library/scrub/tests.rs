@@ -4,6 +4,9 @@ use tempfile::TempDir;
 
 use super::*;
 
+/// 2100-01-01, in Unix seconds: later than every file a test writes.
+const FAR_FUTURE: i64 = 4_102_444_800;
+
 #[test]
 fn test_scrub_removes_old_tmp() {
     let tmp = TempDir::new().unwrap();
@@ -14,8 +17,8 @@ fn test_scrub_removes_old_tmp() {
     // Write a non-.tmp file that must be kept
     fs::write(media.join("abc.jpg"), b"real").unwrap();
 
-    // Use SystemTime::now() + 1s as cutoff so that all files (just created) look "old"
-    let future = SystemTime::now() + Duration::from_secs(2);
+    // A cutoff that makes every file just created look old.
+    let future = SystemTime::UNIX_EPOCH + Duration::from_secs(FAR_FUTURE.unsigned_abs());
     scrub_tmp_files_before(tmp.path().join("media").as_path(), future).unwrap();
 
     assert!(
@@ -55,7 +58,7 @@ fn test_startup_scrub_skipped_if_recent() {
     fs::create_dir_all(&media).unwrap();
     fs::write(media.join("stale.jpg.tmp"), b"x").unwrap();
 
-    let now = now_secs();
+    let now = FAR_FUTURE;
     let mut config = capsule_core::sidecar::LibraryConfigCbor {
         schema_version: 1,
         library_name: "test".to_string(),
@@ -63,7 +66,7 @@ fn test_startup_scrub_skipped_if_recent() {
         last_scrubbed_at: Some(now - 60), // 60 s ago — well under the 7-day threshold
     };
 
-    startup_scrub(tmp.path(), &mut config).unwrap();
+    startup_scrub(tmp.path(), &mut config, now).unwrap();
     // Scrub was skipped, so the file should still be there
     assert!(media.join("stale.jpg.tmp").exists());
 }
@@ -73,10 +76,8 @@ fn test_startup_scrub_runs_if_never_scrubbed() {
     let tmp = TempDir::new().unwrap();
     let media = tmp.path().join("media");
     fs::create_dir_all(&media).unwrap();
-    // Write a file with a very old mtime — we can't easily set mtime, so instead we
-    // verify that last_scrubbed_at is updated (the scrub runs). Actual file cleanup
-    // is tested by test_scrub_removes_old_tmp.
-    let now = now_secs();
+    fs::write(media.join("stale.jpg.tmp"), b"x").unwrap();
+    let now = FAR_FUTURE;
     let mut config = capsule_core::sidecar::LibraryConfigCbor {
         schema_version: 1,
         library_name: "test".to_string(),
@@ -84,12 +85,9 @@ fn test_startup_scrub_runs_if_never_scrubbed() {
         last_scrubbed_at: None,
     };
 
-    startup_scrub(tmp.path(), &mut config).unwrap();
-    assert!(
-        config.last_scrubbed_at.is_some(),
-        "last_scrubbed_at should be set after scrub"
-    );
-    assert!(config.last_scrubbed_at.unwrap() >= now);
+    startup_scrub(tmp.path(), &mut config, now).unwrap();
+    assert_eq!(config.last_scrubbed_at, Some(now));
+    assert!(!media.join("stale.jpg.tmp").exists(), "the scrub ran");
 }
 
 #[test]
@@ -98,7 +96,7 @@ fn test_startup_scrub_updates_timestamp_if_overdue() {
     let media = tmp.path().join("media");
     fs::create_dir_all(&media).unwrap();
 
-    let now = now_secs();
+    let now = FAR_FUTURE;
     let mut config = capsule_core::sidecar::LibraryConfigCbor {
         schema_version: 1,
         library_name: "test".to_string(),
@@ -106,8 +104,8 @@ fn test_startup_scrub_updates_timestamp_if_overdue() {
         last_scrubbed_at: Some(now - 8 * 86400), // 8 days ago → overdue
     };
 
-    startup_scrub(tmp.path(), &mut config).unwrap();
-    assert!(config.last_scrubbed_at.unwrap() >= now);
+    startup_scrub(tmp.path(), &mut config, now).unwrap();
+    assert_eq!(config.last_scrubbed_at, Some(now));
 }
 
 /// `import_bytes` stages plaintext before it signs; a killed app used to leave it there for good.

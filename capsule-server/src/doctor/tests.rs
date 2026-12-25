@@ -39,7 +39,7 @@ async fn every_job_ran(maintenance: &Maintenance, now: Timestamp) {
 async fn a_job_that_stopped_running_is_a_finding_and_no_other_is() {
     let root = tempfile::tempdir().expect("a scratch directory");
     let maintenance = maintenance(root.path()).await;
-    let now = Timestamp::now();
+    let now: Timestamp = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
 
     let report = examine(&maintenance, true, None, now).await;
     assert_eq!(report.count(Code::JobOverdue), 4, "none ever ran: {report}");

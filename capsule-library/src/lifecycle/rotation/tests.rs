@@ -12,9 +12,19 @@ fn epoch_of(ws: &Workspace, album: Uuid) -> u32 {
     ws.album(&album).unwrap().current_epoch
 }
 
-/// The moment `days` after now, and a minute.
-fn after(days: i64) -> Timestamp {
-    Timestamp::now() + SignedDuration::from_hours(24 * days) + SignedDuration::from_mins(1)
+/// 2026-01-01.
+const NEW_YEAR: i64 = 1_767_225_600;
+
+/// The moment `days` and a minute after `start`.
+fn after(start: i64, days: i64) -> Timestamp {
+    Timestamp::from_second(start).unwrap()
+        + SignedDuration::from_hours(24 * days)
+        + SignedDuration::from_mins(1)
+}
+
+/// When the album's epoch opened, as the library recorded it.
+fn opened(ws: &Workspace, album: Uuid) -> i64 {
+    ws.album(&album).unwrap().epoch_opened_at.unwrap()
 }
 
 /// Rotate what is due at `now`, for a library that holds all the feed does.
@@ -31,14 +41,16 @@ fn an_album_rotates_thirty_days_after_its_epoch_opened() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     let none = HashSet::new();
-    assert!(rotate_due(&mut ws, after(29), &none).is_empty());
+    let first = opened(&ws, album);
+    assert!(rotate_due(&mut ws, after(first, 29), &none).is_empty());
 
     // The time is kept over a restart.
     drop(ws);
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
-    assert_eq!(rotate_due(&mut ws, after(30), &none), [album]);
+    assert_eq!(rotate_due(&mut ws, after(first, 30), &none), [album]);
     assert_eq!(epoch_of(&ws, album), 2);
-    assert!(rotate_due(&mut ws, after(29), &none).is_empty());
+    let second = opened(&ws, album);
+    assert!(rotate_due(&mut ws, after(second, 29), &none).is_empty());
 }
 
 /// The server would refuse what is still to be sent, so the album waits for it.
@@ -49,10 +61,11 @@ fn an_album_with_something_to_send_waits_and_holds_up_no_other() {
     let waits = ws.create_album("Trip").unwrap();
     let turns = ws.create_album("Home").unwrap();
     let unsettled = HashSet::from([waits]);
-    let rotated = rotate_due(&mut ws, after(30), &unsettled);
+    let due = after(opened(&ws, turns), 30);
+    let rotated = rotate_due(&mut ws, due, &unsettled);
     assert_eq!(rotated, [turns]);
     assert_eq!(epoch_of(&ws, waits), 1);
-    let rotated = rotate_due(&mut ws, after(30), &HashSet::from([turns]));
+    let rotated = rotate_due(&mut ws, due, &HashSet::from([turns]));
     assert_eq!(rotated, [waits]);
 }
 
@@ -62,10 +75,11 @@ fn an_album_with_something_to_send_waits_and_holds_up_no_other() {
 fn nothing_rotates_while_the_account_has_another_device() {
     let mut pair = pair();
     let none = HashSet::new();
-    assert!(rotate_due(&mut pair.b, after(30), &none).is_empty());
+    let due = after(opened(&pair.b, pair.album), 30);
+    assert!(rotate_due(&mut pair.b, due, &none).is_empty());
 
     revoke(&mut pair.b, pair.a.device_id());
-    assert_eq!(rotate_due(&mut pair.b, after(30), &none), [pair.album]);
+    assert_eq!(rotate_due(&mut pair.b, due, &none), [pair.album]);
 }
 
 /// The device that rotates synced the photo of another device and never took it into its library.
@@ -175,12 +189,12 @@ fn an_epoch_opened_at_an_unknown_time_or_in_the_future_starts_its_interval_now()
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
     let none = HashSet::new();
-    for opened in [None, Some(after(4000).as_second())] {
+    for opened in [None, Some(after(NEW_YEAR, 4000).as_second())] {
         let epoch = epoch_of(&ws, album);
         ws.albums.get_mut(&album).unwrap().epoch_opened_at = opened;
-        assert!(rotate_due(&mut ws, after(0), &none).is_empty());
-        assert!(rotate_due(&mut ws, after(29), &none).is_empty());
-        assert_eq!(rotate_due(&mut ws, after(31), &none), [album]);
+        assert!(rotate_due(&mut ws, after(NEW_YEAR, 0), &none).is_empty());
+        assert!(rotate_due(&mut ws, after(NEW_YEAR, 29), &none).is_empty());
+        assert_eq!(rotate_due(&mut ws, after(NEW_YEAR, 31), &none), [album]);
         assert_eq!(epoch_of(&ws, album), epoch + 1);
     }
 }
@@ -191,7 +205,8 @@ fn a_read_only_album_has_no_schedule() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Trip").unwrap();
+    let long_due = after(opened(&ws, album), 400);
     ws.albums.get_mut(&album).unwrap().admin = None;
-    let rotated = rotate_due(&mut ws, after(400), &HashSet::new());
+    let rotated = rotate_due(&mut ws, long_due, &HashSet::new());
     assert!(rotated.is_empty());
 }

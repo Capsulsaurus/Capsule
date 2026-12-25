@@ -22,7 +22,8 @@
 //!   filesystem, the environment or a database from the stateless `capsule-core` (see
 //!   [`architecture`]).
 //! - `test-layout-check` rejects inline test modules under any workspace member's `src/`: unit
-//!   tests live in a sibling `tests.rs` (see [`test_layout`]).
+//!   tests live in a sibling `tests.rs`. It also compares their uses of the clock with
+//!   `xtask/test-clock-allowlist.tsv` (see [`test_layout`]).
 //! - `wasm-surface [--check]` digests the public half of the `capsule_wasm.d.ts` wasm-bindgen
 //!   emits into the committed `capsule-wasm/wasm-surface.d.ts` the docs build reads (see
 //!   [`wasm_surface`]). `--check` is the web gate's drift check.

@@ -201,7 +201,7 @@ fn an_original_is_listed_before_its_import_commits() {
     assert_eq!(fs::read_dir(&list).unwrap().count(), 1);
 }
 
-/// Streaming release gating (smoke): a `durable` verdict + verified receipt releases each
+/// Streaming release gating: a `durable` verdict + verified receipt releases each
 /// local original (its owned-original row dropped, its file deleted) while the asset row
 /// survives; a non-`durable` verdict leaves every local copy in place.
 #[test]
@@ -446,7 +446,7 @@ fn streaming_keeps_a_move_source_that_fails_the_read_back() {
     );
 }
 
-/// Streaming halt-on-disconnect (smoke): dropping the connection mid-stream stops the window
+/// Streaming halt-on-disconnect: dropping the connection mid-stream stops the window
 /// from admitting new source files (bounded local growth), and a reconnect run re-derives the
 /// remaining work without re-importing completed assets.
 #[test]

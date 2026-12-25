@@ -15,6 +15,8 @@ governs:
   - capsule-cli/**
   - capsule-test-postgres/**
   - xtask/src/test_layout.rs
+  - xtask/src/test_layout/**
+  - xtask/test-clock-allowlist.tsv
   - .config/nextest.toml
 ---
 
@@ -50,7 +52,10 @@ original back, byte for byte. **The cycle** ([](/development/cycle/)) is what no
 T1. Randomized tests are seeded and print their seed, and the seed replays the same inputs. A kill point is a fraction of a
 measured run, so replaying its seed repeats the schedule and not the exact instruction.
 
-T2. No unit or property test depends on the wall clock, the network or the order of tests.
+T2. No unit or property test depends on the wall clock, the network or the order of tests. A test takes its time from a
+constant or an injected clock. Each use of the clock that remains in a unit test is listed with its reason in
+`xtask/test-clock-allowlist.tsv`. `mise run test-layout-check` refuses a use that is not listed, and a count higher than
+what it finds, so the list only shrinks.
 
 T3. A property is tested as a property wherever one can be stated. An example shows that one case works.
 
@@ -81,6 +86,30 @@ C4. After the first release, the previous release's CLI runs against the new ser
 
 :::
 
+## Tiers
+
+A test's tier is decided by what is real in it, not by the directory it is in.
+
+:::rules[Tiers]{complete}
+
+T9. A unit test runs one module in one process, and what is not that module's own (a server, another device, the clock)
+is a stand-in. Files in a scratch directory, SQLite and loopback sockets are real, because they are fast and give the
+same answer each time.
+
+T10. A container test runs an adapter, or the server's own process, against the service it uses in production, such as
+PostgreSQL. It may live under `src/`, beside the unit tests, and :rule[T6] applies to it.
+
+T11. A smoke test takes one path through a boundary that no other test of the module crosses, in the form an app meets
+it: the generated Kotlin and Swift bindings over the built library, or a key held by a real TPM. It shows that the
+boundary holds, and proves nothing about the behaviour behind it.
+
+T12. An end-to-end test runs the real client, library and server together. Its cases are bounded by the index in
+[`capsule-e2e`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs), which a test compares with
+the files both ways. A new case says there why no lower tier can show it. Wanting more of them is a sign of unwanted
+coupling.
+
+:::
+
 ## What each layer proves
 
 | Layer            | Proves                                                                                           |
@@ -97,6 +126,13 @@ C4. After the first release, the previous release's CLI runs against the new ser
 
 `mise run check-rust`, `test-rust`, `test-rust-containers` and the kill-anywhere job gate every change to Rust code.
 Fuzzing, mutation testing and the long soaks run nightly and gate nothing.
+
+- :rule[T2], for the clock: `xtask/src/test_layout/clock/tests.rs::a_count_that_is_not_exact_fails_both_ways`,
+  `xtask/src/test_layout/clock/tests.rs::every_clock_read_is_counted_called_or_named`,
+  `xtask/src/test_layout/clock/tests.rs::every_sleep_is_counted_qualified_or_imported`. The check reads what a test file
+  itself writes; a clock that product code reads for the test is not seen.
+- :rule[T12], for the index: `capsule-e2e/src/tests.rs::the_case_index_and_the_test_files_agree`,
+  `capsule-e2e/src/tests.rs::a_file_or_an_entry_without_the_other_is_reported`.
 
 ## Gaps
 

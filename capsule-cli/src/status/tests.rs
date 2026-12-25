@@ -12,6 +12,13 @@ fn temp_store(tag: &str) -> SessionStore {
     )))
 }
 
+/// What the clock reads in these tests: 2026-01-01.
+const NOW: i64 = 1_767_225_600;
+
+fn now() -> Timestamp {
+    Timestamp::from_second(NOW).expect("in range")
+}
+
 fn session_expiring_at(unix: i64) -> PersistedSession {
     PersistedSession {
         access_token: SecretString::from("access"),
@@ -22,7 +29,7 @@ fn session_expiring_at(unix: i64) -> PersistedSession {
 
 #[test]
 fn auth_status_reports_logged_out_without_a_session() {
-    let status = AuthStatus::check(&temp_store("logged-out")).expect("check");
+    let status = AuthStatus::check(&temp_store("logged-out"), now()).expect("check");
     assert!(!status.signed_in);
     assert!(!status.access_token_fresh);
     assert!(status.token_expires_at.is_none());
@@ -34,10 +41,10 @@ fn auth_status_reports_logged_out_without_a_session() {
 #[test]
 fn auth_status_reflects_a_session_that_login_persisted() {
     let store = temp_store("persisted");
-    let future = Timestamp::now().as_second() + 900;
+    let future = NOW + 900;
     store.save(&session_expiring_at(future)).expect("save");
 
-    let status = AuthStatus::check(&store).expect("check");
+    let status = AuthStatus::check(&store, now()).expect("check");
     assert!(status.signed_in);
     assert!(status.access_token_fresh);
     assert_eq!(
@@ -52,10 +59,10 @@ fn auth_status_reflects_a_session_that_login_persisted() {
 #[test]
 fn an_expired_access_token_is_still_signed_in() {
     let store = temp_store("expired");
-    let past = Timestamp::now().as_second() - 60;
+    let past = NOW - 60;
     store.save(&session_expiring_at(past)).expect("save");
 
-    let status = AuthStatus::check(&store).expect("check");
+    let status = AuthStatus::check(&store, now()).expect("check");
     assert!(status.signed_in, "a persisted session is still a session");
     assert!(!status.access_token_fresh);
 }

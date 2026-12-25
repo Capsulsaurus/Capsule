@@ -253,7 +253,7 @@ fn share_link_revocation_and_expiry() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     let (album_id, _) = imported_asset(&mut ws, b"\xFF\xD8\xFF revoke me");
-    let now = Timestamp::now();
+    let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
 
     // A future-expiry link is live; a past-expiry link is not (fail-closed on expiry).
     let future = (now + jiff::SignedDuration::from_hours(24)).to_string();
@@ -368,7 +368,7 @@ fn a_published_album_link_opens_every_covered_asset() {
     let trashed = import(&mut ws, "trashed.jpg", b"\xFF\xD8\xFF in trash");
     ws.soft_delete(&trashed, 30).unwrap();
 
-    let expiry = (Timestamp::now() + jiff::SignedDuration::from_hours(24)).to_string();
+    let expiry = "2100-01-01T00:00:00Z".to_owned();
     let link = ws
         .create_link(ShareScope::Album(album_id), Some(expiry), None)
         .unwrap();

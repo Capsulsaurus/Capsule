@@ -29,7 +29,7 @@ mod postgres_conformance {
             PeerId::new("race.pull.test"),
             AlbumId::new(uuid::Uuid::now_v7().to_string()),
         );
-        let now = Timestamp::now();
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
         let mut tasks = tokio::task::JoinSet::new();
         for replica in 0..24 {
             let store = Arc::clone(&store);

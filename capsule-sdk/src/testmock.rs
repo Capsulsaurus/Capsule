@@ -14,6 +14,12 @@ use tokio::net::TcpListener;
 
 use crate::upload::{StaticToken, UploadClient, UploadTransport};
 
+/// 2100-01-01, in Unix seconds: when a session no test may refresh expires.
+pub(crate) const FAR_FUTURE_UNIX: i64 = 4_102_444_800;
+
+/// 2020-01-01, in Unix seconds: when a session every test must refresh expired.
+pub(crate) const LONG_PAST_UNIX: i64 = 1_577_836_800;
+
 #[derive(Debug, Clone)]
 pub(crate) struct MockRequest {
     pub(crate) method: String,

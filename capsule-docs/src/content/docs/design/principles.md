@@ -183,7 +183,7 @@ restating the choice ("we use SHA-256") is not.
 | Damage scenarios                                                                  | [](/design/threat-model/scenarios/)            |
 | Schema evolution, Deprecation                                                     | [](/design/threat-model/schema-rules/)         |
 | Refuse-by-default validation invariants                                           | [](/design/threat-model/validation/)           |
-| Test layers                                                                       | [](/development/testing/)                      |
+| Test layers, Test tiers                                                           | [](/development/testing/)                      |
 | Performance metrics, Benchmarks                                                   | [](/development/performance/)                  |
 | Supply-chain policy                                                               | [](/development/supply-chain/)                 |
 | The cycle                                                                         | [](/development/cycle/)                        |
@@ -214,22 +214,7 @@ A principle is enforced where it is made concrete, so these tests belong to othe
 
 :rule[P10] and :rule[P11] have no test that checks them everywhere.
 
-### Validation Tiers
-
-A test's tier is decided by what is mocked, not by where the file lives.
-
-:::rules[Tiers]{complete}
-
-T1. A unit test mocks every peer and external system. It is deterministic and fast.
-
-T2. A smoke test runs one module's real implementation with real I/O and backing services, such as a Postgres
-container, and mocks its peers.
-
-T3. An end-to-end test wires several modules against real infrastructure. The list of cases is bounded by the index in
-[`capsule-e2e`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs); wanting more of them is a
-sign of unwanted coupling.
-
-:::
+What kinds of test there are, and what each may stand in for, is [](/development/testing/#tiers).
 
 ## Gaps
 

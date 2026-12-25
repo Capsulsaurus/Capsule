@@ -1046,7 +1046,7 @@ fn unreachable_server() -> (RemoteConfig, Session) {
         .resume(capsule_sdk::auth::PersistedSession {
             access_token: "access".to_owned().into(),
             refresh_token: "refresh".to_owned().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+            access_expires_at_unix: remote::tests::FAR_FUTURE_UNIX,
         })
         .expect("a resumed session");
     (remote, session)

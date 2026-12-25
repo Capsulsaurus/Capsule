@@ -387,10 +387,11 @@ run = "cargo run --locked -q -p xtask -- architecture-check"
 
 # Unit tests live in a sibling file: `foo.rs` ends with `#[cfg(test)] mod tests;` and the tests sit
 # in `foo/tests.rs` (.claude/rules/rust.md). Rejects any inline module under a
-# workspace member's `src/` that is named `tests` or gated on `cfg(test)`. See
+# workspace member's `src/` that is named `tests` or gated on `cfg(test)`, and any use of the clock
+# in a unit test that xtask/test-clock-allowlist.tsv does not list with its reason. See
 # xtask/src/test_layout.rs.
 [tasks.test-layout-check]
-description = "Verify unit tests live in sibling tests.rs files, never inline modules"
+description = "Verify unit tests live in sibling tests.rs files and use no unlisted clock"
 run = "cargo run --locked -q -p xtask -- test-layout-check"
 
 # Compile the canonical locales/ catalogs into each platform's native i18n format

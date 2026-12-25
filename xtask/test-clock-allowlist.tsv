@@ -1,0 +1,50 @@
+# The uses of the clock that remain in unit tests (testing's rule T2).
+#
+# Format, tab-separated:
+#   <repo-relative file>	<uses in the file>	<reason>
+#
+# `mise run test-layout-check` compares every count with the file, both ways: a new use fails, and
+# so does a count left too high. Before raising one, take the time from a constant, pass it in, or
+# inject a clock.
+#
+# "Paused time" is tokio's simulated clock (`start_paused`): nothing waits, and the wall clock is
+# not read. It does not serve a test over a real socket: it runs ahead whenever the runtime waits,
+# and so past the timeout under test before the socket's bytes are seen. "Origin" is the instant
+# a test counts from: only a clock makes an `Instant`, and the test never reads it again.
+
+capsule-cli/src/camera_discovery/tests.rs	1	Origin of the test's own fake clock.
+capsule-cli/src/export/tests.rs	1	Origin: backdates the reporter's last line by its interval, so the next line is due.
+capsule-cli/src/oidc/tests.rs	3	Paused time.
+capsule-cli/src/peer/sync/tests.rs	1	Waits out the listen deadline over a real socket.
+capsule-cli/src/peer/tests.rs	7	The listen deadline over real sockets, and two waits until the listener has met the earlier connections.
+capsule-cli/src/remote/tests.rs	1	The mock server answers late over a real socket, so that uploads overlap or a time limit is met.
+capsule-cli/src/tui/library/tests.rs	1	Paused time.
+capsule-cli/src/tui/runtime/tests.rs	5	Paused time.
+capsule-core/src/media/tests.rs	1	A measurement, ignored by default; it asserts nothing about time.
+capsule-library/src/ambient/tests.rs	2	The test of the system clock itself: an id is stamped between two reads of it.
+capsule-library/src/lifecycle/search/tests/scale.rs	1	A measurement of search over a large library, ignored by default.
+capsule-sdk/src/enrollment/tests.rs	1	Origin: a deadline that has passed as soon as it is set.
+capsule-sdk/src/federation/tests.rs	2	Origin of a revocation list's age, and the test that a signature carries the system clock's time.
+capsule-sdk/src/net/h3/tcp_leg/tests.rs	1	Bounds a real dial to an address that never answers.
+capsule-sdk/src/net/h3/transport/tests.rs	11	One wait is paused time. The others delay, or wait for, real QUIC and TCP connections.
+capsule-sdk/src/net/tests.rs	5	Paused time.
+capsule-sdk/src/peering/delegation/tests.rs	4	Slow peers over a real mutual TLS channel, against its I/O timeouts.
+capsule-sdk/src/peering/tests.rs	4	Two are paused time and one is the limiter tests' origin. The last delays a listing past the timeout of a real channel.
+capsule-sdk/src/push/tests.rs	5	Two are origins. Three time requests to a mock server over real sockets, against its delay or the stall bound.
+capsule-sdk/src/staged/tests.rs	2	Paused time.
+capsule-sdk/src/upload/queue/tests.rs	1	Origin.
+capsule-sdk/src/upload/tests.rs	4	One is paused time and one an origin. Two time requests to a mock server over real sockets, against its delay or the stall bound.
+capsule-server/src/attestation/postgres/tests.rs	2	A measurement of a lock in PostgreSQL, ignored by default.
+capsule-server/src/auth/credential/tests.rs	1	Real threads: holds each hash long enough to overlap. A shorter overlap could only hide a fault, never report one.
+capsule-server/src/blob/fs/tests.rs	2	A measurement of the disk's flush, ignored by default.
+capsule-server/src/boot/tests.rs	1	Origin of an injected clock that must start at the present, because `jsonwebtoken` checks `exp` against the system clock.
+capsule-server/src/clock/tests.rs	1	Origin.
+capsule-server/src/gc/conformance.rs	1	Holds a sweep open while a claim waits, in the database in one adapter. A shorter wait could only hide a fault.
+capsule-server/src/hashing/tests.rs	1	Real threads: holds each hash long enough to overlap. A shorter overlap could only hide a fault.
+capsule-server/src/health/tests.rs	5	Two are paused time. Two poll until a real thread has ended, and one bounds how long a runtime with a hung thread takes to stop.
+capsule-server/src/index/postgres/tests.rs	1	Polls PostgreSQL until a statement waits for a lock.
+capsule-server/src/ledger/tests.rs	1	A file lock between stores: shows that nothing finishes while it is held. A shorter wait could only hide a fault.
+capsule-server/src/membership/conformance/tests.rs	1	Real threads: shows that a suspension does not finish while a roster is decided. A shorter wait could only hide a fault.
+capsule-server/src/postgres/tests.rs	2	Compares the time a migration writes, on PostgreSQL's clock, with this machine's.
+capsule-server/src/upload/body/tests.rs	6	One is an origin; the others are paused time.
+capsule-server/src/upload/chunk/tests.rs	4	Paused time.

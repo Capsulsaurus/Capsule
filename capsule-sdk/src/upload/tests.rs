@@ -4,7 +4,7 @@
 //! - **Adaptive strategy (unit).** The normative chunk-size algorithm: warm-up,
 //!   double/halve, tier clamping, and the *by-construction* 4 KiB-alignment /
 //!   protocol-bounds guarantees.
-//! - **Protocol conformance + recovery matrix (smoke).** The client drives an
+//! - **Protocol conformance + recovery matrix.** The client drives an
 //!   in-process mock HTTP server that replays the real wire (statuses, headers,
 //!   `ApiError` JSON, `error.*` codes taken straight from the server's upload handlers). One
 //!   test per recovery-matrix code, plus the happy-path round-trip, resume, and
@@ -577,7 +577,7 @@ async fn session_composed_upload_injects_the_session_bearer() {
         .resume(crate::auth::PersistedSession {
             access_token: "session-access-token".into(),
             refresh_token: "refresh-token".into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .expect("resume session");
     let base = server.base_url();
@@ -3131,6 +3131,8 @@ enum GateEvent {
 struct RecordingGate {
     queue: Mutex<Option<(queue::UploadQueue<()>, queue::GrantId)>>,
     events: Mutex<Vec<GateEvent>>,
+    /// The one instant the queue is asked at.
+    at: std::time::Instant,
 }
 
 impl RecordingGate {
@@ -3141,10 +3143,12 @@ impl RecordingGate {
             &server,
             queue::QueuedJob::new(capsule_library::import::UploadTier::Original, ()),
         );
-        let grant = queue.next(std::time::Instant::now()).unwrap();
+        let at = std::time::Instant::now();
+        let grant = queue.next(at).unwrap();
         Self {
             queue: Mutex::new(Some((queue, grant.id))),
             events: Mutex::default(),
+            at,
         }
     }
 
@@ -3161,7 +3165,7 @@ impl TransferGate for RecordingGate {
         let mut held = self.queue.lock().unwrap();
         let (queue, grant) = held.as_mut().unwrap();
         let range = queue
-            .reserve_range(*grant, len, std::time::Instant::now())
+            .reserve_range(*grant, len, self.at)
             .expect("one range at a time fits");
         self.events.lock().unwrap().push(GateEvent::Reserved(len));
         Box::pin(std::future::ready(Some(range)))
@@ -3170,7 +3174,7 @@ impl TransferGate for RecordingGate {
     fn release(&self, range: RangeId) {
         let mut held = self.queue.lock().unwrap();
         let (queue, _) = held.as_mut().unwrap();
-        assert!(queue.release_range(range, std::time::Instant::now()));
+        assert!(queue.release_range(range, self.at));
         self.events.lock().unwrap().push(GateEvent::Released);
     }
 

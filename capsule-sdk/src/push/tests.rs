@@ -1891,7 +1891,7 @@ async fn the_queue_gate_waits_for_the_budget_and_applies_advice() {
     assert_eq!(shared.queue().in_use(), 10);
 
     gate_b.advised(&ServerAdvice::parse(Some("sessions=1, ranges=1, ttl=60")));
-    assert_eq!(shared.queue().sessions_window(&server, Instant::now()), 1);
+    assert_eq!(shared.queue().sessions_window(&server, now), 1);
     let mut second = gate_b.reserve(10);
     assert!(
         tokio::time::timeout(pending, &mut second).await.is_err(),
@@ -1903,7 +1903,7 @@ async fn the_queue_gate_waits_for_the_budget_and_applies_advice() {
         .expect("woken once b's range returned")
         .expect("reserved");
 
-    shared.queue().complete(b.id, Instant::now());
+    shared.queue().complete(b.id, now);
     assert_eq!(
         gate_b.reserve(10).await,
         None,

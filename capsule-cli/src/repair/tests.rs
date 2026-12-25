@@ -104,9 +104,14 @@ fn ts(secs: i64) -> Timestamp {
     Timestamp::from_second(secs).expect("in range")
 }
 
+/// What the clock of an importer read: years after the time in [`exif_jpeg`].
+fn import_time() -> Timestamp {
+    ts(1_767_225_600)
+}
+
 /// What an importer that never read the EXIF recorded: its own clock.
 fn clock() -> ResolvedCapture {
-    ResolvedCapture::outside(Timestamp::now())
+    ResolvedCapture::outside(import_time())
 }
 
 /// What the EXIF of [`exif_jpeg`] says, with its offset and without.
@@ -140,7 +145,7 @@ fn an_agreeing_timestamp_is_not_affected() {
 fn a_recorded_import_time_is_affected_with_the_exif_instant_recovered() {
     let scratch = Scratch::new();
     let original = scratch.file("a.jpg", &exif_jpeg(true, b"a"));
-    let now = ts(Timestamp::now().as_second());
+    let now = import_time();
     assert_eq!(
         detect_one(&now.to_string(), &original),
         Verdict::Affected {
@@ -165,7 +170,7 @@ fn a_floating_exif_time_agrees_only_with_itself() {
     let scratch = Scratch::new();
     let floating = scratch.file("floating.jpg", &exif_jpeg(false, b"f"));
     assert_eq!(detect_one(EXIF_CLOCK, &floating), Verdict::Agrees);
-    for made_up in [Timestamp::now(), ts(EXIF_SECS)] {
+    for made_up in [import_time(), ts(EXIF_SECS)] {
         assert_eq!(
             detect_one(&made_up.to_string(), &floating),
             Verdict::Affected {
@@ -181,7 +186,7 @@ fn an_original_without_a_capture_time_is_not_affected() {
     let scratch = Scratch::new();
     let plain = scratch.file("plain.jpg", b"\xFF\xD8\xFF no exif at all");
     assert_eq!(
-        detect_one(&Timestamp::now().to_string(), &plain),
+        detect_one(&import_time().to_string(), &plain),
         Verdict::NoTime
     );
 }
@@ -233,8 +238,8 @@ fn detect_and_apply_correct_only_the_assets_that_disagree_with_their_exif() {
     assert!(clean.affected.is_empty(), "{clean:?}");
     assert_eq!((clean.agrees, clean.no_time), (3, 0));
 
-    // Reproduce the pre-fix state on one asset: its as-imported value says "now".
-    let wrong = Timestamp::now();
+    // Reproduce the pre-fix state on one asset: its as-imported value is the import's clock.
+    let wrong = import_time();
     ws.correct_imported_capture_timestamp(&broken, ResolvedCapture::outside(wrong))
         .expect("stamp");
 

@@ -18,6 +18,11 @@ fn at(secs: i64) -> ResolvedCapture {
     ResolvedCapture::outside(Timestamp::from_second(secs).expect("in-range timestamp"))
 }
 
+/// What the import clock reads in the tests below.
+fn import_clock() -> Timestamp {
+    Timestamp::from_millisecond(1_767_225_600_500).expect("in-range timestamp")
+}
+
 fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
     Gps {
         lat,
@@ -33,7 +38,11 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
 #[test]
 fn embedded_exif_capture_wins_over_the_folded_record() {
     assert_eq!(
-        folded_capture(Some(at(1_622_505_600)), Some(at(1_000_000_000))),
+        folded_capture(
+            Some(at(1_622_505_600)),
+            Some(at(1_000_000_000)),
+            import_clock()
+        ),
         (at(1_622_505_600), CaptureSource::Embedded)
     );
 }
@@ -41,22 +50,17 @@ fn embedded_exif_capture_wins_over_the_folded_record() {
 #[test]
 fn the_folded_record_fills_capture_when_the_bytes_resolve_none() {
     assert_eq!(
-        folded_capture(None, Some(at(1_609_502_400))),
+        folded_capture(None, Some(at(1_609_502_400)), import_clock()),
         (at(1_609_502_400), CaptureSource::Folded)
     );
 }
 
 #[test]
 fn capture_falls_back_to_import_time_when_neither_side_has_one() {
-    let before = Timestamp::now().as_second();
-    let (capture, source) = folded_capture(None, None);
-    let secs = capture
-        .time
-        .instant_seconds()
-        .expect("a clock reads an instant");
+    let (capture, source) = folded_capture(None, None, import_clock());
     assert_eq!(capture.tz, None);
     assert_eq!(source, CaptureSource::ImportTime);
-    assert!(secs >= before, "the import clock, not the epoch");
+    assert_eq!(capture, at(1_767_225_600), "in whole seconds");
 }
 
 #[test]

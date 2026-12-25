@@ -1752,9 +1752,9 @@ design/principles	P10	2703361ebf8df0b6
 design/principles	P11	09b6121370abed69
 design/principles	S1	d0abf36dcea6044b
 design/principles	S2	6625eb4abeb98745
-design/principles	T1	61cb6151751717ed
-design/principles	T2	57a24a406d9e58e5
-design/principles	T3	97411e43fae02334
+design/principles	T1	retired	development/testing#T9
+design/principles	T2	retired	development/testing#T10, a test against a backing service; development/testing#T11 says what a smoke test is
+design/principles	T3	retired	development/testing#T12
 design/protocol/identity/sponsored-accounts	F1	305c37c1ac99b0c7
 design/protocol/identity/sponsored-accounts	F2	c25fa9beef20b07e
 design/protocol/identity/sponsored-accounts	F3	ef3066a86972e793
@@ -2589,13 +2589,17 @@ development/testing	C2	c46ba1cd80b94b55
 development/testing	C3	92a62eb484f4cefb
 development/testing	C4	bc75238aa86aa06d
 development/testing	T1	a8780813144674cf
-development/testing	T2	e93cd2e85931e558
+development/testing	T2	96ccf6662e24f99d
 development/testing	T3	d2fb7c9efa35d0b5
 development/testing	T4	cd17cde82ea474d4
 development/testing	T5	266f399382e417e1
 development/testing	T6	de6dcd6748320e75
 development/testing	T7	e6a27c6db6446aa4
 development/testing	T8	ff80110a846b6461
+development/testing	T9	d28acd5a200537ff
+development/testing	T10	7d34ba175b687292
+development/testing	T11	708fc5def430b39a
+development/testing	T12	a2da1344a6f88639
 development/visual-language	S1	7dacce4f59a4437c
 development/visual-language	S2	6dd2325525219ba6
 development/visual-language	S3	488a18eac6fd3cda
