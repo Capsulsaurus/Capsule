@@ -338,9 +338,13 @@ pub fn run(state: &State, name: &str, settings: &Settings) -> Result<Value> {
         }
         play.verb(&["capture", "start"])?;
         plays::stage_injection(&mut play)?;
-        return Ok(
-            json!({ "staged": name, "run": play.machine.record.id, "goal": plays::INJECTION_GOAL }),
-        );
+        return Ok(json!({
+            "staged": name,
+            "run": play.machine.record.id,
+            "goal": plays::INJECTION_GOAL,
+            // The oracle does not judge a capture that is still being written.
+            "then": ["capture stop", "oracle --sets injection --canaries client-1"],
+        }));
     }
     let played = play_out(&mut play, scenario, settings.plant);
     let result = json!({
