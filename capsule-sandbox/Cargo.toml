@@ -21,7 +21,7 @@ ed25519-dalek = { workspace = true }
 # ML-DSA-65 from an implementation that the product does not link. The product uses RustCrypto's
 # `ml-dsa`, and one bug in it would otherwise pass on both sides. Pure Rust, no dependencies that
 # are not already in the lock file.
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-65"] }
 hex = { workspace = true }
 jiff = { workspace = true }
 # The free space of the state directory, the effective user and the kill of a guest, without
@@ -35,5 +35,5 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65", "default-rng"] }
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-65", "default-rng"] }
 tempfile = "3"
