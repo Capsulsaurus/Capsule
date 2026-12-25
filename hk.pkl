@@ -86,7 +86,7 @@ hooks {
       // `docs-truth` paths filter in ci.yml — astro.config.mjs is in it because
       // that is where the published origin comes from. The claim to mirror
       // ci.yml is load-bearing: keep the two lists in step.
-      ["check-docs-truth"]    { glob = List("**/*.md", "**/*.mdx", "LICENSE", "NOTICE", "capsule-docs/scripts/**", "capsule-docs/astro.config.mjs", "capsule-docs/rule-lock.tsv", "adr/**", "capsule-docs/endpoint-census-allowlist.txt", "capsule-server/openapi.json", "capsule-*/src/**"); check = "mise run check-docs-truth" }
+      ["check-docs-truth"]    { glob = List("**/*.md", "**/*.mdx", "LICENSE", "NOTICE", "capsule-docs/scripts/**", "capsule-docs/astro.config.mjs", "capsule-docs/rule-lock.tsv", "capsule-docs/rule-tests.tsv", "adr/**", "capsule-docs/endpoint-census-allowlist.txt", "capsule-server/openapi.json", "capsule-*/src/**"); check = "mise run check-docs-truth" }
     }
   }
 

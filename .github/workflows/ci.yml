@@ -149,6 +149,7 @@ jobs:
               - 'capsule-docs/astro.config.mjs'
               - 'capsule-docs/endpoint-census-allowlist.txt'
               - 'capsule-docs/rule-lock.tsv'
+              - 'capsule-docs/rule-tests.tsv'
               - 'capsule-docs/public/versions.json'
               - 'capsule-docs/src/lib/**'
               - 'capsule-server/openapi.json'
