@@ -194,7 +194,7 @@ impl State {
         }
     }
 
-    /// Whether everything in one of [`TOPS`] was made by the tool.
+    /// Whether everything in one of the top directories was made by the tool.
     pub fn is_only_ours(&self, top: &str) -> Result<bool> {
         let made = self.made_in(top)?;
         let dir = self.path(top);

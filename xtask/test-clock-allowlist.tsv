@@ -37,7 +37,7 @@ capsule-sdk/src/upload/tests.rs	4	One is paused time and one an origin. Two time
 capsule-server/src/attestation/postgres/tests.rs	2	A measurement of a lock in PostgreSQL, ignored by default.
 capsule-server/src/auth/credential/tests.rs	1	Real threads: holds each hash long enough to overlap. A shorter overlap could only hide a fault, never report one.
 capsule-server/src/blob/fs/tests.rs	2	A measurement of the disk's flush, ignored by default.
-capsule-server/src/boot/tests.rs	1	Origin of an injected clock that must start at the present, because `jsonwebtoken` checks `exp` against the system clock.
+capsule-server/src/boot/tests.rs	3	One is the origin of an injected clock that must start at the present, because `jsonwebtoken` checks `exp` against the system clock. Two are paused time.
 capsule-server/src/clock/tests.rs	1	Origin.
 capsule-server/src/gc/conformance.rs	1	Holds a sweep open while a claim waits, in the database in one adapter. A shorter wait could only hide a fault.
 capsule-server/src/hashing/tests.rs	1	Real threads: holds each hash long enough to overlap. A shorter overlap could only hide a fault.

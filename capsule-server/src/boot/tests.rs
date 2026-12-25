@@ -1730,7 +1730,7 @@ async fn the_upload_upkeep_runs_by_itself_once_a_minute() {
     let sessions = uploads.sessions();
     // A finalization whose finisher is gone, and its bytes with it.
     let id = UploadId::new("stranded");
-    let now = jiff::Timestamp::now();
+    let now = new_year();
     sessions
         .open(UploadSessionRecord {
             upload_id: id.clone(),
@@ -1763,10 +1763,9 @@ async fn the_upload_upkeep_runs_by_itself_once_a_minute() {
     };
 
     let upkeep = assembled.spawn_upload_upkeep();
-    let second = std::time::Duration::from_secs(1);
-    tokio::time::sleep(UPKEEP_TICK - second).await;
+    tokio::time::sleep(std::time::Duration::from_secs(59)).await;
     assert_eq!(status().await, UploadSessionStatus::WaitingForProcessing);
-    tokio::time::sleep(second * 2).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(status().await, UploadSessionStatus::FailedProcessing);
     upkeep.abort();
 }
