@@ -183,3 +183,108 @@ async fn an_answered_retry_never_makes_a_stale_checkpoint_the_head() {
     answer(&server, &asset, restore, position).await;
     assert_rebuilt_as_live(&server, &asset, "the retried restore").await;
 }
+
+/// The index comes back without the row, and the device pushes the photo as it did the first time
+/// instead of announcing it. The create is then ledgered again, and its row starts there: whatever the
+/// ledger holds from before the loss, the photo is live and nothing of a window is left to purge it by.
+#[tokio::test]
+async fn a_photo_uploaded_again_after_its_row_was_lost_is_rebuilt_live() {
+    use BlobRole::{Metadata, Original, Provenance};
+    let deleted = &[Action::Delete][..];
+    let restored = &[Action::Delete, Action::TrashRestore][..];
+    let mut wrong = Vec::new();
+    for (case, moves, is_purged) in [
+        ("after a delete", deleted, false),
+        ("after a confirmed purge", deleted, true),
+        ("after a delete and a restore", restored, false),
+    ] {
+        for roles in [
+            [Provenance, Metadata, Original],
+            [Metadata, Provenance, Original],
+            [Original, Metadata, Provenance],
+        ] {
+            // An older dump that lacks the row gives its numbers out again, and a lost row does not.
+            for older in [true, false] {
+                let server = Server::new();
+                let asset = Asset::new("uploaded again");
+                asset.hold(&server).await;
+                let dump = server.index.backup();
+                let (chain, _) = moved(&asset, moves);
+                announce_all(&server, &chain).await;
+                if is_purged {
+                    purge(&server, &asset).await;
+                }
+                if older {
+                    dump(&server.index);
+                } else {
+                    server.index.lose(&asset.asset_id());
+                }
+                upload_anew(&server, &asset, &roles, true).await;
+                let what = format!("{case}, {roles:?}, older {older}");
+                let live = row_of(&server.index, &asset).await;
+                assert_eq!(live.state, AssetState::Visible, "{what}");
+                let shown = what.clone();
+                let check = async move {
+                    let row = assert_rebuilt_as_live(&server, &asset, &shown).await;
+                    assert_eq!(roles_of(&row), 3, "{shown}");
+                };
+                if tokio::spawn(check).await.is_err() {
+                    wrong.push(what);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A purged row answers a blob that is sent again without a number too, but it stays purged.
+#[tokio::test]
+async fn an_upload_onto_a_purged_row_does_not_bring_it_back() {
+    let server = Server::new();
+    let asset = Asset::new("purged and pushed");
+    asset.hold(&server).await;
+    let (chain, _) = moved(&asset, &[Action::Delete]);
+    announce_all(&server, &chain).await;
+    purge(&server, &asset).await;
+    let roles = [BlobRole::Provenance, BlobRole::Metadata, BlobRole::Original];
+    upload_anew(&server, &asset, &roles, true).await;
+    let live = row_of(&server.index, &asset).await;
+    let rebuilt = row_of(&*server.rebuilt().await, &asset).await;
+    assert_eq!(live.state, AssetState::Tombstoned);
+    assert_eq!(rebuilt.state, AssetState::Tombstoned);
+    assert_eq!(rebuilt.chain_head, live.chain_head);
+}
+
+/// How many roles `row` holds a blob of.
+fn roles_of(row: &AssetRow) -> usize {
+    roles(row)
+        .into_iter()
+        .map(|(role, _)| role)
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+/// The retention worker purges `asset`, and the index confirms it.
+async fn purge(server: &Server, asset: &Asset) {
+    use crate::ledger::rebuild::{PURGE, PURGED};
+    let owner = OwnerId::new(alice().to_string());
+    let event = |action: &str, sync_seq| LedgerEvent::Lifecycle {
+        asset_id: asset.asset_id().as_str().to_owned(),
+        action: action.to_owned(),
+        manifest_hash: None,
+        sync_seq,
+        album_seq: None,
+        terms: None,
+    };
+    let append = async |event| {
+        let entry = server
+            .ledger
+            .append(&owner, event, at(), server.signer.as_ref());
+        entry.await.expect("ledgered").core.seq
+    };
+    let entry = append(event(PURGE, None)).await;
+    let late = "2026-03-01T00:00:00Z".parse().expect("an instant");
+    let purged = server.index.purge(&asset.asset_id(), late).await;
+    assert!(matches!(purged, Ok(crate::index::PurgeOutcome::Purged(_))));
+    append(event(PURGED, Some(entry))).await;
+}

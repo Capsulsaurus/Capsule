@@ -1726,6 +1726,84 @@ fn alices_terms() -> DeleteTerms {
     DeleteTerms::by_owner(&OwnerId::new(alice().to_string()))
 }
 
+/// Upload the photo of `asset` anew, as the sessions of an ordinary push do for a row the index has
+/// not got: each blob in the order of `roles` with its own custody entry and its own answer. The
+/// last answer may be lost.
+async fn upload_anew(server: &Server, asset: &Asset, roles: &[BlobRole], is_answered: bool) {
+    use crate::index::{BlobOutcome, BlobRecord, PendingAsset};
+
+    let owner = OwnerId::new(alice().to_string());
+    let create = asset.create();
+    let now = crate::store::Clock::now(server.clock.as_ref());
+    let reserved = server.index.reserve(PendingAsset {
+        asset_id: asset.asset_id(),
+        owner_id: owner.clone(),
+        album_id: AlbumId::new(ALBUM),
+        protocol_version: PIN.to_owned(),
+        crypto_suite_id: 1,
+        created_by: UserId::new(alice().to_string()),
+        created_at: now,
+    });
+    reserved.await.expect("reserved");
+    let append = async |event| {
+        let entry = server
+            .ledger
+            .append(&owner, event, now, server.signer.as_ref());
+        entry.await.expect("ledgered");
+    };
+    for (nth, role) in roles.iter().enumerate() {
+        let bytes = match role {
+            BlobRole::Provenance => &create,
+            BlobRole::Metadata => &asset.metadata,
+            _ => &asset.original,
+        };
+        let address = server.store(bytes).await;
+        let is_record = *role == BlobRole::Provenance;
+        let upload_id = Uuid::now_v7().to_string();
+        append(LedgerEvent::Custody {
+            upload_id: upload_id.clone(),
+            asset_id: asset.asset_id().as_str().to_owned(),
+            blob_role: role.as_str().to_owned(),
+            content_hash: hash_bytes(bytes),
+            size: bytes.len() as u64,
+            manifest_sha256: is_record.then(|| hash_bytes(bytes)),
+            upload_user_id: alice().to_string(),
+            uploader_device: None,
+            received_at: now.to_string(),
+            reannounced: false,
+        })
+        .await;
+        let named = |bytes: &[u8]| ContentAddress::parse(&hash_bytes(bytes).to_hex()).ok();
+        let blob = BlobRecord {
+            role: *role,
+            address,
+            size: bytes.len() as u64,
+            manifest_sha256: is_record.then(|| hash_bytes(bytes)),
+            amk_version: is_record.then_some(0),
+            named: is_record.then(|| NamedBlobs {
+                original: named(&asset.original),
+                metadata: named(&asset.metadata),
+            }),
+            finalized_at: now,
+        };
+        let outcome = server.index.record_blob(&asset.asset_id(), blob).await;
+        let BlobOutcome::Recorded { row, minted } = outcome.expect("decided") else {
+            panic!("the row is new");
+        };
+        let position = minted.and(row.position());
+        if is_answered || nth + 1 < roles.len() {
+            append(LedgerEvent::Indexed {
+                upload_id,
+                asset_id: asset.asset_id().as_str().to_owned(),
+                sync_seq: position.map(|position| position.owner),
+                album_seq: position.map(|position| position.album),
+                receipt: None,
+            })
+            .await;
+        }
+    }
+}
+
 /// Ledger `record` as the ops route does before it asks the index, which then refused it or never
 /// answered: an op with no recorded position.
 async fn ledger_unanswered(server: &Server, asset: &Asset, record: &[u8]) {

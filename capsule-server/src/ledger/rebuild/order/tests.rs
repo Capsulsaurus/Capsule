@@ -102,6 +102,7 @@ impl Ledger {
             maker: None,
             refusal: None,
             at: None,
+            anew: false,
         });
         if let Some(answer) = answer {
             self.entries.numbered(answer);
@@ -323,4 +324,100 @@ fn a_retry_does_not_hide_what_was_tried_after_writes_entered_in_reverse() {
     ledger.op("c", &edit("b"), None);
     ledger.op("b", &edit("a"), Some(3));
     assert_eq!(ledger.decided().head().address, address("c"));
+}
+
+#[test]
+fn a_lost_record_is_placed_below_what_was_taken_after_it() {
+    let mut ledger = Ledger::created();
+    ledger.op("lost", &edit("create"), None);
+    ledger.op("a", &edit("lost"), Some(3));
+    ledger.op("delete", &core(Action::Delete, Some("a"), None), Some(4));
+    ledger.entries.purge(ledger.next + 1, None, true);
+    ledger.next += 1;
+    for entry in &mut ledger.entries.held[1..] {
+        entry.core = None;
+    }
+    // An index from before `a` came back, and gave out the number of `a` again.
+    ledger.op("b", &edit("lost"), Some(3));
+    assert_eq!(ledger.chain(), chain(&["create", "lost", "b"]));
+    assert_eq!(ledger.decided().state(&owner()).0, AssetState::Visible);
+}
+
+/// A row that was announced again brings its deletes as ops, which are answered after it. With the
+/// records gone, only their place between the announced records says they were not the last write.
+#[test]
+fn a_delete_in_an_announced_chain_is_not_the_last_write() {
+    let mut ledger = Ledger::created();
+    let add = |ledger: &mut Ledger, name: &str, core: &ManifestCore| {
+        ledger.add(name, core, Some(5), Some("again"));
+    };
+    add(&mut ledger, "create", &core(Action::Create, None, None));
+    ledger.op(
+        "delete",
+        &core(Action::Delete, Some("create"), None),
+        Some(5),
+    );
+    add(
+        &mut ledger,
+        "replace",
+        &core(Action::Replace, Some("delete"), None),
+    );
+    let last = ledger.next;
+    for entry in &mut ledger.entries.held[1..] {
+        entry.core = None;
+        let later = u64::from(entry.upload.is_none());
+        entry.answer = entry.answer.map(|answer| Answer {
+            seq: last + later,
+            ..answer
+        });
+    }
+    ledger.next = last + 2;
+    ledger.op("edit", &edit("replace"), Some(6));
+    ledger.entries.close();
+    assert_eq!(
+        ledger.chain(),
+        chain(&["create", "delete", "replace", "edit"])
+    );
+}
+
+#[test]
+fn a_restore_that_left_no_record_or_answer_keeps_the_photo_live() {
+    let build = |restored: bool| {
+        let mut ledger = Ledger::created();
+        ledger.op(
+            "delete",
+            &core(Action::Delete, Some("create"), None),
+            Some(2),
+        );
+        if restored {
+            let restore = core(Action::TrashRestore, Some("delete"), None);
+            ledger.op("restore", &restore, None);
+        }
+        ledger.op("lost", &edit("restore"), Some(4));
+        for entry in &mut ledger.entries.held[1..] {
+            entry.core = None;
+        }
+        ledger.op("edit", &edit("lost"), Some(5));
+        ledger
+    };
+    let state = |ledger: Ledger| ledger.decided().state(&owner()).0;
+    assert_eq!(state(build(true)), AssetState::Visible);
+    assert_eq!(state(build(false)), AssetState::Tombstoned);
+}
+
+/// A checkpoint stood for an edit the server never had. An older index then takes that edit.
+#[test]
+fn an_edit_a_checkpoint_stood_for_wins_when_an_older_index_takes_it() {
+    let mut ledger = Ledger::created();
+    ledger.op(
+        "checkpoint",
+        &core(
+            Action::MetadataUpdate,
+            Some("edit"),
+            Some(("create", &["edit"])),
+        ),
+        Some(3),
+    );
+    ledger.op("edit", &edit("create"), Some(2));
+    assert_eq!(ledger.decided().head().address, address("edit"));
 }

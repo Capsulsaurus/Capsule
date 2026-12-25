@@ -64,6 +64,8 @@ pub(super) struct Entry {
     pub(super) refusal: Option<Refusal>,
     /// When the server took it, for a lifecycle write.
     pub(super) at: Option<Timestamp>,
+    /// Whether it is a create that was uploaded again after the index had lost its row.
+    pub(super) anew: bool,
 }
 
 impl Entry {
@@ -73,6 +75,13 @@ impl Entry {
 
     fn checkpoint(&self) -> Option<&Checkpoint> {
         self.core.as_ref()?.checkpoint.as_ref()
+    }
+
+    /// Whether `blob` is the record or one of the blobs it names.
+    fn brings(&self, blob: &Hash32) -> bool {
+        let named = [&self.names.original, &self.names.metadata];
+        let mut named = named.into_iter().flatten();
+        self.key == *blob || named.any(|named| named.as_str() == blob.to_hex())
     }
 
     fn follows(&self, key: &Hash32) -> bool {
@@ -90,6 +99,10 @@ pub(super) struct Entries {
     uploads: BTreeMap<String, BTreeSet<Hash32>>,
     /// Every number the asset is known to have had, by any role, with the entry of the answer.
     numbers: Vec<Answer>,
+    /// The answer to each blob that custody was taken of.
+    blobs: Vec<(Hash32, Answer)>,
+    /// The custody entries of a blob that nothing answers, not even with a refusal.
+    unanswered: Vec<(Hash32, u64)>,
     /// The last retention purge the index confirmed.
     pub(super) purge: Option<u64>,
     /// The last one the index was asked for, confirmed or not, and when. The retention floor had
@@ -148,9 +161,75 @@ impl Entries {
         self.numbers.push(answer);
     }
 
+    /// Note the answer to custody of `blob`, after its entry was pushed when it is a record.
+    ///
+    /// The index numbers a row when the last blob it needs lands, and answers each one before that
+    /// without a number. A row that is there answers a blob it holds with its number, and a purged one
+    /// answers every blob without. So a create, and a blob it names, of which the first is answered
+    /// without a number and the other with one, are the upload of a row that the index did not have.
+    pub(super) fn answered(&mut self, blob: Hash32, answer: Answer) {
+        self.blobs.push((blob, answer));
+        let Some(number) = answer.number else {
+            return;
+        };
+        let create = (self.held.iter())
+            .rposition(|entry| entry.action() == Some(Action::Create) && entry.brings(&blob));
+        let Some(create) = create else {
+            return;
+        };
+        let known = |before: u64| {
+            let mut numbers = self.numbers.iter();
+            numbers.any(|known| known.seq < before && known.number.is_some())
+        };
+        // Since when the row was being uploaded: the last answer without a number to its other part.
+        let entry = &self.held[create];
+        let mut earlier = self.blobs.iter().rev().filter(|(other, given)| {
+            given.seq < answer.seq
+                && given.number.is_none()
+                && *other != blob
+                && entry.brings(other)
+        });
+        let begun = if entry.key == blob {
+            earlier.next().map(|(_, given)| given.seq)
+        } else {
+            earlier
+                .find(|(other, _)| *other == entry.key)
+                .map(|(_, given)| given.seq)
+        };
+        let Some(begun) = begun.filter(|begun| known(*begun)) else {
+            return;
+        };
+        // A purged row answered this part without a number too, and only then with the one it has.
+        let since = if entry.key == blob {
+            let last = self
+                .numbers
+                .iter()
+                .filter(|it| it.seq < begun && it.number.is_some());
+            last.map(|it| it.seq).max().unwrap_or(begun)
+        } else {
+            begun
+        };
+        let purged = self.blobs.iter().any(|(other, given)| {
+            *other == blob && given.number.is_none() && (since..answer.seq).contains(&given.seq)
+        });
+        if !purged {
+            let entry = &mut self.held[create];
+            entry.anew = true;
+            if let Some(answer) = &mut entry.answer {
+                answer.number = Some(number);
+            }
+        }
+    }
+
+    /// Note custody of `blob` that the ledger holds no answer to.
+    pub(super) fn left_open(&mut self, blob: Hash32, seq: u64) {
+        self.unanswered.push((blob, seq));
+    }
+
     /// Finish once every entry of the asset is here, before [`decide`](Self::decide).
     pub(super) fn close(&mut self) {
         self.join_announced();
+        self.find_lost_answer();
     }
 
     /// Make the deletes and restores of a row that was announced again part of that announcement.
@@ -178,6 +257,53 @@ impl Entries {
                     entry.answer = answer;
                 }
             }
+        }
+    }
+
+    /// Bring back a row that was uploaded again when only the last answer to that upload is missing.
+    ///
+    /// Every other part was answered without a number since the asset last had one, which a row that
+    /// is there never does. A purged row does, so after a purge the last answer alone could tell. The
+    /// row is then live: the bytes are here again, and a purge that was not needed can be made later.
+    fn find_lost_answer(&mut self) {
+        let create = (self.held.iter())
+            .rposition(|entry| entry.action() == Some(Action::Create) && !entry.anew);
+        let Some(create) = create else {
+            return;
+        };
+        let entry = &self.held[create];
+        let named = [&entry.names.original, &entry.names.metadata];
+        let named = named.into_iter().flatten();
+        let parts: Vec<Hash32> = (named.filter_map(|named| Hash32::from_hex(named.as_str()).ok()))
+            .chain([entry.key])
+            .collect();
+        let open = |part: &Hash32, since: u64| {
+            let mut open = self.unanswered.iter();
+            open.any(|(blob, seq)| blob == part && *seq > since)
+        };
+        let given = |part: &Hash32, since: u64| {
+            let mut blobs = self.blobs.iter();
+            blobs.any(|(blob, it)| blob == part && it.number.is_none() && it.seq > since)
+        };
+        let is_lost = parts.iter().any(|last| {
+            let left = self.unanswered.iter().filter(|(blob, _)| blob == last);
+            let Some(tried) = left.map(|(_, seq)| *seq).max() else {
+                return false;
+            };
+            let known = self.numbers.iter().filter(|it| it.number.is_some());
+            let Some(known) = known.map(|it| it.seq).filter(|seq| *seq < tried).max() else {
+                return false;
+            };
+            let mut others = parts.iter().filter(|part| *part != last);
+            parts.len() > 1 && others.all(|part| given(part, known) && !open(part, known))
+        });
+        if is_lost {
+            let entry = &mut self.held[create];
+            entry.anew = true;
+            entry.answer.get_or_insert(Answer {
+                seq: entry.seq,
+                number: None,
+            });
         }
     }
 
@@ -223,6 +349,23 @@ impl Entries {
             }
             let entry = &self.held[*at];
             let number = |at: usize| self.held[at].answer.map(|answer| answer.number);
+            // A lost record that was never answered is only known from what goes on from it.
+            let down = self.back_from(*at, &places);
+            if let Some(lost) = down.last().copied().filter(|last| last != at)
+                && self.held[lost].core.is_none()
+                && !self.is_whole(&self.held[lost])
+                && !down.contains(&before)
+                && !self.back_from(before, &places).contains(&lost)
+            {
+                // It was taken before what goes on from it, so it follows a record with a lower number.
+                let lower = self.back_from(before, &places).into_iter().find(|under| {
+                    let under = self.held[*under].answer;
+                    under.is_some_and(|it| Some(it.number) < number(*at))
+                });
+                if let Some(lower) = lower {
+                    places.after.insert(lost, lower);
+                }
+            }
             let is_create = entry.action() == Some(Action::Create);
             let with_before = entry.upload.is_some() && entry.upload == self.held[before].upload;
             let announced = entry.core.is_none() && self.is_whole(entry) && !with_before;
@@ -297,6 +440,9 @@ impl Entries {
     /// Whether `entry` is of a row that the index had lost: one that was announced again, which alone
     /// brings many blobs at once, or that was uploaded again.
     fn is_whole(&self, entry: &Entry) -> bool {
+        if entry.anew {
+            return true;
+        }
         let brought = entry.upload.as_ref().and_then(|it| self.uploads.get(it));
         brought.is_some_and(|blobs| blobs.len() > 1)
     }
@@ -338,6 +484,19 @@ impl Entries {
             // A lower number is an earlier write, unless it was sent after the head was answered.
             // Then an older index came back and gave the number out again.
             return answer.number >= last.number || entry.seq > last.seq;
+        }
+        // The head stands for it by a checkpoint and the ledger had not seen it, so it was sent to an
+        // older index. Any other record that the head goes back to was taken before the head.
+        let stood_for = || {
+            let ancestry = self.ancestry(head, places);
+            let mut runs = ancestry
+                .iter()
+                .filter_map(|key| self.record(key)?.checkpoint());
+            runs.any(|run| run.replaced.contains(&entry.key))
+        };
+        let of = &self.of[&entry.key];
+        if of.iter().all(|at| self.held[*at].seq > last.seq) && stood_for() {
+            return true;
         }
         // The row holds it already, so this answers a retry with a number the asset has had. A new
         // number is given only to a write, which an older index took again.
@@ -521,6 +680,9 @@ impl<'a> Decided<'a> {
         let set = self.below.iter().find(|entry| entry.state.is_some());
         let state =
             (set.and_then(|entry| entry.state)).map_or(AssetState::Visible, |(state, _)| state);
+        if self.purged.is_none() && self.may_be_restored() {
+            return (AssetState::Visible, None);
+        }
         // A purge the index confirmed found the asset in the trash, whatever is left to say so.
         let is_purged = self.purged.is_some() && set.is_none_or(|entry| !self.keeps(entry.seq));
         if state == AssetState::Visible && !is_purged {
@@ -536,6 +698,28 @@ impl<'a> Decided<'a> {
             .filter(|(purge, _)| is_purged || first.is_some_and(|entry| entry.seq < *purge));
         let floor = floor.or(elapsed.and_then(|(_, at)| at));
         (AssetState::Tombstoned, floor)
+    }
+
+    /// Whether a restore may have undone the delete that the state is read from: one that nothing
+    /// answered and whose record is lost, in a gap of the chain above the delete. The photo is then
+    /// live, because a photo that is wrongly in the trash is purged.
+    fn may_be_restored(&self) -> bool {
+        let at = self.below.iter().position(|entry| entry.state.is_some());
+        self.below[..at.map_or(0, |at| at + 1)]
+            .windows(2)
+            .any(|pair| {
+                let gap = pair[1].seq..pair[0].seq;
+                pair[0].core.is_none()
+                    && self.entries.held.iter().any(|entry| {
+                        entry.core.is_none()
+                            && entry.answer.is_none()
+                            && gap.contains(&entry.seq)
+                            && entry
+                                .state
+                                .is_some_and(|(state, _)| state == AssetState::Visible)
+                            && !self.taken.contains(&entry.key)
+                    })
+            })
     }
 
     /// The account that made the asset, as far as the server knows it.
@@ -652,8 +836,21 @@ impl<'a> Decided<'a> {
         let named = |of: fn(&NamedBlobs) -> &Option<ContentAddress>| {
             (self.below.iter()).find_map(|entry| of(&entry.names).clone())
         };
+        // Below a lost record may be another original, and the next record signs which one it was.
+        let mut signed = None;
+        let original = self.below.iter().find_map(|entry| {
+            let lost = entry.core.is_none();
+            signed = entry
+                .core
+                .as_ref()
+                .map(|core| core.ciphertext_hash)
+                .or(signed);
+            let next = signed.filter(|_| lost).map(|hash| hash.to_hex());
+            let next = next.and_then(|hash| ContentAddress::parse(&hash).ok());
+            entry.names.original.clone().or(next)
+        });
         NamedBlobs {
-            original: named(|names| &names.original),
+            original,
             metadata: named(|names| &names.metadata),
         }
     }

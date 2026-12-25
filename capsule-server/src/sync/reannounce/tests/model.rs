@@ -567,6 +567,10 @@ impl Model {
         {
             return;
         }
+        if self.rng.below(3) == 0 {
+            self.upload_anew().await;
+            return;
+        }
         let at = self.rng.pick(self.chain.len());
         for hash in [self.chain[at], self.chain[0]] {
             for held in self.chain_of(hash) {
@@ -606,6 +610,29 @@ impl Model {
         self.log.push(format!("backup {}", self.backups.len()));
         let backup = Box::new(self.server.index.backup());
         self.backups.push((backup, self.purged));
+    }
+
+    /// A device pushes the photo as it did the first time, and the server may stop before it ledgers
+    /// the last answer.
+    async fn upload_anew(&mut self) {
+        let mut roles = vec![BlobRole::Provenance, BlobRole::Metadata, BlobRole::Original];
+        let first = self.rng.pick(roles.len());
+        roles.swap(0, first);
+        let is_answered = self.rng.below(4) != 0;
+        self.log
+            .push(format!("upload anew {roles:?} answered={is_answered}"));
+        upload_anew(&self.server, &self.asset, &roles, is_answered).await;
+        let create = self.chain[0];
+        self.taken.insert(create);
+        self.purged = false;
+        self.unpurged = false;
+        self.unconfirmed = false;
+        if is_answered {
+            self.decided(create);
+        } else {
+            self.open.insert(create);
+            self.uncertain = true;
+        }
     }
 
     /// The retention worker purges, and may stop before it confirms that.
@@ -972,4 +999,45 @@ async fn a_rebuild_equals_the_live_row_whatever_the_history() {
         }
     }
     assert!(failed.is_empty(), "each printed its history: {failed:?}");
+}
+
+/// Histories of 40 steps that a rebuild once got wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_equals_the_live_row_where_it_once_did_not() {
+    let seeds = [19, 23, 109, 920, 967, 1495, 1552, 3131];
+    let histories = seeds.map(|seed| tokio::spawn(run(seed, 40)));
+    for history in histories {
+        history.await.expect("it printed its history");
+    }
+}
+
+/// The history of seed 1834 of the model as it was, at 30 steps: a replace whose answer was lost, and
+/// after it an edit, a delete and a purge that let go of them all. An index from right after the
+/// replace comes back and takes an edit on it. That edit goes on from before the delete, so the photo
+/// is live and keeps its original.
+#[tokio::test]
+async fn a_lost_replace_is_not_placed_over_a_delete_that_came_after_it() {
+    let mut model = Model::new(1834).await;
+    let tip = model.chain[0];
+    let replace = model.act(tip, Action::Replace).await;
+    model.chain.push(replace);
+    model.send(replace, Fate::BeforePosition).await;
+    model.back_up();
+    let edit = model.act(replace, Action::MetadataUpdate).await;
+    model.send(edit, Fate::Answered).await;
+    let delete = model.act(edit, Action::Delete).await;
+    model.send(delete, Fate::Answered).await;
+    model.purge(Fate::Answered).await;
+    model.collect().await;
+    model.put_back(1);
+    let again = model.act(replace, Action::MetadataUpdate).await;
+    model.send(again, Fate::Answered).await;
+
+    let live = model.live().await;
+    let rebuilt = row_of(&*model.server.rebuilt().await, &model.asset).await;
+    assert_eq!(rebuilt.chain_head, Some(again));
+    assert_eq!(rebuilt.state, AssetState::Visible, "{rebuilt:#?}");
+    assert_eq!(live.state, AssetState::Visible);
+    let original = address_of(model.core(replace).ciphertext_hash).expect("an address");
+    assert!(rebuilt.references().any(|held| *held == original));
 }

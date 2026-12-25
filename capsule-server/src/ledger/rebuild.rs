@@ -814,6 +814,26 @@ impl Replay<'_> {
     }
 }
 
+/// Fold one custody entry into its asset's facts.
+async fn accumulate(
+    replay: &Replay<'_>,
+    asset: &AssetId,
+    record: &Custody,
+    facts: &mut Accumulated,
+    report: &mut OwnerReport,
+    named: &mut BTreeSet<ContentAddress>,
+) -> Result<(), RebuildError> {
+    take_custody(replay, asset, record, facts, report, named).await?;
+    if let Some(answer) = answer_to(record) {
+        facts.entries.answered(record.content_hash, answer);
+    } else if record.resolution == Resolution::Unresolved {
+        facts
+            .entries
+            .left_open(record.content_hash, record.ledger_seq);
+    }
+    Ok(())
+}
+
 /// The index's answer to custody, when the ledger has one.
 fn answer_to(record: &Custody) -> Option<Answer> {
     let Resolution::Indexed { sync_seq, .. } = record.resolution else {
@@ -825,8 +845,8 @@ fn answer_to(record: &Custody) -> Option<Answer> {
     })
 }
 
-/// Fold one custody entry into its asset's facts.
-async fn accumulate(
+/// Record custody of one blob, whatever the index answered.
+async fn take_custody(
     replay: &Replay<'_>,
     asset: &AssetId,
     record: &Custody,
@@ -1002,6 +1022,7 @@ fn entry_of(seq: u64, key: Hash32, address: ContentAddress, core: Option<Manifes
         linked: true,
         refusal: None,
         at: None,
+        anew: false,
         core,
     }
 }
