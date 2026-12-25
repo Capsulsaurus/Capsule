@@ -41,8 +41,8 @@ use super::decode::{
 use super::derivative::jxl_distance;
 use super::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratorStanding,
-    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, generate_still_derivatives,
-    still_generator, still_standing,
+    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode,
+    generate_still_derivatives, still_generator, still_standing,
 };
 use super::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 use super::error::{FormatOp, MediaError};
@@ -4589,75 +4589,117 @@ fn a_panicking_encoder_is_caught_like_a_panicking_decoder() {
 
 // ── The generator ────────────────────────────────────────────────────────────
 
-/// What each role and format comes out as from one frame. A difference means that the code or the
-/// settings changed: raise [`STILL_GENERATOR_VERSION`], or give the pair its next row of
-/// parameters, and record the new values here.
+/// Smooth ground with hard edges and fine texture, so that a change of quality shows.
+fn textured(width: u32, height: u32) -> RgbaImage {
+    let mut frame = gradient(width, height);
+    for (i, px) in frame.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        if x / 40 % 2 == y / 40 % 2 {
+            px[0] = px[0].wrapping_add((x * 7 + y * 13) as u8);
+            px[1] ^= (x * y) as u8 & 0x3F;
+        }
+    }
+    frame
+}
+
+/// What each row of settings comes out as from one frame, which for the capped preview is a wider
+/// one. A difference means that the code or the settings changed: raise [`STILL_GENERATOR_VERSION`],
+/// or give the pair its next row of parameters, and record the new values here.
 ///
 /// AVIF comes from integer code, so its bytes are compared. libjxl picks its code by the processor,
 /// so a JXL is held to its length within one part in a hundred and to its picture's average within
 /// one level.
+///
+/// The app build makes the capped preview and the other one does not, but both check its bytes.
 #[test]
 fn each_derivative_is_its_golden() {
-    let golden = |tier, format| match (STILL_GENERATOR_VERSION, tier, format) {
-        (1, DerivativeTier::Thumbnail, DerivativeFormat::Avif) => (
+    let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
+        (1, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
             14_936,
             "1547051d3f77b21792844bb545d83c1ea6fb1d827bce98fab6d00186dd8e9d0f",
             0,
         ),
-        (1, DerivativeTier::Preview, DerivativeFormat::Avif) => (
+        (1, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
+            273_038,
+            "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
+            0,
+        ),
+        (1, DerivativeTier::Preview, DerivativeFormat::Avif, 2) => (
             32_604,
             "3e4eff549f5ea503265215143de336124b3a935c40ffb1da4135b28602f883af",
             0,
         ),
-        (1, DerivativeTier::Thumbnail, DerivativeFormat::Jxl) => (3_243, "", 15_942),
-        (1, DerivativeTier::Preview, DerivativeFormat::Jxl) => (10_935, "", 15_938),
+        (1, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
+        (1, DerivativeTier::Preview, DerivativeFormat::Jxl, 1) => (10_935, "", 15_938),
         other => panic!("{other:?} has no golden: record one"),
     };
     let mean = |image: &RgbaImage| {
         let sum: u64 = image.rgba.iter().map(|v| u64::from(*v)).sum();
         (sum * 100 / image.rgba.len() as u64) as i64
     };
-    // Smooth ground with hard edges and fine texture, so that a change of quality shows.
-    let mut frame = gradient(320, 200);
-    for (i, px) in frame.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (i as u32 % 320, i as u32 / 320);
-        if x / 40 % 2 == y / 40 % 2 {
-            px[0] = px[0].wrapping_add((x * 7 + y * 13) as u8);
-            px[1] ^= (x * y) as u8 & 0x3F;
+    let mut changed = Vec::new();
+    let mut check_avif = |tier, params, bytes: &[u8]| {
+        let (len, digest, _) = golden(tier, DerivativeFormat::Avif, params);
+        let address = crate::crypto::hash::hash_bytes(bytes).to_hex();
+        if (bytes.len(), address.as_str()) != (len, digest) {
+            let found = bytes.len();
+            changed.push(format!("{tier} avif {params}: {found} bytes, {address}"));
         }
+    };
+
+    let wide = textured(3200, 200);
+    let (preview, avif) = (DerivativeTier::Preview, DerivativeFormat::Avif);
+    let capped = encode(&downscale_rgba8(&wide, 3072), avif, preview).expect("it encodes");
+    check_avif(preview, 1, &capped);
+    if preview.max_long_edge().is_some() {
+        let made = generate(&wide, &png_bytes(&wide)).generated;
+        let made = made
+            .iter()
+            .find(|it| (it.tier, it.format) == (preview, avif));
+        let made = made.expect("a source over the cap has a preview");
+        assert_eq!(made.bytes, capped, "the preview is held to 3072 px");
+        let params = made.manifest.core.generator.map(|it| it.params);
+        assert_eq!(params, Some(1));
     }
+
+    let frame = textured(320, 200);
     let made = generate(&frame, &png_bytes(&frame)).generated;
     assert!(!made.is_empty());
-    let mut changed = Vec::new();
-    for derivative in made {
+    let mut pictures = Vec::new();
+    // A tier the source is within the cap of is the `original` marker, which has no bytes.
+    for derivative in made
+        .iter()
+        .filter(|it| it.format != DerivativeFormat::Original)
+    {
         let (tier, format) = (derivative.tier, derivative.format);
-        let (len, digest, average) = golden(tier, format);
         let core = &derivative.manifest.core;
-        assert_eq!(core.generator, still_generator(tier, format));
+        let generator = core.generator.expect("it names its generator");
+        assert_eq!(Some(generator), still_generator(tier, format));
         assert_eq!(still_standing(core), Some(GeneratorStanding::Current));
-        let found = derivative.bytes.len();
         if format == DerivativeFormat::Avif {
-            let address = crate::crypto::hash::hash_bytes(&derivative.bytes).to_hex();
-            if (found, address.as_str()) != (len, digest) {
-                changed.push(format!("{tier} {format}: {found} bytes, {address}"));
-            }
+            check_avif(tier, generator.params, &derivative.bytes);
             continue;
         }
+        let (len, _, average) = golden(tier, format, generator.params);
+        let found = derivative.bytes.len();
         let picture = RawshiftDecoder
             .decode(&derivative.bytes, "jxl")
             .expect("our own JXL decodes");
         let seen = mean(&picture.image);
         if found.abs_diff(len) * 100 > len || (seen - average).abs() > 100 {
-            changed.push(format!("{tier} {format}: {found} bytes, average {seen}"));
+            pictures.push(format!("{tier} {format}: {found} bytes, average {seen}"));
         }
     }
+    changed.extend(pictures);
     assert!(changed.is_empty(), "the output changed: {changed:#?}");
 }
 
 /// A build replaces only what it knows to be older. What it does not list may be newer.
 #[test]
 fn a_preview_at_full_resolution_is_never_outdated_by_a_capped_one() {
-    let made = generate(&gradient(300, 300), &png_bytes(&gradient(300, 300)));
+    // Over the app build's cap, so that both builds encode a preview of it.
+    let wide = gradient(3200, 64);
+    let made = generate(&wide, &png_bytes(&wide));
     let preview = made.generated.iter().find(|derivative| {
         derivative.tier == DerivativeTier::Preview && derivative.format == DerivativeFormat::Avif
     });

@@ -535,7 +535,7 @@ pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaErr
 /// it would be the worst possible place for that default to win. Passing empty metadata means
 /// the source's block is never even read. A test asserts the absence rather than trusting this
 /// comment.
-fn encode(
+pub(super) fn encode(
     frame: &RgbaImage,
     format: DerivativeFormat,
     tier: DerivativeTier,

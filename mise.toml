@@ -212,6 +212,9 @@ run = [
 [tasks.test-rust]
 run = [
   "cargo nextest run --locked --workspace",
+  # The media code of the app build, which `--workspace` never tests: capsule-cli turns
+  # `media-linked-codecs` on for it, and the two builds make different previews.
+  "cargo nextest run --locked -p capsule-core --lib media::",
   "cargo nextest run --locked -p capsule-sdk --features ffi",
   "cargo nextest run --locked -p capsule-sdk --features http3",
   "cargo test --locked --doc -p capsule-i18n",
