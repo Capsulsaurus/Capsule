@@ -85,3 +85,11 @@ fn the_journal_reads_back_in_order() {
     let read: Vec<_> = run.entries().unwrap();
     assert_eq!(read, [json!({"n": 0}), json!({"n": 1}), json!({"n": 2})]);
 }
+
+#[test]
+fn too_little_free_space_and_too_much_used_are_refused() {
+    assert!(judge_space(FREE_FLOOR, DISK_CEILING).is_ok());
+    for (free, used) in [(FREE_FLOOR - 1, 0), (FREE_FLOOR, DISK_CEILING + 1)] {
+        assert_eq!(judge_space(free, used).unwrap_err().reason, Reason::NoSpace);
+    }
+}

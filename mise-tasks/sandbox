@@ -65,14 +65,16 @@ build_images() {
     } >"$log" 2>&1 || fail 20 image_build_failed "see $log"
 }
 
+# shellcheck disable=SC2016 # the builder's shell expands it
 build_tool() {
     builder -v "$root:/src:ro" -v "$state/tool:/out" localhost/capsule-sandbox-builder \
         sh -c 'export RUSTUP_TOOLCHAIN=$RUST_VERSION && cd /src && cargo build --release --locked -p capsule-sandbox \
-            && cp /target/release/capsule-sandbox /out/capsule-sandbox' \
+            && cp /target/release/capsule-sandbox /out/new && mv /out/new /out/capsule-sandbox' \
         </dev/null >"$log" 2>&1 || fail 20 tool_build_failed "see $log"
 }
 
 # Builds one revision's binaries and prints the directory name they are under.
+# shellcheck disable=SC2016 # the builder's shell expands it
 build_revision() {
     local commit out
     commit="$(git -C "$root" rev-parse --verify --quiet "$1^{commit}")" || fail 21 unknown_revision "no such revision"
@@ -119,6 +121,26 @@ confined=(
     -v "$state:/state" -v "$state/tool:/tool:ro"
 )
 
+# Starts the container, once.
+start() {
+    local minutes
+    ready
+    minutes="${CAPSULE_SANDBOX_MINUTES:-180}"
+    if ! podman container exists "$name"; then
+        # The container's own limit ends a run whose tool has died; the tool's ends it cleanly
+        # a little earlier (rule B3).
+        podman run -d --rm --init --name "$name" "${confined[@]}" \
+            --security-opt label=disable --security-opt "seccomp=$state/seccomp.json" \
+            --sysctl net.vsock.child_ns_mode=local --device /dev/kvm --device /dev/vhost-vsock \
+            --timeout "$((minutes * 60 + 120))" --memory 18g \
+            localhost/capsule-sandbox-runner \
+            unshare --user --map-current-user --net /tool/capsule-sandbox hold --minutes "$minutes" >/dev/null \
+            || fail 22 container_failed "podman could not start the container"
+        podman exec "$name" sandbox-enter --ready </dev/null \
+            || fail 22 container_failed "the container started and the tool in it did not"
+    fi
+}
+
 case "$verb" in
     context)
         cargo run --locked -q --manifest-path "$root/Cargo.toml" -p capsule-sandbox -- context "$@"
@@ -138,21 +160,7 @@ case "$verb" in
         printf '{"ok":true,"verb":"build","data":{"revision":"%s"}}\n' "$commit"
         ;;
     up)
-        ready
-        hours="${CAPSULE_SANDBOX_HOURS:-2}"
-        if ! podman container exists "$name"; then
-            # The container's own limit ends a run whose tool has died; the tool's ends it cleanly
-            # a little earlier (rule B3).
-            podman run -d --rm --init --name "$name" "${confined[@]}" \
-                --security-opt label=disable --security-opt "seccomp=$state/seccomp.json" \
-                --sysctl net.vsock.child_ns_mode=local --device /dev/kvm --device /dev/vhost-vsock \
-                --timeout "$((hours * 3600 + 120))" --memory 18g \
-                localhost/capsule-sandbox-runner \
-                unshare --user --map-current-user --net /tool/capsule-sandbox hold --hours "$hours" >/dev/null \
-                || fail 22 container_failed "podman could not start the container"
-            podman exec "$name" sandbox-enter --ready </dev/null \
-                || fail 22 container_failed "the container started and the tool in it did not"
-        fi
+        start
         podman exec "$name" sandbox-enter up "$@" </dev/null
         ;;
     down)
@@ -180,6 +188,30 @@ case "$verb" in
         podman container exists "$name" || fail 23 not_up "run up first"
         commit="$(build_revision "$revision")" || { echo "$commit"; exit 21; }
         podman exec "$name" sandbox-enter install --revision "$commit" "${rest[@]}" </dev/null
+        ;;
+    scenario)
+        # Its builds are made here, as for `install`, and it starts a run of its own.
+        revision=HEAD previous='' rest=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --revision) revision="${2:?a revision}"; shift 2 ;;
+                --previous) previous="${2:?a revision}"; shift 2 ;;
+                drill* | upgrade*)
+                    # The newest build of the list, unless another one is named.
+                    [ -n "$previous" ] || previous="$(sed -n 's/^\([0-9a-f]\{40\}\) .*/\1/p' \
+                        "$root/capsule-sandbox/previous-builds.txt" | tail -1)"
+                    rest+=("$1"); shift ;;
+                *) rest+=("$1"); shift ;;
+            esac
+        done
+        commit="$(build_revision "$revision")" || { echo "$commit"; exit 21; }
+        rest+=(--revision "$commit")
+        if [ -n "$previous" ]; then
+            commit="$(build_revision "$previous")" || { echo "$commit"; exit 21; }
+            rest+=(--previous "$commit")
+        fi
+        start
+        podman exec "$name" sandbox-enter scenario "${rest[@]}" </dev/null
         ;;
     put)
         podman container exists "$name" || fail 23 not_up "run up first"

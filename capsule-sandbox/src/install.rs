@@ -25,7 +25,7 @@ fn programs(role: Role) -> (&'static str, &'static [&'static str]) {
 /// The settings that make a client use `server`, for every session of its person.
 fn client_environment(server: &Spec) -> String {
     format!(
-        "PATH=/data/home/bin:/usr/local/bin:/usr/bin:/bin\n\
+        "PATH=/data/home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n\
          LANG=C.UTF-8\n\
          CAPSULE_ENDPOINT=https://{}\n\
          CAPSULE_CA_FILE=/etc/sandbox/tls/authority.crt\n",
@@ -49,6 +49,9 @@ pub fn install(
             Reason::Usage,
             "nothing is installed on the router",
         ));
+    }
+    if guest.role == Role::Server {
+        machine.root(guest, "install -d -o person -g person /data/server")?;
     }
     let from = machine.state.path("builds").join(revision);
     let mut binaries = BTreeMap::new();

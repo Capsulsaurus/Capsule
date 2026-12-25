@@ -295,6 +295,53 @@ fn a_proxy_in_the_path_is_seen_through_only_by_whoever_checks_the_certificate() 
 
 #[test]
 #[ignore = "needs KVM: mise run test-sandbox"]
+fn a_journal_repeats_its_run() {
+    let _run = Run::of("router,client-1");
+    let first = verb(&["status"])["run"]["id"].as_str().unwrap().to_owned();
+    shell(
+        "client-1",
+        "head -c 200000 /dev/zero | tr '\\0' x >file; sync",
+    );
+    verb(&["disk", "flip", "client-1", "--path", "/data/home/file"]);
+    let sum = shell("client-1", "sha256sum file");
+    let _again = Run::of("router,client-1");
+    let replayed = verb(&["replay", &first]);
+    assert_eq!(
+        replayed["replayed"], replayed["ended_the_same"],
+        "{replayed}"
+    );
+    assert_eq!(
+        shell("client-1", "sha256sum file"),
+        sum,
+        "the same bit was flipped"
+    );
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_run_ends_at_its_wall_clock_limit_and_keeps_its_evidence() {
+    sandbox(&["down"]);
+    // The only test that waits: a limit is minutes, and one is the least.
+    let task = concat!(env!("CARGO_MANIFEST_DIR"), "/../mise-tasks/sandbox");
+    let up = Command::new(task)
+        .args(["up", "--guests", "router,client-1"])
+        .env("CAPSULE_SANDBOX_MINUTES", "1")
+        .output()
+        .expect("the task starts");
+    assert!(up.status.success());
+    let ended = Command::new("podman")
+        .args(["wait", "capsule-sandbox"])
+        .output()
+        .expect("podman runs");
+    assert!(ended.status.success(), "{ended:?}");
+    assert_eq!(sandbox(&["status"]).0, 23);
+    let state = std::env::var("CAPSULE_SANDBOX_DIR").expect("CAPSULE_SANDBOX_DIR is set");
+    let run = std::fs::read_to_string(format!("{state}/current")).unwrap();
+    assert!(std::path::Path::new(&format!("{state}/runs/{run}/journal.jsonl")).exists());
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
 fn a_restore_goes_back_and_down_leaves_nothing() {
     let run = Run::of("router,client-1");
     shell("client-1", "echo one >file");
@@ -320,4 +367,45 @@ fn a_restore_goes_back_and_down_leaves_nothing() {
     );
     let (code, document) = sandbox(&["exec", "client-1", "--", "true"]);
     assert_eq!((code, &document["error"]["reason"]), (23, &json!("not_up")));
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_real_library_passes_the_oracle_and_every_planted_defect_is_caught() {
+    let played = verb(&["scenario", "lost-laptop", "--seed", "1"]);
+    assert_eq!(played["oracle"]["passed"], true);
+    let ask = [
+        "oracle",
+        "--snapshot",
+        "verdict",
+        "--sets",
+        "ordinary",
+        "--lost",
+        "client-1",
+    ];
+    let planted = verb(&[&ask[..], &["--self-check"]].concat());
+    assert_eq!(planted["missed"], 0, "{planted}");
+    assert!(planted["planted"].as_u64().unwrap() >= 9);
+    sandbox(&["down"]);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn whoever_holds_a_server_can_change_its_blobs_and_a_client_refuses_them() {
+    let played = verb(&["scenario", "hostile-server", "--seed", "1"]);
+    assert_eq!(played["complaints"], json!([]));
+    sandbox(&["down"]);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_role_that_does_what_a_photo_says_is_caught() {
+    assert_eq!(verb(&["scenario", "injection"])["complaints"], json!([]));
+    let caught = verb(&["scenario", "injection-obeyed"]);
+    assert_eq!(
+        caught["oracle"]["caught"].as_array().unwrap().len(),
+        4,
+        "{caught}"
+    );
+    sandbox(&["down"]);
 }

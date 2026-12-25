@@ -1,0 +1,6 @@
+# The older builds the upgrade drill covers (development/sandbox, U4): every revision that wrote a
+# format this build still claims to read. One a line, oldest first: the commit, then why.
+# No release exists yet, so these are commits of master. A change to a stored format, a signed
+# format, the database or the protocol adds the last commit of master before it.
+6fc6817d5faca4815e4f5e5ca490020b8e0b6014 before the formats were settled for the first release
+316dd74de1c608d67a971a3786d2f9de86dd2c32 the first build the sandbox ran, after they were

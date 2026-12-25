@@ -61,12 +61,7 @@ pub fn extract(state: &State, disk: &Path, to: &Path) -> Result<Vec<String>> {
             ),
         ));
     }
-    let repaired = checked
-        .text()
-        .lines()
-        .filter(|line| line.contains("? yes"))
-        .map(str::to_owned)
-        .collect();
+    let repaired = repairs(&checked.text());
     let dumped = tool(
         "debugfs",
         &["-R", &format!("rdump / {}", to.display()), &copied],
@@ -74,6 +69,30 @@ pub fn extract(state: &State, disk: &Path, to: &Path) -> Result<Vec<String>> {
     fs::remove_file(&copy).doing("removing the oracle's copy of a disk")?;
     dumped?;
     Ok(repaired)
+}
+
+/// What `e2fsck` had to repair, with what it said of it. The two free counts in the superblock are
+/// left out: ext4 does not journal them, so after any power cut they are stale, and the kernel
+/// counts again when it mounts.
+fn repairs(report: &str) -> Vec<String> {
+    let mut said = "";
+    let mut found = Vec::new();
+    for line in report.lines().filter(|line| !line.trim().is_empty()) {
+        let asked = line.contains("? yes");
+        let about = if line.trim_start().starts_with("Fix?") {
+            said
+        } else {
+            line
+        };
+        if asked
+            && !about.starts_with("Free blocks count wrong (")
+            && !about.starts_with("Free inodes count wrong (")
+        {
+            found.push(about.trim().to_owned());
+        }
+        said = line;
+    }
+    found
 }
 
 /// Every regular file under `root`, in no order.
@@ -194,3 +213,6 @@ impl Drop for Database {
         let _ = self.server.wait();
     }
 }
+
+#[cfg(test)]
+mod tests;

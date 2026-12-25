@@ -6,12 +6,14 @@ audit:
   date: 2026-12-23
   digest: sha256:33d19d46460ea7e4401a75f24ff537913e902736189e6ff69d4bef3198df9cb7
   basis: sha256:fcec53443182b79751431aef1e6bb45a83b659085898bc6e4ded6c9fbd21dcf1
-governs: none # nothing is built; the tool adds its own directory here
+governs:
+  - capsule-sandbox/**
+  - mise-tasks/sandbox
 ---
 
 The unit and end-to-end suites cannot lose power, move a clock by ninety days, tear a disk write or put a hostile server
 between two real clients. The sandbox does, on one Linux machine, with the binaries that ship. This page is the
-requirements an implementer builds against. None of it is built. Why virtual machines is in
+contract of `mise run sandbox`, and `mise run sandbox -- context` prints how to use it. Why virtual machines is in
 :adr[0039].
 
 ## Threat
@@ -24,7 +26,7 @@ the first from reaching the second, and must not let a compromised guest decide 
 
 ```mermaid title="Topology"
 flowchart LR
-  agent[Agent]:::external -->|JSON commands| tool[Sandbox tool on the host]:::accent
+  agent[Agent]:::external -->|JSON commands| tool[Sandbox tool in a container]:::accent
   tool -->|vsock| a[server-a]:::server
   tool -->|vsock| b[server-b]:::server
   tool -->|vsock| c1[client-1]:::client
@@ -34,25 +36,43 @@ flowchart LR
   b --- r
   c1 --- r
   c2 --- r
-  tool --> oracle[Oracle on the host]:::store
+  tool --> oracle[Oracle in the container]:::store
 ```
 
 **Machines.** Two servers, so that federation is real, each with its own PostgreSQL. Two or three clients, each a device
 with its own home directory. One router that every packet crosses, where the network is shaped, cut or tampered with.
 
+**Where it runs.** `mise-tasks/sandbox` builds the images and the binaries, starts one container and hands each verb to
+the tool inside it. QEMU, the tool and the oracle all run there, as an ordinary user with no capability, no network and a
+read-only root, so nothing is installed on the host and no setting of it changes. Three things are looser than podman's
+defaults, each because the design cannot work without it:
+
+| What                                                      | Why                                                                                                                             |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--security-opt label=disable`                            | SELinux refuses `/dev/vhost-vsock` to every confined container type                                                             |
+| The packaged seccomp profile without its one `AF_VSOCK` rule | It refuses the socket the control channel is made of                                                                         |
+| `--sysctl net.vsock.child_ns_mode=local`                  | The guests' namespace gets a vsock of its own. In the host's, a guest that dials context 2 reaches whatever listens there: its sshd answered |
+
+The tool refuses to start a guest in a namespace that shares its vsock with the host.
+
 **Networking.** The guests share a private segment made of QEMU sockets, so mDNS discovery works and no host privilege
 is needed. There is no route out. Control goes over vsock and never over that segment, so a cut network cannot lose
 the machine.
 
-**State.** Guests boot from a pinned base image through copy-on-write overlays. A scenario starts from a named snapshot,
-so a round costs a restore rather than a boot.
+**State.** Guests boot from a pinned base image through copy-on-write overlays. A snapshot is a copy of every guest's
+disks, all of one moment, and shares blocks with them where the file system can. A restore copies them back and boots,
+which takes seconds; no memory is kept, since a guest's clock and connections would then be of another time.
+
+**Faults.** Power cuts and disk errors are made by QEMU, below the guest. Its log of the data disk's writes has the format
+of the kernel's dm-log-writes, and the tool replays it itself. The kernel's own target holds back the writes that no
+flush followed until the next one comes, and those are what a power cut is about.
 
 **The context file.** An agent is given one file, about two hundred lines, that the tool prints: what the machines are,
 every verb with its arguments and one example, the output format, and the role it is playing.
 
 ## Rules
 
-:::rules[Isolation]{complete planned="#1555"}
+:::rules[Isolation]{complete}
 
 I1. A guest has no route to the host's network or the internet. Packages enter in the image, built beforehand.
 
@@ -71,7 +91,7 @@ context file or a command.
 
 :::
 
-:::rules[Resources]{complete planned="#1555"}
+:::rules[Resources]{complete}
 
 B1. All guests together use at most 16 GiB of memory, 8 cores and 40 GB of disk.
 
@@ -84,7 +104,7 @@ B4. `down` leaves nothing running, and `clean` removes only what a manifest in t
 
 :::
 
-:::rules[Control]{complete planned="#1555"}
+:::rules[Control]{complete}
 
 C1. Every verb takes flags and prints one JSON document. It never prompts, and it fails with a distinct exit code and a
 machine-readable reason.
@@ -92,7 +112,8 @@ machine-readable reason.
 C2. Output is bounded. Anything longer goes to a file, and the document names the file and its first lines.
 
 C3. The verbs are: `up`, `down`, `clean`, `status`, `context`, `snapshot`, `restore`, `exec`, `put`, `get`, `net`, `power`,
-`disk`, `clock`, `install`, `capture`, `oracle` and `report`. A verb is idempotent, or says that it is not.
+`disk`, `clock`, `corpus`, `install`, `capture`, `oracle`, `report`, `scenario` and `replay`. A verb is idempotent, or says
+that it is not.
 
 C4. `exec` runs as an ordinary user with a deadline, and returns the exit code, both streams and the duration. It can
 allocate a terminal, since some commands still need one.
@@ -104,14 +125,14 @@ C6. `context` is generated from the verb definitions, and a test fails when it a
 
 :::
 
-:::rules[Faults]{complete planned="#1556"}
+:::rules[Faults]{complete}
 
 F1. Faults are injected from outside the binaries. The build under test has no test hooks.
 
 F2. `power cut` stops a guest with no chance to flush. The data disk is a device that can be replayed to any point in
-its write order (dm-log-writes), so the state after a cut includes lost and reordered unflushed writes.
+its write order (its log has the format of dm-log-writes), so the state after a cut includes lost and reordered unflushed writes.
 
-F3. `disk` can return errors for reads, writes or flushes (dm-flakey), fill the filesystem, flip bits in a stored blob
+F3. `disk` can return errors for reads, writes or flushes, fill the filesystem, flip bits in a stored blob
 and make the device read-only.
 
 F4. `clock` sets one guest's time, forwards or backwards, or makes it drift, without touching the others.
@@ -140,9 +161,9 @@ the repository.
 
 :::
 
-:::rules[Oracle]{complete planned="#1557"}
+:::rules[Oracle]{complete}
 
-O1. The oracle runs on the host, reads guest disks from a snapshot and never asks a guest to judge itself.
+O1. The oracle runs beside the tool, outside every guest, reads guest disks from a snapshot and never asks a guest to judge itself.
 
 O2. It knows the corpus. After a scenario, every original is byte-equal in some place its user can still reach, or the
 scenario says that the user destroyed it.
@@ -195,11 +216,46 @@ confirmations as flags, prints one `--json` document, and says by its exit statu
 ([](/reference/cli/)). `capsule doctor` and `capsule-server doctor` say what is left to repair. Some flows still have no
 command, and their issues come before the scenarios that need them.
 
+## What the oracle cannot see
+
+It holds no album key. So it checks a manifest's device signature and not its write signature, and it says nothing of
+the plaintext of what a server stores: a photo counts as kept once a client has it back. It searches a server for
+pieces of each original, and not for every byte, and it does not know the keys a client made for itself. Those limits are
+of what it checks, and no check that it does name passes without having run.
+
 ## Validation
 
 The sandbox is accepted when each oracle check has caught a defect planted for it, each fault verb has been shown to
 take effect by a program that does not use Capsule, a guest has been shown unable to reach the host, and a fresh
 agent with only the context file has finished the first scenario.
+
+`mise run test-sandbox` runs the tests in `capsule-sandbox/tests/machines.rs`. They need KVM, so CI does not run them, and
+whoever changes the sandbox does. The rest are unit tests, which CI runs.
+
+- :rule[I1]: `capsule-sandbox/tests/machines.rs::a_guest_reaches_its_neighbours_and_neither_the_host_nor_the_internet`.
+- :rule[I2]: `capsule-sandbox/src/guest/tests.rs::no_host_directory_is_mounted_in_a_guest`, `capsule-sandbox/src/guest/tests.rs::no_guest_has_a_network_that_leads_out`.
+- Not tested: :rule[I4], because no test here can become root. Both the task and the tool ask for the user's id first.
+- :rule[I3]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` looks for credentials in a guest's environment and home.
+- Not tested: :rule[I5], because it binds whoever starts an agent. The tool gives no host shell, and cannot take away one that the agent has.
+- :rule[I6]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` reads what a guest said from `from_guest`, and `capsule-sandbox/src/cli/tests.rs::the_manual_names_every_verb_flag_and_reason` builds the context file from the definitions alone.
+- :rule[B1]: `capsule-sandbox/src/guest/tests.rs::all_machines_together_are_under_the_ceiling_and_one_more_is_not`.
+- :rule[B2]: `capsule-sandbox/src/state/tests.rs::too_little_free_space_and_too_much_used_are_refused`.
+- :rule[B3]: `capsule-sandbox/tests/machines.rs::a_run_ends_at_its_wall_clock_limit_and_keeps_its_evidence`.
+- :rule[B4]: `capsule-sandbox/tests/machines.rs::a_restore_goes_back_and_down_leaves_nothing`, `capsule-sandbox/src/state/tests.rs::clean_removes_what_the_manifest_names_and_nothing_else`.
+- :rule[C1]: `capsule-sandbox/src/cli/tests.rs::a_wrong_flag_is_one_document_and_the_usage_code`, `capsule-sandbox/src/error/tests.rs::every_reason_has_its_own_exit_code_and_name`.
+- :rule[C2], :rule[C4]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output`.
+- :rule[C3], :rule[C6]: `capsule-sandbox/src/cli/tests.rs::the_manual_names_every_verb_flag_and_reason`, `capsule-sandbox/src/cli/tests.rs::every_verb_has_one_example_and_it_parses`.
+- :rule[C5]: `capsule-sandbox/tests/machines.rs::a_journal_repeats_its_run`.
+- :rule[F1], :rule[F5]: `capsule-sandbox/tests/machines.rs::the_network_delays_loses_repeats_slows_splits_and_cuts`, `capsule-sandbox/tests/machines.rs::a_proxy_in_the_path_is_seen_through_only_by_whoever_checks_the_certificate`. The programs it cuts and slows are `ping` and Python.
+- :rule[F2]: `capsule-sandbox/tests/machines.rs::a_power_cut_keeps_what_was_flushed_and_loses_what_was_not`, `capsule-sandbox/src/replay/tests.rs::what_a_flush_covered_is_there_for_every_seed_and_the_rest_varies`, `capsule-sandbox/src/replay/tests.rs::two_unflushed_writes_of_one_block_can_land_in_either_order`.
+- :rule[F3]: `capsule-sandbox/tests/machines.rs::a_disk_fails_reads_writes_and_flushes_on_their_own_and_fills_and_rots`.
+- :rule[F4]: `capsule-sandbox/tests/machines.rs::one_clock_moves_and_drifts_and_the_others_do_not`.
+- :rule[F6]: `capsule-sandbox/tests/machines.rs::whoever_holds_a_server_can_change_its_blobs_and_a_client_refuses_them`.
+- :rule[O5]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`.
+- :rule[O1]: `capsule-sandbox/src/oracle/tests.rs::every_check_that_can_fail_on_data_has_a_planted_defect` and `capsule-sandbox/src/oracle/disks/tests.rs::stale_free_counts_are_no_damage_and_everything_else_is`: every check reads a disk's copy.
+- :rule[O2], :rule[O3]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`, `capsule-sandbox/src/oracle/leaks/tests.rs::a_secret_is_found_in_every_encoding_and_at_every_offset`.
+- :rule[O4]: `capsule-sandbox/src/oracle/records/tests.rs::a_record_that_the_product_signed_verifies_and_a_changed_one_does_not`, `capsule-sandbox/src/oracle/records/tests.rs::a_changed_byte_anywhere_in_a_ledger_is_a_fault`.
+- :rule[O6]: `capsule-sandbox/src/oracle/tests.rs::a_check_that_could_not_run_does_not_pass`.
 
 ## Gaps
 

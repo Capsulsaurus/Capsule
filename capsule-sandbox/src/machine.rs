@@ -457,16 +457,7 @@ impl Machine {
         }
     }
 
-    /// Runs `script` in a guest, over vsock.
-    pub fn ssh(
-        &self,
-        spec: &Spec,
-        who: As,
-        script: &str,
-        stdin: &[u8],
-        deadline: Duration,
-        terminal: bool,
-    ) -> Result<Output> {
+    fn ssh_command(&self, spec: &Spec, who: As, script: &str, terminal: bool) -> Command {
         let user = match who {
             As::Person => "person",
             As::Root => "root",
@@ -496,7 +487,42 @@ impl Machine {
             command.arg("-tt");
         }
         command.arg(format!("{user}@{}", spec.name)).arg(script);
-        process::run(command, stdin, deadline)
+        command
+    }
+
+    /// Runs `script` in a guest, over vsock.
+    pub fn ssh(
+        &self,
+        spec: &Spec,
+        who: As,
+        script: &str,
+        stdin: &[u8],
+        deadline: Duration,
+        terminal: bool,
+    ) -> Result<Output> {
+        process::run(
+            self.ssh_command(spec, who, script, terminal),
+            stdin,
+            deadline,
+        )
+    }
+
+    /// Copies a file only root can read to the host's side, of any size.
+    pub fn fetch(&self, spec: &Spec, from: &str, to: &Path) -> Result<()> {
+        let file = fs::File::create(to).doing(format!("making {}", to.display()))?;
+        let status = self
+            .ssh_command(spec, As::Root, &format!("cat -- {}", quoted(from)), false)
+            .stdin(std::process::Stdio::null())
+            .stdout(file)
+            .status()
+            .doing("reading a file of a guest")?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(Failure::new(
+            Reason::FaultFailed,
+            format!("{from} could not be read"),
+        ))
     }
 
     /// Runs one of the tool's own scripts as root, which has to succeed.

@@ -2,7 +2,6 @@
 //! none of them is in a binary under test (rules F1, F5).
 
 use std::fmt::Write as _;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -197,18 +196,6 @@ pub fn capture_start(machine: &Machine) -> Result<()> {
 pub fn capture_stop(machine: &Machine) -> Result<Value> {
     let router = machine.guest("router")?;
     machine.root(&router, "systemctl stop sandbox-capture; sync")?;
-    // Straight to a file, since a capture may be larger than what `get` moves.
-    let bytes = machine
-        .ssh(
-            &router,
-            crate::machine::As::Root,
-            "cat /data/capture.pcap",
-            &[],
-            Duration::from_mins(5),
-            false,
-        )?
-        .success(Reason::FaultFailed, "reading the capture")?
-        .stdout;
     let dir = machine.run.path.join("capture");
     std::fs::create_dir_all(&dir).doing("making the capture directory")?;
     let next = std::fs::read_dir(&dir)
@@ -216,11 +203,13 @@ pub fn capture_stop(machine: &Machine) -> Result<Value> {
         .count()
         + 1;
     let path = machine.state.claim(dir.join(format!("{next:03}.pcap")))?;
-    std::fs::write(&path, &bytes).doing("writing the capture")?;
+    machine.fetch(&router, "/data/capture.pcap", &path)?;
+    let bytes = std::fs::metadata(&path)
+        .doing("reading the capture's size")?
+        .len();
     Ok(json!({
         "file": machine.state.shown(&path),
-        "bytes": bytes.len(),
-        "whole": bytes.len() < crate::process::STREAM_CAP,
+        "bytes": bytes,
     }))
 }
 

@@ -152,29 +152,7 @@ impl State {
     /// Refuses when less than [`FREE_FLOOR`] is free, or the tool's own files are over
     /// [`DISK_CEILING`].
     pub fn check_space(&self) -> Result<()> {
-        let free = self.free()?;
-        if free < FREE_FLOOR {
-            return Err(Failure::new(
-                Reason::NoSpace,
-                format!(
-                    "{} GiB free under the state directory; the floor is {}",
-                    free >> 30,
-                    FREE_FLOOR >> 30
-                ),
-            ));
-        }
-        let used = self.used()?;
-        if used > DISK_CEILING {
-            return Err(Failure::new(
-                Reason::NoSpace,
-                format!(
-                    "the sandbox's files use {} GiB; the ceiling is {}",
-                    used >> 30,
-                    DISK_CEILING >> 30
-                ),
-            ));
-        }
-        Ok(())
+        judge_space(self.free()?, self.used()?)
     }
 
     /// The blocks that the files in the manifest take. Copies that share blocks count twice, so
@@ -195,6 +173,30 @@ impl State {
             .map_err(|_| Failure::new(Reason::NotUp, "no run yet: `up` starts one"))?;
         Ok(self.path("runs").join(id.trim()))
     }
+}
+
+fn judge_space(free: u64, used: u64) -> Result<()> {
+    let refuse = |what: &str, bytes: u64, limit: &str, bound: u64| {
+        let text = format!("{} GiB {what}; the {limit} is {}", bytes >> 30, bound >> 30);
+        Err(Failure::new(Reason::NoSpace, text))
+    };
+    if free < FREE_FLOOR {
+        return refuse(
+            "are free under the state directory",
+            free,
+            "floor",
+            FREE_FLOOR,
+        );
+    }
+    if used > DISK_CEILING {
+        return refuse(
+            "are used by the sandbox's files",
+            used,
+            "ceiling",
+            DISK_CEILING,
+        );
+    }
+    Ok(())
 }
 
 /// The files of one run: its journal and the outputs too long for a document.

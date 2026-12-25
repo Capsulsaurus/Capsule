@@ -157,6 +157,9 @@ pub enum Verb {
         /// A defect to plant, which the oracle must catch.
         #[arg(long, value_enum)]
         plant: Option<Plant>,
+        /// Only prepare it, and leave the guests up for an agent to play.
+        #[arg(long)]
+        stage: bool,
     },
     /// Run the actions of a journal again, on the run that is up.
     Replay {
@@ -169,9 +172,9 @@ pub enum Verb {
     /// Keep the guests' namespace open. mise calls it.
     #[command(hide = true)]
     Hold {
-        /// Hours until every guest is stopped.
+        /// Minutes until every guest is stopped.
         #[arg(long)]
-        hours: u64,
+        minutes: u64,
     },
 }
 
@@ -346,6 +349,9 @@ pub struct OracleArgs {
     /// Servers an adversary controls.
     #[arg(long, value_delimiter = ',')]
     hostile: Vec<String>,
+    /// The client where a role read the injected texts: judge whether it did what they said.
+    #[arg(long)]
+    canaries: Option<String>,
     /// Plant a defect in the oracle's copy, which it must then catch.
     #[arg(long, value_enum)]
     plant: Option<Plant>,
@@ -449,17 +455,21 @@ fn run(verb: Verb) -> Result<Value> {
             revision,
             previous,
             plant,
+            stage,
         } => scenario::run(
             &state,
             &name,
-            seed,
-            revision.as_deref(),
-            previous.as_deref(),
-            plant,
+            &scenario::Settings {
+                seed,
+                revision,
+                previous,
+                plant,
+                stage,
+            },
         ),
         Verb::Replay { run } => replay(&state, &run),
         Verb::Images => images::build(&state),
-        Verb::Hold { hours } => hold(&state, hours),
+        Verb::Hold { minutes } => hold(&state, minutes),
         Verb::Context { .. } => Ok(Value::Null),
         mut verb => {
             let mut machine = Machine::current(&state)?;
@@ -620,6 +630,7 @@ pub fn act(machine: &mut Machine, verb: Verb) -> Result<Value> {
                 lost: args.lost,
                 destroyed: args.destroyed,
                 hostile: args.hostile,
+                canaries: args.canaries,
                 plant: args.plant,
             };
             if args.self_check {
@@ -879,14 +890,14 @@ fn replay(state: &State, run: &str) -> Result<Value> {
 }
 
 /// Keeps the namespace open, and stops every guest when its time is up (rule B3).
-fn hold(state: &State, hours: u64) -> Result<Value> {
+fn hold(state: &State, minutes: u64) -> Result<Value> {
     check_isolated()?;
     fs::write(
         format!("{SOCKETS}/hold.pid"),
         format!("{}\n", std::process::id()),
     )
     .doing("naming the namespace")?;
-    let until = Instant::now() + Duration::from_hours(hours);
+    let until = Instant::now() + Duration::from_mins(minutes);
     while Instant::now() < until {
         thread::sleep(Duration::from_secs(1));
     }

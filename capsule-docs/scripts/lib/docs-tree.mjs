@@ -20,6 +20,7 @@ export const UNMAPPED = [
     'capsule-core-ffi',
     'capsule-e2e',
     'capsule-server/migration',
+    'capsule-sandbox',
     'capsule-test-postgres',
     'capsule-wasm',
     'xtask',
