@@ -133,6 +133,8 @@ Fuzzing, mutation testing and the long soaks run nightly and gate nothing.
   itself writes; a clock that product code reads for the test is not seen.
 - :rule[T12], for the index: `capsule-e2e/src/tests.rs::the_case_index_and_the_test_files_agree`,
   `capsule-e2e/src/tests.rs::a_file_or_an_entry_without_the_other_is_reported`.
+- Not tested: :rule[T9], :rule[T10], :rule[T11], because they say what a kind of test is, and no program can tell from a
+  test what it stands in for.
 
 ## Gaps
 
