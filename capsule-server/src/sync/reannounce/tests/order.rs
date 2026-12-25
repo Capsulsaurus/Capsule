@@ -237,6 +237,83 @@ async fn a_photo_uploaded_again_after_its_row_was_lost_is_rebuilt_live() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Two devices push the lost photo at once, so its blobs are stored, indexed and answered in any
+/// order, and the one that completes the row may be ledgered first. The photo is live all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_uploaded_again_side_by_side_is_rebuilt_live() {
+    let deleted = &[Action::Delete][..];
+    let restored = &[Action::Delete, Action::TrashRestore][..];
+    let mut cases = Vec::new();
+    for (case, moves, is_purged) in [
+        ("after a delete", deleted, false),
+        ("after a confirmed purge", deleted, true),
+        ("after a delete and a restore", restored, false),
+    ] {
+        for custody in orders() {
+            for index in orders() {
+                for answers in [index, custody] {
+                    let what = format!("{case}: {custody:?}, {index:?}, {answers:?}");
+                    let check = async move {
+                        let server = Server::new();
+                        let asset = Asset::new("side by side");
+                        asset.hold(&server).await;
+                        let (chain, _) = moved(&asset, moves);
+                        announce_all(&server, &chain).await;
+                        if is_purged {
+                            purge(&server, &asset).await;
+                        }
+                        server.index.lose(&asset.asset_id());
+                        upload_side_by_side(&server, &asset, [custody, index, answers]).await;
+                        let row = assert_rebuilt_as_live(&server, &asset, "side by side").await;
+                        assert_eq!(row.state, AssetState::Visible);
+                        assert_eq!(roles_of(&row), 3);
+                    };
+                    cases.push((what, tokio::spawn(check)));
+                }
+            }
+        }
+    }
+    let mut wrong = Vec::new();
+    for (what, check) in cases {
+        if check.await.is_err() {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{} orders: {wrong:#?}", wrong.len());
+}
+
+/// The three blobs of a photo in each order.
+fn orders() -> [[BlobRole; 3]; 6] {
+    use BlobRole::{Metadata as M, Original as O, Provenance as P};
+    [
+        [P, M, O],
+        [P, O, M],
+        [M, P, O],
+        [M, O, P],
+        [O, P, M],
+        [O, M, P],
+    ]
+}
+
+/// Push the photo of `asset` with all its blobs in flight at once: stored, then indexed, then
+/// answered, each in its own order.
+async fn upload_side_by_side(server: &Server, asset: &Asset, steps: [[BlobRole; 3]; 3]) {
+    let [custody, index, answers] = steps;
+    reserve_anew(server, asset).await;
+    let mut uploads = BTreeMap::new();
+    for role in custody {
+        uploads.insert(role, take_custody(server, asset, role).await);
+    }
+    let mut positions = BTreeMap::new();
+    for role in index {
+        positions.insert(role, index_blob(server, asset, role).await);
+    }
+    for role in answers {
+        let upload = uploads.remove(&role).expect("in custody");
+        answer_upload(server, asset, upload, positions[&role]).await;
+    }
+}
+
 /// A purged row answers a blob that is sent again without a number too, but it stays purged.
 #[tokio::test]
 async fn an_upload_onto_a_purged_row_does_not_bring_it_back() {

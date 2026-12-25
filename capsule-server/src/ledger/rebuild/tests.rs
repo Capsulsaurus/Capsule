@@ -1107,14 +1107,15 @@ async fn a_rebuild_counts_a_members_window_as_the_index_did() {
 }
 
 /// A delete whose index write failed is sent again as it was, and the live row counts the window
-/// from the try that was applied. So does the rebuilt one, however many tries were ledgered, and a
-/// try after that one, which the index answered as a replay, moves nothing.
+/// from the try that was applied. The rebuilt one counts from the last try, answered or not: a replay
+/// reads the same as a delete that an older index took again, and the photo must not go too early.
 #[tokio::test]
 async fn a_retried_delete_is_never_due_earlier_than_the_index_has_it() {
     let hour = jiff::SignedDuration::from_hours(1);
     for (seqs, applied) in [
         (vec![None, None, Some(3)], 1),
-        (vec![None, Some(3), None, Some(3)], 0),
+        // The live row counts from the first one.
+        (vec![None, Some(3), None, Some(3)], 1),
         // Nothing says which try was applied, so the last one it can be.
         (vec![None, None], 1),
     ] {

@@ -89,6 +89,15 @@ impl Entry {
     }
 }
 
+/// Custody of one blob that the index answered.
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    blob: Hash32,
+    /// The ledger position of the custody entry.
+    seq: u64,
+    answer: Answer,
+}
+
 /// The entries of one asset, in ledger order.
 #[derive(Debug, Default)]
 pub(super) struct Entries {
@@ -99,8 +108,8 @@ pub(super) struct Entries {
     uploads: BTreeMap<String, BTreeSet<Hash32>>,
     /// Every number the asset is known to have had, by any role, with the entry of the answer.
     numbers: Vec<Answer>,
-    /// The answer to each blob that custody was taken of.
-    blobs: Vec<(Hash32, Answer)>,
+    /// Custody of each blob that has an answer.
+    blobs: Vec<Sent>,
     /// The custody entries of a blob that nothing answers, not even with a refusal.
     unanswered: Vec<(Hash32, u64)>,
     /// The last retention purge the index confirmed.
@@ -161,64 +170,9 @@ impl Entries {
         self.numbers.push(answer);
     }
 
-    /// Note the answer to custody of `blob`, after its entry was pushed when it is a record.
-    ///
-    /// The index numbers a row when the last blob it needs lands, and answers each one before that
-    /// without a number. A row that is there answers a blob it holds with its number, and a purged one
-    /// answers every blob without. So a create, and a blob it names, of which the first is answered
-    /// without a number and the other with one, are the upload of a row that the index did not have.
-    pub(super) fn answered(&mut self, blob: Hash32, answer: Answer) {
-        self.blobs.push((blob, answer));
-        let Some(number) = answer.number else {
-            return;
-        };
-        let create = (self.held.iter())
-            .rposition(|entry| entry.action() == Some(Action::Create) && entry.brings(&blob));
-        let Some(create) = create else {
-            return;
-        };
-        let known = |before: u64| {
-            let mut numbers = self.numbers.iter();
-            numbers.any(|known| known.seq < before && known.number.is_some())
-        };
-        // Since when the row was being uploaded: the last answer without a number to its other part.
-        let entry = &self.held[create];
-        let mut earlier = self.blobs.iter().rev().filter(|(other, given)| {
-            given.seq < answer.seq
-                && given.number.is_none()
-                && *other != blob
-                && entry.brings(other)
-        });
-        let begun = if entry.key == blob {
-            earlier.next().map(|(_, given)| given.seq)
-        } else {
-            earlier
-                .find(|(other, _)| *other == entry.key)
-                .map(|(_, given)| given.seq)
-        };
-        let Some(begun) = begun.filter(|begun| known(*begun)) else {
-            return;
-        };
-        // A purged row answered this part without a number too, and only then with the one it has.
-        let since = if entry.key == blob {
-            let last = self
-                .numbers
-                .iter()
-                .filter(|it| it.seq < begun && it.number.is_some());
-            last.map(|it| it.seq).max().unwrap_or(begun)
-        } else {
-            begun
-        };
-        let purged = self.blobs.iter().any(|(other, given)| {
-            *other == blob && given.number.is_none() && (since..answer.seq).contains(&given.seq)
-        });
-        if !purged {
-            let entry = &mut self.held[create];
-            entry.anew = true;
-            if let Some(answer) = &mut entry.answer {
-                answer.number = Some(number);
-            }
-        }
+    /// Note the answer to the custody of `blob` that the entry at `seq` took.
+    pub(super) fn answered(&mut self, blob: Hash32, seq: u64, answer: Answer) {
+        self.blobs.push(Sent { blob, seq, answer });
     }
 
     /// Note custody of `blob` that the ledger holds no answer to.
@@ -229,7 +183,77 @@ impl Entries {
     /// Finish once every entry of the asset is here, before [`decide`](Self::decide).
     pub(super) fn close(&mut self) {
         self.join_announced();
+        self.find_uploaded_again();
         self.find_lost_answer();
+    }
+
+    /// Mark each create that was uploaded again after the index had lost its row.
+    ///
+    /// The index numbers a row when the last blob it needs lands, and answers each one before that
+    /// without a number. A row that is there answers a blob it holds with its number, and a purged one
+    /// answers every blob without. So a create, and a blob it names, of which one is answered without
+    /// a number and the other with one, are the upload of a row that the index did not have.
+    ///
+    /// The numbers are taken in the order they were answered, because the blobs of one row may land
+    /// side by side. The first one of a row is what made it, and the answers without one may be
+    /// entered after it.
+    fn find_uploaded_again(&mut self) {
+        let mut numbered = self.blobs.clone();
+        numbered.retain(|sent| sent.answer.number.is_some());
+        numbered.sort_by_key(|sent| sent.answer.seq);
+        for last in numbered {
+            let Some((create, begun)) = self.uploaded_by(&last) else {
+                continue;
+            };
+            let entry = &mut self.held[create];
+            entry.anew = true;
+            // The row is there once its last blob is, and not when the create was answered.
+            let answered = entry.answer.map_or(last.answer.seq, |own| own.seq);
+            entry.answer = Some(Answer {
+                seq: answered.max(last.answer.seq),
+                ..last.answer
+            });
+            tracing::debug!(begun, seq = last.answer.seq, "the row was uploaded again");
+        }
+    }
+
+    /// The create whose row the blob `last` completed, and since when that was being uploaded.
+    fn uploaded_by(&self, last: &Sent) -> Option<(usize, u64)> {
+        let number_before = |seq: u64| {
+            let known = self.numbers.iter().filter(|it| it.number.is_some());
+            known.map(|it| it.seq).filter(|known| *known < seq).max()
+        };
+        let creates = self.held.iter().enumerate();
+        let mut creates = creates.rev().filter(|(_, entry)| {
+            entry.action() == Some(Action::Create) && entry.brings(&last.blob)
+        });
+        let (create, begun, since) = if let Some((create, entry)) =
+            (creates.clone()).find(|(_, entry)| entry.seq == last.seq && entry.key == last.blob)
+        {
+            // The create landed last, so another blob was answered without a number before it.
+            let others = self.blobs.iter().filter(|sent| {
+                sent.blob != entry.key
+                    && entry.brings(&sent.blob)
+                    && sent.answer.number.is_none()
+                    && sent.seq < last.answer.seq
+            });
+            let begun = others.map(|sent| sent.seq).max()?;
+            (create, begun, number_before(begun)?)
+        } else {
+            let (create, entry) = creates.find(|(_, entry)| {
+                let unnumbered = entry.answer.is_some_and(|own| own.number.is_none());
+                (unnumbered || entry.anew) && entry.seq < last.answer.seq
+            })?;
+            number_before(entry.seq)?;
+            (create, entry.seq, entry.seq)
+        };
+        // A purged row answered this blob without a number too, and only then with the one it has.
+        let is_purged = self.blobs.iter().any(|sent| {
+            sent.blob == last.blob
+                && sent.answer.number.is_none()
+                && (since..last.answer.seq).contains(&sent.answer.seq)
+        });
+        (!is_purged && !self.held[create].anew).then_some((create, begun))
     }
 
     /// Make the deletes and restores of a row that was announced again part of that announcement.
@@ -283,7 +307,9 @@ impl Entries {
         };
         let given = |part: &Hash32, since: u64| {
             let mut blobs = self.blobs.iter();
-            blobs.any(|(blob, it)| blob == part && it.number.is_none() && it.seq > since)
+            blobs.any(|sent| {
+                sent.blob == *part && sent.answer.number.is_none() && sent.answer.seq > since
+            })
         };
         let is_lost = parts.iter().any(|last| {
             let left = self.unanswered.iter().filter(|(blob, _)| blob == last);
@@ -353,36 +379,50 @@ impl Entries {
             let down = self.back_from(*at, &places);
             if let Some(lost) = down.last().copied().filter(|last| last != at)
                 && self.held[lost].core.is_none()
+                && !self.is_create(&self.held[lost])
                 && !self.is_whole(&self.held[lost])
                 && !down.contains(&before)
                 && !self.back_from(before, &places).contains(&lost)
             {
-                // It was taken before what goes on from it, so it follows a record with a lower number.
-                let lower = self.back_from(before, &places).into_iter().find(|under| {
-                    let under = self.held[*under].answer;
-                    under.is_some_and(|it| Some(it.number) < number(*at))
-                });
-                if let Some(lower) = lower {
+                // It was taken before what goes on from it.
+                if let Some(lower) = self.below(before, *at, &places) {
                     places.after.insert(lost, lower);
                 }
             }
-            let is_create = entry.action() == Some(Action::Create);
+            let is_create = self.is_create(entry);
             let with_before = entry.upload.is_some() && entry.upload == self.held[before].upload;
             let announced = entry.core.is_none() && self.is_whole(entry) && !with_before;
             let goes_on = !is_create && !announced;
+            // The asset had this number, or a higher one, before the op was sent. Then an older index
+            // came back after that answer, also where it was to a blob that was uploaded with `before`.
+            let had = self.numbers.iter().filter(|had| {
+                (since..entry.seq).contains(&had.seq)
+                    && had.number.is_some()
+                    && Some(had.number) >= number(*at)
+            });
+            let had = had.map(|had| had.seq).max().filter(|_| goes_on);
             // The row was not at `before`: it had been lost, or an older index came back.
             let came_back = !goes_on
+                || had.is_some()
                 || number(*at) < number(before)
                 || entry.core.is_some() && !self.goes_back_to(*at, before, &places);
             let is_open = goes_on && self.before(*at, &places).is_none();
+            let mut is_elsewhere = false;
             if is_open {
-                places.after.insert(*at, before);
+                let mut lower = self.below(before, *at, &places);
+                // The records of one announced row share a number.
+                if lower.is_none() && entry.core.is_some() && !with_before {
+                    lower = self.elsewhere(*at, &places);
+                    is_elsewhere = lower.is_some();
+                }
+                places.after.insert(*at, lower.unwrap_or(before));
             }
-            if came_back && (!is_open || entry.core.is_none()) {
+            if came_back && (!is_open || is_elsewhere || entry.core.is_none()) {
                 // An older index came back after the head it lost was answered.
                 let last = self.held[before].answer.filter(|_| goes_on);
-                since = last.map_or(entry.seq, |last| entry.seq.max(last.seq + 1));
-                gone = last.map_or(since, |last| last.seq + 1);
+                let last = last.map(|last| last.seq).max(had);
+                since = last.map_or(entry.seq, |last| entry.seq.max(last + 1));
+                gone = last.map_or(since, |last| last + 1);
                 places.back.push(since);
             }
             // Two writes side by side are entered in any order, so the later one can be entered first.
@@ -396,22 +436,24 @@ impl Entries {
 
         let purge = self.purge.filter(|purge| *purge > since);
         if let Some(purge) = purge {
-            head = self.purged_at(head, since, purge, &places);
+            head = self.purged_at(head, since, purge, &mut places);
         }
         let purged = purge.filter(|purge| {
             let below = head.map_or_else(Vec::new, |head| self.back_from(head, &places));
             let then = below.iter().position(|at| self.held[*at].seq < *purge);
             then.is_some_and(|then| {
-                // The index restores no purged row, so one that was restored since came back older.
-                let next = below[..then]
-                    .iter()
-                    .rev()
-                    .find_map(|at| self.held[*at].state);
-                let revived = next.is_some_and(|(state, _)| state == AssetState::Visible);
+                // The index restores a purged row only after another delete, and it is empty then. Any
+                // other that was restored since came back older. The ledger may read the same, and
+                // only the second has a photo to lose.
+                let mut since = below[..then].iter().filter_map(|at| self.held[*at].state);
+                let revived = since.any(|(state, _)| state == AssetState::Visible);
                 let then = below[then];
                 !revived && self.was_trashed(then, &places)
             })
         });
+        if let Some(head) = head.filter(|_| purged.is_none()) {
+            self.restored_below(head, &mut places);
+        }
         let head = self.follow(head, since, purged.is_some(), &places)?;
         // A row needs its head's record, but for the one that a purge has emptied.
         let head = self.back_from(head, &places).into_iter().find(|at| {
@@ -435,6 +477,14 @@ impl Entries {
             since,
             purged,
         })
+    }
+
+    /// Whether `entry` is of the asset's create. The record that says so may be lost, but no other
+    /// record of an asset is uploaded before its create.
+    fn is_create(&self, entry: &Entry) -> bool {
+        let first = self.held.first().filter(|first| first.upload.is_some());
+        let is_first = first.is_some_and(|first| first.key == entry.key);
+        entry.action() == Some(Action::Create) || entry.core.is_none() && is_first
     }
 
     /// Whether `entry` is of a row that the index had lost: one that was announced again, which alone
@@ -509,27 +559,72 @@ impl Entries {
     }
 
     /// The head before a purge the index confirmed: it was in the trash, so a delete that has no
-    /// answer was taken when nothing else put it there.
+    /// answer was taken when nothing else put it there. Where a record above that delete is lost, the
+    /// delete has its place below it, and the head stands.
     fn purged_at(
         &self,
         head: Option<usize>,
         since: u64,
         purge: u64,
-        places: &Places,
+        places: &mut Places,
     ) -> Option<usize> {
         // What was written since the purge says nothing of the row it found.
         let then = head.and_then(|head| self.head_at(head, purge, places));
-        if then != head || then.is_some_and(|then| self.was_trashed(then, places)) {
+        if then.is_some_and(|then| self.was_trashed(then, places)) {
             return head;
         }
+        // It was tried after the last restore that the head goes back to, which would have undone it.
+        let below = then.map_or_else(Vec::new, |then| self.back_from(then, places));
+        let set = (below.iter()).find(|at| self.held[**at].state.is_some());
+        let since = set.map_or(since, |set| self.held[*set].seq.max(since));
         let tried = self.held.iter().enumerate().rev().find(|(at, entry)| {
             entry.answer.is_none()
                 && (since..purge).contains(&entry.seq)
                 && self.is_trashed(*at, places)
                 && (entry.core.is_none()
-                    || head.is_none_or(|head| self.goes_back_to(*at, head, places)))
+                    || then.is_none_or(|then| self.goes_back_to(*at, then, places)))
         });
-        tried.map(|(at, _)| at).or(head)
+        let Some((tried, entry)) = tried else {
+            return head;
+        };
+        let above = below.iter().rposition(|at| self.held[*at].seq > entry.seq);
+        if let Some(above) = above
+            && self.held[below[above]].core.is_none()
+            && let Some(under) = below.get(above + 1)
+        {
+            places.after.insert(tried, *under);
+            places.after.insert(below[above], tried);
+            return head;
+        }
+        if then == head { Some(tried) } else { head }
+    }
+
+    /// Put a restore that nothing answered between the delete `head` goes back to and a lost record above
+    /// that. The lost record may have followed it, and a photo that is wrongly in the trash is purged.
+    fn restored_below(&self, head: usize, places: &mut Places) {
+        let below = self.back_from(head, places);
+        let set = below.iter().position(|at| self.held[*at].state.is_some());
+        let Some(set) = set.filter(|set| self.is_trashed(below[*set], places)) else {
+            return;
+        };
+        for at in 0..set {
+            let (above, under) = (below[at], below[at + 1]);
+            let gap = self.held[under].seq..self.held[above].seq;
+            let restore = self.held.iter().enumerate().find(|(restore, entry)| {
+                let mut tries = self.of[&entry.key].iter();
+                entry.action() == Some(Action::TrashRestore)
+                    && gap.contains(&entry.seq)
+                    && tries.all(|at| self.held[*at].answer.is_none())
+                    && (self.before(*restore, places))
+                        .is_some_and(|prior| below[at + 1..=set].contains(&prior))
+            });
+            if self.held[above].core.is_none()
+                && let Some((restore, _)) = restore
+            {
+                places.after.insert(above, restore);
+                return;
+            }
+        }
     }
 
     /// Whether a purge can have found the row at `at`: in the trash, or at a record that is lost and so
@@ -619,13 +714,50 @@ impl Entries {
             let since = |at: &usize| back.is_none_or(|back| self.held[*at].seq >= *back);
             let head = |at: &usize| places.heads.contains(at);
             let known = |at: &usize| self.held[*at].core.is_some() || places.after.contains_key(at);
+            // What follows an op has a higher number. An op with one that is not lower was taken again
+            // later, or by an index that is gone.
+            let number = |at: usize| self.held[at].answer.and_then(|answer| answer.number);
+            let later = |of: &usize| number(at).is_some() && number(*of) >= number(at);
             let newest = |mut of: Vec<usize>| {
-                of.sort_by_key(|at| (!head(at), !known(at)));
+                of.sort_by_key(|at| (later(at), !head(at), !known(at)));
                 of.first().copied()
             };
             newest(of.clone().filter(since).collect()).or_else(|| newest(of.collect()))
         });
         named.or_else(|| places.after.get(&at).copied())
+    }
+
+    /// The first entry from `head` down that has a lower number than the one at `at`, which goes on
+    /// from it when nothing says what it follows: what an op follows has a lower number.
+    fn below(&self, head: usize, at: usize, places: &Places) -> Option<usize> {
+        let number = self.held[at].answer.map(|answer| answer.number);
+        let mut below = self.back_from(head, places).into_iter();
+        below.find(|under| {
+            let under = self.held[*under].answer;
+            under.is_some_and(|it| Some(it.number) < number)
+        })
+    }
+
+    /// What the entry at `at` goes on from when all that the head goes back through has a higher number:
+    /// the index that had those is gone. It is what another write on the same record went on from, or
+    /// else the last head with a lower number.
+    ///
+    /// Only for an entry whose record is there and names one that the chain lacks. A lost record names
+    /// nothing, so it does not show that it left the chain.
+    fn elsewhere(&self, at: usize, places: &Places) -> Option<usize> {
+        let prior = |at: usize| {
+            self.held[at]
+                .core
+                .as_ref()
+                .and_then(ManifestCore::kept_prior)
+        };
+        let number = |at: usize| self.held[at].answer.and_then(|answer| answer.number);
+        let is_lower = |of: &usize| number(*of).is_some() && number(*of) < number(at);
+        let beside = (places.after.iter().rev())
+            .filter(|(other, _)| prior(at).is_some() && prior(**other) == prior(at))
+            .map(|(_, after)| *after)
+            .find(is_lower);
+        beside.or_else(|| places.heads.iter().rev().copied().find(is_lower))
     }
 
     /// `from` and every entry it goes back through, newest first.
@@ -738,13 +870,21 @@ impl<'a> Decided<'a> {
     }
 
     /// The deadline of the trash the row was in at `below[at]`, or `None` where it was live. Each
-    /// delete is judged over the one before it, as the index judged it.
+    /// delete is judged over the one before it, as the index judged it. Where a record between them is
+    /// lost, that one may not have been running: the row was restored, or an older index came back.
+    /// Then the later end of the two counts.
     fn window(&self, owner: &OwnerId, at: usize) -> Option<Option<Timestamp>> {
         let mut running = None;
+        let mut is_linked = true;
         for entry in self.below[at..].iter().rev() {
+            is_linked &= entry.core.is_some();
             match entry.state {
                 Some((AssetState::Tombstoned, _)) => {
-                    let until = self.deadline(owner, entry, running);
+                    let mut until = self.deadline(owner, entry, running);
+                    if running.is_some() && !is_linked {
+                        until = later(until, self.deadline(owner, entry, None));
+                    }
+                    is_linked = true;
                     // What the delete signed is lost with its record. A purge asked for since then
                     // shows that its window was over.
                     let lost = until.is_none() && entry.core.is_none();
@@ -760,9 +900,10 @@ impl<'a> Decided<'a> {
 
     /// The deadline that the delete at `entry` left, over the one that was `running`.
     ///
-    /// The index may have taken any try of it that has no answer, up to the one it answered, so the
-    /// latest of them counts. An older index that took the delete again answers as to a retry, and the
-    /// window then runs from when the server had it first.
+    /// The index may have taken any try that has no answer. One that has an answer may be a retry, or
+    /// an older index took the delete again under the number it had, and the ledger reads the same. So
+    /// the latest end that any try gives counts: the photo may be kept longer than the server said, and
+    /// is never purged earlier.
     fn deadline(
         &self,
         owner: &OwnerId,
@@ -777,15 +918,8 @@ impl<'a> Decided<'a> {
             let asked = entry.asked.map(|asked| deadline(at, asked));
             terms.deadline(owner, self.made_by(), running, asked, at)
         };
-        let tries: Vec<&Entry> = (self.entries.of[&entry.key].iter())
-            .map(|at| &self.entries.held[*at])
-            .collect();
-        let (before, after) = tries.split_at(tries.partition_point(|it| it.seq < entry.seq));
-        let open = |it: &&&Entry| it.answer.is_none();
-        let before = before.iter().rev().take_while(open);
-        let first = after.iter().position(|it| it.answer.is_some());
-        let after = &after[..first.map_or(after.len(), |first| first + 1)];
-        (before.chain(after)).fold(of(entry), |until, again| later(until, of(again)))
+        let tries = self.entries.of[&entry.key].iter();
+        (tries.map(|at| of(&self.entries.held[*at]))).fold(of(entry), later)
     }
 
     /// `floor`, or a later one where a write that the ledger leaves open as well would have left it.
@@ -836,10 +970,13 @@ impl<'a> Decided<'a> {
         let named = |of: fn(&NamedBlobs) -> &Option<ContentAddress>| {
             (self.below.iter()).find_map(|entry| of(&entry.names).clone())
         };
-        // Below a lost record may be another original, and the next record signs which one it was.
+        // Below a lost record, or one the ledger has no entry of, may be another original, and the next
+        // record signs which one it was.
         let mut signed = None;
-        let original = self.below.iter().find_map(|entry| {
-            let lost = entry.core.is_none();
+        let original = self.below.iter().enumerate().find_map(|(at, entry)| {
+            let under = self.below.get(at + 1).map(|under| under.key);
+            let prior = entry.core.as_ref().and_then(ManifestCore::kept_prior);
+            let lost = entry.core.is_none() || prior.is_some() && under != prior;
             signed = entry
                 .core
                 .as_ref()

@@ -825,7 +825,9 @@ async fn accumulate(
 ) -> Result<(), RebuildError> {
     take_custody(replay, asset, record, facts, report, named).await?;
     if let Some(answer) = answer_to(record) {
-        facts.entries.answered(record.content_hash, answer);
+        facts
+            .entries
+            .answered(record.content_hash, record.ledger_seq, answer);
     } else if record.resolution == Resolution::Unresolved {
         facts
             .entries

@@ -292,7 +292,8 @@ fn a_delete_lost_after_its_purge_keeps_the_asset_in_the_trash() {
     assert_eq!(decided.head().address, address("edit"));
     assert_eq!(decided.state(&owner()), (AssetState::Tombstoned, at));
     assert!(decided.purged.is_some());
-    // Trashed again and restored since, which the purge has no part in.
+    // Trashed again and restored since. An index from before the purge reads the same, and there the
+    // photo is live, so the purge ends nothing.
     ledger.op("again", &core(Action::Delete, Some("edit"), None), Some(5));
     ledger.op(
         "back",
@@ -302,7 +303,7 @@ fn a_delete_lost_after_its_purge_keeps_the_asset_in_the_trash() {
     let decided = ledger.decided();
     assert_eq!(decided.head().address, address("back"));
     assert_eq!(decided.state(&owner()).0, AssetState::Visible);
-    assert!(decided.purged.is_some());
+    assert!(decided.purged.is_none());
 }
 
 #[test]
@@ -420,4 +421,40 @@ fn an_edit_a_checkpoint_stood_for_wins_when_an_older_index_takes_it() {
     );
     ledger.op("edit", &edit("create"), Some(2));
     assert_eq!(ledger.decided().head().address, address("edit"));
+}
+
+/// The delete is answered, and announced again after an older index came back. An edit that index
+/// numbered below the second answer went on from the first try, whose window is the later one.
+#[test]
+fn an_op_goes_on_from_the_try_with_a_lower_number() {
+    let mut ledger = Ledger::created();
+    let delete = core(Action::Delete, Some("create"), None);
+    ledger.op("delete", &delete, Some(2));
+    ledger.op("delete", &delete, Some(8));
+    ledger.op("edit", &edit("delete"), Some(3));
+    let below = ledger.decided().below;
+    let seqs: Vec<u64> = below.iter().map(|entry| entry.seq).collect();
+    assert_eq!(below[0].address, address("edit"));
+    assert_eq!(seqs[1], ledger.entries.held[1].seq, "the first try");
+}
+
+/// A delete that is ledgered twice under one number is a retry, or was taken again by an older index.
+/// The later window counts, whichever try has it.
+#[test]
+fn a_delete_answered_twice_counts_from_its_latest_try() {
+    let utc = |day: u8| -> Timestamp {
+        let instant = format!("2026-02-{day:02}T00:00:00Z").parse();
+        instant.expect("an instant")
+    };
+    for windows in [[utc(1), utc(15)], [utc(15), utc(1)]] {
+        let mut ledger = Ledger::created();
+        let delete = core(Action::Delete, Some("create"), None);
+        for until in windows {
+            ledger.op("delete", &delete, Some(2));
+            let last = ledger.entries.held.last_mut().expect("an entry");
+            last.state = Some((AssetState::Tombstoned, Some(until)));
+        }
+        let state = ledger.decided().state(&owner());
+        assert_eq!(state, (AssetState::Tombstoned, Some(utc(15))));
+    }
 }
