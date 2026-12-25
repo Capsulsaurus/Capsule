@@ -50,7 +50,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::attestation::{AttestationContext, ReceiptLog, fill};
 use crate::blob::{BlobStore, ContentAddress, Recheck};
 use crate::gc::References;
-use crate::index::{AssetIndex, AssetState};
+use crate::index::{AssetIndex, AssetState, is_purged};
 use crate::ledger::manifest::ManifestFault;
 use crate::ledger::replay::{self, LedgerKeys, Resolution};
 use crate::ledger::{ChainFault, OwnerLedger};
@@ -581,8 +581,9 @@ async fn rows_resolve_to_blobs(
             }
 
             // A published asset claims a chain head; it must name a provenance blob the store
-            // holds. Pending rows are exempt: their bundle has not landed yet.
-            if row.state != AssetState::Pending && row.chain_head.is_some() {
+            // holds. Pending rows are exempt: their bundle has not landed yet. So are purged ones:
+            // the chain went with the bytes, and the head stays to say what was deleted.
+            if row.state != AssetState::Pending && row.chain_head.is_some() && !is_purged(row) {
                 let provenance = row.address_for(BlobRole::Provenance).cloned();
                 let resolvable = match &provenance {
                     Some(address) => context
