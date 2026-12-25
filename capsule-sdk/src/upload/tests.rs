@@ -3657,6 +3657,46 @@ async fn too_fragmented_lets_the_ranges_in_flight_finish_then_replans() {
     assert!(grid.held.lock().unwrap().covers(size));
 }
 
+/// **Ranges refused together share one wait.** Four ranges are in flight when the server asks each
+/// of them to wait. The lane has one retry left, which is enough: nothing is asked or sent until
+/// all four are back, one `HEAD` follows, and the four go again.
+#[tokio::test]
+async fn ranges_refused_together_share_one_wait() {
+    let size = 4 * C;
+    let grid = Grid::new(
+        size,
+        "chunk=262144, sessions=4, ranges=4, ttl=300",
+        Duration::ZERO,
+        Box::new(|n, _, _| {
+            (n <= 4).then(|| {
+                MockResponse::api_error(
+                    503,
+                    "Service Unavailable",
+                    error_codes::UPLOAD_UNAVAILABLE,
+                    "down",
+                )
+                .header("Retry-After", "0")
+                .after(Duration::from_millis(100 * n as u64))
+            })
+        }),
+    );
+    let server = grid_server(&grid).await;
+    let data = vec![1u8; size as usize];
+    let outcome = server
+        .client()
+        .with_ranges_window(4)
+        .with_lane_retries(LaneRetries::new(1))
+        .upload(&request(size), &data)
+        .await
+        .expect("one retry covers the four refusals");
+
+    assert!(matches!(outcome, UploadOutcome::Completed { .. }));
+    let methods = grid.methods.lock().unwrap().clone();
+    assert_eq!(methods[..5], ["POST", "PATCH", "PATCH", "PATCH", "PATCH"]);
+    assert_eq!(methods[5], "HEAD", "one wait, then one HEAD: {methods:?}");
+    assert_eq!(methods[6..10], ["PATCH"; 4], "{methods:?}");
+}
+
 /// **`too_many_in_flight`**: the client waits, then narrows its window to the ranges it still
 /// had in flight, so it never asks for more than the server is holding.
 #[tokio::test]
