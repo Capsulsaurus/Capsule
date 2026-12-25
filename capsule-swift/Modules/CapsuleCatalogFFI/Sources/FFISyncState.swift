@@ -15,6 +15,31 @@ struct FFISyncState: Codable, Equatable, Sendable {
     /// The 32-byte provenance head per listed asset, keyed by
     /// ``FFIPurgeDelivery/feedKey(_:)``.
     var heads: [String: Data] = [:]
+    /// The listed assets this device cannot read, and why, keyed as ``heads``.
+    /// One stays until an entry of it applies: the feed does not list it again
+    /// by itself, so nothing else would say that it exists.
+    var unreadable: [String: FFIUnreadableState] = [:]
+
+    enum CodingKeys: String, CodingKey {
+        case position
+        case reannounceDue
+        case heads
+        case unreadable
+    }
+}
+
+extension FFISyncState {
+    /// Reads a state saved before ``unreadable`` was kept as one listing none,
+    /// so its position and heads are not lost.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            position: values.decode(Data.self, forKey: .position),
+            reannounceDue: values.decode(Bool.self, forKey: .reannounceDue),
+            heads: values.decode([String: Data].self, forKey: .heads),
+            unreadable: values.decodeIfPresent([String: FFIUnreadableState].self, forKey: .unreadable) ?? [:]
+        )
+    }
 }
 
 /// Where ``FFISyncState`` lives between drains and launches.
@@ -72,6 +97,9 @@ public struct FFISyncDrain: Sendable, Equatable {
     /// Whether the server had moved the library to a new sync epoch, so the
     /// drain started over from the feed's start.
     public var resynced = false
+    /// Every asset this device cannot read as of the last kept page, and why,
+    /// those of earlier drains included.
+    public var unreadable: [String: FFIUnreadableState] = [:]
 
     /// Fold a kept page's tally into the drain's.
     mutating func add(_ page: FFISyncDrain) {

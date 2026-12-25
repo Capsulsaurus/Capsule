@@ -211,7 +211,7 @@ extension FFISyncDriverFixture {
         @Test(
             "an applied entry whose original does not open is quarantined and writes nothing",
             arguments: [
-                FfiOpenedOriginal.undecryptable(facts: facts(Data([1]), metadata: metadataFacts)),
+                FfiOpenedOriginal.undecryptable(facts: facts(Data([1]), metadata: metadataFacts), state: .sealedBad),
                 FfiOpenedOriginal.digestMismatch(facts: facts(Data([1]), metadata: metadataFacts)),
             ]
         )

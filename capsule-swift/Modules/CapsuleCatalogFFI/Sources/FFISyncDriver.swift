@@ -59,13 +59,13 @@ private let syncLog = Logger(subsystem: CapsuleLog.subsystem, category: "sync-dr
 /// empties the staging directory of what a drain the process was killed in
 /// left. An applied entry's facts go to the catalog writer, and its
 /// provenance head is kept for the asset's next entry. A quarantined entry,
-/// or an opened one whose original does not decrypt or match its digest, is
-/// logged and passed and writes nothing; an entry whose original the server
-/// does not hold yet is passed, writing nothing, since the feed lists the
-/// asset again once it lands; a pending one (its epoch key not
-/// here yet) stops the drain before its page is kept, so the next sync
-/// retries it. A page that fails for any reason keeps the position and heads
-/// from before it, so nothing it applied halfway is trusted.
+/// or an opened one whose original does not open or match its digest, is
+/// logged and passed and writes nothing; an asset that cannot be read stays in
+/// ``FFISyncDrain/unreadable`` until an entry of it applies. An entry whose
+/// original the server does not hold yet is passed, since the feed lists the
+/// asset again once it lands; a pending one (its key not here yet) stops the
+/// drain before its page is kept, so the next sync retries it. A page that
+/// fails for any reason keeps the position and heads from before it.
 ///
 /// When the server moves the library to a new sync epoch the pull starts over
 /// by itself, and the heads stand: an entry that does not follow the head held
@@ -190,6 +190,7 @@ public actor FFISyncDriver {
 
     private func applyPages(into tally: inout FFISyncDrain) async throws {
         var kept = loadState()
+        tally.unreadable = kept.unreadable
         try clearStaging()
         var heldIDs: [String: String] = [:]
         for id in try verbs.assetIds() {
@@ -225,6 +226,7 @@ public actor FFISyncDriver {
             known = fold.known
             listed.formUnion(fold.listed)
             tally.add(fold.tally)
+            tally.unreadable = kept.unreadable
             let pagesSoFar = tally.pages
             syncLog.debug(
                 "sync page \(pagesSoFar, privacy: .public) kept: \(page.entries.count, privacy: .public) entries, more=\(page.hasMore, privacy: .public)"
@@ -277,6 +279,7 @@ public actor FFISyncDriver {
         if record == applied || record == own {
             syncLog.trace("entry of \(key, privacy: .public) is level with the head held here")
             fold.state.heads[key] = record
+            fold.state.unreadable[key] = nil
             fold.tally.level += 1
             return
         }
@@ -311,6 +314,7 @@ public actor FFISyncDriver {
                 "entry of \(key, privacy: .public) applied: \(facts.action, privacy: .public), catalog \(String(describing: write), privacy: .public)"
             )
             fold.state.heads[key] = facts.provenanceHead
+            fold.state.unreadable[key] = nil
             fold.tally.applied += 1
         case let .pending(reason):
             syncLog.info("entry of \(key, privacy: .public) held pending: \(reason, privacy: .public)")
@@ -319,6 +323,7 @@ public actor FFISyncDriver {
             syncLog.warning(
                 "entry of \(key, privacy: .public) quarantined: \(reason, privacy: .public) \(detail ?? "", privacy: .public)"
             )
+            if let unreadable = verdict.unreadable { fold.state.unreadable[key] = unreadable }
             fold.tally.quarantined += 1
         }
     }
@@ -333,7 +338,7 @@ public actor FFISyncDriver {
         if fileManager.fileExists(atPath: stagingDirectory.path) {
             let leftovers = try fileManager
                 .contentsOfDirectory(at: stagingDirectory, includingPropertiesForKeys: nil)
-                .filter { !(keepingPartials && $0.pathExtension == "partial") }
+                .filter { $0.pathExtension != Self.disagreeingExtension && !(keepingPartials && $0.pathExtension == "partial") }
             if !leftovers.isEmpty {
                 syncLog.info("removing \(leftovers.count, privacy: .public) staged sync files a stopped drain left")
             }
