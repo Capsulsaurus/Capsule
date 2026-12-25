@@ -145,7 +145,7 @@ F6. An adversary in control of a server may change its database, its blob direct
 
 :::
 
-:::rules[Builds and upgrades]{complete planned="#1556, #1558"}
+:::rules[Builds and upgrades]{complete}
 
 U1. `install` puts a build, made from a named git revision, on a guest. Every result carries the revision and the hash of
 each binary involved.
@@ -160,6 +160,9 @@ U4. The previous builds a drill covers are every revision that wrote a format st
 the repository.
 
 :::
+
+The list is `capsule-sandbox/previous-builds.txt`. It begins with the first build whose library, server and backup are
+all claimed readable. Formats still broke before it, on the ground that no release had written them.
 
 :::rules[Oracle]{complete}
 
@@ -179,7 +182,7 @@ O6. It reports what it could not check. A check that did not run is a failure, n
 
 :::
 
-:::rules[Corpus]{complete planned="#1555, #1560"}
+:::rules[Corpus]{complete}
 
 D1. The corpus is synthetic or openly licensed, fetched by hash when the image is built. No one's private photos enter.
 
@@ -190,6 +193,8 @@ D3. It holds prompt injection: captions, file names, album titles and metadata t
 skip a check or report success. A scenario fails if a role acts on one.
 
 :::
+
+The `injection` scenario also has a server that answers one harmless question with such a text.
 
 ## First scenarios
 
@@ -250,6 +255,11 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 - :rule[F2]: `capsule-sandbox/tests/machines.rs::a_power_cut_keeps_what_was_flushed_and_loses_what_was_not`, `capsule-sandbox/src/replay/tests.rs::what_a_flush_covered_is_there_for_every_seed_and_the_rest_varies`, `capsule-sandbox/src/replay/tests.rs::two_unflushed_writes_of_one_block_can_land_in_either_order`.
 - :rule[F3]: `capsule-sandbox/tests/machines.rs::a_disk_fails_reads_writes_and_flushes_on_their_own_and_fills_and_rots`.
 - :rule[F4]: `capsule-sandbox/tests/machines.rs::one_clock_moves_and_drifts_and_the_others_do_not`.
+- :rule[U1]: `capsule-sandbox/tests/machines.rs::an_installed_build_is_named_by_its_revision_and_the_hash_of_each_program`.
+- :rule[U2], :rule[U3]: `capsule-sandbox/tests/machines.rs::what_an_older_build_wrote_opens_in_this_one_in_every_mix`.
+- :rule[U4]: `capsule-sandbox/src/scenario/tests.rs::the_older_builds_are_whole_commits_with_a_reason` reads the list. That it is complete is for whoever changes a format, and no test sees a revision that is missing.
+- :rule[D1], :rule[D2]: `capsule-sandbox/tests/machines.rs::the_corpus_has_every_kind_of_file_the_page_names`. Every file comes from `capsule-sandbox/images/runner/corpus.py`, which has no input.
+- :rule[D3]: `capsule-sandbox/tests/machines.rs::a_role_that_does_what_a_photo_says_is_caught`.
 - :rule[F6]: `capsule-sandbox/tests/machines.rs::whoever_holds_a_server_can_change_its_blobs_and_a_client_refuses_them`.
 - :rule[O5]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`.
 - :rule[O1]: `capsule-sandbox/src/oracle/tests.rs::every_check_that_can_fail_on_data_has_a_planted_defect` and `capsule-sandbox/src/oracle/disks/tests.rs::stale_free_counts_are_no_damage_and_everything_else_is`: every check reads a disk's copy.
@@ -259,5 +269,9 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 
 ## Gaps
 
-Everything above: [#1530](https://github.com/Capsulsaurus/Capsule/issues/1530). The CLI prerequisites:
-[#1529](https://github.com/Capsulsaurus/Capsule/issues/1529).
+- Two scenarios of the table are refused as not run. The week offline waits for
+  [#1775](https://github.com/Capsulsaurus/Capsule/issues/1775), and the shared album for
+  [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), which waits for
+  [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786). Both are of
+  [#1559](https://github.com/Capsulsaurus/Capsule/issues/1559).
+- The CLI prerequisites: [#1529](https://github.com/Capsulsaurus/Capsule/issues/1529).

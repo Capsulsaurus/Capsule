@@ -32,7 +32,7 @@ fn a_blocked_scenario_is_not_run_and_says_why() {
 fn the_older_builds_are_whole_commits_with_a_reason() {
     let list = include_str!("../../previous-builds.txt");
     let builds: Vec<_> = list.lines().filter(|line| !line.starts_with('#')).collect();
-    assert!(builds.len() >= 2);
+    assert!(!builds.is_empty());
     for build in builds {
         let (commit, why) = build.split_once(' ').unwrap();
         assert!(

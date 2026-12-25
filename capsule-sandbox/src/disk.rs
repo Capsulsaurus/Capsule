@@ -63,12 +63,23 @@ fn swap(qmp: &mut crate::qmp::Qmp, node: &str) -> Result<()> {
     Ok(())
 }
 
+fn has_failing_layer(nodes: &Value) -> bool {
+    nodes
+        .as_array()
+        .is_some_and(|nodes| nodes.iter().any(|node| node["node-name"] == NODE))
+}
+
 /// Takes the failing layer out. A file system that went read-only stays so until the guest boots
 /// again, as it would on a real machine.
 pub fn heal(machine: &Machine, guest: &Spec) -> Result<()> {
     let mut qmp = machine.qmp(guest)?;
-    swap(&mut qmp, "data")?;
-    qmp.run("blockdev-del", json!({ "node-name": NODE }))?;
+    // A disk that was only filled has no failing layer, and QEMU aborts when a disk that is
+    // attached is attached again.
+    let nodes = qmp.run("query-named-block-nodes", json!({ "flat": true }))?;
+    if has_failing_layer(&nodes) {
+        swap(&mut qmp, "data")?;
+        qmp.run("blockdev-del", json!({ "node-name": NODE }))?;
+    }
     machine.root(guest, "find /data -maxdepth 1 -name sandbox-filler -delete")?;
     Ok(())
 }

@@ -21,3 +21,11 @@ fn a_read_only_disk_still_reads() {
     assert!(!kinds.contains(&"read".to_owned()));
     assert!(kinds.contains(&"write".to_owned()) && kinds.contains(&"flush".to_owned()));
 }
+
+#[test]
+fn a_disk_that_was_only_filled_has_no_failing_layer() {
+    let filled = json!([{ "node-name": "data" }, { "node-name": "data-log" }]);
+    assert!(!has_failing_layer(&filled));
+    let failing = json!([{ "node-name": "data" }, { "node-name": NODE }]);
+    assert!(has_failing_layer(&failing));
+}
