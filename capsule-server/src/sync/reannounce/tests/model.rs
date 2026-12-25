@@ -846,7 +846,7 @@ impl Model {
         for hash in run.replaced.iter().filter(|hash| self.open.contains(hash)) {
             let record = address(&self.signed[hash].0);
             let stored = self.server.blobs.stat(&record).await.expect("stat");
-            if is_kept && stored.is_none() {
+            if self.disturbed && self.came_back && is_kept && stored.is_none() {
                 return true;
             }
         }
