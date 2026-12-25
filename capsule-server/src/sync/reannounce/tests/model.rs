@@ -830,6 +830,29 @@ impl Model {
         reach
     }
 
+    /// Whether the rebuilt row stands where the live checkpoint goes on from, because a record that the
+    /// checkpoint stands for was the last head the ledger knows and is lost (#1849). The photo is live
+    /// with the same original.
+    async fn is_behind_checkpoint(&self, live: &AssetRow, rebuilt: &AssetRow) -> bool {
+        let core = self.core(live.chain_head.expect("a head"));
+        let Some(run) = core.checkpoint.as_ref().filter(|_| self.uncertain) else {
+            return false;
+        };
+        let original = |row: &AssetRow| row.named.as_ref().map(|named| named.original.clone());
+        let is_kept = live.state == AssetState::Visible
+            && rebuilt.state == AssetState::Visible
+            && rebuilt.chain_head == Some(run.after)
+            && original(rebuilt) == original(live);
+        for hash in run.replaced.iter().filter(|hash| self.open.contains(hash)) {
+            let record = address(&self.signed[hash].0);
+            let stored = self.server.blobs.stat(&record).await.expect("stat");
+            if is_kept && stored.is_none() {
+                return true;
+            }
+        }
+        false
+    }
+
     async fn check(&self) {
         let live = self.live().await;
         let rebuilt = self.server.rebuilt().await;
@@ -891,6 +914,9 @@ impl Model {
         let both_purged = self.purged && is_empty && rebuilt.references().next().is_none();
         if self.disturbed && both_purged && is_untold {
             assert_eq!(rebuilt.state, AssetState::Tombstoned, "{}", history());
+            return;
+        }
+        if self.is_behind_checkpoint(&live, &rebuilt).await {
             return;
         }
         if self.uncertain {
@@ -1105,7 +1131,7 @@ async fn a_rebuild_equals_the_live_row_where_it_once_did_not() {
         19, 23, 109, 263, 541, 920, 967, 1495, 1552, 3131, 22424, 22611, 22625, 22904, 22947,
         23842, 23991, 24167, 24595, 24776, 25154, 25925, 25956, 31253, 31638, 32953, 34458, 35723,
         35959, 40472, 42390, 43092, 43701, 51566, 55365, 55694, 62202, 70112, 81476, 95570,
-        104_890, 120_889, 120_912, 122_913, 131_725, 141_262, 143_884, 171_430,
+        104_890, 120_889, 120_912, 122_913, 131_725, 141_262, 143_884, 170_527, 171_430,
     ];
     let histories: Vec<_> = seeds
         .iter()
