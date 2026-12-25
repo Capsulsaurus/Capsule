@@ -148,6 +148,28 @@ extension FFISyncDriverFixture {
             #expect(store.state?.held[assetA]?.count == 1)
         }
 
+        @Test("a held entry whose metadata blob a later edit replaced stops no later one, and is let go of once that applies")
+        func replacedMetadataStopsNoLaterEntry() async throws {
+            let edit = entry(assetA, record: Data([2]), kind: .updated, metadata: true, metadataAddress: Data(originalHash.utf8))
+            let verbs = ScriptedVerbs(
+                pages: [.success(page([openedEntry(assetA, Data([1]))], next: Data([1]))), .success(page([edit], next: Data([2])))],
+                waiting: [Data([1]): noKey, Data([2]): noKey],
+                metadataFailure: FfiError.Fetch(code: FFISyncDriver.blobGoneCode, detail: "gone")
+            )
+            let store = MemoryStore()
+            let subject = driver(verbs, store: store, sink: DrainSink())
+            _ = try await subject.sync()
+            _ = try await subject.sync()
+            verbs.arrive(Data([1]))
+            #expect(try await subject.sync().unreadable == [assetA: .keyNotHeld])
+            #expect(store.state?.held[assetA]?.count == 2)
+            verbs.arrive(Data([2]))
+            let arrived = try await subject.sync()
+            #expect(arrived.applied == 1)
+            #expect(arrived.unreadable.isEmpty)
+            #expect(store.state?.held.isEmpty == true)
+        }
+
         @Test("a waiting tombstone is held until its window closes, and then passed")
         func tombstoneWaitsUntilItsWindowCloses() async throws {
             let closed = ScriptedVerbs(

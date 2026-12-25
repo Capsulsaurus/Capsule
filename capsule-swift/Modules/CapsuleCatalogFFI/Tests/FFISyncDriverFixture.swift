@@ -202,7 +202,7 @@ extension FFISyncDriverFixture {
 
         func fetchMetadataBlob(hash: String) throws -> Data {
             lock.withLock { fetched.append(hash) }
-            if let metadataFailure { throw metadataFailure }
+            if let metadataFailure, hash == metadataHash { throw metadataFailure }
             return Data(hash.utf8)
         }
 

@@ -75,17 +75,33 @@ extension FFISyncDriver {
     }
 
     /// ``judgeHeldAgain(into:heldIDs:)`` for the entries of the asset `key`.
+    /// One the server no longer serves the blobs of, as a later edit replaced
+    /// them, stays held with those after it until one of these applies.
     private func judgeAgain(_ key: String, into fold: inout PageFold, heldIDs: inout [String: String]) async throws {
-        while let next = fold.state.held[key]?.first {
-            switch try await resolve(next.entry, key: key, into: &fold, heldIDs: &heldIDs) {
+        var kept = 0
+        while let next = fold.state.held[key]?.dropFirst(kept).first {
+            let resolution: EntryResolution
+            do {
+                resolution = try await resolve(next.entry, key: key, into: &fold, heldIDs: &heldIDs)
+            } catch let FfiError.Fetch(code, detail) where code == Self.blobGoneCode {
+                syncLog.info("held entry of \(key, privacy: .public) is no longer served: \(detail, privacy: .public)")
+                kept += 1
+                continue
+            }
+            switch resolution {
             case let .waiting(state):
                 fold.state.hold(next.entry, of: key, waitsFor: state)
                 return
+            case .refused where kept > 0, .passed where kept > 0:
+                kept += 1
+                continue
             case let .refused(unreadable):
                 fold.refuse(key, unreadable)
             case .verified, .passed:
                 break
             }
+            fold.state.held[key]?.removeFirst(kept)
+            kept = 0
             fold.state.letGoOfFirst(of: key)
         }
     }
