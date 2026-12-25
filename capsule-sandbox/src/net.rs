@@ -68,8 +68,10 @@ impl Shape {
              ip link show up{port} >/dev/null 2>&1 || ip link add up{port} type ifb\n\
              ip link set up{port} up\n\
              tc qdisc replace dev eth{port} root {netem}\n\
-             tc qdisc replace dev eth{port} ingress\n\
-             tc filter replace dev eth{port} parent ffff: protocol all prio 1 handle 1 matchall action mirred egress redirect dev up{port}\n\
+             if ! tc qdisc show dev eth{port} ingress | grep -q ingress; then\n\
+             tc qdisc add dev eth{port} ingress\n\
+             tc filter add dev eth{port} parent ffff: protocol all prio 1 matchall action mirred egress redirect dev up{port}\n\
+             fi\n\
              tc qdisc replace dev up{port} root {netem}\n"
         ))
     }

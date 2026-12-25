@@ -26,6 +26,8 @@ echo "$name" >/proc/sys/kernel/hostname
 } >/etc/hosts
 
 ip link set lo up
+# The image keeps no file capability, so ping uses the socket every user may open.
+echo "0 2147483647" >/proc/sys/net/ipv4/ping_group_range
 if [ "$ports" -gt 0 ]; then
     # Every packet between two guests goes through IP filtering here, bridged or not, so that one
     # rule set can cut, reset or redirect a connection.
@@ -47,7 +49,12 @@ fi
 # Errors make the file system read-only, as they do on a machine whose disk is going.
 mount -t ext4 -o errors=remount-ro,noatime /dev/vdb /data
 install -d -o person -g person -m 755 /data/home
-[ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+# A power cut soon after the first boot can leave an empty key, and no way in.
+if [ ! -s /etc/ssh/ssh_host_ed25519_key ]; then
+    rm -f /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pub
+    ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+    sync
+fi
 
 # The run's login key, handed over by the tool as a firmware string and never stored in the image.
 modprobe qemu_fw_cfg

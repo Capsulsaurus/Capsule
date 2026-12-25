@@ -100,6 +100,20 @@ pub fn fill(machine: &Machine, guest: &Spec, leave: u64) -> Result<u64> {
         .map_err(|_| Failure::new(Reason::FaultFailed, "the free space is no number"))
 }
 
+/// Flips the bit that the second argument draws in the file that the first one names.
+const FLIP: &str = r#"import os, sys
+path, draw = sys.argv[1], int(sys.argv[2])
+stat = os.stat(path)
+bit = draw % (stat.st_size * 8)
+with open(path, "r+b") as file:
+    file.seek(bit // 8)
+    byte = file.read(1)[0]
+    file.seek(bit // 8)
+    file.write(bytes([byte ^ (1 << (bit % 8))]))
+os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+print(bit)
+"#;
+
 /// Flips one bit of a file, chosen by the seed. With no path, of a blob the seed chooses.
 pub fn flip(machine: &Machine, guest: &Spec, path: Option<&str>, seed: &mut Seed) -> Result<Value> {
     let path = if let Some(path) = path {
@@ -120,24 +134,16 @@ pub fn flip(machine: &Machine, guest: &Spec, path: Option<&str>, seed: &mut Seed
     // The size and time stay, as rot leaves them. The page cache is dropped so that the next
     // reader meets the disk.
     let script = format!(
-        "python3 - {} {} <<'PY'\n\
-import os, sys\n\
-path, draw = sys.argv[1], int(sys.argv[2])\n\
-stat = os.stat(path)\n\
-bit = draw % (stat.st_size * 8)\n\
-with open(path, 'r+b') as file:\n\
-    file.seek(bit // 8)\n\
-    byte = file.read(1)[0]\n\
-    file.seek(bit // 8)\n\
-    file.write(bytes([byte ^ (1 << (bit % 8))]))\n\
-os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))\n\
-print(bit)\n\
-PY\n\
-sync; echo 1 >/proc/sys/vm/drop_caches",
+        "set -e; python3 - {} {} <<'PY'\n{FLIP}PY\nsync; echo 1 >/proc/sys/vm/drop_caches",
         quoted(&path),
         seed.next()
     );
-    let bit = machine.root(guest, &script)?.text();
+    let bit: u64 = machine.root(guest, &script)?.text().parse().map_err(|_| {
+        Failure::new(
+            Reason::FaultFailed,
+            "the guest did not say which bit flipped",
+        )
+    })?;
     Ok(json!({ "path": path, "bit": bit }))
 }
 
