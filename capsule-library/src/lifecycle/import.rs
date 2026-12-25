@@ -342,19 +342,19 @@ impl CaptureSource {
 }
 
 /// Capture-time [precedence] at the write site: the file's own embedded EXIF wins, whether or not
-/// it records an offset; the adapter's folded value is the fallback; the import clock is the last
-/// resort.
+/// it records an offset; the adapter's folded value is the fallback; the import clock, which reads
+/// `now`, is the last resort.
 ///
 /// [precedence]: https://docs/design/import/pipeline/#third-party-importers
 fn folded_capture(
     embedded: Option<ResolvedCapture>,
     folded: Option<ResolvedCapture>,
+    now: Timestamp,
 ) -> (ResolvedCapture, CaptureSource) {
     match (embedded, folded) {
         (Some(capture), _) => (capture, CaptureSource::Embedded),
         (None, Some(capture)) => (capture, CaptureSource::Folded),
         (None, None) => {
-            let now = Timestamp::now();
             let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
             (ResolvedCapture::outside(whole), CaptureSource::ImportTime)
         }
@@ -1088,6 +1088,7 @@ impl Workspace {
         let (capture, capture_source) = folded_capture(
             resolve_timezone(&exif),
             enrichment.and_then(|e| e.capture_time.clone()),
+            Timestamp::now(),
         );
         // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
         // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture

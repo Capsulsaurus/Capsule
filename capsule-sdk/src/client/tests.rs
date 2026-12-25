@@ -4,7 +4,6 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use jiff::Timestamp;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -160,7 +159,7 @@ fn session_with(base_url: &str, access: &str, refresh: &str, expires_at_unix: i6
 }
 
 fn far_future() -> i64 {
-    Timestamp::now().as_second() + 3600
+    crate::testmock::FAR_FUTURE_UNIX
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────────────
@@ -671,13 +670,13 @@ async fn preflight_refresh_fires_through_client() {
         })
     });
     let server = start_mock(handler).await;
-    // access-1 expired an hour ago → the pre-flight expiry check must refresh before the
+    // access-1 expired long ago → the pre-flight expiry check must refresh before the
     // request leaves.
     let session = session_with(
         &server.base_url,
         "access-1",
         "refresh-1",
-        Timestamp::now().as_second() - 3600,
+        crate::testmock::LONG_PAST_UNIX,
     );
     let client = AuthenticatedClient::new(&server.base_url, session).unwrap();
 

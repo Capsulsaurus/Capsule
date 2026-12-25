@@ -33,12 +33,12 @@ pub(crate) fn scrub_import_staging(root: &Path) {
 
 /// Run a startup scrub if more than 7 days have passed since the last one.
 /// Removes `.tmp` files older than 5 minutes from `media/` and updates
-/// `config.last_scrubbed_at`.
+/// `config.last_scrubbed_at`. `now` is in Unix seconds.
 pub(crate) fn startup_scrub(
     root: &Path,
     config: &mut LibraryConfigCbor,
+    now: i64,
 ) -> Result<(), LibraryError> {
-    let now = now_secs();
     let needs_scrub = match config.last_scrubbed_at {
         None => true,
         Some(last) => (now - last) > SCRUB_INTERVAL_SECS,
@@ -50,8 +50,10 @@ pub(crate) fn startup_scrub(
 
     let media_dir = root.join("media");
     if media_dir.exists() {
-        let stale_cutoff = SystemTime::now()
-            .checked_sub(Duration::from_secs(TMP_AGE_SECS))
+        let stale_cutoff = u64::try_from(now)
+            .ok()
+            .and_then(|now| now.checked_sub(TMP_AGE_SECS))
+            .and_then(|cutoff| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(cutoff)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
         scrub_tmp_files_before(&media_dir, stale_cutoff)?;
     }
@@ -89,13 +91,6 @@ pub(crate) fn scrub_tmp_files_before(
         }
     }
     Ok(())
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 #[cfg(test)]

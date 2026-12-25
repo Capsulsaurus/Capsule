@@ -71,7 +71,7 @@ fn client_for(server: &MockServer) -> DirectoryClient {
         .resume(PersistedSession {
             access_token: "directory-access-token".into(),
             refresh_token: "refresh-token".into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .expect("resume session");
     DirectoryClient::new(session, &server.base_url())

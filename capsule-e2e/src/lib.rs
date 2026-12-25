@@ -32,42 +32,88 @@
 //!
 //! The surface is **bounded**: adding a case means justifying why the cross-module surface is
 //! irreducible, and each case stays backed primarily by unit and adapter-contract tests. Code
-//! names the case it covers — `E2E case N` — so `rg "E2E case N"` finds it.
+//! names the case it covers — `E2E case N` — so `rg "E2E case N"` finds it. A new case takes the
+//! next free number, and a number is never used again.
+//!
+//! Each entry ends with where the case is. The tests of this file compare the list with `tests/`
+//! both ways, so a case without an entry, or an entry whose file is gone, fails.
 //!
 //! 1. **Auth → sync → client-side library query.** Sign in, apply the sync feed, a local
-//!    `library.sqlite` query lists the expected albums.
+//!    `library.sqlite` query lists the expected albums. `tests/case_01_auth_sync_query.rs`.
 //! 2. **Import + upload + finalize.** Scan → plan → execute → upload → finalize; the blob is at
 //!    its content address and the index row is uploaded.
+//!    `tests/case_02_import_upload_finalize.rs`; interrupted: `tests/kill_anywhere.rs`.
 //! 3. **Sync feed pickup.** Device A uploads; device B's feed advances and B fetches metadata
-//!    and, per scope, the original.
+//!    and the original. `tests/case_03_sync_pickup.rs`.
 //! 4. **Federation cross-server pull.** A capability lets Bob's server pull Alice's metadata and
-//!    blobs and Bob's client renders them.
-//! 5. **LAN peering A→B.** Discovery → TLS → delta artifact → byte-equal libraries.
+//!    blobs and Bob's client renders them. `tests/case_04_federation_cross_server_pull.rs`.
+//! 5. **LAN peering A→B.** TLS → delta artifact → the receiver holds what was offered. No file
+//!    here: it needs no server, and runs between two libraries in one process in
+//!    `capsule-cli/src/peer/sync/tests.rs`. Discovery is a stand-in in every test of it.
 //! 6. **Backup → restore on a fresh device.** Passphrase and escrow bootstrap; every asset
-//!    present and verifiable.
+//!    present and verifiable. `tests/case_06_backup_restore.rs`; interrupted:
+//!    `tests/kill_anywhere.rs`.
 //! 7. **Full lifecycle.** Create → update → trash → restore → delete → purge after retention;
 //!    the provenance chain advances and the server refuses purge before `retention_until`.
-//! 8. **Album upgrade ceremony.** Quiesce → drain → tombstone → fork → replay, including one
-//!    resume from a mid-ceremony crash.
-//! 9. **Cross-version protocol gate.** An out-of-range `protocol_version` upload gets `426` and
-//!    an actionable error.
+//!    `tests/case_07_lifecycle.rs`.
+//! 8. **Album upgrade ceremony.** The server's half: a signed proposal quiesces the album, and an
+//!    abort frees it. `tests/case_08_upgrade_ceremony.rs`. The client's half (drain → tombstone →
+//!    fork → replay, with a resume after a crash) runs without a server in
+//!    `capsule-core/src/crypto/authority/openmls_authority/tests.rs`.
+//! 9. **Cross-version protocol gate.** A write outside the server's protocol window gets `426`
+//!    and a coded error, and a read is served. No file of its own number:
+//!    `tests/protocol_contract.rs`.
 //! 10. **Model regen after version bump.** Stale embeddings are excluded from queries until
-//!     regen replaces them.
+//!     regen replaces them. No file here: no server takes part, so it is
+//!     `capsule-library/tests/model_regen_e2e.rs`.
 //! 11. **Server crash mid-finalization.** A crash between blob rename and index commit leaves
 //!     the session `FailedProcessing`, the asset `Pending`, and **nothing referencing the
-//!     blob**; an orphaned blob is permitted and collected. The process-restart variant
-//!     `SIGKILL`s the CLI or the server at seeded points and reruns the phase until every asset
-//!     is durable exactly once and no index row lacks its blob, and the restore is byte-equal.
-//!     It runs armed during import, push and restore.
-//! 12. **Cross-device enrollment.** A authorizes B over a verified channel, cross-signs it, B
-//!     joins each album's MLS group and the libraries match; includes one MITM-on-relay abort.
-//! 13. **Web drop → adopt.** A WASM client seals a drop; the owner's native client rewraps and
-//!     adopts it, and a second device `verify_asset`-accepts it.
+//!     blob**; an orphaned blob is permitted and collected. No file of its own number: that
+//!     instant is injected in `capsule-server/tests/upload.rs`. The process-restart variant,
+//!     `tests/kill_anywhere.rs`, `SIGKILL`s the CLI or the server at seeded points of import,
+//!     push and restore and reruns the phase until every asset is durable exactly once, no
+//!     index row lacks its blob, and the restore is byte-equal.
+//! 12. **Cross-device enrollment.** A authorizes B over a verified channel and cross-signs it;
+//!     includes one MITM-on-relay abort. `tests/case_12_enrollment.rs`. Not built: B joining each
+//!     album's MLS group (#1787).
+//! 13. **Web drop → adopt.** A guest without an account seals a drop, natively here, and the
+//!     owner's client rewraps and adopts it. `tests/case_13_web_drop_adopt.rs`. The browser's
+//!     seal is compared with it in `capsule-core/tests/drop_adopt_kat.rs`.
 //! 14. **Share link over TCP.** A link issued by the CLI opens from the URL alone through the
 //!     `capsule-wasm` entry points, and revocation turns it into the public path's `404`.
+//!     `tests/case_14_share_link.rs`.
 //! 15. **Upload delegation.** A hands a sealed bundle to B, B uploads it, A releases the
 //!     original only after verifying the receipt against its own hash; B's death mid-upload
-//!     makes A re-queue it.
+//!     makes A re-queue it. `tests/case_15_upload_delegation.rs`.
+//! 16. **Signed durability verdict.** `capsule verify --signed` checks the server's attestation
+//!     and keeps it beside the custody receipts. `tests/case_16_verify_signed.rs`.
+//! 17. **Every original round-trips.** Files no codec handles, or that Capsule does not know, are
+//!     imported, pushed and restored byte for byte.
+//!     `tests/case_17_every_original_round_trips.rs`.
+//! 18. **Repair of a rotted blob.** Bytes that rot on the server are uploaded again by a push
+//!     from a client that holds them. `tests/case_18_repair_corrupt_blob.rs`.
+//! 19. **Replaced account keys.** `capsule auth rotate-keys`, stopped after every step, is
+//!     finished by a rerun or a recovery. `tests/case_19_replaced_keys.rs`.
+//! 20. **Device add.** `capsule device add` and `capsule device join` over the relay; the new
+//!     device opens the account's photos, and is listed and removed.
+//!     `tests/case_20_add_device.rs`.
+//! 21. **Recovery kit.** The account's recovery backup outlives the server's copy of it.
+//!     `tests/case_21_recovery_kit.rs`.
+//! 22. **Contacts.** Two people compare one number, and an ended account shows as ended.
+//!     `tests/case_22_contacts.rs`.
+//! 23. **Streaming import.** `capsule import --stream` keeps no local original and loses none.
+//!     `tests/case_23_streaming_import.rs`.
+//! 24. **A photo in two albums.** The second album's entry is pushed without the original being
+//!     sent again. `tests/case_24_photo_in_two_albums.rs`.
+//! 25. **Operator acts are explained.** What an operator does reaches the account as entries it
+//!     can check and keep. `tests/case_25_operator_acts_are_explained.rs`.
+//! 26. **User block.** A blocked person is shut out of a shared album until the block is lifted.
+//!     `tests/case_26_user_block.rs`.
+//! 27. **Push custody.** `capsule push` confirms custody, keeps the receipts and carries on past
+//!     a failed asset. `tests/case_27_push_custody.rs`.
+//!
+//! Two files are drills of this harness and not cases: `tests/backup_restore_drill.rs` follows
+//! the self-hosting guide's backup, and `tests/golden_wire.rs` replays recorded exchanges.
 
 pub mod federation;
 pub mod fixtures;
@@ -616,3 +662,6 @@ pub fn entry_for<'a>(entries: &'a [FeedEntry], asset_id: &Uuid) -> Option<&'a Fe
     let wanted = asset_id.to_string().into_bytes();
     entries.iter().find(|entry| entry.asset_id == wanted)
 }
+
+#[cfg(test)]
+mod tests;

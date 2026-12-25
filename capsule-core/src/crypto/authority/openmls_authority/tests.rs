@@ -1219,7 +1219,7 @@ fn signed_manifest(
 
 // ── Upgrade ceremony (versioning.md § Validation) ──────────────────────────────
 
-/// **Upgrade ceremony idempotency (smoke).** Run the ceremony; inject a crash *after* the tombstone
+/// **Upgrade ceremony idempotency.** Run the ceremony; inject a crash *after* the tombstone
 /// commit (step 4) by exporting/reloading; assert the same `intent_id` produces no second fork — the
 /// reloaded admin is already tombstoned, so a second `commit_tombstone` is refused, and a duplicate
 /// `AlbumTombstone` delivered to a member is a no-op at the MLS layer.
@@ -1315,7 +1315,7 @@ fn upgrade_aborts_on_divergent_frozen_state() {
     assert!(bob.rotate_epoch().is_ok());
 }
 
-/// **Stranded write queue (versioning.md smoke) + fork continuity.** During quiescence a member
+/// **Stranded write queue + fork continuity.** During quiescence a member
 /// queues a write locally; the upgrade completes (tombstone → fork); the queued write is re-encoded
 /// against the fork and replayed — asserting **no write is lost**, the fork carries the
 /// `upgraded_from` continuity pointer, and (suite-parametric) the lineage records the target suite.
@@ -1705,7 +1705,7 @@ fn local_ahead_diverges_or_is_unrecoverable_never_silently_merged() {
     );
 }
 
-/// **Lost-commit recovery (smoke).** A commit lost to a member is recovered by replaying the server
+/// **Lost-commit recovery.** A commit lost to a member is recovered by replaying the server
 /// chain; the replay is idempotent (a re-delivered commit that already landed is rejected, with no
 /// duplicate epoch), and two independent members applying the same commit converge identically.
 #[test]
@@ -1777,7 +1777,7 @@ fn lost_commit_tracker_follows_the_backoff_schedule() {
     assert!(tracker.is_exhausted());
 }
 
-/// **Concurrent rotation (smoke).** Two members rotate the same epoch; MLS commit ordering
+/// **Concurrent rotation.** Two members rotate the same epoch; MLS commit ordering
 /// serializes them (one wins), and the loser re-proposes against the winner's result — both converge
 /// on one write-tier key per epoch with no group split.
 #[test]
@@ -1914,7 +1914,7 @@ fn a_group_state_of_another_format_is_refused() {
     ));
 }
 
-/// **Re-keying atomicity (smoke).** Inject a crash mid-rekey (between the commit and the broadcast)
+/// **Re-keying atomicity.** Inject a crash mid-rekey (between the commit and the broadcast)
 /// by exporting/reloading; the ceremony resumes on restart and completes the broadcast without
 /// advancing the epoch a second time (the `intent_id` keeps it idempotent).
 #[test]

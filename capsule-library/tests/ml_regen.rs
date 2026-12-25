@@ -171,7 +171,7 @@ fn a_run_that_died_before_its_cutover_can_still_be_finished() {
 /// stale embeddings excluded from queries → regen produces fresh embeddings per-asset →
 /// queries return correct results post-regen. The end-to-end proof — a real `Workspace`, real
 /// originals, inference re-run through the [`RunnerEmbedder`] seam — is
-/// `capsule-core/tests/model_regen_e2e.rs`; this one pins the loop's own bookkeeping.
+/// `capsule-library/tests/model_regen_e2e.rs`; this one pins the loop's own bookkeeping.
 #[test]
 fn e2e_model_regen_after_version_bump_serves_only_current() {
     let db = db();

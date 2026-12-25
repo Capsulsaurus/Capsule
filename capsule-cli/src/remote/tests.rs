@@ -1,5 +1,18 @@
 use super::*;
 
+/// 2100-01-01, in Unix seconds: when a session no test may refresh expires.
+pub(crate) const FAR_FUTURE_UNIX: i64 = 4_102_444_800;
+
+/// 2100-01-01: after every retention window and rotation interval a test opens.
+fn far_future() -> jiff::Timestamp {
+    jiff::Timestamp::from_second(FAR_FUTURE_UNIX).expect("in range")
+}
+
+/// 2026-01-01: before every retention window a test opens has closed.
+fn early() -> jiff::Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a timestamp")
+}
+
 /// The write-back that closes the CLI's session-persistence bug.
 ///
 /// The server rotates on refresh and closes the old session, so a command that refreshed and
@@ -15,7 +28,7 @@ async fn a_checkpoint_writes_the_sessions_current_pair_back_to_the_store() {
     let persisted = capsule_sdk::auth::PersistedSession {
         access_token: "access-1".to_owned().into(),
         refresh_token: "refresh-1".to_owned().into(),
-        access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+        access_expires_at_unix: FAR_FUTURE_UNIX,
     };
     store.save(&persisted).expect("the store writes");
 
@@ -1384,12 +1397,11 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     (summary, assets, mock, scratch)
 }
 
-/// Rotate what is due of `ws` an interval from now, after a run that left `summary`.
+/// Rotate what is due of `ws` when every interval has passed, after a run that left `summary`.
 async fn rotate_after(summary: &mut PushSummary, ws: &mut Workspace, at: &(RemoteConfig, Session)) {
-    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
     let (remote, session) = at;
     summary
-        .rotate_due_albums(remote, session.clone(), ws, due)
+        .rotate_due_albums(remote, session.clone(), ws, far_future())
         .await
         .expect("the keystore is written");
 }
@@ -1842,7 +1854,7 @@ pub(crate) fn remote_at(origin: &str) -> (RemoteConfig, Session) {
         .resume(capsule_sdk::auth::PersistedSession {
             access_token: "access".to_owned().into(),
             refresh_token: "refresh".to_owned().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+            access_expires_at_unix: FAR_FUTURE_UNIX,
         })
         .expect("a resumed session");
     (remote, session)
@@ -1924,7 +1936,7 @@ fn a_trash_delete_signs_one_delete_and_resends_it_on_a_rerun() {
     let scratch = Scratch::new();
     let (mut ws, asset) = trash_library(&scratch);
     let before = chain_len(&ws, &asset);
-    let now = jiff::Timestamp::now();
+    let now = early();
 
     let first = prepare_trash_op(
         &mut ws,
@@ -1971,7 +1983,7 @@ fn a_trash_restore_signs_a_restore_onto_the_delete() {
         &asset,
         &request(TrashAction::TrashRestore, asset),
         None,
-        jiff::Timestamp::now(),
+        early(),
     )
     .expect("prepared");
     assert_eq!(head_action(&ws, &asset), Action::TrashRestore);
@@ -1988,7 +2000,7 @@ fn a_trash_restore_signs_a_restore_onto_the_delete() {
 fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
     let scratch = Scratch::new();
     let (mut ws, asset) = trash_library(&scratch);
-    let now = jiff::Timestamp::now();
+    let now = early();
     let restore = request(TrashAction::TrashRestore, asset);
 
     let unknown = Uuid::now_v7();
@@ -2003,7 +2015,7 @@ fn a_trash_run_refuses_locally_what_it_already_knows_without_signing() {
 
     ws.soft_delete(&asset, 1).expect("deleted");
     let before = chain_len(&ws, &asset);
-    let later = now + jiff::SignedDuration::from_hours(49);
+    let later = far_future();
     let failure = prepare_trash_op(&mut ws, &asset, &restore, None, later).expect_err("too late");
     assert_eq!(failure.kind, "retention_elapsed");
     assert_eq!(

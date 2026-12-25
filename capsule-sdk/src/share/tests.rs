@@ -49,7 +49,7 @@ fn published(passphrase: Option<&str>) -> (ShareLink, SharePublication) {
     let keys = LinkKeys::generate();
     let wrapped_scope =
         encapsulate_scope(&material, &keys.secret, &opaque_id, passphrase, fast()).unwrap();
-    let expires_at = Some("2030-01-01T00:00:00Z".to_owned());
+    let expires_at = Some("2100-01-01T00:00:00Z".to_owned());
     let asset = capsule_core::sharing::SharedAsset {
         asset_id: file_id,
         content_hash: capsule_core::crypto::hash::hash_bytes(b"ciphertext"),
@@ -78,13 +78,18 @@ fn published(passphrase: Option<&str>) -> (ShareLink, SharePublication) {
     (link, publication)
 }
 
+/// An hour before the link of [`published`] expires, less half a second.
+fn an_hour_before_the_expiry() -> jiff::Timestamp {
+    "2099-12-31T23:00:00.5Z".parse().unwrap()
+}
+
 fn session_for(base: &str) -> Session {
     AuthClient::new(base)
         .unwrap()
         .resume(PersistedSession {
             access_token: "test-access".to_owned().into(),
             refresh_token: "test-refresh".to_owned().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3_600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .unwrap()
 }
@@ -123,7 +128,7 @@ fn dead_session_for(base: &str) -> Session {
         .resume(PersistedSession {
             access_token: "test-access".to_owned().into(),
             refresh_token: "test-refresh".to_owned().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() - 3_600,
+            access_expires_at_unix: crate::testmock::LONG_PAST_UNIX,
         })
         .unwrap()
 }
@@ -155,7 +160,7 @@ fn created(opaque_id: &str) -> MockResponse {
 #[test]
 fn the_request_carries_the_publication_and_never_the_fragment() {
     let (mut link, publication) = published(None);
-    let now = "2029-12-31T23:00:00.5Z".parse().unwrap();
+    let now = an_hour_before_the_expiry();
     let request = issue_request(&link, &publication, now).unwrap();
     assert_eq!(request.opaque_id, link.opaque_id_hex());
     assert_eq!(request.metadata_hash, publication.metadata_hash.to_hex());
@@ -190,7 +195,7 @@ fn the_request_carries_the_publication_and_never_the_fragment() {
 #[test]
 fn a_passphrase_link_sends_its_wrapped_secret_as_base64() {
     let (link, publication) = published(Some("hunter2"));
-    let request = issue_request(&link, &publication, jiff::Timestamp::now()).unwrap();
+    let request = issue_request(&link, &publication, an_hour_before_the_expiry()).unwrap();
     let sent = BASE64
         .decode(
             request
@@ -220,8 +225,8 @@ async fn issue_posts_the_body_with_the_bearer() {
         Some(capsule_core::crypto::primitives::PROTOCOL_VERSION)
     );
     let body: rest::types::IssueShareRequest = serde_json::from_slice(&request.body).unwrap();
-    let mut expected = issue_request(&link, &publication, jiff::Timestamp::now()).unwrap();
-    // The seconds left are counted when the link is sent, a moment before they are here.
+    let mut expected = issue_request(&link, &publication, an_hour_before_the_expiry()).unwrap();
+    // The client counts the seconds left on its own clock.
     expected.expires_in = body.expires_in;
     assert!(body.expires_in.is_value());
     assert_eq!(body, expected);

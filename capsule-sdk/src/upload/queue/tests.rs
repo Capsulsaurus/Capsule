@@ -7,6 +7,12 @@ use super::*;
 
 const STALL: Duration = Duration::from_secs(30);
 
+/// The instant a test counts from. The standard library makes one only from its clock; no test
+/// here reads it again, and each hands the queue this one plus a fixed time.
+fn start() -> Instant {
+    Instant::now()
+}
+
 fn key(name: &str) -> ServerKey {
     ServerKey::new(format!("https://{name}"))
 }
@@ -34,12 +40,12 @@ fn advice(header: &str) -> ServerAdvice {
 fn an_empty_queue_admits_nothing() {
     let mut queue: UploadQueue<&str> = UploadQueue::new(1024, STALL);
     assert!(queue.is_empty());
-    assert_eq!(queue.next(Instant::now()), None);
+    assert_eq!(queue.next(start()), None);
 }
 
 #[test]
 fn a_single_lane_with_window_one_runs_one_job_at_a_time_in_order() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(1 << 30, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -55,7 +61,7 @@ fn a_single_lane_with_window_one_runs_one_job_at_a_time_in_order() {
 
 #[test]
 fn tier_order_holds_inside_a_lane_whatever_the_enqueue_order() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(1 << 30, 8);
     queue.enqueue(&a, job(UploadTier::Original, "orig"));
@@ -72,7 +78,7 @@ fn tier_order_holds_inside_a_lane_whatever_the_enqueue_order() {
 
 #[test]
 fn lanes_are_served_round_robin() {
-    let now = Instant::now();
+    let now = start();
     let (a, b, c) = (key("a"), key("b"), key("c"));
     let mut queue = queue_of(1 << 30, 8);
     for name in ["a1", "a2", "a3"] {
@@ -92,7 +98,7 @@ fn lanes_are_served_round_robin() {
 
 #[test]
 fn round_robin_resumes_after_the_lane_served_last() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(1 << 30, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -112,7 +118,7 @@ fn round_robin_resumes_after_the_lane_served_last() {
 /// budget, every range in flight holds its length, and every lane's ranges share one budget.
 #[test]
 fn every_lane_shares_one_byte_budget_reserved_per_range() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = UploadQueue::new(100, STALL).with_windows(LaneWindows::new(8, 4));
     queue.enqueue(&a, job(UploadTier::Original, "a-4GiB-original"));
@@ -158,7 +164,7 @@ fn every_lane_shares_one_byte_budget_reserved_per_range() {
 
 #[test]
 fn a_range_larger_than_the_budget_runs_once_the_budget_is_free() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(100, STALL).with_windows(LaneWindows::new(2, 2));
     queue.enqueue(&a, job(UploadTier::Original, "orig"));
@@ -187,7 +193,7 @@ fn a_range_larger_than_the_budget_runs_once_the_budget_is_free() {
 /// clamped to the whole budget keeps its place at the head until the budget drains for it.
 #[test]
 fn waiting_ranges_are_served_first_come() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = UploadQueue::new(100, STALL).with_windows(LaneWindows::new(4, 1));
     queue.enqueue(&a, job(UploadTier::Original, "a-original"));
@@ -233,7 +239,7 @@ fn waiting_ranges_are_served_first_come() {
 /// never waits on a session that will not ask again.
 #[test]
 fn a_waiting_grant_that_leaves_flight_leaves_the_line() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(100, STALL).with_windows(LaneWindows::new(4, 1));
     for name in ["holder", "gone", "next"] {
@@ -259,7 +265,7 @@ fn a_waiting_grant_that_leaves_flight_leaves_the_line() {
 /// **P bounds the ranges each session holds in flight**, independently per session.
 #[test]
 fn a_session_holds_at_most_its_ranges_window() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(1 << 30, STALL).with_windows(LaneWindows::new(2, 2));
     queue.enqueue(&a, job(UploadTier::Original, "x"));
@@ -298,7 +304,7 @@ fn a_session_holds_at_most_its_ranges_window() {
 /// caps changes nothing.
 #[test]
 fn advice_lowers_the_windows_and_never_raises_them() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(1 << 30, STALL).with_windows(LaneWindows::new(4, 4));
     for name in ["s1", "s2", "s3", "s4", "s5", "s6"] {
@@ -351,7 +357,7 @@ fn advice_lowers_the_windows_and_never_raises_them() {
 /// **W never exceeds the account's live-session cap**, whatever the client's caps or advice.
 #[test]
 fn the_live_session_cap_bounds_the_sessions_window() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(1 << 30, 8);
     for name in ["a1", "a2", "a3", "a4"] {
@@ -386,7 +392,7 @@ fn lane_windows_are_clamped_into_the_compiled_bounds() {
 /// failing job leaves the queue instead of running again, and other lanes keep their own.
 #[test]
 fn a_lane_retry_budget_bounds_every_jobs_retries() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(1 << 30, 4).with_retry_budget(2);
     for name in ["a1", "a2", "a3"] {
@@ -424,7 +430,7 @@ fn a_lane_retry_budget_bounds_every_jobs_retries() {
 
 #[test]
 fn a_deferred_lane_is_passed_over_until_its_deadline() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(1 << 30, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -446,7 +452,7 @@ fn a_deferred_lane_is_passed_over_until_its_deadline() {
 
 #[test]
 fn a_stalled_lane_gives_up_every_range_it_holds() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(100, STALL).with_windows(LaneWindows::new(1, 2));
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -481,7 +487,7 @@ fn a_stalled_lane_gives_up_every_range_it_holds() {
 /// A lane still moving keeps its sessions while a stalled one gives its budget up.
 #[test]
 fn a_stalled_lane_gives_its_budget_to_the_lanes_still_moving() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -504,7 +510,7 @@ fn a_stalled_lane_gives_its_budget_to_the_lanes_still_moving() {
 
 #[test]
 fn a_reclaimed_lane_is_served_again_after_one_stall_bound() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -522,7 +528,7 @@ fn a_reclaimed_lane_is_served_again_after_one_stall_bound() {
 /// that asks both of the same instant never ends with work left.
 #[test]
 fn a_paused_lane_is_served_or_names_its_turn_at_every_instant() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let until = now + STALL;
     for at in [
@@ -543,7 +549,7 @@ fn a_paused_lane_is_served_or_names_its_turn_at_every_instant() {
 /// byte that moves does.
 #[test]
 fn a_range_retried_in_silence_does_not_hide_a_stall() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -559,7 +565,7 @@ fn a_range_retried_in_silence_does_not_hide_a_stall() {
 /// its bytes go on moving.
 #[test]
 fn a_moving_byte_keeps_a_lane_however_long_its_range_takes() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -577,7 +583,7 @@ fn a_moving_byte_keeps_a_lane_however_long_its_range_takes() {
 /// budget, a server's `Retry-After`, a finalization) is never a stall.
 #[test]
 fn a_lane_that_holds_no_budget_is_never_stalled() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -601,7 +607,7 @@ fn a_lane_that_holds_no_budget_is_never_stalled() {
 
 #[test]
 fn reclaim_keeps_the_original_order_of_revoked_jobs() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(1 << 30, 4);
     for name in ["a1", "a2", "a3", "a4", "a5"] {
@@ -625,7 +631,7 @@ fn reclaim_keeps_the_original_order_of_revoked_jobs() {
 
 #[test]
 fn reclaim_never_shortens_a_longer_server_deadline() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -645,7 +651,7 @@ fn reclaim_never_shortens_a_longer_server_deadline() {
 
 #[test]
 fn rebuild_keeps_a_running_server_deadline() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     let retry_after = now + Duration::from_secs(60);
@@ -663,7 +669,7 @@ fn rebuild_keeps_a_running_server_deadline() {
 
 #[test]
 fn a_requeued_job_returns_to_the_front_of_its_tier() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(1 << 30, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
@@ -678,7 +684,7 @@ fn a_requeued_job_returns_to_the_front_of_its_tier() {
 
 #[test]
 fn a_window_bounds_each_lane_independently() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(1 << 30, 1);
     queue.set_windows(&a, LaneWindows::new(2, 1));
@@ -699,7 +705,7 @@ fn a_window_bounds_each_lane_independently() {
 
 #[test]
 fn a_zero_window_or_budget_is_raised_to_one() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = UploadQueue::new(0, STALL);
     assert_eq!(queue.budget(), 1);
@@ -720,7 +726,7 @@ fn a_zero_window_or_budget_is_raised_to_one() {
 
 #[test]
 fn rebuild_replaces_a_lane_from_its_own_server_truth_only() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(100, 1);
     queue.set_windows(&a, LaneWindows::new(3, 1));
@@ -786,7 +792,7 @@ fn servers_lists_lanes_in_round_robin_order() {
 /// every other job keeps its place and runs in tier order.
 #[test]
 fn withdraw_removes_one_assets_jobs_from_every_lane() {
-    let now = Instant::now();
+    let now = start();
     let (a, b) = (key("a"), key("b"));
     let mut queue = queue_of(100, 2);
     queue.enqueue(&a, job(UploadTier::Index, "x-idx@a"));
@@ -828,7 +834,7 @@ fn withdraw_removes_one_assets_jobs_from_every_lane() {
 /// Withdrawing keeps a lane's pause: a server's `Retry-After` still binds what is left.
 #[test]
 fn withdraw_keeps_a_lanes_pause() {
-    let now = Instant::now();
+    let now = start();
     let a = key("a");
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "x"));
@@ -947,7 +953,7 @@ impl Sim {
         }
         Self {
             queue,
-            base: Instant::now(),
+            base: start(),
             now: Duration::ZERO,
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             remaining: vec![ranges; job_link.len()],

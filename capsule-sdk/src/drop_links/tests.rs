@@ -56,7 +56,7 @@ where
         .resume(PersistedSession {
             access_token: "test-access".to_owned().into(),
             refresh_token: "test-refresh".to_owned().into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3_600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .unwrap();
     let client = DropLinkClient::new(session, &server.base_url()).unwrap();
