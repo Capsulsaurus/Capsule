@@ -369,6 +369,117 @@ async fn an_unknown_field_is_a_client_bug_rather_than_something_to_ignore() {
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// C1: strictness covers what the server reads. A header it does not know is some proxy's or a newer
+/// client's, and changes nothing about the answer.
+#[tokio::test]
+async fn an_unknown_header_is_ignored() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+
+    let created = fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &bearer)
+        .header("x-capsule-surprise", "1")
+        .json(&create_request(&fixture.clock, &whole, "original"))
+        .send()
+        .await;
+    created.assert_status(StatusCode::CREATED);
+    let created: serde_json::Value = created.json();
+    let id = created["id"].as_str().expect("a session id");
+    fixture
+        .chunk(id, 0, &first, &bearer)
+        .header("x-capsule-surprise", "1")
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+}
+
+/// B2: every blob of a bundle has a session of its own that keeps the role it declared, and the
+/// roles are closed: one the server does not know opens nothing.
+#[tokio::test]
+async fn each_blob_has_its_own_session_and_a_role_from_the_closed_enum() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+
+    let mut opened = std::collections::BTreeSet::new();
+    for (marker, role) in [(b'o', "original"), (b'm', "metadata")] {
+        let id = fixture
+            .open_session(&payload(marker, CHUNK), role, &bearer)
+            .await;
+        let record = fixture.uploads.read_for_test(&id).await.expect("a session");
+        assert_eq!(record.blob_role.as_str(), role);
+        assert!(opened.insert(id), "one session per blob");
+    }
+
+    let bytes = payload(b's', CHUNK);
+    let refused = fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &bearer)
+        .json(&create_request(&fixture.clock, &bytes, "sidecar"))
+        .send()
+        .await;
+    refused.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let listed: serde_json::Value = fixture
+        .client
+        .get("/v1/upload/sessions")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let listed = listed["sessions"].as_array().expect("a session list");
+    assert_eq!(listed.len(), opened.len(), "the refusal opened nothing");
+}
+
+/// P1: a version outside the window is refused before the asset row, the quota or a session is
+/// touched. The same create inside the window reserves all three, so the emptiness means something.
+#[tokio::test]
+async fn a_version_outside_the_window_reserves_nothing() {
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::quota::QuotaStore as _;
+    use capsule_server::store::{AssetId, UploadSessionStore as _};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, _, whole) = blob();
+    let body = create_request(&fixture.clock, &whole, "original");
+    let asset = AssetId::new(
+        body["manifest_envelope"]["file_id"]
+            .as_str()
+            .expect("an id"),
+    );
+
+    for (version, status, reserved) in [
+        ("2020-01-01", StatusCode::UPGRADE_REQUIRED, false),
+        (PROTOCOL_VERSION, StatusCode::CREATED, true),
+    ] {
+        fixture
+            .client
+            .post("/v1/upload")
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", version)
+            .json(&body)
+            .send()
+            .await
+            .assert_status(status);
+        let row = fixture.index.read(&asset).await.expect("the index answers");
+        assert_eq!(row.is_some(), reserved, "{version}: the asset row");
+        let used = fixture
+            .quotas
+            .usage(&user())
+            .await
+            .expect("the ledger")
+            .used;
+        assert_eq!(used != 0, reserved, "{version}: the quota");
+        let sessions = fixture.uploads.sessions_for_uploader(&user()).await;
+        let sessions = sessions.expect("the store answers");
+        assert_eq!(!sessions.is_empty(), reserved, "{version}: the session");
+    }
+}
+
 #[tokio::test]
 async fn the_handshake_gates_every_upload_request() {
     let fixture = Fixture::working();
@@ -1253,6 +1364,48 @@ async fn a_duplicate_whose_bytes_are_gone_opens_a_session_instead_of_adopting() 
         .assert_status(StatusCode::CREATED);
 }
 
+/// D3, D4: a retry of the asset that holds the bytes, and a member of a `replace`, are refused as
+/// duplicates and record nothing. The adoption after them does, and leaves the first asset's row
+/// as it was.
+#[tokio::test]
+async fn a_retry_and_a_replace_member_are_refused_without_adopting() {
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::store::AssetId;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let original = publish_photo(&fixture, &bearer).await;
+    let holder = AssetId::new("018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e61");
+    let adopter = AssetId::new(ADOPTER);
+    let row = || async {
+        fixture
+            .index
+            .read(&holder)
+            .await
+            .expect("the index answers")
+    };
+    let entries = || async { fixture.verified_ledger(&owner()).await.len() };
+    let (published, before) = (row().await.expect("published"), entries().await);
+
+    let retry = create_request(&fixture.clock, &original, "original");
+    let prior = checksum(b"a chain head");
+    let mut member = support::replace_request(&fixture.clock, &original, "original", &prior, None);
+    member["manifest_envelope"]["file_id"] = ADOPTER.into();
+    for request in [&retry, &member] {
+        let refusal = create(&fixture, &bearer, request).await;
+        refusal.assert_status(StatusCode::CONFLICT);
+        assert_eq!(code(&refusal.json()), "error.upload.duplicate_blob");
+        assert_eq!(entries().await, before, "nothing was taken into custody");
+        assert_eq!(fixture.index.read(&adopter).await.expect("the index"), None);
+    }
+
+    create_for_adopter(&fixture, &bearer, &original, "original")
+        .await
+        .assert_status(StatusCode::CONFLICT);
+    assert!(entries().await > before, "a create of another asset adopts");
+    assert_eq!(row().await.expect("still there"), published, "additive");
+}
+
 #[tokio::test]
 async fn a_manifest_is_never_adopted_across_assets() {
     // A signed manifest names its own asset, so two assets cannot share one; the plain `409`
@@ -1672,6 +1825,176 @@ async fn a_chunk_after_finalization_is_refused() {
         code(&response.json::<serde_json::Value>()),
         "error.upload.session_not_active"
     );
+}
+
+/// L3: a session that expired, one that was discarded and one that never existed get one answer,
+/// on every operation, and the client's create opens a fresh session.
+#[tokio::test]
+async fn an_expired_a_discarded_and_an_unknown_session_are_one_404() {
+    use capsule_server::store::upload::LIFETIME_CAP;
+    use capsule_server::store::{UploadId, UploadSessionStore as _};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let expired = fixture.open_session(&whole, "original", &bearer).await;
+    fixture.clock.advance(LIFETIME_CAP);
+    // The day outlived the access token too.
+    let bearer = fixture.bearer().await;
+    let discarded = fixture
+        .open_session(&payload(b'd', CHUNK), "derivative", &bearer)
+        .await;
+    fixture
+        .uploads
+        .discard(&UploadId::new(discarded.as_str()))
+        .await
+        .expect("the store discards");
+    let never = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5eee";
+
+    for method in ["PATCH", "HEAD", "DELETE"] {
+        let mut answers = Vec::new();
+        for id in [expired.as_str(), discarded.as_str(), never] {
+            let request = if method == "PATCH" {
+                fixture.chunk(id, 0, &first, &bearer)
+            } else {
+                fixture
+                    .client
+                    .method(
+                        method.parse().expect("an HTTP method"),
+                        &format!("/v1/upload/{id}"),
+                    )
+                    .header("authorization", &bearer)
+            };
+            let answer = request.send().await;
+            answer.assert_status(StatusCode::NOT_FOUND);
+            if method != "HEAD" {
+                assert_eq!(code(&answer.json()), "error.upload.session_not_found");
+            }
+            answers.push(support::masked_request_id(answer.bytes()));
+        }
+        assert_eq!(answers[0], answers[2], "{method}: expired and unknown");
+        assert_eq!(answers[1], answers[2], "{method}: discarded and unknown");
+    }
+
+    let again = fixture.open_session(&whole, "original", &bearer).await;
+    assert_ne!(again, expired, "the client starts that blob again");
+}
+
+/// H4: a session is its uploader's account's, not an access token's. The token that opened it is
+/// rotated away in the middle of the transfer, and the new one finishes it.
+#[tokio::test]
+async fn a_refresh_in_the_middle_of_an_upload_does_not_end_it() {
+    let fixture = Fixture::working();
+    let pair = fixture.login().await;
+    let opened_with = format!("Bearer {}", pair.access_token);
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &opened_with).await;
+    fixture
+        .chunk(&id, 0, &first, &opened_with)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let refreshed: capsule_server::routes::auth::TokenResponse = fixture
+        .client
+        .post("/v1/auth/refresh")
+        .header("accept", "application/json")
+        .json(&serde_json::json!({ "refresh_token": pair.refresh_token }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let bearer = format!("Bearer {}", refreshed.access_token);
+    assert_ne!(bearer, opened_with);
+
+    let resumed = head(&fixture, &bearer, &id).await;
+    resumed.assert_status(StatusCode::OK);
+    resumed.assert_header("x-capsule-offset", "4096");
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+}
+
+/// The fields of every event logged while it is installed.
+#[derive(Clone, Default)]
+struct Logged(std::sync::Arc<std::sync::Mutex<Vec<std::collections::BTreeMap<String, String>>>>);
+
+impl Logged {
+    /// Whether one line names both the session and the code. The path calls a session
+    /// `upload_id` and the finalizer calls it `upload`.
+    fn names(&self, id: &str, code: &str) -> bool {
+        self.0.lock().expect("the log").iter().any(|line| {
+            let field = |name: &str| line.get(name).map(String::as_str);
+            (field("upload_id") == Some(id) || field("upload") == Some(id))
+                && field("code") == Some(code)
+        })
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Logged {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Fields(std::collections::BTreeMap<String, String>);
+        impl tracing::field::Visit for Fields {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.0.insert(field.name().to_owned(), value.to_owned());
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.insert(field.name().to_owned(), format!("{value:?}"));
+            }
+        }
+        let mut fields = Fields(std::collections::BTreeMap::new());
+        event.record(&mut fields);
+        self.0.lock().expect("the log").push(fields.0);
+    }
+}
+
+/// H5: what the client is told by code, the operator finds in the log by the upload id and the
+/// same code, whether the request was refused or the finalization behind it.
+#[tokio::test]
+async fn every_refusal_is_logged_with_its_upload_id_and_code() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let logged = Logged::default();
+    // This runtime has one thread, so the server's work is logged here too.
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(logged.clone()));
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    let unknown = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5eee";
+
+    let refused = fixture.chunk(&id, 1, &first, &bearer).send().await;
+    let refusal = code(&refused.json()).to_owned();
+    assert_ne!(refusal, "<no code>");
+    assert!(logged.names(&id, &refusal), "a chunk: {refusal}");
+
+    head(&fixture, &bearer, unknown)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    assert!(logged.names(unknown, "error.upload.session_not_found"));
+
+    // The declaration is honest about neither chunk, so the re-hash refuses the bytes.
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let refusal = refused_at_finalization(&fixture, &bearer, &id, 4096, &first).await;
+    assert_eq!(refusal, "error.upload.content_hash_mismatch");
+    assert!(logged.names(&id, &refusal), "a finalization: {refusal}");
+
+    let cancelled = fixture
+        .client
+        .delete(&format!("/v1/upload/{id}"))
+        .header("authorization", &bearer)
+        .send()
+        .await;
+    cancelled.assert_status(StatusCode::CONFLICT);
+    assert!(logged.names(&id, "error.upload.session_not_active"));
 }
 
 // ===========================================================================================
@@ -4284,6 +4607,45 @@ async fn a_writer_member_uploads_into_the_owners_album_and_pays_for_it() {
         .send()
         .await
         .assert_status(StatusCode::CREATED);
+}
+
+/// Q3: the owner may look at a member's session and end it, and may not write into it: the bytes
+/// are the uploader's to send.
+#[tokio::test]
+async fn the_owner_reads_and_cancels_a_members_session_but_never_writes_to_it() {
+    use capsule_server::membership::MemberRole;
+
+    let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
+    let owner = fixture.bearer().await;
+    let bytes = payload(b'm', CHUNK * 2);
+    let id = fixture
+        .open_session_with(&bobs_request(&fixture, &bytes), &bob)
+        .await;
+
+    let refused = fixture.chunk(&id, 0, &bytes, &owner).send().await;
+    refused.assert_status(StatusCode::NOT_FOUND);
+    assert_eq!(code(&refused.json()), "error.upload.session_not_found");
+    assert_eq!(fixture.blobs.staged_len_for_test(&id).await, Some(0));
+
+    fixture
+        .chunk(&id, 0, &bytes[..CHUNK], &bob)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let seen = head(&fixture, &owner, &id).await;
+    seen.assert_status(StatusCode::OK);
+    seen.assert_header("x-capsule-offset", "4096");
+
+    fixture
+        .client
+        .delete(&format!("/v1/upload/{id}"))
+        .header("authorization", &owner)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    head(&fixture, &bob, &id)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

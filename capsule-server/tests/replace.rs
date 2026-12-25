@@ -361,6 +361,68 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     assert_eq!(held(&fixture, BlobRole::Original).await, original_hex);
 }
 
+/// R4, F12: a member of a replace is receipted and writes no row. When its manifest never comes,
+/// the collector takes the blob and the account gets its bytes back, and the asset keeps its own.
+#[tokio::test]
+async fn an_abandoned_replace_is_collected_and_its_quota_credited() {
+    use capsule_server::blob::ContentAddress;
+    use capsule_server::gc::{CollectionContext, DEFAULT_GRACE_WINDOW, Mode, collect};
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, head) = publish(&fixture, &bearer).await;
+    let row = || async {
+        fixture
+            .index
+            .read(&asset())
+            .await
+            .expect("the index answers")
+    };
+    let used = || async {
+        let usage = fixture.quotas.usage(&support::user()).await;
+        usage.expect("the ledger answers").used
+    };
+    let receipts = || async {
+        let filed = fixture.receipts.for_asset(&asset()).await;
+        filed.expect("the log answers")
+    };
+    let (published, charged, attested) = (row().await, used().await, receipts().await.len());
+
+    let original = described_replacement("original", 1, &payload(b'O', 8192));
+    let body = replace_request(&fixture.clock, &original, "original", &head, None);
+    upload(&fixture, &body, &original, &bearer).await;
+    assert_eq!(row().await, published, "a member writes no row");
+    let filed = receipts().await;
+    assert_eq!(filed.len(), attested + 1, "and is receipted");
+    assert!(
+        filed
+            .iter()
+            .any(|receipt| receipt.core.ciphertext_hash == hash_bytes(&original))
+    );
+    assert_eq!(used().await, charged + original.len() as u64);
+
+    let collector = CollectionContext::new(
+        fixture.references(),
+        fixture.blobs.clone(),
+        fixture.marks.clone(),
+        fixture.quotas.clone(),
+        fixture.clock.clone(),
+        DEFAULT_GRACE_WINDOW,
+    );
+    collect(&collector, Mode::Apply).await.expect("a mark pass");
+    fixture
+        .clock
+        .advance(DEFAULT_GRACE_WINDOW + jiff::SignedDuration::from_hours(1));
+    let report = collect(&collector, Mode::Apply)
+        .await
+        .expect("a sweep pass");
+    let abandoned = ContentAddress::parse(&checksum(&original)).expect("an address");
+    assert_eq!(report.swept, [abandoned], "the abandoned member alone");
+    assert_eq!(used().await, charged, "its bytes are credited back");
+    assert_eq!(row().await, published, "the asset is as it was");
+}
+
 /// R5: an address is not a proof of having sent the bytes. A replace naming a blob the store holds
 /// from somebody else, or that this account sent for another asset, is answered exactly as one
 /// naming a blob nobody holds, at the create (#1785).

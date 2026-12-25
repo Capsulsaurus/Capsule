@@ -1348,10 +1348,18 @@ pub async fn a_claimed_session_outlives_the_lifetime_cap(h: &dyn Harness) {
             "{tag}'s outcome can be read"
         );
     }
-    ok(
-        h.advance(crate::store::upload::OUTCOME_GRACE).await,
-        "advance past the grace",
-    );
+    let last = SignedDuration::from_secs(1);
+    let grace = crate::store::upload::OUTCOME_GRACE;
+    assert!(grace >= SignedDuration::from_hours(1));
+    ok(h.advance(grace - last).await, "advance to the last second");
+    for (tag, _) in ended {
+        let id = UploadId::new(format!("outlives-up-{tag}"));
+        assert!(
+            ok(store.read(&id).await, "read").is_some(),
+            "{tag}'s outcome stays readable for the whole grace"
+        );
+    }
+    ok(h.advance(last).await, "advance past the grace");
     ok(h.advance(store.ttl()).await, "and the cap");
     for (tag, _) in ended {
         let id = UploadId::new(format!("outlives-up-{tag}"));
