@@ -87,6 +87,28 @@ L4. A change to the part, or to what its page needs, puts it back in the loop.
 
 :::
 
+### Seeds and budget
+
+Three seeds a scenario, and sixteen minutes for one run of one scenario, which is twice the slowest. Both are provisional
+(:rule[L3]): they come from the first runs of the program alone, on one developer's machine, before any round with a driver and an
+adversary.
+
+| Scenario                                                    | Seconds, seeds 1 to 3 |
+| ----------------------------------------------------------- | --------------------- |
+| `lost-laptop`                                               | 34 to 48              |
+| `power-cuts`                                                | 121 to 133            |
+| `old-backup`                                                | 53 to 83              |
+| `hostile-server`                                            | 24 to 36              |
+| `purge`                                                     | 28 to 33              |
+| `stolen-token`                                              | 24 to 29              |
+| `full-disk`, which waits out the five minutes a `507` names | 446 to 463            |
+| `upgrade-mid-upload`                                        | 116 to 157            |
+| `drill`, `drill-half`, `drill-cut`                          | 46 to 82              |
+| `injection`, `injection-obeyed`                             | 25 to 54              |
+
+`offline-edits` and `shared-album` did not run ([](/development/sandbox/#gaps)). An agent's session has no measured
+budget yet.
+
 ## Order of work
 
 The order is by what it would cost to be wrong: key handling and stored formats first, then the transfer protocol and
@@ -95,8 +117,13 @@ the server's storage, recovery and upgrade, then sharing and federation. The app
 ## Validation
 
 The first run of each scenario is made with a planted defect that the oracle must catch. An oracle that passes a
-planted defect is the finding.
+planted defect is the finding. The oracle's own checks each catch one:
+`capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`.
+
+Not tested: every rule above, because they bind people and agents. What a program can hold them to is on
+[](/development/sandbox/).
 
 ## Gaps
 
-None of this has run. The sandbox it needs ([](/development/sandbox/)) is specified and not built.
+The sandbox and its scenarios run. No round has: no driver and no adversary has worked against a part yet, and two
+scenarios wait for features. Both are [#1559](https://github.com/Capsulsaurus/Capsule/issues/1559).
