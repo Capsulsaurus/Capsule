@@ -1709,3 +1709,64 @@ async fn a_rotated_server_publishes_the_history_it_was_given() {
         Err(BootError::AttestationKeyHistory { .. })
     ));
 }
+
+/// S1, L2: the server itself looks after its upload sessions, once a minute.
+#[tokio::test(start_paused = true)]
+async fn the_upload_upkeep_runs_by_itself_once_a_minute() {
+    use kynos::di::Provides as _;
+
+    use crate::store::upload::{
+        BlobRole, CommittedSet, FinalizeClaim, UploadSessionRecord, UploadSessionStatus,
+    };
+    use crate::store::{AssetId, OwnerId, UploadId, UserId};
+    use crate::upload::upkeep::UPKEEP_TICK;
+
+    assert_eq!(UPKEEP_TICK, std::time::Duration::from_mins(1));
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let assembled = assemble(&memory_config(root.path()))
+        .await
+        .expect("it assembles");
+    let uploads: crate::upload::UploadContext = assembled.app.provide();
+    let sessions = uploads.sessions();
+    // A finalization whose finisher is gone, and its bytes with it.
+    let id = UploadId::new("stranded");
+    let now = jiff::Timestamp::now();
+    sessions
+        .open(UploadSessionRecord {
+            upload_id: id.clone(),
+            asset_id: AssetId::new("asset"),
+            owner_id: OwnerId::new("owner"),
+            upload_user_id: UserId::new("owner"),
+            album_id: None,
+            content_type: None,
+            expected_hash: "0".repeat(64),
+            crypto_suite_id: 1,
+            protocol_version: "2026-01-01".to_owned(),
+            blob_role: BlobRole::Original,
+            intent_id: None,
+            manifest_envelope: "{}".to_owned(),
+            committed: CommittedSet::default(),
+            in_flight_cap: 1,
+            total_size: 4096,
+            status: UploadSessionStatus::Uploading,
+            failure_code: None,
+            created_at: now,
+            last_progress_at: now,
+        })
+        .await
+        .expect("it opens");
+    let claim = sessions.claim_finalize(&id).await.expect("a claim");
+    assert!(matches!(claim, FinalizeClaim::Won(_)));
+    let status = async || {
+        let record = sessions.read(&id).await.expect("it reads");
+        record.expect("the session is there").status
+    };
+
+    let upkeep = assembled.spawn_upload_upkeep();
+    let second = std::time::Duration::from_secs(1);
+    tokio::time::sleep(UPKEEP_TICK - second).await;
+    assert_eq!(status().await, UploadSessionStatus::WaitingForProcessing);
+    tokio::time::sleep(second * 2).await;
+    assert_eq!(status().await, UploadSessionStatus::FailedProcessing);
+    upkeep.abort();
+}

@@ -1918,7 +1918,7 @@ async fn a_refresh_in_the_middle_of_an_upload_does_not_end_it() {
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
 }
 
-/// The fields of every event logged while it is installed.
+/// The fields of every event logged while it is installed, and its `level`.
 #[derive(Clone, Default)]
 struct Logged(std::sync::Arc<std::sync::Mutex<Vec<std::collections::BTreeMap<String, String>>>>);
 
@@ -1930,6 +1930,14 @@ impl Logged {
             let field = |name: &str| line.get(name).map(String::as_str);
             (field("upload_id") == Some(id) || field("upload") == Some(id))
                 && field("code") == Some(code)
+        })
+    }
+
+    /// Whether a line at `level` names the session.
+    fn names_at(&self, id: &str, level: &str) -> bool {
+        self.0.lock().expect("the log").iter().any(|line| {
+            line.get("upload_id").map(String::as_str) == Some(id)
+                && line.get("level").map(String::as_str) == Some(level)
         })
     }
 }
@@ -1947,6 +1955,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Logged {
         }
         let mut fields = Fields(std::collections::BTreeMap::new());
         event.record(&mut fields);
+        let level = event.metadata().level().to_string();
+        fields.0.insert("level".to_owned(), level);
         self.0.lock().expect("the log").push(fields.0);
     }
 }
@@ -2185,6 +2195,11 @@ async fn neither_the_completing_chunk_nor_head_waits_for_the_re_hash() {
 
 #[tokio::test]
 async fn an_acknowledged_chunk_that_did_not_land_is_the_servers_inconsistency() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let logged = Logged::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(logged.clone()));
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
     let (first, second, whole) = blob();
@@ -2199,12 +2214,14 @@ async fn an_acknowledged_chunk_that_did_not_land_is_the_servers_inconsistency() 
         .await
         .assert_status(StatusCode::NO_CONTENT);
 
+    assert!(!logged.names_at(&id, "ERROR"), "nothing is wrong yet");
     let response = fixture.chunk(&id, 4096, &second, &bearer).send().await;
     response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
     assert!(
         response.header("retry-after").is_none(),
         "a failure a retry cannot repair is never told to wait"
     );
+    assert!(logged.names_at(&id, "ERROR"), "an operator has to look");
     assert_eq!(
         code(&response.json::<serde_json::Value>()),
         "error.upload.storage_inconsistent"
@@ -2757,6 +2774,56 @@ async fn a_range_past_the_in_flight_cap_is_refused_with_a_wait() {
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+}
+
+/// C10: a session created at the protocol's limit takes 16 ranges at once, says so, and refuses a
+/// 17th until one of them has landed.
+#[tokio::test]
+async fn a_session_at_the_limit_takes_sixteen_ranges_at_once_and_no_more() {
+    use capsule_server::upload::chunk::MAX_IN_FLIGHT_RANGES;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let blocks = usize::from(MAX_IN_FLIGHT_RANGES) + 1;
+    assert_eq!(blocks, 17);
+    let whole = payload(b'c', blocks * CHUNK);
+    let block = |index: usize| &whole[index * CHUNK..(index + 1) * CHUNK];
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .uploads
+        .cap_in_flight_for_test(&id, MAX_IN_FLIGHT_RANGES)
+        .await;
+    let advised = head(&fixture, &bearer, &id).await;
+    assert!(
+        advised
+            .header("x-capsule-advice")
+            .is_some_and(|advice| advice.contains("ranges=16"))
+    );
+
+    let hold = fixture.blobs.hold_appends();
+    let send = |index: usize| {
+        fixture
+            .chunk(&id, (index * CHUNK) as u64, block(index), &bearer)
+            .send()
+    };
+    // Each is parked inside its write before the next is sent.
+    let mut parked = Vec::new();
+    for index in 0..16 {
+        let mut next = Box::pin(send(index));
+        tokio::select! {
+            answered = &mut next => panic!("range {index} was answered early: {answered:?}"),
+            () = hold.entered.notified() => parked.push(next),
+        }
+    }
+    let refused = send(16).await;
+    refused.assert_status(StatusCode::CONFLICT);
+    assert_eq!(code(&refused.json()), "error.upload.too_many_in_flight");
+    hold.release.add_permits(blocks);
+    for landed in parked {
+        landed.await.assert_status(StatusCode::NO_CONTENT);
+    }
+    send(16).await.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
 }
 

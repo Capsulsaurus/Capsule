@@ -40,13 +40,15 @@ What is shown follows the same order, extended with what the device already hold
 
 :::rules[Render ladder]{complete}
 
-L1. The order is computed once, in Rust, and reaches every native app through the FFI. Apps keep no ladder of their own.
+L1. The order is computed once, in Rust, and crosses the FFI. A surface that draws a ladder keeps none of its own.
 
 L2. From least to most faithful: the LQIP, or its dominant colour if it cannot be decoded; the thumbnail, or an embedded preview whose long edge reaches it; the preview, or on the device holding the original an embedded preview that covers the surface when the view opens; the decoded original.
 
 L3. A surface asks for the rung its intent needs and at once shows the best rung held at or below it.
 
 L4. A view upgrades in place and never shows blank while it waits. It downgrades only through the [](#fallback-ladder).
+
+L5 (planned #1332). The Android app draws the ladder too. Today it shows no photo full screen.
 
 :::
 
@@ -168,7 +170,7 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 ## Validation
 
 - :rule[T1]: a sync asks for no original, and an export fetches the ones this device lacks. `capsule-cli/src/remote/tests.rs::a_sync_lists_an_asset_and_never_asks_for_its_original`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`.
-- :rule[L1]: the iOS app and the terminal library both take their answer from the one ladder. `capsule-swift/Modules/CapsuleCatalogFFI/Tests/FFIRenderLadderTests.swift::upgradesInPlace`, `capsule-swift/App/Tests/ManagedRenderLadderTests.swift::viewerUpgradesInPlace`, `capsule-cli/src/tui/library/tests.rs::the_ladder_picks_an_embedded_preview_that_covers_the_pane`. The Android app does not draw a ladder yet, so nothing tests it there.
+- :rule[L1]: the iOS app and the terminal library both take their answer from the one ladder. `capsule-swift/Modules/CapsuleCatalogFFI/Tests/FFIRenderLadderTests.swift::upgradesInPlace`, `capsule-swift/App/Tests/ManagedRenderLadderTests.swift::viewerUpgradesInPlace`, `capsule-cli/src/tui/library/tests.rs::the_ladder_picks_an_embedded_preview_that_covers_the_pane`.
 - :rule[L2]: the rungs are in order, and an embedded preview fills one only when it is large enough. `capsule-sdk/src/fetch/ladder/tests.rs::renditions_order_by_rung_then_encoded_above_embedded`, `capsule-sdk/src/fetch/ladder/tests.rs::an_embedded_preview_fills_thumbnail_from_the_tier_long_edge`, `capsule-sdk/src/fetch/ladder/tests.rs::an_embedded_preview_fills_preview_only_when_it_covers_the_surface`.
 - :rule[L3]: a view shows the best rung held at or below its intent and asks for that intent. `capsule-sdk/src/fetch/ladder/tests.rs::the_best_rung_at_or_below_the_intent_is_shown`, `capsule-sdk/src/fetch/ladder/tests.rs::with_nothing_held_the_lqip_shows_and_the_intent_is_fetched`.
 - :rule[L4]: a view only climbs, and keeps what it shows when the file behind it goes. `capsule-sdk/src/fetch/ladder/tests.rs::a_view_upgrades_in_place_and_never_downgrades`.
@@ -201,4 +203,4 @@ The full disk and the refused flush are injected. No test fills a real disk, has
 
 ## Gaps
 
-Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), the Android viewer [#1332](https://github.com/Capsulsaurus/Capsule/issues/1332).

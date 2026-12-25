@@ -61,11 +61,13 @@ V4. The verdict of :rule[V3] also carries `deep = intact` for every declared blo
 
 V5. `verify_asset` accepts the asset ([](/design/cryptography/write-authorization/)).
 
-V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. The client retries with backoff, so a server that withholds receipts never becomes the sole holder of an only copy.
+V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. So a server that withholds receipts never becomes the sole holder of an only copy.
 
 V7. A `corrupt` deep result also has the original uploaded again: the server has quarantined it and dropped it from the feed, and the next push sends what the feed does not list ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
 V8. A verdict is point-in-time. It releases nothing once 60 seconds have passed since it arrived, or once the clock has gone back; the bytes stay and the client asks again. The collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. A client asks for at most 100 assets at a time and acts on each answer before it asks for the next.
+
+V9 (planned #1858). A custody check that did not confirm is asked again with backoff. Today the bytes wait for the next run of the command.
 
 :::
 
@@ -185,7 +187,7 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 - :rule[V6]: a failed request, a verdict that is not durable and an unreadable receipt log each keep the bytes. `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_when_the_verdict_fetch_fails`, `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_a_non_durable_verdict`, `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_when_the_receipt_log_is_unavailable`.
 - :rule[V7]: a blob that rotted on the server is sent again by the next push. `capsule-e2e/tests/case_18_repair_corrupt_blob.rs::e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server`, `capsule-server/tests/upload.rs::a_corrupt_blob_is_uploaded_again_like_any_other`.
 - :rule[V8]: a verdict releases nothing at 60 seconds or after the clock went back, a batch is 100 assets at most, and the collector waits out its window. `capsule-sdk/src/verify/tests.rs::resolved_custody_expires_with_the_reverify_window`, `capsule-sdk/src/verify/tests.rs::custody_batches_are_bounded_by_assets_and_by_bytes`, `capsule-server/src/gc/tests.rs::an_orphan_is_marked_then_swept_after_the_window`.
-- :rule[W1]: a source goes only when it and the library copy read back and the server holds the asset. `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`, `capsule-library/src/lifecycle/import/tests.rs::a_source_edited_since_import_is_kept_on_custody`, `capsule-library/src/lifecycle/import/tests.rs::a_library_copy_that_does_not_read_back_keeps_the_source`, `capsule-cli/src/remote/tests.rs::a_move_release_deletes_only_the_sources_the_server_holds`, `capsule-cli/src/remote/tests.rs::the_offline_line_says_every_source_was_kept_and_how_to_release_them`.
+- :rule[W1]: a source goes only when it and the library copy read back and the server holds the asset. `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`, `capsule-library/src/lifecycle/import/tests.rs::a_source_edited_since_import_is_kept_on_custody`, `capsule-library/src/lifecycle/import/tests.rs::a_library_copy_that_does_not_read_back_keeps_the_source`, `capsule-cli/src/remote/tests.rs::a_move_release_deletes_only_the_sources_the_server_holds`, `capsule-cli/tests/import_round_trip.rs::import_move_without_a_server_keeps_the_source_and_says_so`.
 - :rule[W2]: a window releases through the gate, and the next run releases what this one kept. `capsule-library/src/import/streaming/tests.rs::streaming_release_gates_on_durable_verdict`, `capsule-library/src/import/streaming/tests.rs::what_a_run_kept_is_released_by_the_next_and_nothing_else_is`.
 - :rule[W4]: the origin releases on its own check of its own hashes, and neither a delegate's nor the server's word that a hand-off completed is enough. `capsule-sdk/src/peering/delegation/tests.rs::the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes`, `capsule-sdk/src/peering/delegation/tests.rs::the_servers_word_that_a_hand_off_completed_releases_nothing`.
 - :rule[W5]: a displaced original is held until the gate passes, and an unfinished replacement is undone. `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_replacement_holds_the_original_it_displaces`, `capsule-library/src/lifecycle/superseded/tests.rs::a_displaced_original_is_held_until_the_gate_passes`, `capsule-library/src/lifecycle/superseded/tests.rs::an_unfinished_replacement_is_undone_on_open`, `capsule-library/src/lifecycle/superseded/tests.rs::a_fetched_original_is_not_held_and_a_purge_removes_the_rest`.
@@ -222,4 +224,4 @@ Not tested either: the whole gate against a server that loses bytes between the 
 ## Gaps
 
 Byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297), a retry of a custody check that did not
-confirm (:rule[V6]) [#1858](https://github.com/Capsulsaurus/Capsule/issues/1858).
+confirm (:rule[V9]) [#1858](https://github.com/Capsulsaurus/Capsule/issues/1858).

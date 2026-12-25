@@ -75,7 +75,9 @@ B6. Each platform uses its own scheduler with explicit network and power constra
 
 N1 (planned #1797). After two weeks without a completed sync while changes remain, the client offers a one-tap sync that ignores the connection criteria with consent, and signs in again if the session lapsed.
 
-N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the operating system never schedules ([](/design/notifications/#the-pre-arm-rule)).
+N2. This is the `sync_stale` alert class, whose timer is armed ahead, as soon as a sync completes ([](/design/notifications/#the-pre-arm-rule)).
+
+N3 (planned #913). Each platform hands the armed timer to its own scheduler, so the alert appears on a device that never runs the app again.
 
 :::
 
@@ -86,7 +88,6 @@ N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the 
 - Partly tested: the streaming import of :rule[A2]. No test runs one on a metered link.
 - :rule[A3]: `capsule-sdk/src/net/admission/tests.rs::the_default_policy_is_the_published_table`, `capsule-sdk/src/net/admission/tests.rs::a_yes_covers_one_batch_on_one_path`, `capsule-sdk/src/net/admission/tests.rs::an_always_is_a_rule_the_user_can_undo`, `capsule-sdk/src/net/admission/tests.rs::the_plan_of_a_push_honours_the_rule_and_a_forced_sync`.
 - :rule[N2]: the class fires at two weeks, and its timer is armed as soon as a sync completes. `capsule-core/src/notify/evaluate/tests.rs::sync_stale_fires_at_two_weeks_and_not_before`, `capsule-core/src/notify/evaluate/tests.rs::pre_arm_deadlines_arms_each_class_independently`.
-- Partly tested: that an armed alert of :rule[N2] appears on a device. The adapters that would show it are not built.
 
 Background execution is not built and not tested.
 

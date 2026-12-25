@@ -55,7 +55,7 @@ The client re-plans from the committed set it reads, never from its own record o
 | `error.upload.duplicate_blob`                                            | Resolve as a merge                                                                                                        |
 | `error.upload.replace_incomplete`                                        | Upload the rest of the bundle, retry the manifest                                                                         |
 | `error.upload.stale_revival`                                             | Re-read the asset and rebase                                                                                              |
-| `error.upload.nonce_reused`                                              | Fail the blob; seal the original again under a fresh prefix                                                               |
+| `error.upload.nonce_reused`                                              | Fail the blob; seal the original again under a fresh prefix (:rule[R9])                                                   |
 | `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
 | `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
 | `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |
@@ -80,6 +80,8 @@ R6. A chunk answered with a `5xx` may have been kept, so its wait resumes from `
 R7. `error.upload.storage_failed` backs off, then re-creates the session and restarts the blob, charging the recovery budget.
 
 R8. A courier answered `error.upload.handoff_closed` stops, and keeps its copy until it fetches custody of every member itself ([](/design/peering/#delegation)).
+
+R9 (planned #1857). An original refused with `error.upload.nonce_reused` is sealed again under a fresh prefix, since sending the same bytes again can never succeed. Today the blob only fails.
 
 :::
 
@@ -197,7 +199,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - :rule[A2]: after a timeout the size holds until a run of chunks succeeds. `capsule-sdk/src/upload/tests.rs::after_a_stall_growth_waits_for_a_run_of_successes`.
 - :rule[A3]: the lowest gaps go first. `capsule-sdk/src/upload/tests.rs::a_window_of_four_sends_the_four_lowest_ranges_at_once`.
 - :rule[U1]: tiers open in order, and what is open is a prefix of the ladder on every kind of link. `capsule-sdk/src/staged/tests.rs::staged_opens_tiers_strictly_in_ladder_order`, `capsule-sdk/src/staged/tests.rs::staged_plan_is_always_a_ladder_prefix`.
-- :rule[U2]: the original stays until its tier has custody. `capsule-sdk/src/staged/tests.rs::staged_release_gate_refuses_until_t2_is_durable`.
+- :rule[U2]: the original stays until its tier has custody. `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`, `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_a_non_durable_verdict`.
 - :rule[U3]: the planner refuses both together and takes either alone. `capsule-library/src/import/planner/tests.rs::staged_and_streaming_is_rejected_at_confirmation`.
 - :rule[U5]: what is left comes from the feed, or from the storage verdict, and an open session is found by creating it again. `capsule-sdk/src/staged/tests.rs::resume_re_derives_only_missing_tiers_from_server_truth`, `capsule-sdk/src/ffi/tests/custody.rs::an_ffi_push_sends_nothing_the_server_holds`, `capsule-sdk/src/upload/tests.rs::create_existing_session_resumes_from_advertised_offset`.
 - :rule[W1]: a lane waiting on its server is passed over, and a failing one spends only its own retries. `capsule-sdk/src/upload/queue/tests.rs::a_deferred_lane_is_passed_over_until_its_deadline`, `capsule-sdk/src/upload/queue/tests.rs::a_failing_server_costs_at_most_its_lanes_retry_budget`.
