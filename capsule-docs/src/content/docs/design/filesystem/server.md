@@ -259,3 +259,5 @@ Every write is structurally validated before any state is persisted ([](/design/
 - Not tested: a hostile filesystem.
 
 ## Gaps
+
+None known.

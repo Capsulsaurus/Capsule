@@ -352,3 +352,5 @@ The index names one test for each server check. For the rest:
 :rule[B1] has no test of its own, and no test compares the idempotency table with the surfaces.
 
 ## Gaps
+
+None known.
