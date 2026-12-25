@@ -212,4 +212,5 @@ The lanes are tested in one process against mock servers. No test pushes several
 
 ## Gaps
 
-Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), sealing again after `error.upload.nonce_reused` [#1857](https://github.com/Capsulsaurus/Capsule/issues/1857), and a wait that
+says nothing to the person [#1855](https://github.com/Capsulsaurus/Capsule/issues/1855).

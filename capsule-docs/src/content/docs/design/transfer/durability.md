@@ -221,4 +221,5 @@ Not tested either: the whole gate against a server that loses bytes between the 
 
 ## Gaps
 
-Byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297), a retry of a custody check that did not
+confirm (:rule[V6]) [#1858](https://github.com/Capsulsaurus/Capsule/issues/1858).
