@@ -144,9 +144,15 @@ pub const STILL_GENERATOR_VERSION: u16 = 1;
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
 /// quality and the encoder's effort.
 ///
-/// A row is never changed. New settings take the next number of their own `(tier, format)`.
+/// A row is never changed. New settings take the next number of their own `(tier, format)`. The AVIF
+/// preview has two: 1 is held to 3072 px, as the app build makes it, and 2 has the source's
+/// resolution. An app does not list 2, so it never takes the larger preview for an outdated one.
 const fn still_params(tier: DerivativeTier, format: DerivativeFormat) -> Option<u16> {
     match (tier, format) {
+        (DerivativeTier::Preview, DerivativeFormat::Avif) => match tier.max_long_edge() {
+            Some(_) => Some(1),
+            None => Some(2),
+        },
         (
             DerivativeTier::Thumbnail | DerivativeTier::Preview,
             DerivativeFormat::Jxl | DerivativeFormat::Avif | DerivativeFormat::WebP,

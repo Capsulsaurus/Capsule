@@ -4656,6 +4656,28 @@ fn each_derivative_is_its_golden() {
 
 /// A build replaces only what it knows to be older. What it does not list may be newer.
 #[test]
+fn a_preview_at_full_resolution_is_never_outdated_by_a_capped_one() {
+    let made = generate(&gradient(300, 300), &png_bytes(&gradient(300, 300)));
+    let preview = made.generated.iter().find(|derivative| {
+        derivative.tier == DerivativeTier::Preview && derivative.format == DerivativeFormat::Avif
+    });
+    let mut core = preview.expect("an AVIF preview").manifest.core.clone();
+    let own = core.generator.expect("it names its generator");
+    let is_capped = DerivativeTier::Preview.max_long_edge().is_some();
+    assert_eq!(own.params, if is_capped { 1 } else { 2 });
+    core.generator = Some(Generator {
+        params: 3 - own.params,
+        ..own
+    });
+    let expected = if is_capped {
+        GeneratorStanding::Unknown
+    } else {
+        GeneratorStanding::Outdated
+    };
+    assert_eq!(still_standing(&core), Some(expected));
+}
+
+#[test]
 fn a_generator_is_outdated_only_when_this_build_lists_it() {
     let made = generate(&gradient(300, 300), &png_bytes(&gradient(300, 300)));
     let mut core = made.generated[0].manifest.core.clone();

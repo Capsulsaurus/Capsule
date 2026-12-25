@@ -20,7 +20,7 @@ An update that silently re-uploads a whole library. A re-encode of a re-encode t
 
 ## Generator Tuple
 
-The tuple is `(family, version, params)`, a signed map in the derivative manifest. `family` is `still`, `video` or `embedding`. `version` counts changes to the code that affect output: decoder, resize, colour, encoder or its pinned build. `params` is the opaque number of a row of settings: long edge, quality, subsampling, effort. Both numbers are `u16` from 1.
+The tuple is `(family, version, params)`, a signed map in the derivative manifest. `family` is `still`, `video` or `embedding`. `version` counts changes to the code that affect output: decoder, resize, colour, encoder or its pinned build. `params` is the opaque number of a row of settings: long edge, quality, subsampling, effort. Both numbers are `u16` from 1. The app build holds its preview to 3072 px and the CLI does not ([](/design/thumbnails/)), so the two sign different rows, the larger preview the higher one: an app does not list that row, and never takes the better preview for an outdated one.
 
 The server sees the tuple in plaintext. It reveals the age of the client build, as `generated_by_client` already does.
 
@@ -128,7 +128,7 @@ R7. A federated peer receives the replacement as a new manifest, inside its pull
 
 The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::a_run_does_only_what_was_decided`, `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`.
 
-The tuple: `capsule-core/src/media/tests.rs::each_derivative_is_its_golden`, `a_generator_is_outdated_only_when_this_build_lists_it`, `capsule-core/src/crypto/provenance/manifest/tests.rs::a_derivative_signs_its_generator_and_reads_without_one`.
+The tuple: `capsule-core/src/media/tests.rs::each_derivative_is_its_golden`, `a_generator_is_outdated_only_when_this_build_lists_it`, `a_preview_at_full_resolution_is_never_outdated_by_a_capped_one`, `capsule-core/src/crypto/provenance/manifest/tests.rs::a_derivative_signs_its_generator_and_reads_without_one`.
 
 Not tested, because unbuilt: a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep.
 
