@@ -59,8 +59,8 @@ The tool refuses to start a guest in a namespace that shares its vsock with the 
 
 podman also limits each container's memory and processes, and that needs a systemd session of the user. With
 `CAPSULE_SANDBOX_CGROUPS=cgroupfs`, for a machine without one, those two limits do not bind. A server's data that is
-judged there can take the machine's memory for up to fifteen minutes. The limits on disk and on temporary files hold
-either way.
+judged there can take the machine's memory for up to fifteen minutes for each server. The limits on disk and on
+temporary files hold either way.
 
 **Judging a server's data.** The oracle has to open a guest's database, and a database is a program: its configuration
 can name a command or a library, and a dump can carry either. So the tool only copies. It takes the plain files of the
@@ -69,7 +69,8 @@ directories inside one another. A server with more is not checked.
 
 The host script then starts one more container for each server. That one can read the copy and the programs, and has
 nothing else: no network, no state directory, no guest, SELinux and seccomp as podman ships them. It works on a second
-copy in memory, 2 GiB that the kernel holds it to, and can write nowhere else. PostgreSQL runs there under a
+copy in memory, 2 GiB that the kernel holds it to, and can write nowhere else, a crash's core dump included.
+PostgreSQL runs there under a
 configuration and an environment that the tool wrote, and so does the build's own `capsule-server doctor`. Of its
 answer 64 MiB are read, and of its complaints 64 KiB are kept. The tool refuses an answer unless every field has the form
 it asked for. A guest that takes over its judge can lie about its own server and reach nothing else. The records it

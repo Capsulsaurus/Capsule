@@ -76,7 +76,7 @@ log="$state/build/last.log"
 
 # The builder: network for crates, the sources on stdin or read-only, results in the state directory.
 builder() {
-    podman run --rm -i --userns=keep-id --cap-drop=all --security-opt label=disable \
+    podman run --rm -i --userns=keep-id --cap-drop=all --security-opt label=disable --ulimit core=0:0 \
         --memory "${CAPSULE_SANDBOX_BUILD_MEMORY:-12g}" \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" -e CARGO_TARGET_DIR=/target -e CARGO_HOME=/cargo \
         -v "$state/build/registry:/cargo" -v "$state/build/target:/target" "$@"
@@ -85,9 +85,9 @@ builder() {
 build_images() {
     local image="$root/capsule-sandbox/images"
     {
-        podman build -t localhost/capsule-sandbox-runner "$image/runner"
-        podman build -t localhost/capsule-sandbox-builder "$image/builder"
-        podman build -t localhost/capsule-sandbox-guest "$image/guest"
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-runner "$image/runner"
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-builder "$image/builder"
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-guest "$image/guest"
         podman container exists "$name-export" && podman rm "$name-export"
         podman create --name "$name-export" localhost/capsule-sandbox-guest true
         podman export -o "$state/build/guest.tar" "$name-export"
@@ -148,9 +148,10 @@ PY
 
 # podman would give a read-only container some tmpfs of half the machine's memory each, and keep
 # all it prints in a file. The kernel holds the size of the ones named here, and nothing is kept.
+# A program that crashes would have the host store its memory, outside every other bound.
 confined=(
     --userns=keep-id --network=none --cap-drop=all --read-only --security-opt no-new-privileges
-    --read-only-tmpfs=false --log-driver=none
+    --read-only-tmpfs=false --log-driver=none --ulimit core=0:0
 )
 # The tool reads the guests' disks here, and a corpus is made here.
 roomy=(--tmpfs '/tmp:rw,nosuid,nodev,size=6g')
@@ -229,6 +230,13 @@ start() {
             || fail 22 container_failed "the container started and the tool in it did not"
     fi
 }
+
+case "$verb" in
+    up | scenario | oracle)
+        [ "${CAPSULE_SANDBOX_CGROUPS:-}" != cgroupfs ] \
+            || echo "warning: with cgroupfs no limit on the containers' memory or processes binds" >&2
+        ;;
+esac
 
 case "$verb" in
     context)

@@ -182,6 +182,7 @@ done
 ls /dev/kvm /dev/vhost-vsock && echo HAS-devices
 grep -v 'lo:' /proc/net/dev | grep : && echo HAS-network
 ls /root/x /home/*/.ssh && echo HAS-home
+[ $(ulimit -Sc)$(ulimit -Hc) = 00 ] || echo HAS-core-dumps
 tr '\0' '\n' </proc/$PPID/environ | grep LD_PRELOAD && echo HAS-environment
 dd if=/dev/zero of=/tmp/fill bs=1M count=6000
 [ $(stat -c %s /tmp/fill) -lt 2200000000 ] || echo HAS-no-limit
