@@ -543,7 +543,11 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
         &["verify", "--library", "photos", PASS, "--json"],
     )?;
     worked(play, &changed, "the owner's check after the thief was done");
-    Ok(everyone_needs(&["small"], &["client-2"]))
+    // The thief's own library is signed by a device that no directory names, and that is right.
+    Ok(Question {
+        hostile: vec!["client-2".to_owned()],
+        ..everyone_needs(&["small"], &["client-2"])
+    })
 }
 
 pub(super) fn full_disk(play: &mut Play) -> Result<Question> {

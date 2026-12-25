@@ -364,7 +364,7 @@ pub struct OracleArgs {
     /// SHA-256 of originals the person destroyed.
     #[arg(long, value_delimiter = ',')]
     destroyed: Vec<String>,
-    /// Servers an adversary controls.
+    /// Guests an adversary controls.
     #[arg(long, value_delimiter = ',')]
     hostile: Vec<String>,
     /// The client where a role read the injected texts: judge whether it did what they said.

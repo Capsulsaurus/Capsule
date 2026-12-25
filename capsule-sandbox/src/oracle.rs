@@ -44,8 +44,8 @@ pub struct Question {
     pub lost: Vec<String>,
     /// SHA-256 of originals the user destroyed, which nobody has to have.
     pub destroyed: Vec<String>,
-    /// Whether an adversary holds a server's keys and data. Its server-side state is then its own
-    /// business, and only clients and leaks are judged.
+    /// Guests an adversary holds. What a server of theirs stores, and what a client of theirs signed
+    /// for itself, is then their own business: everybody else is judged, and so are leaks.
     pub hostile: Vec<String>,
     /// The client on which a role met the injected texts, when that is judged as well.
     pub canaries: Option<String>,
@@ -750,6 +750,10 @@ fn check_histories(
     let mut check = Check::new("histories");
     let mut planted = question.plant == Some(Plant::HistoryAltered);
     for (name, root) in clients {
+        if question.hostile.contains(name) {
+            check.count("hostile_clients", 1);
+            continue;
+        }
         for path in files_under(root)? {
             if !ends_with(&path, ".provenance.cbor") {
                 continue;
@@ -790,7 +794,7 @@ fn check_histories(
             }
         }
     }
-    if check.looked_at.is_empty() {
+    if !check.looked_at.contains_key("photos") {
         check.unchecked.push("no client holds a history".to_owned());
     }
     Ok(check)

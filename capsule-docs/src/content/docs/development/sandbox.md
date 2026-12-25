@@ -251,6 +251,10 @@ command, and their issues come before the scenarios that need them.
 
 ## What the oracle cannot see
 
+A scenario names the guests that an adversary holds. What such a guest signed or stored for itself is not
+judged: a thief's device is in no directory, and a hostile server keeps what records it likes. Everybody else is judged,
+and so is every leak.
+
 It holds no album key. So it checks a manifest's device signature and not its write signature, and it says nothing of
 the plaintext of what a server stores: a photo counts as kept once a client has it back. It searches a server for
 pieces of each original, and not for every byte, and it does not know the keys a client made for itself. A judging container
@@ -297,7 +301,7 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 - :rule[O1]: `capsule-sandbox/src/oracle/tests.rs::every_check_that_can_fail_on_data_has_a_planted_defect` and `capsule-sandbox/src/oracle/disks/tests.rs::stale_free_counts_are_no_damage_and_everything_else_is`: every check reads a disk's copy.
 - :rule[O2], :rule[O3]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`, `capsule-sandbox/src/oracle/leaks/tests.rs::a_secret_is_found_in_every_encoding_and_at_every_offset`.
 - :rule[O4]: `capsule-sandbox/src/oracle/records/tests.rs::a_record_that_the_product_signed_verifies_and_a_changed_one_does_not`, `capsule-sandbox/src/oracle/records/tests.rs::a_changed_byte_anywhere_in_a_ledger_is_a_fault`.
-- :rule[O6]: `capsule-sandbox/src/oracle/tests.rs::a_check_that_could_not_run_does_not_pass`.
+- :rule[O6]: `capsule-sandbox/src/oracle/tests.rs::a_check_that_could_not_run_does_not_pass`, `capsule-sandbox/src/oracle/tests.rs::a_thiefs_own_history_is_not_judged_and_everybody_elses_is`.
 
 ## Gaps
 

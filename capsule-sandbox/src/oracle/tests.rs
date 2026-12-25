@@ -174,6 +174,31 @@ fn a_ledger_that_nobody_signs_and_an_anchor_without_one_are_violations() {
 }
 
 #[test]
+fn a_thiefs_own_history_is_not_judged_and_everybody_elses_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let clients: Vec<(String, PathBuf)> = ["client-1", "client-2"]
+        .map(|name| {
+            let home = dir.path().join(name);
+            fs::create_dir(&home).unwrap();
+            fs::write(home.join("photo.provenance.cbor"), b"no history").unwrap();
+            (name.to_owned(), home)
+        })
+        .into();
+    let question = Question {
+        hostile: vec!["client-2".to_owned()],
+        ..Question::default()
+    };
+    let judge = |clients: &[_]| check_histories(clients, &Devices::default(), &question).unwrap();
+    let said = judge(&clients);
+    assert!(
+        said.violations.len() == 1 && said.violations[0].starts_with("client-1"),
+        "{said:?}"
+    );
+    // A thief alone leaves nothing to judge, which is no pass.
+    assert_eq!(judge(&clients[1..]).unchecked.len(), 1);
+}
+
+#[test]
 fn only_metadata_that_a_later_edit_replaced_may_be_gone() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = server(dir.path());
