@@ -1,4 +1,4 @@
-//! **E2E case 15** — `capsule push` confirms custody, keeps the receipts, and carries on past a
+//! **E2E case 27** — `capsule push` confirms custody, keeps the receipts, and carries on past a
 //! failed asset (issue #670).
 //!
 //! The client leg is the CLI's own orchestration (`capsule_cli::remote::push`), which is what
@@ -42,7 +42,7 @@ fn find_named(dir: &Path, name: &str) -> Vec<PathBuf> {
 }
 
 #[tokio::test]
-async fn e2e_case_15_push_verifies_custody_persists_receipts_and_carries_on_past_a_failure() {
+async fn e2e_case_27_push_verifies_custody_persists_receipts_and_carries_on_past_a_failure() {
     let server = Server::boot().await;
     let mut device = Device::register(&server, "push-custody").await;
     let good = device.import_file("good.jpg", &synthetic_jpeg());
@@ -193,7 +193,7 @@ async fn e2e_case_15_push_verifies_custody_persists_receipts_and_carries_on_past
 /// again, and reach verified custody of the re-sealed bytes — with a receipt for every blob of
 /// the new bundle and none of the refused one's on the server's books.
 #[tokio::test]
-async fn e2e_case_15_a_create_refused_for_a_stale_epoch_is_resealed_and_verified() {
+async fn e2e_case_27_a_create_refused_for_a_stale_epoch_is_resealed_and_verified() {
     let server = Server::boot().await;
     let mut device = Device::register(&server, "push-reseal").await;
     let album = device.workspace.default_album_id();

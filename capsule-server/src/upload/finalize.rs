@@ -572,7 +572,7 @@ async fn drive(
             // so the receipt a resuming client reads says "failed" rather than "in progress
             // forever".
             fail(context, upload, failure.code()).await;
-            tracing::warn!(%upload, %failure, "finalization refused the upload");
+            tracing::warn!(%upload, code = failure.code(), %failure, "finalization refused the upload");
             Err(failure)
         }
     }

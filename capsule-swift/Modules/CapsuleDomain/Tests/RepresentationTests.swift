@@ -177,8 +177,15 @@ struct QuarantineTests {
 
     @Test("the reject reason set is complete and every case is distinct")
     func rejectReasonsComplete() {
+        // Named one by one: a count alone still holds when one reason is
+        // dropped and another is missing.
+        let expected: Set<RejectReason> = [
+            .untrustedAuthority, .wrongAlbum, .suiteDowngrade, .structural, .ciphertextHashMismatch,
+            .unknownDevice, .badTimestamp, .badDeviceSig, .wrongEpoch, .badWriteSig, .forgedChain,
+            .replayed, .wrongAsset,
+        ]
         #expect(RejectReason.allCases.count == 13)
-        #expect(Set(RejectReason.allCases).count == 13)
+        #expect(Set(RejectReason.allCases) == expected)
     }
 }
 

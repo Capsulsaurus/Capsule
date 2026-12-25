@@ -36,6 +36,7 @@ K2 (planned #1357). Unbuilt behaviour always carries its issue.
 - Only a normative, testable statement has a label. Explanation is prose.
 - Cite a rule as `:rule[K1]` on its own page and `:rule[design/x#K1]` from another, and a decision record as `:adr[0033]`. Never as a hand-written link or plain text.
 - `capsule-docs/rule-lock.tsv` holds what each rule said when it was accepted. After changing one, run `mise run check-docs-truth`, read every page and comment it lists, fix those that no longer hold, then run `mise run rules-accept -- design/x#K1`. For a removed rule add `--retired "<where it went>"`. Never accept without reading.
+- Every built rule has an entry in its page's `## Validation`: a list item or table row that cites it as `:rule[K1]` and names a test as `path/to/file.rs::test_name`, or `- Not tested: :rule[K1], because <why no test can reach it>.` Open the test and find the assertion first. `capsule-docs/rule-tests.tsv` lists the rules still without one, and `mise run rule-tests-accept` takes off those that have one by now. Never add a label by hand.
 - `invariant N` numbers on Versioning, Transfer and Validation are cited from code and never renumbered.
 
 ### Pages and code

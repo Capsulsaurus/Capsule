@@ -1,0 +1,8 @@
+[Unit]
+Description=One control connection
+After=sandbox-role.service
+
+[Service]
+ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+ExecStart=-/usr/sbin/sshd -i
+StandardInput=socket

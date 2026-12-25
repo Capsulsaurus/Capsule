@@ -48,6 +48,10 @@ is the code's to decide.
 
 D5. The last section of a page lists its gaps, each a link to an issue.
 
+D6. Every built rule has an entry in the page's Validation section. The entry cites the rule and names a test that
+exercises it, or says that the rule is not tested and why no test can reach it. The rules that still have neither are
+listed for each page by label, and no label is ever added.
+
 :::
 
 ### Code on a Page
@@ -61,6 +65,22 @@ D5. The last section of a page lists its gaps, each a link to an issue.
 
 The first three are resolved against the code, so a renamed item or a deleted test fails `check-docs-truth` and the
 build. A test's path may be cut to its end while only one file fits.
+
+### Rules and Their Tests
+
+A rule that names no test looks exactly like one that is proven. The Validation section is therefore read by entries,
+where an entry is one list item or one table row:
+
+```md
+- :rule[K1]: what the test proves. `capsule-core/src/x/tests.rs::the_test`.
+- Not tested: :rule[K2], because no test can cut the power.
+```
+
+`check-docs-truth` compares the built rules of each page that no entry accounts for with those listed in
+`capsule-docs/rule-tests.tsv`. The list has labels and not a count, since a count would let a new rule without a test
+take the place of one that got its test. It names a rule that is not on the list. When one on the list has its entry,
+`mise run rule-tests-accept` takes it off. The check also refuses a rule declared not tested without a reason, or while another entry names its test.
+It proves that a test is named, and never that the test proves the rule: whoever writes the entry reads the assertion.
 
 ### Rules and References
 
@@ -278,6 +298,8 @@ wrong in prose fails nothing: that is what the audit is for.
 
 - Rule syntax: `capsule-docs/scripts/rules.test.mjs`. The rule lock: `capsule-docs/scripts/rule-lock.test.mjs`.
   Citations: `capsule-docs/src/lib/remark-references.test.mjs`. Code on a page: `capsule-docs/src/lib/remark-code.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
+- The entries of a Validation section and the list of rules without one: `capsule-docs/scripts/rule-tests.test.mjs`. An entry names a Rust,
+  Swift or Kotlin test, so the rules of this page, which are tested in JavaScript, are still listed.
 - `mise run check-docs-truth` proves every linked file, anchor, route, rule, embed and `governs` entry exists.
 - `mise run check-docs` formats, lints, tests and builds the site.
 - Version routing: `capsule-docs/src/lib/docs-router.test.mjs`. Generation: `capsule-docs/scripts/gen-reference.test.mjs`.

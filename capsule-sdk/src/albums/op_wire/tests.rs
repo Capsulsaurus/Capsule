@@ -260,6 +260,28 @@ fn a_restore_is_judged_against_the_delete_it_undoes() {
     );
 }
 
+/// A withheld restore withholds everything after it too, a later delete with a whole window
+/// included: the chain is linked by hash, so the server could take none of it.
+#[test]
+fn a_delete_after_a_withheld_restore_is_withheld_too() {
+    let root = tempfile::TempDir::new().unwrap();
+    let (mut ws, asset) = library(root.path());
+    let create = records(&ws, &asset)[0].record_hash();
+    ws.soft_delete(&asset, 0).expect("deleted");
+    ws.restore_judged(&asset).expect("restored");
+    ws.soft_delete(&asset, 30).expect("deleted again");
+    let chain = records(&ws, &asset);
+    assert_eq!(chain.len(), 4, "the library keeps every record");
+
+    assert!(matches!(
+        plan_delivery(&chain, Some(Some(create))),
+        HeldDelivery::Held {
+            reason: HoldReason::RestoreTooLate,
+            ..
+        }
+    ));
+}
+
 /// The withholding covers only a delete the server has not seen. One already applied leaves
 /// the restore alone in the stretch, and the server judges it.
 #[test]

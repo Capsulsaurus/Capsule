@@ -6,7 +6,8 @@
  * Scope, stated once so it is not oversold: every check here proves that a name
  * a document uses resolves to something that exists — a file, an anchor, a
  * route. None of them proves that a document's description of a mechanism is
- * correct. That distinction is the whole contract; a reader who expects more
+ * correct, and a rule's named test is not proof that the test proves the rule.
+ * That distinction is the whole contract; a reader who expects more
  * will disbelieve these gates the first time one misses.
  *
  * These checks deliberately live outside both `check-rust` and `check-docs`:
@@ -47,6 +48,7 @@ import { modulePathsCheck } from './check-module-paths.mjs';
 import { pageSourcesCheck } from './check-page-sources.mjs';
 import { releaseProseCheck } from './check-release-prose.mjs';
 import { ruleLockCheck } from './check-rule-lock.mjs';
+import { ruleTestsCheck } from './check-rule-tests.mjs';
 import { sourceLinksCheck } from './check-source-links.mjs';
 
 /** Registered checks, run in order. Adding one is a single entry here. */
@@ -61,6 +63,7 @@ const CHECKS = [
     pageSourcesCheck,
     releaseProseCheck,
     ruleLockCheck,
+    ruleTestsCheck,
     sourceLinksCheck,
 ];
 

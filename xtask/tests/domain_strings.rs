@@ -21,6 +21,10 @@ const REGISTRIES: &[&str] = &[
     "capsule-core/src/crypto/signed_kind.rs",
 ];
 
+/// A reader that verifies the product's signatures and may share no code with it (development/sandbox,
+/// O4). It writes the registered contexts out itself, and a string that is not registered still fails.
+const INDEPENDENT_READER: &str = "capsule-sandbox/src/oracle/records.rs";
+
 /// Every registered label and context.
 fn registered() -> impl Iterator<Item = &'static str> {
     let labels = Label::ALL.iter().map(|label| label.as_str());
@@ -134,7 +138,9 @@ fn every_domain_string_is_a_registered_one() {
             let native = Path::new(&path)
                 .extension()
                 .is_some_and(|kind| kind != "rs");
-            if !(other || registered && (native || REGISTRIES.contains(&path.as_str()))) {
+            let may_write =
+                native || path == INDEPENDENT_READER || REGISTRIES.contains(&path.as_str());
+            if !(other || registered && may_write) {
                 wrong.push(format!("{path}: {literal}"));
             }
             seen.insert(literal);

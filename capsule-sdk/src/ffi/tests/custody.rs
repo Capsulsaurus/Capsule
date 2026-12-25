@@ -196,7 +196,7 @@ impl Custody {
                     envelope_hash: (blob.role == "provenance").then_some(hash),
                     uploaded_by_user: "someone".into(),
                     uploaded_by_device: None,
-                    received_at: jiff::Timestamp::now().to_string(),
+                    received_at: "2026-01-01T00:00:00Z".into(),
                     unknown: std::collections::BTreeMap::default(),
                 };
                 let receipt = CustodyReceipt {

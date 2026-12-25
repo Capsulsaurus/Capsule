@@ -575,9 +575,8 @@ fn the_text_listing_prints_one_line_per_entry() {
 fn albums_keep_the_librarys_order_rather_than_name_order() {
     let mut fx = Fixture::with_assets(1);
     // "Zulu" sorts after "Imports" by name, but the library lists the newer, empty album first.
-    // Its id is dated an hour ahead, so the order never rests on how fast the fixture was built.
-    let later = jiff::Timestamp::now().as_second().unsigned_abs() + 3600;
-    let later = uuid::Timestamp::from_unix(uuid::NoContext, later, 0);
+    // Its id is dated 2100, so the order never rests on how fast the fixture was built.
+    let later = uuid::Timestamp::from_unix(uuid::NoContext, 4_102_444_800, 0);
     fx.ws
         .create_album_with_id(Uuid::new_v7(later), "Zulu")
         .expect("create album");

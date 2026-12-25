@@ -416,3 +416,17 @@ fn only_a_test_only_feature_may_turn_another_on() {
     let leaking = package("", r#"{"default":["capsule-core/test-support"]}"#);
     assert_eq!(shipped_test_features(&leaking).len(), 1);
 }
+
+#[test]
+fn the_sandbox_oracle_may_not_depend_on_what_it_judges() {
+    let metadata = |dependency: &str| {
+        serde_json::json!({ "packages": [
+            { "name": "capsule-core", "dependencies": [{ "name": "ml-dsa" }] },
+            { "name": "capsule-sandbox", "dependencies": [{ "name": dependency, "kind": "dev" }] },
+        ] })
+    };
+    assert_eq!(oracle_dependencies(&metadata("sha2")), Vec::<String>::new());
+    for judged in ["capsule-core", "ml-dsa"] {
+        assert_eq!(oracle_dependencies(&metadata(judged)).len(), 1, "{judged}");
+    }
+}

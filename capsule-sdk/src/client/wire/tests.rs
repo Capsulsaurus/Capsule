@@ -162,7 +162,7 @@ fn session_at(signed_in: &str) -> Session {
         .resume(crate::auth::PersistedSession {
             access_token: "access-1".into(),
             refresh_token: "refresh-1".into(),
-            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+            access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
         })
         .unwrap()
 }

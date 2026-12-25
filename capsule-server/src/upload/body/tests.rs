@@ -8,6 +8,12 @@ fn default_pace() -> ChunkPace {
     ChunkPace::default()
 }
 
+/// The instant a meter test counts from: only the clock makes one, and every later time is this
+/// one plus a fixed time.
+fn start() -> Instant {
+    Instant::now()
+}
+
 /// The millisecond before `at`.
 fn just_before(at: Instant) -> Instant {
     at.checked_sub(Duration::from_millis(1))
@@ -18,7 +24,7 @@ fn just_before(at: Instant) -> Instant {
 
 #[test]
 fn a_body_silent_for_the_stall_bound_is_cut_as_stalled() {
-    let start = Instant::now();
+    let start = start();
     let mut meter = PaceMeter::start(default_pace(), start);
     meter.on_bytes(4096, start + Duration::from_secs(1));
     let quiet_until = start + Duration::from_secs(1) + default_pace().stall;
@@ -29,7 +35,7 @@ fn a_body_silent_for_the_stall_bound_is_cut_as_stalled() {
 
 #[test]
 fn a_body_that_never_sends_a_byte_is_cut_one_stall_bound_in() {
-    let start = Instant::now();
+    let start = start();
     let meter = PaceMeter::start(default_pace(), start);
     assert_eq!(meter.deadline(), start + default_pace().stall);
     assert_eq!(
@@ -42,7 +48,7 @@ fn a_body_that_never_sends_a_byte_is_cut_one_stall_bound_in() {
 /// floor — for ten minutes, five times the old 120 s total deadline, is never cut.
 #[test]
 fn a_body_trickled_above_the_floor_for_ten_minutes_is_never_cut() {
-    let start = Instant::now();
+    let start = start();
     let mut meter = PaceMeter::start(default_pace(), start);
     for second in 1..=600 {
         let now = start + Duration::from_secs(second);
@@ -56,7 +62,7 @@ fn a_body_trickled_above_the_floor_for_ten_minutes_is_never_cut() {
 /// cut as too slow, not as stalled.
 #[test]
 fn a_body_that_never_stalls_but_falls_below_the_floor_is_cut() {
-    let start = Instant::now();
+    let start = start();
     let mut meter = PaceMeter::start(default_pace(), start);
     let mut cut = None;
     for tick in 1..=30 {
@@ -78,7 +84,7 @@ fn a_body_that_never_stalls_but_falls_below_the_floor_is_cut() {
 /// catches up is not cut for the pause.
 #[test]
 fn a_pause_inside_the_grace_is_not_cut_for_the_rate() {
-    let start = Instant::now();
+    let start = start();
     let mut meter = PaceMeter::start(default_pace(), start);
     let pause = Duration::from_secs(29);
     assert_eq!(meter.verdict(start + pause), Ok(()));
@@ -91,7 +97,7 @@ fn a_pause_inside_the_grace_is_not_cut_for_the_rate() {
 
 #[test]
 fn a_zero_floor_cuts_only_on_stall() {
-    let start = Instant::now();
+    let start = start();
     let pace = ChunkPace::new(Duration::from_secs(30), 0);
     let mut meter = PaceMeter::start(pace, start);
     for tick in 1..=1000 {
@@ -103,7 +109,7 @@ fn a_zero_floor_cuts_only_on_stall() {
 
 #[test]
 fn a_zero_stall_bound_is_cut_at_once() {
-    let start = Instant::now();
+    let start = start();
     let meter = PaceMeter::start(ChunkPace::new(Duration::ZERO, 0), start);
     assert_eq!(meter.verdict(start), Err(Cut::Stalled));
 }
@@ -112,7 +118,7 @@ fn a_zero_stall_bound_is_cut_at_once() {
 /// the loop would wake to an `Ok` and spin.
 #[test]
 fn the_verdict_is_cut_exactly_from_the_deadline() {
-    let start = Instant::now();
+    let start = start();
     for (pace, bytes) in [
         (default_pace(), 0),
         (default_pace(), 5_000),
@@ -133,7 +139,7 @@ fn the_verdict_is_cut_exactly_from_the_deadline() {
 
 #[test]
 fn zero_bytes_are_not_progress() {
-    let start = Instant::now();
+    let start = start();
     let mut meter = PaceMeter::start(default_pace(), start);
     meter.on_bytes(0, start + Duration::from_secs(29));
     assert_eq!(

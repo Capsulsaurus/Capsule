@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+#MISE description="The test sandbox: virtual machines that agents use and attack (needs podman and KVM)"
+# Usage: CAPSULE_SANDBOX_DIR=<a directory on a big disk> mise run sandbox -- <verb> [flags]
+#
+# `context` prints the manual. This script is only the part that must be on the host: it builds the
+# images and the binaries, starts the one unprivileged container everything runs in, and hands the
+# verb to the tool inside it (capsule-sandbox). It prints one JSON document, as the tool does.
+#
+# development/sandbox is the contract. What this script gives the container, and why:
+#   --network=none            no route out, for the tool or for a guest
+#   --cap-drop=all, keep-id   an ordinary user with no privilege, inside as outside
+#   label=disable             /dev/vhost-vsock is refused to every confined container type
+#   seccomp profile           the packaged one less the rule that refuses vsock sockets
+#   child_ns_mode=local       a namespace made inside has a vsock of its own, so that no guest
+#                             reaches the host's; it is a setting of the container and not of the host
+#   a mount per directory     only those a container needs, and read-only where it only reads. What
+#                             this script writes (build/), runs (tool/) or trusts is in none that a
+#                             guest's data can reach
+#
+# A server's copied database is opened in a container of its own (`judge`), since a data directory
+# can run commands. It has no network, no vsock, and nothing of the state directory but the copy,
+# which it cannot write to. All it can fill is a tmpfs of a fixed size, and what it prints is cut.
+set -euo pipefail
+
+name=capsule-sandbox
+root="$(cd "$(dirname "$0")/.." && pwd)"
+verb="${1:-context}"
+[ $# -eq 0 ] || shift
+
+# A machine with no systemd user session has podman make its own control groups: set
+# CAPSULE_SANDBOX_CGROUPS=cgroupfs there. An ordinary user's groups then hold no limit, so what
+# --memory and --pids-limit say below does not bind; the size of a tmpfs does.
+podman() {
+    command podman ${CAPSULE_SANDBOX_CGROUPS:+"--cgroup-manager=$CAPSULE_SANDBOX_CGROUPS"} "$@"
+}
+
+fail() { # exit code, reason, message without quotes
+    printf '{"ok":false,"verb":"%s","error":{"reason":"%s","message":"%s"}}\n' "$verb" "$2" "$3"
+    exit "$1"
+}
+
+marker=capsule-sandbox.state
+# Makes the state directory, or checks that it is the sandbox's. Containers write to parts of it, so
+# nothing this script writes to or mounts may be a link by now: podman and the shell would follow it.
+own_state() {
+    local made=(images corpus runs snapshots judge-server-a judge-server-b build tool builds) one
+    if [ ! -e "$state" ] || { [ -d "$state" ] && [ -z "$(ls -A "$state")" ]; }; then
+        mkdir -p "$state"
+        echo "capsule-sandbox state 1" >"$state/$marker"
+    fi
+    if [ -L "$state/$marker" ] || [ "$(head -n 1 "$state/$marker" 2>/dev/null)" != "capsule-sandbox state 1" ]; then
+        fail 11 not_our_directory "CAPSULE_SANDBOX_DIR holds something else: name an empty or a new directory"
+    fi
+    state="$(realpath "$state")"
+    for one in "${made[@]}" build/{registry,target,last.log,judge.log,seccomp.json,guest.tar}; do
+        [ ! -L "$state/$one" ] || fail 11 linked_state "$one in CAPSULE_SANDBOX_DIR is a link: remove it"
+    done
+    for one in "${made[@]}" build/registry build/target; do
+        [ -d "$state/$one" ] || mkdir "$state/$one"
+    done
+}
+
+[ "$(id -u)" -ne 0 ] || fail 10 runs_as_root "the sandbox refuses to run as root"
+state="${CAPSULE_SANDBOX_DIR:-}"
+if [ "$verb" != context ]; then
+    [ -n "$state" ] || fail 11 no_state_dir "set CAPSULE_SANDBOX_DIR to a directory on a disk with 20 GB free"
+    case "$(realpath -m "$state")/" in
+        "$(realpath "$root")"/*) fail 11 state_in_repository "CAPSULE_SANDBOX_DIR is inside the repository" ;;
+    esac
+    own_state
+    [ -w /dev/kvm ] || fail 12 no_kvm "/dev/kvm is missing or not writable"
+    type -P podman >/dev/null || fail 12 no_podman "podman is not installed"
+fi
+
+log="$state/build/last.log"
+
+# The builder: network for crates, the sources on stdin or read-only, results in the state directory.
+builder() {
+    podman run --rm -i --userns=keep-id --cap-drop=all --security-opt label=disable --ulimit core=0:0 \
+        --memory "${CAPSULE_SANDBOX_BUILD_MEMORY:-12g}" \
+        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" -e CARGO_TARGET_DIR=/target -e CARGO_HOME=/cargo \
+        -v "$state/build/registry:/cargo" -v "$state/build/target:/target" "$@"
+}
+
+build_images() {
+    local image="$root/capsule-sandbox/images"
+    {
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-runner "$image/runner"
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-builder "$image/builder"
+        podman build --ulimit core=0:0 -t localhost/capsule-sandbox-guest "$image/guest"
+        podman container exists "$name-export" && podman rm "$name-export"
+        podman create --name "$name-export" localhost/capsule-sandbox-guest true
+        podman export -o "$state/build/guest.tar" "$name-export"
+        podman rm "$name-export"
+    } >"$log" 2>&1 || fail 20 image_build_failed "see $log"
+}
+
+# shellcheck disable=SC2016 # the builder's shell expands it
+build_tool() {
+    builder -v "$root:/src:ro" -v "$state/tool:/out" localhost/capsule-sandbox-builder \
+        sh -c 'export RUSTUP_TOOLCHAIN=$RUST_VERSION && cd /src && cargo build --release --locked -p capsule-sandbox \
+            && cp /target/release/capsule-sandbox /out/new && mv /out/new /out/capsule-sandbox' \
+        </dev/null >"$log" 2>&1 || fail 20 tool_build_failed "see $log"
+}
+
+# Builds one revision's binaries and prints the directory name they are under.
+# shellcheck disable=SC2016 # the builder's shell expands it
+build_revision() {
+    local commit out
+    commit="$(git -C "$root" rev-parse --verify --quiet "$1^{commit}")" || fail 21 unknown_revision "no such revision"
+    out="$state/builds/$commit"
+    [ ! -L "$out" ] || fail 11 linked_state "a build in CAPSULE_SANDBOX_DIR is a link: remove it"
+    if [ ! -f "$out/capsule-server-migration" ]; then
+        mkdir -p "$out"
+        # The `rawshift` submodule is not in the archive and not in the build, which takes that crate
+        # from its pinned git revision. `-m` gives every file the time of this build. cargo compares times, and a commit's own
+        # would make it keep the objects of a later revision.
+        git -C "$root" archive "$commit" \
+            | builder -e CAPSULE_BUILD_COMMIT="${commit:0:12}" -v "$out:/out" localhost/capsule-sandbox-builder \
+                sh -c 'export RUSTUP_TOOLCHAIN=$RUST_VERSION && mkdir /tmp/src && tar -x -m -C /tmp/src && cd /tmp/src \
+                    && cargo build --release --locked -p capsule-cli -p capsule-server -p capsule-server-migration \
+                    && cd /target/release && cp capsule capsule-server capsule-server-migration /out/' \
+                >"$log" 2>&1 || fail 21 revision_build_failed "see $log"
+    fi
+    echo "$commit"
+}
+
+ready() {
+    [ -f "$state/build/guest.tar" ] || build_images
+    [ -x "$state/tool/capsule-sandbox" ] || build_tool
+    python3 -I - "$state/build/seccomp.json" <<'PY'
+import json, sys
+
+profile = json.load(open("/usr/share/containers/seccomp.json"))
+AF_VSOCK = 40
+profile["syscalls"] = [
+    rule
+    for rule in profile["syscalls"]
+    if not (
+        rule["names"] == ["socket"]
+        and rule["action"] == "SCMP_ACT_ERRNO"
+        and [arg["value"] for arg in rule.get("args") or []] == [AF_VSOCK]
+    )
+]
+json.dump(profile, open(sys.argv[1], "w"))
+PY
+}
+
+# podman would give a read-only container some tmpfs of half the machine's memory each, and keep
+# all it prints in a file. The kernel holds the size of the ones named here, and nothing is kept.
+# A program that crashes would have the host store its memory, outside every other bound.
+confined=(
+    --userns=keep-id --network=none --cap-drop=all --read-only --security-opt no-new-privileges
+    --read-only-tmpfs=false --log-driver=none --ulimit core=0:0
+)
+# The tool reads the guests' disks here, and a corpus is made here.
+roomy=(--tmpfs '/tmp:rw,nosuid,nodev,size=6g')
+# What the tool has of the state directory. The images' step and `clean` meet no guest.
+marked=(-v "$state/tool:/tool:ro" -v "$state/$marker:/state/$marker:ro")
+run_state=(
+    "${marked[@]}"
+    -v "$state/images:/state/images:ro" -v "$state/corpus:/state/corpus:ro" -v "$state/builds:/state/builds:ro"
+    -v "$state/runs:/state/runs" -v "$state/snapshots:/state/snapshots"
+    -v "$state/judge-server-a:/state/judge-server-a" -v "$state/judge-server-b:/state/judge-server-b"
+)
+
+# Opens the copy of one server's files that the tool has laid in judge-<server>/, and prints what was
+# found. The copy is hostile and runs commands here. SELinux confines this container, as `z` allows.
+# Its /tmp is twice what the tool copies for it (COPY_ROOM), and all of this container's to write.
+judge() {
+    podman run --rm --init --name "$name-judge" "${confined[@]}" \
+        --tmpfs /tmp:rw,nosuid,nodev,size=2g \
+        --pids-limit 256 --memory 4g --timeout 900 \
+        -v "$state/tool:/tool:ro,z" -v "$state/builds:/builds:ro,z" -v "$state/judge-$1:/copy:ro,z" \
+        localhost/capsule-sandbox-runner /tool/capsule-sandbox judge </dev/null
+}
+
+# Keeps the first 64 KiB, and reads the rest so that whoever writes it is not held up.
+some() {
+    head -c 65536
+    cat >/dev/null
+}
+
+# Hands an answer to the tool, which reads up to its own limit. When that ends, for whichever reason,
+# the judging container ends with it: the answer is whole, too long, or the run is over.
+hand_over() {
+    podman exec -i "$name" sandbox-enter answer "$1" >/dev/null || true
+    podman stop --ignore --time 0 "$name-judge" >/dev/null 2>&1 || true
+}
+
+# Runs a verb that ends in a question for the oracle. Exit code 53 says that the copies are ready:
+# each server's is judged in a container of its own, and the tool reads the answers as what they
+# are, text from an adversary. This script reads none of it.
+judged() {
+    local said code=0 server
+    said="$(podman exec "$name" sandbox-enter "$@" </dev/null | head -c 4194304)" || code=$?
+    if [ "$code" -ne 53 ]; then
+        printf '%s\n' "$said"
+        return "$code"
+    fi
+    : >"$state/build/judge.log"
+    for server in server-a server-b; do
+        if [ -f "$state/judge-$server/request.json" ]; then
+            # One that fails gives no answer, and that is a server that was not checked.
+            judge "$server" 2> >(some >>"$state/build/judge.log") | hand_over "$server" || true
+        fi
+    done
+    code=0
+    said="$(podman exec "$name" sandbox-enter verdict </dev/null | head -c 4194304)" || code=$?
+    # A container on its way out still exists, and answers nothing.
+    [ -n "$said" ] || fail 23 not_up "the run ended while it was judged"
+    printf '%s\n' "$said"
+    return "$code"
+}
+
+# Starts the container, once.
+start() {
+    local minutes
+    ready
+    minutes="${CAPSULE_SANDBOX_MINUTES:-180}"
+    if ! podman container exists "$name"; then
+        # The container's own limit ends a run whose tool has died; the tool's ends it cleanly
+        # a little earlier (rule B3).
+        podman run -d --rm --init --name "$name" "${confined[@]}" "${roomy[@]}" "${run_state[@]}" \
+            --pids-limit 4096 --tmpfs /run/sandbox:rw,nosuid,nodev,size=64m \
+            --security-opt label=disable --security-opt "seccomp=$state/build/seccomp.json" \
+            --sysctl net.vsock.child_ns_mode=local --device /dev/kvm --device /dev/vhost-vsock \
+            --timeout "$((minutes * 60 + 120))" --memory 18g \
+            localhost/capsule-sandbox-runner \
+            unshare --user --map-current-user --net /tool/capsule-sandbox hold --minutes "$minutes" \
+            ${CAPSULE_SANDBOX_DISK_GIB:+--disk-gib "$CAPSULE_SANDBOX_DISK_GIB"} >/dev/null \
+            || fail 22 container_failed "podman could not start the container"
+        podman exec "$name" sandbox-enter --ready </dev/null \
+            || fail 22 container_failed "the container started and the tool in it did not"
+    fi
+}
+
+case "$verb" in
+    up | scenario | oracle)
+        [ "${CAPSULE_SANDBOX_CGROUPS:-}" != cgroupfs ] \
+            || echo "warning: with cgroupfs no limit on the containers' memory or processes binds" >&2
+        ;;
+esac
+
+case "$verb" in
+    context)
+        cargo run --locked -q --manifest-path "$root/Cargo.toml" -p capsule-sandbox -- context "$@"
+        ;;
+    images)
+        build_images
+        build_tool
+        podman run --rm "${confined[@]}" "${roomy[@]}" "${marked[@]}" --security-opt label=disable \
+            -v "$state/build/guest.tar:/guest.tar:ro" -v "$state/images:/state/images" -v "$state/corpus:/state/corpus" \
+            localhost/capsule-sandbox-runner /tool/capsule-sandbox images "$@"
+        ;;
+    tool)
+        build_tool
+        printf '{"ok":true,"verb":"tool"}\n'
+        ;;
+    build)
+        commit="$(build_revision "${1:?a revision}")"
+        printf '{"ok":true,"verb":"build","data":{"revision":"%s"}}\n' "$commit"
+        ;;
+    up)
+        start
+        podman exec "$name" sandbox-enter up "$@" </dev/null
+        ;;
+    down)
+        if podman container exists "$name"; then
+            podman exec "$name" sandbox-enter down "$@" </dev/null || true
+            podman stop --time 10 "$name" >/dev/null
+        else
+            printf '{"ok":true,"verb":"down","data":{"stopped":[]}}\n'
+        fi
+        ;;
+    clean)
+        podman container exists "$name" && fail 23 still_up "run down first"
+        podman run --rm "${confined[@]}" "${roomy[@]}" "${run_state[@]/:ro/}" --security-opt label=disable \
+            localhost/capsule-sandbox-runner /tool/capsule-sandbox clean "$@" </dev/null
+        rm -f "$state/build/guest.tar"
+        ;;
+    install)
+        # The revision is built here, where the repository is; the tool only copies the result.
+        revision=HEAD rest=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --revision) revision="${2:?a revision}"; shift 2 ;;
+                *) rest+=("$1"); shift ;;
+            esac
+        done
+        podman container exists "$name" || fail 23 not_up "run up first"
+        commit="$(build_revision "$revision")" || { echo "$commit"; exit 21; }
+        podman exec "$name" sandbox-enter install --revision "$commit" "${rest[@]}" </dev/null
+        ;;
+    scenario)
+        # Its builds are made here, as for `install`, and it starts a run of its own.
+        revision=HEAD previous='' rest=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --revision) revision="${2:?a revision}"; shift 2 ;;
+                --previous) previous="${2:?a revision}"; shift 2 ;;
+                drill* | upgrade*)
+                    # The newest build of the list, unless another one is named.
+                    [ -n "$previous" ] || previous="$(sed -n 's/^\([0-9a-f]\{40\}\) .*/\1/p' \
+                        "$root/capsule-sandbox/previous-builds.txt" | tail -1)"
+                    rest+=("$1"); shift ;;
+                *) rest+=("$1"); shift ;;
+            esac
+        done
+        commit="$(build_revision "$revision")" || { echo "$commit"; exit 21; }
+        rest+=(--revision "$commit")
+        if [ -n "$previous" ]; then
+            commit="$(build_revision "$previous")" || { echo "$commit"; exit 21; }
+            rest+=(--previous "$commit")
+        fi
+        start
+        judged scenario "${rest[@]}"
+        ;;
+    oracle)
+        podman container exists "$name" || fail 23 not_up "run up first"
+        judged oracle "$@"
+        ;;
+    hold | judge | answer | verdict)
+        fail 2 usage "that verb is this script's own"
+        ;;
+    put)
+        podman container exists "$name" || fail 23 not_up "run up first"
+        podman exec -i "$name" sandbox-enter put "$@"
+        ;;
+    *)
+        podman container exists "$name" || fail 23 not_up "run up first"
+        podman exec "$name" sandbox-enter "$verb" "$@" </dev/null
+        ;;
+esac

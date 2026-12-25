@@ -221,7 +221,7 @@ fn held_from_feed_holds_each_inlined_derivative_manifest_by_its_digest() {
     );
 }
 
-/// **Staged resume from server truth (smoke).** Kill the client mid-ladder; on
+/// **Staged resume from server truth.** Kill the client mid-ladder; on
 /// restart the tier queue re-derives from the feed and re-uploads only the missing
 /// tiers — never the ones the server already holds.
 #[tokio::test]

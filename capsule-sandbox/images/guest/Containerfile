@@ -1,0 +1,41 @@
+# The one file system every sandbox guest boots: router, servers and clients. What a guest is comes
+# from its kernel command line, so one image serves them all and its hash pins every machine.
+#
+# Everything a guest will ever need is installed here, because a guest has no route out
+# (development/sandbox, rule I1). `mise-tasks/sandbox` turns the result into a disk image.
+FROM docker.io/library/debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+
+# The server needs PostgreSQL 18 (guides/self-hosting), which trixie does not carry.
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates postgresql-common \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.conf \
+    && apt-get install -y --no-install-recommends \
+        adjtimex conntrack dbus dbus-user-session e2fsprogs initramfs-tools iproute2 iputils-ping kmod \
+        libnss-myhostname libpam-systemd linux-image-amd64 nftables nginx-light openssh-server \
+        openssl postgresql-18 procps python3 systemd systemd-sysv tcpdump udev zstd \
+    && apt-get clean
+
+# `person` is the ordinary user of every guest: the library's owner on a client, the operator on a
+# server. Its files live on the data disk. Linger starts its services without a login.
+RUN useradd --uid 1000 --home-dir /data/home --no-create-home --shell /bin/bash person \
+    && passwd --delete person \
+    && install -d /data /var/lib/systemd/linger \
+    && touch /var/lib/systemd/linger/person
+
+COPY files/ /
+RUN chmod 755 /usr/local/sbin/sandbox-role /usr/local/bin/sandbox-server \
+    && systemctl enable sandbox-role.service sandbox-ssh.socket \
+    && systemctl disable nginx.service ssh.service ssh.socket \
+    && systemctl mask apt-daily.timer apt-daily-upgrade.timer systemd-timesyncd.service \
+        postgresql.service sshd-vsock.socket sshd-unix-local.socket e2scrub_all.timer man-db.timer dpkg-db-backup.timer fstrim.timer \
+    && systemctl --global enable capsule-postgres.service capsule-server.service \
+    && printf 'virtio_pci\nvirtio_blk\nvirtio_net\nqemu_fw_cfg\nvmw_vsock_virtio_transport\next4\n' \
+        >>/etc/initramfs-tools/modules \
+    && update-initramfs -u \
+    && install -d /boot/out \
+    && cp /boot/vmlinuz-* /boot/out/vmlinuz \
+    && cp /boot/initrd.img-* /boot/out/initrd \
+    && rm -f /etc/ssh/ssh_host_* /etc/machine-id \
+    && touch /etc/machine-id

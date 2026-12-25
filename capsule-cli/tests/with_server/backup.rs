@@ -1,6 +1,10 @@
 //! `capsule backup`: a library is written to a file, checked, and restored on a new machine, each
 //! by the real binary and without a terminal.
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::Path;
+
 use capsule_e2e::fixtures::synthetic_jpeg;
 
 use super::*;
@@ -16,8 +20,27 @@ const CHECKED: [&str; 8] = [
     "revoked_exporter",
 ];
 
+/// Every custody-receipt log of the library at `root`, by its file name, which names the asset.
+fn receipt_logs(root: &Path) -> BTreeMap<OsString, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.join("media")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.to_string_lossy().ends_with(".receipts.cbor") {
+                let bytes = std::fs::read(&path).expect("a log");
+                found.insert(path.file_name().expect("a name").to_owned(), bytes);
+            }
+        }
+    }
+    found
+}
+
 /// Only the recovery secret in force writes a backup, a missing original is named and stops it, and
-/// the file restores the library on a machine that has nothing but the account.
+/// the file restores the library, its custody receipts included, on a machine that has nothing but
+/// the account.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_backup_is_written_checked_and_restored() {
     let server = Box::pin(Server::boot()).await;
@@ -60,6 +83,12 @@ async fn a_backup_is_written_checked_and_restored() {
         let export = command("export", root);
         machine.refuses(&export, &format!("{PASS}a\n"), "recovery is not set up");
         let secret = set_up_recovery(&machine, root);
+        let out = machine.run(&with_library(&["push"], root), PASS);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let typed = format!("{PASS}{secret}\n");
         machine.refuses(
             &export,
@@ -109,6 +138,10 @@ async fn a_backup_is_written_checked_and_restored() {
         let restored = new.document(&commit, &typed, &CHECKED);
         assert_eq!(restored["added"], 1, "{restored}");
         assert_eq!(new.document(&commit, &typed, &CHECKED)["held"], 1);
+        // The custody receipts of the push are evidence, and come back byte for byte.
+        let receipts = receipt_logs(root);
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipt_logs(&library), receipts);
 
         // A file that lost a byte is refused, whatever it holds.
         let whole = std::fs::read(&file).expect("the backup");

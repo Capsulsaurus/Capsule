@@ -1,4 +1,4 @@
-//! Case 21: the account's recovery backup outlives the server's copy of it (#1710).
+//! **E2E case 21**: the account's recovery backup outlives the server's copy of it (#1710).
 //!
 //! The commands' own flows run against the booted server: an escrow set up, copied by a sync,
 //! written to a kit, and recovered from the kit with the server switched off.

@@ -160,7 +160,7 @@ async fn a_purged_asset_offered_after_a_restart_is_tombstoned_and_the_rest_appli
 
     {
         let db = scratch.db().await;
-        record_purged(&db, &[purged], jiff::Timestamp::now())
+        record_purged(&db, &[purged], jiff::Timestamp::UNIX_EPOCH)
             .await
             .expect("the purge is recorded");
     }

@@ -235,7 +235,7 @@ mod route_classes {
             .resume(PersistedSession {
                 access_token: "test-access".to_string().into(),
                 refresh_token: "test-refresh".to_string().into(),
-                access_expires_at_unix: jiff::Timestamp::now().as_second() + 3_600,
+                access_expires_at_unix: crate::testmock::FAR_FUTURE_UNIX,
             })
             .expect("a session resumes from any pair")
     }

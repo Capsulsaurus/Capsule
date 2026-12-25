@@ -1,4 +1,5 @@
-//! Enforces the unit-test layout: a module's tests live in a sibling file, never inline.
+//! Enforces the unit-test layout: a module's tests live in a sibling file, never inline, and use
+//! the clock only where [`clock`]'s list says why.
 //!
 //! `foo.rs` ends with `#[cfg(test)] mod tests;` and the tests sit in `foo/tests.rs` (a `mod.rs`
 //! or crate root keeps its `tests.rs` beside it). An inline test module — `mod tests { … }`, or
@@ -16,6 +17,8 @@ use eyre::{ContextCompat, Result, WrapErr, bail};
 use tracing::debug;
 
 use crate::architecture::cargo_metadata;
+
+mod clock;
 
 pub(crate) fn run(root: &Path) -> Result<()> {
     let metadata = cargo_metadata(root)?;
@@ -42,16 +45,27 @@ pub(crate) fn run(root: &Path) -> Result<()> {
         }
     }
 
+    let mut failures = Vec::new();
     let violations = check_source_dirs(root, &source_dirs)?;
-    if violations.is_empty() {
-        println!("Unit tests live in sibling files");
+    if !violations.is_empty() {
+        failures.push(format!(
+            "Inline test modules (move each body to its sibling file: `foo.rs` -> `foo/tests.rs`, \
+             `mod.rs` or a crate root -> `tests.rs` beside it):\n- {}",
+            violations.join("\n- ")
+        ));
+    }
+    let violations = clock::check(root, &source_dirs)?;
+    if !violations.is_empty() {
+        failures.push(format!(
+            "Unit tests that depend on the clock:\n- {}",
+            violations.join("\n- ")
+        ));
+    }
+    if failures.is_empty() {
+        println!("Unit tests live in sibling files, and their uses of the clock are listed");
         return Ok(());
     }
-    bail!(
-        "Inline test modules (move each body to its sibling file: `foo.rs` -> `foo/tests.rs`, \
-         `mod.rs` or a crate root -> `tests.rs` beside it):\n- {}",
-        violations.join("\n- ")
-    )
+    bail!("{}", failures.join("\n\n"))
 }
 
 /// Every violation under `source_dirs`, sorted, one line each. A tree that holds no Rust source

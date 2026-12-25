@@ -1,0 +1,56 @@
+#!/bin/bash
+# Makes this guest a Capsule server, as the ordinary user, the way guides/self-hosting says:
+#   sandbox-server init <name>    keys, database and configuration, once
+#   sandbox-server start          migrate, then serve
+#   sandbox-server stop
+set -euo pipefail
+home=/data/server
+bin=/usr/lib/postgresql/18/bin
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+
+case "${1:-}" in
+    init)
+        [ -f "$home/server.env" ] && exit 0
+        name="$2"
+        install -d "$home" "$home/bin" "$home/blobs"
+        "$bin/initdb" -D "$home/pg" -U capsule --auth=trust --encoding=UTF8 --locale=C >/dev/null
+        cat >>"$home/pg/postgresql.conf" <<CONF
+listen_addresses = ''
+unix_socket_directories = '/data/server'
+shared_buffers = 64MB
+CONF
+        {
+            echo "BLOB_ROOT=$home/blobs"
+            echo "BLOB_RESERVE=64MiB"
+            echo "QUOTA_HARD_LIMIT=20GiB"
+            echo "DATABASE_URL=postgres://capsule@localhost/capsule?host=/data/server"
+            echo "SERVER_HOST=127.0.0.1"
+            echo "SERVER_PORT=3000"
+            echo "SERVER_DOMAIN=$name.sandbox"
+            echo "API_BASE_URL=https://$name.sandbox/v1"
+            echo "TRUSTED_PROXY_HOPS=1"
+            echo "JWT_ED25519_DER=$(openssl genpkey -algorithm ed25519 -outform DER | base64 -w 0)"
+            echo "ATTESTATION_KEY_SEED=$(openssl rand -base64 64 | tr -d '\n')"
+            echo "ACCOUNT_SECRET_KEY=$(openssl rand -base64 32)"
+            echo "RUST_LOG=info"
+        } >"$home/server.env"
+        ;;
+    start)
+        systemctl --user start capsule-postgres.service
+        "$bin/psql" -h "$home" -U capsule -d postgres -tAc "select 1 from pg_database where datname = 'capsule'" | grep -q 1 \
+            || "$bin/createdb" -h "$home" -U capsule capsule
+        set -a
+        # shellcheck disable=SC1091
+        . "$home/server.env"
+        set +a
+        "$home/bin/capsule-server-migration" up
+        systemctl --user restart capsule-server.service
+        ;;
+    stop)
+        systemctl --user stop capsule-server.service
+        ;;
+    *)
+        echo "usage: sandbox-server init NAME | start | stop" >&2
+        exit 2
+        ;;
+esac

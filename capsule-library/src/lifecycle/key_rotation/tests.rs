@@ -73,7 +73,10 @@ fn a_library_opens_at_every_point_of_the_change() {
         "the old master key opens nothing any more"
     );
     let due = ws
-        .albums_due(jiff::Timestamp::now(), &std::collections::HashSet::new())
+        .albums_due(
+            jiff::Timestamp::UNIX_EPOCH + super::super::ROTATION_INTERVAL,
+            &std::collections::HashSet::new(),
+        )
         .unwrap();
     assert_eq!(due, [album], "whoever had the old keys had this album's");
 }

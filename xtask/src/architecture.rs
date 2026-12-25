@@ -74,7 +74,9 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     check_transitive_dependencies(root, &mut violations)?;
     check_workspace_dependencies(root, &mut violations)?;
     check_stateless_core(root, &mut violations)?;
-    violations.extend(shipped_test_features(&cargo_metadata(root)?));
+    let metadata = cargo_metadata(root)?;
+    violations.extend(shipped_test_features(&metadata));
+    violations.extend(oracle_dependencies(&metadata));
     check_retired_references(root, &mut violations)?;
     protocol_date::check(root, &mut violations)?;
 
@@ -507,6 +509,22 @@ fn shipped_test_features(metadata: &Value) -> Vec<String> {
         }
     }
     violations
+}
+
+/// Every workspace crate, and the product's own ML-DSA, that `capsule-sandbox` depends on. Its
+/// oracle judges those crates with code that shares nothing with them (development/sandbox, O4), so
+/// a dev-dependency counts too: a fixture they made would carry their mistake into its tests.
+/// `metadata` is `cargo metadata --no-deps`.
+fn oracle_dependencies(metadata: &Value) -> Vec<String> {
+    let packages = || metadata["packages"].as_array().into_iter().flatten();
+    let ours: BTreeSet<&str> = packages().filter_map(|p| p["name"].as_str()).collect();
+    packages()
+        .filter(|package| package["name"].as_str() == Some("capsule-sandbox"))
+        .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
+        .filter_map(|dependency| dependency["name"].as_str())
+        .filter(|name| ours.contains(name) || *name == "ml-dsa")
+        .map(|name| format!("capsule-sandbox: it depends on `{name}`, which its oracle judges"))
+        .collect()
 }
 
 /// Non-default features, by package, that exist to build test fixtures and so may turn on a

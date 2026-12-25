@@ -90,7 +90,7 @@ impl StatusInfo {
         let alerts = AlertReport::collect(&db, library, &remote, &store, answers, now).await;
 
         Ok(StatusInfo {
-            auth: AuthStatus::check(&store)?,
+            auth: AuthStatus::check(&store, now)?,
             local: LocalEnvStatus::check().await?,
             server,
             sync: SyncStatus::check(&db).await?,
@@ -127,11 +127,11 @@ impl AuthStatus {
     /// `session.json`, the same store `auth login` writes and every networked command
     /// resumes from.
     ///
-    /// `token_valid` is a *local* judgement: the access token's recorded expiry is in the
-    /// future. It deliberately does not call the server — a status command must work
+    /// `token_valid` is a *local* judgement: the access token's recorded expiry is after
+    /// `now`. It deliberately does not call the server — a status command must work
     /// offline, and an expired access token is not the same as a dead session, because the
     /// refresh token may still be good.
-    pub(crate) fn check(store: &SessionStore) -> Result<Self> {
+    pub(crate) fn check(store: &SessionStore, now: Timestamp) -> Result<Self> {
         let Some(session) = store.load()? else {
             return Ok(AuthStatus {
                 signed_in: false,
@@ -144,7 +144,7 @@ impl AuthStatus {
 
         Ok(AuthStatus {
             signed_in: true,
-            access_token_fresh: expires_at.is_some_and(|t| t > Timestamp::now()),
+            access_token_fresh: expires_at.is_some_and(|t| t > now),
             token_expires_at: expires_at,
         })
     }

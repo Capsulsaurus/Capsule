@@ -14,6 +14,11 @@ use crate::sidecar_io::{read_library_config, read_library_version, write_library
 /// Validates the version file, acquires the lock, runs a startup scrub if
 /// needed, and updates `last_opened_at`.
 pub fn open_library(root: &Path) -> Result<Library, LibraryError> {
+    open_library_at(root, now_secs())
+}
+
+/// [`open_library`] at `now`, in Unix seconds.
+fn open_library_at(root: &Path, now: i64) -> Result<Library, LibraryError> {
     // 1. Read and validate version.
     let version_path = root.join(".library/version.cbor");
     let version = read_library_version(&version_path)
@@ -47,10 +52,10 @@ pub fn open_library(root: &Path) -> Result<Library, LibraryError> {
     scrub_import_staging(root);
 
     // 5. Startup scrub.
-    startup_scrub(root, &mut config)?;
+    startup_scrub(root, &mut config, now)?;
 
     // 6. Update last_opened_at.
-    config.last_opened_at = now_secs();
+    config.last_opened_at = now;
     write_library_config(&config_path, &config).map_err(|e| LibraryError::Cbor(e.to_string()))?;
 
     Ok(Library::new(root.to_path_buf(), db, config, lock))

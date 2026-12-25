@@ -515,7 +515,8 @@ mod postgres_conformance {
         let address =
             crate::blob::ContentAddress::parse(&hash_bytes(held).to_hex()).expect("an address");
 
-        let clock = Arc::new(ManualClock::new(jiff::Timestamp::now()));
+        let new_year = "2026-01-01T00:00:00Z".parse().expect("a timestamp");
+        let clock = Arc::new(ManualClock::new(new_year));
         let context = CollectionContext::new(
             crate::gc::References::new(
                 Arc::new(crate::index::postgres::PostgresAssetIndex::new(

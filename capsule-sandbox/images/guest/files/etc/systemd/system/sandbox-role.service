@@ -1,0 +1,15 @@
+[Unit]
+Description=Give this guest its name, its address and its data disk
+DefaultDependencies=no
+Requires=dev-vdb.device
+After=systemd-remount-fs.service systemd-udevd.service dev-vdb.device systemd-tmpfiles-setup-dev.service
+Before=sysinit.target network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sandbox-role
+StandardOutput=journal+console
+
+[Install]
+WantedBy=sysinit.target

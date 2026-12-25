@@ -239,6 +239,30 @@ async fn a_started_courier_forfeits_only_when_it_stops_making_progress() {
         .assert_status(StatusCode::NO_CONTENT);
 }
 
+/// Q5: a hand-off admits the asset it was signed for and no other. The create for its own asset
+/// passes afterwards, so what was refused is the asset and not the hand-off.
+#[tokio::test]
+async fn a_hand_off_admits_no_create_of_another_asset() {
+    let case = Case::new().await;
+    case.register().await.assert_status(StatusCode::OK);
+    case.start().await.assert_status(StatusCode::OK);
+
+    let mut request = create_request(&case.fixture.clock, &case.whole, "original");
+    request["hand_off_id"] = case.registration.hand_off_id.to_string().into();
+    request["manifest_envelope"]["file_id"] =
+        Uuid::from_u128(ASSET.as_u128() + 1).to_string().into();
+    let answer = case
+        .fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &case.bearer)
+        .json(&request)
+        .send()
+        .await;
+    refused(answer, StatusCode::CONFLICT, "error.upload.handoff_closed");
+    case.create().await.assert_status(StatusCode::CREATED);
+}
+
 /// The session's progress is not the record's, so the two have to be told apart when the record is
 /// replaced.
 #[tokio::test]

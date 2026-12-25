@@ -359,4 +359,5 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296), and the captions, tags,
+ratings and capture dates that a restore from a backup file leaves out [#1856](https://github.com/Capsulsaurus/Capsule/issues/1856).

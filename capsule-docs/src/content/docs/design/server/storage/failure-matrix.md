@@ -70,6 +70,8 @@ A test holds these tables equal to the one in the code. **State** is built, or t
 | `debris`                  | A     | None                                               | `capsule-server scrub` names it; inspect it by hand           | Built                                               |
 | `quarantined`             | A     | None                                               | `capsule-server quarantine`                                   | Built; retention :rule[design/filesystem/server#Q3] |
 
+A purged row keeps its chain head and names no blob, because the purge took them all. That is no finding.
+
 ## Server: Other
 
 | Finding                  | Found by                          | Class | Automatic response                                 | Command                                                      | State                                                                                  |

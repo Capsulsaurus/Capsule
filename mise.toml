@@ -258,6 +258,13 @@ run = [
   'cargo nextest run --locked $(printf -- "-p %s " $RELEASE_TEST_CRATES) --cargo-profile release',
 ]
 
+# The sandbox's own acceptance (development/sandbox, Validation): every fault seen by a program that
+# is not Capsule, and no way from a guest to the host. Not in CI, whose runners have no nested KVM.
+# One at a time, since one sandbox is up at a time.
+[tasks.test-sandbox]
+description = "Prove the test sandbox's faults and isolation (needs podman, KVM and CAPSULE_SANDBOX_DIR)"
+run = "cargo test --locked -p capsule-sandbox --test machines -- --ignored --test-threads=1"
+
 # The container tiers `test-rust` skips (#514): every Postgres adapter conformance suite, the
 # migration up/down round trip, the state-store, counter and pull-job suites and the durable
 # boot arm (all under a `postgres_conformance` test module), the durable process cases in
@@ -387,10 +394,11 @@ run = "cargo run --locked -q -p xtask -- architecture-check"
 
 # Unit tests live in a sibling file: `foo.rs` ends with `#[cfg(test)] mod tests;` and the tests sit
 # in `foo/tests.rs` (.claude/rules/rust.md). Rejects any inline module under a
-# workspace member's `src/` that is named `tests` or gated on `cfg(test)`. See
+# workspace member's `src/` that is named `tests` or gated on `cfg(test)`, and any use of the clock
+# in a unit test that xtask/test-clock-allowlist.tsv does not list with its reason. See
 # xtask/src/test_layout.rs.
 [tasks.test-layout-check]
-description = "Verify unit tests live in sibling tests.rs files, never inline modules"
+description = "Verify unit tests live in sibling tests.rs files and use no unlisted clock"
 run = "cargo run --locked -q -p xtask -- test-layout-check"
 
 # Compile the canonical locales/ catalogs into each platform's native i18n format
@@ -802,6 +810,10 @@ run = "bun capsule-docs/scripts/docs-truth.mjs"
 [tasks.rules-accept]
 description = "Record what a docs rule says now: mise run rules-accept -- <page>[#LABEL]... [--retired '<where it went>']"
 run = "bun capsule-docs/scripts/rules-accept.mjs"
+
+[tasks.rule-tests-accept]
+description = "Record which built docs rules have no named test; the list only gets shorter"
+run = "bun capsule-docs/scripts/rule-tests-accept.mjs"
 
 [tasks.audit-docs]
 description = "Stamp docs pages as read at HEAD: mise run audit-docs -- [--review '<what is open>'] <page.md>..."

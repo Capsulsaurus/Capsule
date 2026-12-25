@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the tool in the namespace the guests live in: its vsock is its own, so a guest that dials the
+# host reaches this container and never the machine it runs on (development/sandbox, rule I1).
+# `--ready` only waits until that namespace is there.
+set -eu
+if [ "$1" = --ready ]; then
+    for _ in $(seq 100); do
+        [ -s /run/sandbox/hold.pid ] && exit 0
+        sleep 0.1
+    done
+    exit 1
+fi
+read -r pid </run/sandbox/hold.pid
+exec nsenter --preserve-credentials --user --net --target "$pid" /tool/capsule-sandbox "$@"

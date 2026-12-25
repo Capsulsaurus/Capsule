@@ -1,0 +1,39 @@
+[package]
+name = "capsule-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The test sandbox's tool and its oracle (development/sandbox). It depends on no `capsule-*` crate,
+# and `mise run architecture-check` fails when it does: the oracle judges those crates, so it reads
+# their formats with code of its own (rule O4). It is not a default member, and it runs in the
+# container that `mise run sandbox` starts.
+
+[dependencies]
+# One automaton over every planted string and every encoding of it, run over whole disk images.
+aho-corasick = "1.1"
+base64 = { workspace = true }
+# CBOR as values, never as the product's types: the oracle knows a format from its page.
+ciborium = "0.2"
+clap = { version = "4.6.7", features = ["derive", "string"] }
+ed25519-dalek = { workspace = true }
+# ML-DSA-65 from an implementation that the product does not link. The product uses RustCrypto's
+# `ml-dsa`, and one bug in it would otherwise pass on both sides. Pure Rust, no dependencies that
+# are not already in the lock file.
+fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
+hex = { workspace = true }
+jiff = { workspace = true }
+# The free space of the state directory, the effective user and the kill of a guest, without
+# `unsafe`. Already in the lock file through tempfile.
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65", "default-rng"] }
+tempfile = "3"

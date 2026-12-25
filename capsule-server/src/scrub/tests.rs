@@ -980,6 +980,15 @@ async fn purging_a_tombstone_takes_the_chain_with_it() {
         0,
         "a purged asset's chain is collectable like the rest of its bytes"
     );
+    let report = scrub(&h.context, Depth::Structural).await.expect("a pass");
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|finding| matches!(finding, Finding::ChainHeadUnresolvable { .. })),
+        "what the user had deleted for good is not damage: {:?}",
+        report.findings
+    );
 }
 
 mod ledger_check;

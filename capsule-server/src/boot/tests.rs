@@ -349,9 +349,7 @@ mod postgres_conformance {
         environment.insert("DATABASE_URL".to_owned(), database.url().to_owned());
         let config = Config::load(&environment, &Overrides::default(), Demands::Serve)
             .expect("it is well-formed");
-        let clock = std::sync::Arc::new(crate::store::memory::ManualClock::new(
-            jiff::Timestamp::now(),
-        ));
+        let clock = std::sync::Arc::new(crate::store::memory::ManualClock::new(super::new_year()));
         let base = super::super::base(&config, clock.clone())
             .await
             .expect("the base opens");
@@ -789,6 +787,11 @@ async fn a_new_pulled_blob_is_refused_at_a_zero_budget(stores: &super::Stores) {
     );
 }
 
+/// 2026-01-01, for a clock that only has to move on from where it starts.
+fn new_year() -> jiff::Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a timestamp")
+}
+
 /// The bytes [`a_pulled_blob_outlives_the_assembled_collector`] pulls.
 const PULLED_METADATA: &[u8] = b"a pulled metadata blob the assembled collector must keep";
 
@@ -874,7 +877,7 @@ async fn the_in_memory_collector_keeps_the_blobs_pulled_albums_hold() {
 
     let root = tempfile::tempdir().expect("a scratch directory");
     let config = memory_config(root.path());
-    let clock = std::sync::Arc::new(ManualClock::new(jiff::Timestamp::now()));
+    let clock = std::sync::Arc::new(ManualClock::new(new_year()));
     let stores = super::base(&config, clock.clone())
         .await
         .expect("the base opens")
@@ -1449,7 +1452,7 @@ async fn the_assembled_collector_sweeps_the_activity_the_application_records() {
         )
         .await
         .expect("a record");
-    let horizon = crate::activity::horizon(jiff::Timestamp::now());
+    let horizon = crate::activity::horizon(new_year());
 
     let dry = crate::gc::collect(&assembled.maintenance.collection, crate::gc::Mode::DryRun)
         .await
@@ -1705,4 +1708,64 @@ async fn a_rotated_server_publishes_the_history_it_was_given() {
         assemble(&rotated(&old)).await,
         Err(BootError::AttestationKeyHistory { .. })
     ));
+}
+
+/// S1, L2: the server itself looks after its upload sessions, once a minute.
+#[tokio::test(start_paused = true)]
+async fn the_upload_upkeep_runs_by_itself_once_a_minute() {
+    use kynos::di::Provides as _;
+
+    use crate::store::upload::{
+        BlobRole, CommittedSet, FinalizeClaim, UploadSessionRecord, UploadSessionStatus,
+    };
+    use crate::store::{AssetId, OwnerId, UploadId, UserId};
+    use crate::upload::upkeep::UPKEEP_TICK;
+
+    assert_eq!(UPKEEP_TICK, std::time::Duration::from_mins(1));
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let assembled = assemble(&memory_config(root.path()))
+        .await
+        .expect("it assembles");
+    let uploads: crate::upload::UploadContext = assembled.app.provide();
+    let sessions = uploads.sessions();
+    // A finalization whose finisher is gone, and its bytes with it.
+    let id = UploadId::new("stranded");
+    let now = new_year();
+    sessions
+        .open(UploadSessionRecord {
+            upload_id: id.clone(),
+            asset_id: AssetId::new("asset"),
+            owner_id: OwnerId::new("owner"),
+            upload_user_id: UserId::new("owner"),
+            album_id: None,
+            content_type: None,
+            expected_hash: "0".repeat(64),
+            crypto_suite_id: 1,
+            protocol_version: "2026-01-01".to_owned(),
+            blob_role: BlobRole::Original,
+            intent_id: None,
+            manifest_envelope: "{}".to_owned(),
+            committed: CommittedSet::default(),
+            in_flight_cap: 1,
+            total_size: 4096,
+            status: UploadSessionStatus::Uploading,
+            failure_code: None,
+            created_at: now,
+            last_progress_at: now,
+        })
+        .await
+        .expect("it opens");
+    let claim = sessions.claim_finalize(&id).await.expect("a claim");
+    assert!(matches!(claim, FinalizeClaim::Won(_)));
+    let status = async || {
+        let record = sessions.read(&id).await.expect("it reads");
+        record.expect("the session is there").status
+    };
+
+    let upkeep = assembled.spawn_upload_upkeep();
+    tokio::time::sleep(std::time::Duration::from_secs(59)).await;
+    assert_eq!(status().await, UploadSessionStatus::WaitingForProcessing);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(status().await, UploadSessionStatus::FailedProcessing);
+    upkeep.abort();
 }

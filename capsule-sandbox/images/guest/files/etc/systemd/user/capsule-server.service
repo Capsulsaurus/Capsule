@@ -1,0 +1,17 @@
+[Unit]
+Description=The Capsule server under test
+Requires=capsule-postgres.service
+After=capsule-postgres.service
+ConditionPathExists=/data/server/bin/capsule-server
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/data/server/server.env
+ExecStart=/data/server/bin/capsule-server serve
+Restart=on-failure
+RestartSec=1
+StandardOutput=append:/data/server/server.log
+StandardError=append:/data/server/server.log
+
+[Install]
+WantedBy=default.target

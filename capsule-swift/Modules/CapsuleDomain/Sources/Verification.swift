@@ -2,8 +2,8 @@ import Foundation
 
 // MARK: - RejectReason
 
-/// Why `verify_asset` terminally rejected a manifest
-/// (*Cryptography — Keys: Write Authorization*).
+/// Why `verify_asset`, or `verify_derivative` for a derivative, terminally
+/// rejected a manifest (*Cryptography — Keys: Write Authorization*).
 ///
 /// Every one of these lands the asset in ``QuarantineSurface/verifyAssetReject``
 /// — never applied, never silently dropped. The reason is structured rather
@@ -42,6 +42,9 @@ public enum RejectReason: Sendable, Equatable, Hashable, CaseIterable {
     case forgedChain
     /// A `create` for an asset that already exists locally.
     case replayed
+    /// A derivative manifest names another asset than the one it is opened for:
+    /// a derivative transplanted from elsewhere.
+    case wrongAsset
 }
 
 // MARK: - PendingReason

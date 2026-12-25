@@ -915,7 +915,10 @@ export const PAGES = [
         ],
     ),
 
-    page('development/testing', 'process/quality', ['Test layers']),
+    page('development/testing', 'process/quality', [
+        'Test layers',
+        'Test tiers',
+    ]),
     page('development/performance', 'process/quality', [
         'Performance metrics',
         'Benchmarks',

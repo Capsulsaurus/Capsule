@@ -175,7 +175,7 @@ fn token_json(access: &str, refresh: &str, expires_in: u64) -> String {
 }
 
 fn far_future() -> i64 {
-    Timestamp::now().as_second() + 3600
+    crate::testmock::FAR_FUTURE_UNIX
 }
 
 /// Extract the error from a login result whose `Ok` type ([`Session`]) is not

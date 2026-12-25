@@ -2778,6 +2778,16 @@ impl SwitchableUploads {
             .is_some_and(|record| record.status == UploadSessionStatus::WaitingForProcessing)
     }
 
+    /// Give `id` the cap it would have from a server that advises more ranges than this one.
+    pub(crate) async fn cap_in_flight_for_test(&self, id: &str, cap: u8) {
+        let mut record = self.read_for_test(id).await.expect("the session is live");
+        record.in_flight_cap = cap;
+        self.inner
+            .open(record)
+            .await
+            .expect("the in-memory store opens");
+    }
+
     /// Claim `id`'s finalization out from under the server, as a concurrent finalizer would.
     pub(crate) async fn claim_for_test(&self, id: &str) {
         let claim = self

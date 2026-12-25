@@ -765,11 +765,12 @@ impl Ports for LocalPorts {
     async fn session_summary(&self) -> Result<SessionSummary, String> {
         let path = self.session_path()?;
         // A file read: off the async worker so the input loop is never behind it.
-        let status =
-            tokio::task::spawn_blocking(move || AuthStatus::check(&SessionStore::new(path)))
-                .await
-                .map_err(|e| format!("the session read did not finish: {e}"))?
-                .map_err(|e| format!("could not read the session: {e}"))?;
+        let status = tokio::task::spawn_blocking(move || {
+            AuthStatus::check(&SessionStore::new(path), jiff::Timestamp::now())
+        })
+        .await
+        .map_err(|e| format!("the session read did not finish: {e}"))?
+        .map_err(|e| format!("could not read the session: {e}"))?;
         Ok(if status.signed_in {
             SessionSummary::SignedIn {
                 access_token_fresh: status.access_token_fresh,

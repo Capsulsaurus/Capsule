@@ -1,4 +1,4 @@
-//! Case 22: two people who share an album make sure of each other's keys (#1581), and one of them
+//! **E2E case 22**: two people who share an album make sure of each other's keys (#1581), and one of them
 //! ends an account whose keys were stolen (#1584), over the booted
 //! server and the commands' own flows.
 #![cfg(test)]
