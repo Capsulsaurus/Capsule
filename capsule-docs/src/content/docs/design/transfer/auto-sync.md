@@ -81,7 +81,14 @@ N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the 
 
 ## Validation
 
-`capsule-sdk/src/cache_budget/tests.rs::upload_policy_stages_exactly_when_bulk_defers` and `capsule-sdk/src/staged/tests.rs::a_new_generation_cancels_forbidden_work_within_one_tick` cover the criteria. Background execution is not built and not tested.
+- :rule[A1]: the index tier runs on every link that is up, and feed and metadata requests are allowed on a metered link and under a data saver. `capsule-sdk/src/net/tests.rs::connection_class_tier_matrix`, `capsule-sdk/src/net/path/tests.rs::the_plan_matches_every_golden_row`, `capsule-sdk/src/net/admission/tests.rs::the_default_policy_is_the_published_table`.
+- :rule[A2]: a push is staged off an unmetered link, one that runs when the link changes stops, and an original waits for the user. `capsule-sdk/src/cache_budget/tests.rs::upload_policy_stages_exactly_when_bulk_defers`, `capsule-sdk/src/staged/tests.rs::a_new_generation_cancels_forbidden_work_within_one_tick`, `capsule-sdk/src/net/admission/tests.rs::a_request_the_path_does_not_allow_never_leaves`.
+- Partly tested: the streaming import of :rule[A2]. No test runs one on a metered link.
+- :rule[A3]: `capsule-sdk/src/net/admission/tests.rs::the_default_policy_is_the_published_table`, `capsule-sdk/src/net/admission/tests.rs::a_yes_covers_one_batch_on_one_path`, `capsule-sdk/src/net/admission/tests.rs::an_always_is_a_rule_the_user_can_undo`, `capsule-sdk/src/net/admission/tests.rs::the_plan_of_a_push_honours_the_rule_and_a_forced_sync`.
+- :rule[N2]: the class fires at two weeks, and its timer is armed as soon as a sync completes. `capsule-core/src/notify/evaluate/tests.rs::sync_stale_fires_at_two_weeks_and_not_before`, `capsule-core/src/notify/evaluate/tests.rs::pre_arm_deadlines_arms_each_class_independently`.
+- Partly tested: that an armed alert of :rule[N2] appears on a device. The adapters that would show it are not built.
+
+Background execution is not built and not tested.
 
 ## Gaps
 

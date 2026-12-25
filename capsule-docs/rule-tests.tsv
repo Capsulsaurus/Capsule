@@ -76,10 +76,8 @@ design/threat-model/schema-rules	22
 design/threat-model/validation	13
 design/thumbnails	22
 design/transfer	40
-design/transfer/auto-sync	4
 design/transfer/download	29
 design/transfer/durability	41
-design/transfer/upload	84
 design/transfer/upload-client	30
 design/versioning	6
 design/web-upload	37
