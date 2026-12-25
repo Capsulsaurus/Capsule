@@ -812,7 +812,7 @@ description = "Record what a docs rule says now: mise run rules-accept -- <page>
 run = "bun capsule-docs/scripts/rules-accept.mjs"
 
 [tasks.rule-tests-accept]
-description = "Record how many built docs rules have no named test; a count can only fall"
+description = "Record which built docs rules have no named test; the list only gets shorter"
 run = "bun capsule-docs/scripts/rule-tests-accept.mjs"
 
 [tasks.audit-docs]

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
 /**
- * Record how many built rules of each page have no named test
- * (check-rule-tests.mjs). It refuses to raise a count: cover the rule instead.
+ * Record which built rules of each page have no named test
+ * (check-rule-tests.mjs). It refuses to add one: cover the rule instead.
  *
  *     mise run rule-tests-accept
  */
@@ -21,31 +21,31 @@ import {
 } from './lib/rule-tests.mjs';
 
 /**
- * The counts as they are now, or an error that names every page whose count
- * would rise.
+ * The lists as they are now, or an error that names every rule that would be
+ * added.
  *
- * @param {ReadonlyMap<string, number>} recorded
+ * @param {ReadonlyMap<string, string[]>} recorded
  * @param {ReadonlyMap<string, string>} pages Source by slug.
- * @returns {Map<string, number>}
+ * @returns {Map<string, string[]>}
  */
-export function lowered(recorded, pages) {
+export function shortened(recorded, pages) {
     const uncovered = new Map(
         [...pages].map(([slug, source]) => [
             slug,
             ruleCoverage(slug, source).uncovered,
         ]),
     );
-    const raised = ratchetDrift(recorded, uncovered).filter(
-        ({ was, labels }) => labels.length > was,
+    const longer = ratchetDrift(recorded, uncovered).filter(
+        ({ added }) => added.length > 0,
     );
-    if (raised.length > 0)
+    if (longer.length > 0)
         throw new Error(
             [
-                ...raised.map(describeRatchet),
-                `A count is never raised. A renamed page keeps its count: rename its row in ${RATCHET}.`,
+                ...longer.map(describeRatchet),
+                `A rule is never added to the list. A renamed page keeps its own: rename its row in ${RATCHET}.`,
             ].join('\n'),
         );
-    return new Map([...uncovered].map(([page, { length }]) => [page, length]));
+    return uncovered;
 }
 
 if (
@@ -56,9 +56,9 @@ if (
     const path = join(root, RATCHET);
     try {
         const recorded = parseRatchet(readFileSync(path, 'utf8'));
-        const counts = lowered(recorded, pageSources(root));
-        writeFileSync(path, formatRatchet(counts));
-        const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+        const lists = shortened(recorded, pageSources(root));
+        writeFileSync(path, formatRatchet(lists));
+        const total = [...lists.values()].flat().length;
         process.stdout.write(`${total} rule(s) with no named test\n`);
     } catch (error) {
         process.stderr.write(

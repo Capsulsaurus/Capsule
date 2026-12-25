@@ -5,7 +5,7 @@ import {
     parseRatchet,
     ruleCoverage,
 } from './lib/rule-tests.mjs';
-import { lowered } from './rule-tests-accept.mjs';
+import { shortened } from './rule-tests-accept.mjs';
 
 const PAGE = 'design/x';
 const TEST = '`a/tests.rs::it_holds`';
@@ -127,59 +127,68 @@ describe('rule tests', () => {
 
 describe('rule test ratchet', () => {
     const pages = new Map([[PAGE, page(`- :rule[K1]: ${TEST}`)]]);
-    const against = (count) =>
-        ruleTestFindings(pages, new Map(count ? [[PAGE, count]] : [])).findings;
+    const against = (...labels) =>
+        ruleTestFindings(pages, new Map([[PAGE, labels]])).findings;
 
-    test('holds at the recorded count', () => {
-        expect(against(1)).toEqual([]);
+    test('holds at the recorded rules', () => {
+        expect(against('K2')).toEqual([]);
     });
 
-    test('fails a count that rose, naming the rules', () => {
-        expect(against(0)).toEqual([
-            expect.stringMatching(/1 built rule.* 0 are recorded: K2\./),
+    test('fails a rule that is not recorded, naming it', () => {
+        expect(against()).toEqual([
+            expect.stringMatching(/not on the list: K2\./),
         ]);
     });
 
-    test('fails a count that fell without being recorded', () => {
-        expect(against(2)).toEqual([
-            expect.stringMatching(/2 are recorded\..*rule-tests-accept/),
+    test('fails a new rule that takes the place of a covered one', () => {
+        expect(against('K1')).toEqual([
+            expect.stringMatching(/not on the list: K2\./),
+        ]);
+    });
+
+    test('fails a rule that got its test without being recorded', () => {
+        expect(against('K1', 'K2')).toEqual([
+            expect.stringMatching(/lists K1 as.*rule-tests-accept/),
         ]);
     });
 
     test('fails a row whose page is gone', () => {
         const recorded = new Map([
-            [PAGE, 1],
-            ['design/gone', 3],
+            [PAGE, ['K2']],
+            ['design/gone', ['A1', 'A2']],
         ]);
         expect(ruleTestFindings(pages, recorded).findings).toEqual([
-            expect.stringMatching(/^design\/gone has 0/),
+            expect.stringMatching(/^design\/gone lists A1, A2/),
         ]);
     });
 
-    test('is lowered, never raised', () => {
-        expect(lowered(new Map([[PAGE, 2]]), pages)).toEqual(
-            new Map([[PAGE, 1]]),
+    test('is shortened, never added to', () => {
+        expect(shortened(new Map([[PAGE, ['K1', 'K2']]]), pages)).toEqual(
+            new Map([[PAGE, ['K2']]]),
         );
-        expect(() => lowered(new Map(), pages)).toThrow(/never raised/);
+        for (const recorded of [[], ['K1']])
+            expect(() => shortened(new Map([[PAGE, recorded]]), pages)).toThrow(
+                /never added/,
+            );
     });
 
-    test('is written sorted, without the pages at zero', () => {
+    test('is written sorted, without the pages that have none', () => {
         const text = formatRatchet(
             new Map([
-                ['design/b', 2],
-                ['design/a', 11],
-                ['design/c', 0],
+                ['design/b', ['K2']],
+                ['design/a', ['K1', 'K1.1']],
+                ['design/c', []],
             ]),
         );
         expect(text.split('\n').slice(1)).toEqual([
-            'design/a\t11',
-            'design/b\t2',
+            'design/a\tK1 K1.1',
+            'design/b\tK2',
             '',
         ]);
         expect(parseRatchet(text)).toEqual(
             new Map([
-                ['design/a', 11],
-                ['design/b', 2],
+                ['design/a', ['K1', 'K1.1']],
+                ['design/b', ['K2']],
             ]),
         );
     });

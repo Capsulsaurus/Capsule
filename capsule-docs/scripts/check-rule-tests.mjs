@@ -1,8 +1,8 @@
 /**
  * Rule tests: every built rule has a named test in its page's Validation
  * section, or an entry there that says why it has none (lib/rule-tests.mjs).
- * The pages that fall short are counted in capsule-docs/rule-tests.tsv, and a
- * count may only fall. It proves that a test is named, not that it proves the
+ * The rules that have neither are listed in capsule-docs/rule-tests.tsv, by
+ * page and label, and the list only gets shorter. It proves that a test is named, not that it proves the
  * rule.
  */
 
@@ -16,15 +16,15 @@ import {
     ruleCoverage,
 } from './lib/rule-tests.mjs';
 
-/** @param {{ page: string, was: number, labels: string[] }} drift */
-export const describeRatchet = ({ page, was, labels }) =>
-    labels.length > was
-        ? `${page} has ${labels.length} built rule(s) that no Validation entry covers, and ${was} are recorded: ${labels.join(', ')}. Name a test of the new one, or say why it has none.`
-        : `${page} has ${labels.length} uncovered rule(s), and ${was} are recorded. Record it: mise run rule-tests-accept`;
+/** @param {{ page: string, added: string[], gone: string[] }} drift */
+export const describeRatchet = ({ page, added, gone }) =>
+    added.length > 0
+        ? `${page} has built rule(s) that no Validation entry covers and that are not on the list: ${added.join(', ')}. Name a test of each, or say why it has none.`
+        : `${page} lists ${gone.join(', ')} as without a test, which is no longer so. Record it: mise run rule-tests-accept`;
 
 /**
  * @param {ReadonlyMap<string, string>} pages Source by slug.
- * @param {ReadonlyMap<string, number>} recorded
+ * @param {ReadonlyMap<string, string[]>} recorded
  */
 export function ruleTestFindings(pages, recorded) {
     const coverage = [...pages].map(([slug, source]) => ({

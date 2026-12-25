@@ -1,7 +1,9 @@
 /**
  * Which built rules of a page its Validation section accounts for, and the
- * committed count of those it does not (capsule-docs/rule-tests.tsv), which
- * can only fall. Pure; node built-ins only.
+ * committed list of those it does not (capsule-docs/rule-tests.tsv), which
+ * only gets shorter. It names each rule, since a count would let a new rule
+ * without a test take the place of one that got its test. Pure; node
+ * built-ins only.
  *
  * The section is read entry by entry. An entry is a list item with its
  * continuation lines, or a table row.
@@ -126,40 +128,47 @@ export function ruleCoverage(slug, source) {
     };
 }
 
-/** @param {string} text @returns {Map<string, number>} Count by page slug. */
+/** @param {string} text @returns {Map<string, string[]>} Labels by page slug. */
 export const parseRatchet = (text) =>
     new Map(
         text
             .split('\n')
             .filter((line) => line && !line.startsWith('#'))
             .map((line) => {
-                const [page, count] = line.split('\t');
-                return [page, Number(count)];
+                const [page, labels = ''] = line.split('\t');
+                return [page, labels.split(' ').filter(Boolean)];
             }),
     );
 
-/** @param {ReadonlyMap<string, number>} counts */
-export const formatRatchet = (counts) =>
+/** @param {ReadonlyMap<string, readonly string[]>} labels By page slug. */
+export const formatRatchet = (labels) =>
     HEADER +
-    [...counts]
-        .filter(([, count]) => count > 0)
+    [...labels]
+        .filter(([, list]) => list.length > 0)
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([page, count]) => `${page}\t${count}\n`)
+        .map(([page, list]) => `${page}\t${list.join(' ')}\n`)
         .join('');
 
 /**
- * The pages whose count is not the recorded one.
+ * The pages whose uncovered rules are not the recorded ones.
  *
- * @param {ReadonlyMap<string, number>} recorded
- * @param {ReadonlyMap<string, string[]>} uncovered Labels by page slug.
+ * @param {ReadonlyMap<string, readonly string[]>} recorded
+ * @param {ReadonlyMap<string, readonly string[]>} uncovered
+ * @returns {{ page: string, added: string[], gone: string[] }[]} `added` are
+ *   uncovered and not recorded. `gone` are recorded and covered by now, or no
+ *   rule of the page any more.
  */
 export function ratchetDrift(recorded, uncovered) {
     return [...new Set([...recorded.keys(), ...uncovered.keys()])]
         .sort()
-        .map((page) => ({
-            page,
-            was: recorded.get(page) ?? 0,
-            labels: uncovered.get(page) ?? [],
-        }))
-        .filter(({ was, labels }) => was !== labels.length);
+        .map((page) => {
+            const was = recorded.get(page) ?? [];
+            const now = uncovered.get(page) ?? [];
+            return {
+                page,
+                added: now.filter((label) => !was.includes(label)),
+                gone: was.filter((label) => !now.includes(label)),
+            };
+        })
+        .filter(({ added, gone }) => added.length + gone.length > 0);
 }
