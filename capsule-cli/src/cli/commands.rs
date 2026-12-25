@@ -1048,10 +1048,16 @@ pub(crate) enum BackupCommands {
     /// recovery secret opens. Takes the recovery secret in force, and writes nothing when an
     /// original is not on this device
     Export(BackupArgs),
-    /// Check that a backup file is whole and that every original in it decrypts. Changes nothing
+    /// Check that a backup file is whole, that every original in it decrypts, and that the metadata
+    /// and history of each photo not in the library verify. Changes nothing
     Verify(BackupArgs),
-    /// Say what restoring a backup file would add to a library, and with --commit add it. A photo
-    /// the library already holds is never changed
+    /// Say what restoring a backup file would do with each photo in it, and with --commit do it. A
+    /// photo the library already holds is never changed
+    ///
+    /// Each photo left as it is, refused, or restored without its metadata is named with the
+    /// reason. With --json, `photos` has every photo and its `outcome`: `added`,
+    /// `added_without_metadata`, `held`, `older`, `newer`, `divergent`, `purged` or `refused`.
+    /// `older` and `newer` say how the copy in the file compares with the one in the library.
     Restore {
         #[command(flatten)]
         args: BackupArgs,

@@ -6,16 +6,19 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use capsule_e2e::fixtures::synthetic_jpeg;
+use serde_json::json;
 
 use super::*;
 
-const CHECKED: [&str; 8] = [
+const CHECKED: [&str; 10] = [
     "path",
     "committed",
     "assets",
     "added",
+    "without_metadata",
     "held",
     "differing",
+    "photos",
     "refused",
     "revoked_exporter",
 ];
@@ -70,6 +73,25 @@ async fn a_backup_is_written_checked_and_restored() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        let photo_id = {
+            let list = with_library(&["library", "list"], root);
+            let out = machine.run(&list, PASS);
+            let listed: Value = serde_json::from_slice(&out.stdout).expect("the photos");
+            listed["assets"][0]["asset_id"]
+                .as_str()
+                .expect("an id")
+                .to_owned()
+        };
+        let edit = |change: &[&'static str]| {
+            let words = [&["edit"], change, &["--asset", &photo_id]].concat();
+            let out = machine.run(&with_library(&words, root), PASS);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        edit(&["caption", "Low tide"]);
 
         let folder = scratch.path().join("backups");
         std::fs::create_dir(&folder).expect("a folder");
@@ -133,15 +155,43 @@ async fn a_backup_is_written_checked_and_restored() {
             let planned = new.document(&restore, &typed, &CHECKED);
             assert_eq!(planned["committed"], false, "{planned}");
             assert_eq!(planned["added"], 1, "a dry run restored something");
+            assert_eq!(
+                planned["photos"],
+                json!([{"asset_id": photo_id, "outcome": "added", "reason": null}])
+            );
         }
         let commit = [&restore[..], &["--commit"]].concat();
         let restored = new.document(&commit, &typed, &CHECKED);
         assert_eq!(restored["added"], 1, "{restored}");
+        assert_eq!(restored["without_metadata"], 0, "{restored}");
         assert_eq!(new.document(&commit, &typed, &CHECKED)["held"], 1);
+        // Taken in March 2019, as its EXIF says, and captioned.
+        let filed = library.join("media/2019/2019-03");
+        assert!(filed.is_dir(), "it is filed under the day it was taken");
+        let show = with_library(&["show", &photo_id], &library);
+        let shown = new.run(&show, PASS);
+        let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+        assert!(shown.contains("Low tide"), "{shown}");
         // The custody receipts of the push are evidence, and come back byte for byte.
         let receipts = receipt_logs(root);
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipt_logs(&library), receipts);
+
+        // A photo changed since stays as it is, and both forms of the report say why.
+        edit(&["caption", "High tide"]);
+        let kept = machine.document(&command("restore", root), &typed, &CHECKED);
+        assert_eq!(kept["photos"][0]["outcome"], "older", "{kept}");
+        assert_eq!(kept["differing"], 1, "{kept}");
+        let spoken: Vec<_> = command("restore", root)
+            .into_iter()
+            .filter(|word| *word != "--json")
+            .collect();
+        let out = machine.run(&spoken, &typed);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            said.contains(&photo_id) && said.contains("later version"),
+            "{said}"
+        );
 
         // A file that lost a byte is refused, whatever it holds.
         let whole = std::fs::read(&file).expect("the backup");

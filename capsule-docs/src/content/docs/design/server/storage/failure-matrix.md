@@ -145,10 +145,10 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 | `disk_full`               | Write                | U     | Partial kept                    | Free space                                      | :rule[design/transfer#F12]                      |
 | `device_storage_failed`   | Write                | U     | The partial is deleted          | Replace the disk                                | Built                                           |
 | `quarantine_pending`      | Quarantine surfaces  | U     | An alert                        | `capsule library quarantine`                    | Built                                           |
-| `recovery_check_due`      | Cadence              | U     | An alert                        | `capsule auth recovery --check`                 | Built; :rule[design/backup-recovery#Q2]         |
+| `recovery_check_due`      | Cadence              | U     | An alert                        | `capsule auth recovery --check`                 | Built; :rule[design/backup-recovery#Q4]         |
 | `backup_amk_missing`      | Verification         | U     | Restore refused                 | Export again                                    | Built                                           |
 | `backup_signature_broken` | Verification         | X     | That artifact is refused        | Use another artifact                            | Built                                           |
-| `restore_conflict`        | Commit               | U     | Set aside                       | Review it                                       | :rule[design/backup-recovery#B9]                |
+| `restore_conflict`        | Commit               | U     | Set aside                       | Review it                                       | Built; :rule[design/backup-recovery#B9]         |
 
 ## Doctor
 
