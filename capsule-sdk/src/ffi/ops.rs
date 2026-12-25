@@ -6,15 +6,15 @@
 //! # What crosses the boundary
 //!
 //! The record bytes come from foreign code, so they are judged before anything is sent
-//! ([`decode_op_record`](crate::ffi::ops::decode_op_record)): bounded in size, decoded as a
-//! [`ProvenanceRecord`](capsule_core::crypto::provenance::ProvenanceRecord), and refused
+//! ([`decode_op_record`]): bounded in size, decoded as a
+//! [`ProvenanceRecord`], and refused
 //! unless they are that record's own canonical encoding, so the bytes the server hashes as the
 //! chain head are exactly the bytes the device signed. Only the actions that move no bytes and
 //! bind no metadata blob are accepted: a `delete` or a `trash-restore`.
 //!
 //! The server cannot verify a record's signatures, so a mis-signed record it accepted would
 //! become the asset's chain head and fail every reader's `verify_asset`. The bytes are therefore
-//! also judged against the workspace ([`judge_own_record`](crate::ffi::ops::judge_own_record)):
+//! also judged against the workspace ([`judge_own_record`]):
 //! the record's device signature verifies under the workspace's device directory, and it is a
 //! record of the chain the workspace holds for its asset. A delivery verifies every record of
 //! the stretch it sends the same way.
@@ -42,7 +42,7 @@
 //! A `delete` or `trash-restore` of an asset the workspace still holds is signed onto its chain
 //! and held there until the feed lists the asset. [`FfiSession::deliver_lifecycle_at_hash`]
 //! sends the stretch after the head the server holds, by the same rule as a purge and as the
-//! CLI ([`plan_delivery`](crate::albums::plan_delivery)): held while the asset is not indexed, and never a `trash-restore`
+//! CLI ([`plan_delivery`]): held while the asset is not indexed, and never a `trash-restore`
 //! that undoes a held `delete` that asks for no window, which answers
 //! [`FfiLifecycleOpOutcome::RestoreTooLate`].
 

@@ -121,9 +121,9 @@ pub use events::{
 pub use import_events::{FfiImportFeedItem, FfiImportStage, FfiImportSubscription};
 pub use info::{FfiLength, FfiLengthUnit, length_in_region};
 
-/// The local-alert surface: the shared `capsule_core::notify` predicate, flattened.
-/// Separated from both blocks above because it touches neither a transport nor a workspace —
-/// it is a pure function of caller-supplied device state, and the two free exports say so.
+// The local-alert surface: the shared `capsule_core::notify` predicate, flattened.
+// Separated from both blocks above because it touches neither a transport nor a workspace —
+// it is a pure function of caller-supplied device state, and the two free exports say so.
 mod notify;
 
 pub use notify::{
@@ -152,8 +152,8 @@ pub use places::{
     FfiPlacesFetchObserver, FfiPlacesPlan,
 };
 
-/// The render ladder: the one order every app renders by, and the embedded-preview read that
-/// feeds it. Separated for the reason `notify` is: pure functions of caller-supplied state.
+// The render ladder: the one order every app renders by, and the embedded-preview read that
+// feeds it. Separated for the reason `notify` is: pure functions of caller-supplied state.
 mod ladder;
 
 pub use ladder::{
@@ -161,10 +161,10 @@ pub use ladder::{
     FfiRendition, FfiRepresentation, FfiRungSource, embedded_preview, render_step,
 };
 
-/// Lifecycle ops from an app: a signed `delete` or `trash-restore` record, judged at the
-/// boundary and sent to its album's ops surface, and a purge's delivery from the chain the
-/// workspace kept. Separated because it is the one surface where a workspace record meets the
-/// network, and where the rule that holds a delete until its create is indexed lives.
+// Lifecycle ops from an app: a signed `delete` or `trash-restore` record, judged at the
+// boundary and sent to its album's ops surface, and a purge's delivery from the chain the
+// workspace kept. Separated because it is the one surface where a workspace record meets the
+// network, and where the rule that holds a delete until its create is indexed lives.
 mod ops;
 
 pub use ops::{FfiLifecycleOpOutcome, MAX_OP_RECORD_BYTES};

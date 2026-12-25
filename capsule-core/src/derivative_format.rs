@@ -3,7 +3,7 @@
 //! SSoT: [Thumbnails and Previews](https://docs/design/thumbnails/) — the tier table's format
 //! column *is* this enum, and "every receiver (and every federated peer) compares
 //! `DerivativeManifest.format` against this list" is
-//! [`verify_derivative_format`](crate::derivative_format::verify_derivative_format).
+//! [`verify_derivative_format`].
 //!
 //! # Why this is at the crate root and not in `capsule_core::media`
 //!

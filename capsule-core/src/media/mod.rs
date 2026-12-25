@@ -9,7 +9,7 @@
 //! [`rawshift-image`] performs format sniffing, pixel decode, and the byte encode, while this
 //! module owns:
 //!
-//! - **the closed format sets** — [`StillFormat`](crate::media::StillFormat) (what Capsule
+//! - **the closed format sets** — [`StillFormat`] (what Capsule
 //!   models as a still) and [`DerivativeFormat`](crate::derivative_format::DerivativeFormat) (what a signed
 //!   `DerivativeManifest.format` may say);
 //! - **the pixel budget and the panic guard**, because a third-party pre-1.0 decoder is fed
@@ -20,7 +20,7 @@
 //!   every encode.
 //!
 //! Every path above is reached through the re-exports below, and the doc links name them by
-//! their full `crate::media::…` path deliberately. A bare ``[`StillFormat`](crate::media::StillFormat)`` here does **not**
+//! their full `crate::media::…` path deliberately. A bare ``[`StillFormat`]`` here does **not**
 //! resolve under the `doc-check-rust` gate (`cargo doc --no-deps`, `-D warnings`) even though
 //! the type is re-exported a few lines down — while it *does* resolve when the same command is
 //! given `--document-private-items`, which is why the failure only appeared in CI. Rather than
@@ -50,7 +50,7 @@
 //! previews at source resolution; without it both tiers are AVIF alone, the preview is held to
 //! 3072 px, and the JXL master is a recorded deferral.
 //!
-//! **Embedded previews** ([`extract_embedded_preview`](crate::media::extract_embedded_preview))
+//! **Embedded previews** ([`extract_embedded_preview`])
 //! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same
 //! IFD walk and pixel budget, and never developed, uploaded or signed. They are a stand-in on
 //! the render ladder until an encoded tier exists, not a derivative.
