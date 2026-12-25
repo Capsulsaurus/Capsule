@@ -117,7 +117,12 @@ pub fn install(
         run(
             machine,
             guest,
-            &format!("sandbox-server init {} {}", guest.name, other.name),
+            // The keys and settings an operator wrote are on the disk before any fault begins. What
+            // an upgrade writes is not flushed here, so that a cut can take it.
+            &format!(
+                "[ -f /data/server/server.env ] || {{ sandbox-server init {} {} && sync; }}",
+                guest.name, other.name
+            ),
         )?;
         if start {
             start_server(machine, guest)?;
