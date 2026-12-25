@@ -79,6 +79,8 @@ struct CompositeTrashProviderTests {
         #expect(await primary.restored == [.managed(uuid: "library")])
         #expect(try await managed.loadTimeline().count == 1)
 
+        // The restore made it live again, and a purge never skips the trash.
+        try await managed.delete([.managed(uuid: "import")])
         try await trash.purge(.managed(uuid: "import"))
         try await trash.purge(.managed(uuid: "library"))
 
