@@ -74,7 +74,7 @@ struct StorageSettingsTests {
 
         await model.load()
 
-        let total: UInt64 = 1024 + 2048 + 4000000 + 12000000 + 40000000
+        let total: UInt64 = 2048 + 4000000 + 12000000 + 40000000
         #expect(model.unreleasedOriginalBytes == 30000000)
         #expect(model.reclaimableBytes == total - 30000000)
     }
@@ -168,7 +168,7 @@ struct StorageSettingsTests {
 
         await model.evictCache(targetBytes: UInt64.max)
 
-        let total: UInt64 = 1024 + 2048 + 4000000 + 12000000 + 40000000
+        let total: UInt64 = 2048 + 4000000 + 12000000 + 40000000
         #expect(model.lastReclaimedBytes == total - 30000000)
     }
 

@@ -122,6 +122,7 @@ public extension RejectReason {
         case .badWriteSig: "bad_write_sig"
         case .forgedChain: "forged_chain"
         case .replayed: "replayed"
+        case .wrongAsset: "wrong_asset"
         }
     }
 }
