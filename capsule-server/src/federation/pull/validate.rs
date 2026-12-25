@@ -52,6 +52,7 @@ use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{
     Action, AssetManifest, DerivativeManifest, ManifestCore, NewerVersion, ProvenanceRecord,
 };
+use capsule_core::derivative_format::is_original_marker;
 use capsule_core::validation::{
     amk_version_monotonic, check_suite, hash_length_ok, metadata_blob_hash_matches, protocol_gate,
     size_in_bounds,
@@ -466,7 +467,7 @@ fn screen_entry(
                 Invalid::new("invariant 17", "a second create for an asset already held").into(),
             );
         }
-        if held.head != head && core.prior_provenance_hash != Some(held.head) {
+        if held.head != head && !core.follows(&held.head) {
             tracing::debug!(asset = %asset_id, "a pulled manifest continues past heads this server never saw");
         }
     }
@@ -567,7 +568,7 @@ fn metadata_bound(
     if named == held.metadata_blob {
         return Ok((named, named));
     }
-    if held.head == head || core.prior_provenance_hash == Some(held.head) {
+    if held.head == head || core.follows(&held.head) {
         return Err(Invalid::new(
             "invariant 25",
             "a record binding no metadata blob is served with another than the asset holds",
@@ -661,25 +662,32 @@ fn screen_derivatives(entry: &SyncEntry, rules: &Rules) -> Result<Vec<Vec<u8>>, 
         )
         .into());
     }
-    encoded
-        .iter()
-        .map(|encoded| {
-            let bytes = BASE64
-                .decode(encoded)
-                .map_err(|_| Invalid::new("invariant 16", "a derivative manifest is not base64"))?;
-            if bytes.len() as u64 > manifest::MAX_MANIFEST_BYTES {
-                return Err(Invalid::new(
-                    "entry bound",
-                    "a derivative manifest is over the manifest ceiling",
-                )
-                .into());
-            }
-            capsule_core::cbor::from_slice::<DerivativeManifest>(&bytes).map_err(|_| {
-                Invalid::new("invariant 16", "a derivative manifest does not decode")
-            })?;
-            Ok(bytes)
-        })
-        .collect()
+    let mut kept = Vec::with_capacity(encoded.len());
+    for encoded in encoded {
+        let bytes = BASE64
+            .decode(encoded)
+            .map_err(|_| Invalid::new("invariant 16", "a derivative manifest is not base64"))?;
+        if bytes.len() as u64 > manifest::MAX_MANIFEST_BYTES {
+            return Err(Invalid::new(
+                "entry bound",
+                "a derivative manifest is over the manifest ceiling",
+            )
+            .into());
+        }
+        let derivative = capsule_core::cbor::from_slice::<DerivativeManifest>(&bytes)
+            .map_err(|_| Invalid::new("invariant 16", "a derivative manifest does not decode"))?;
+        if is_original_marker(&derivative) {
+            // A peer may still serve one it stored before senders kept them back. It says nothing
+            // the sidecar does not, so the entry stands without it.
+            tracing::info!(
+                asset = %derivative.core.source_asset_id,
+                "a pulled entry carries a local derivative marker; it is left out"
+            );
+            continue;
+        }
+        kept.push(bytes);
+    }
+    Ok(kept)
 }
 
 /// A content address: 64 lowercase hex digits (3: the suite's digest length).

@@ -108,6 +108,10 @@ private final class GatedVerbs: FFISyncDriverVerbs, @unchecked Sendable {
         false
     }
 
+    func waitsFor(_: FfiFeedEntry) -> FfiSyncApplyOutcome? {
+        nil
+    }
+
     func applySyncEntry(_ head: FfiSyncHead, ciphertextAt _: URL) -> FfiSyncApplyOutcome {
         lock.withLock { applyCount += 1 }
         return .applied(facts: facts(head, adopted: false))

@@ -441,6 +441,7 @@ async fn repoint(fixture: &Fixture, prior: &str, manifest: &[u8], original: &[u8
             provenance: blob(manifest),
             metadata: None,
             original: Some(blob(original)),
+            releases: None,
             retention_until: None,
             at: row.updated_at,
         })

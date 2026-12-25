@@ -24,7 +24,9 @@ use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
     Action, DerivativeManifest, DerivativeRole, KeyMode, ManifestCore,
 };
-use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::derivative_format::{
+    DerivativeFormat, is_original_marker, verify_derivative_format,
+};
 use uuid::Uuid;
 
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
@@ -172,11 +174,10 @@ pub struct UploadBundle {
     /// The **exact** `derivative_manifest`-blob wire bytes: the canonical CBOR of each signed
     /// [`DerivativeManifest`] a receiver needs to open this bundle's derivative tiers (#556).
     ///
-    /// One per shipped [`DerivativeBlob`], plus one per `format = "original"` sentinel tier,
-    /// which has no blob of its own and is *only* this manifest: without it a receiver could
-    /// not tell "this tier is the original" from "this tier is missing". In the order the
-    /// library recorded them. A manifest whose derivative is skipped is skipped with it, so
-    /// nothing here names a blob the bundle does not carry.
+    /// One per shipped [`DerivativeBlob`], in the order the library recorded them. A manifest whose
+    /// derivative is skipped is skipped with it, so nothing here names a blob the bundle does not
+    /// carry. A `format = "original"` marker is local and never here: a receiver reads from the
+    /// sidecar's `dimensions` that the original is the tier.
     ///
     /// Signed CBOR, not ciphertext: like [`Self::provenance_blob`] it is deliberately
     /// server-visible (it holds no plaintext secret by construction), and it is served back
@@ -896,8 +897,8 @@ impl Workspace {
     ///
     /// Five reasons a manifest is skipped rather than shipped, and two of them are quiet:
     ///
-    /// - the `original` sentinel, which references the original blob and has no bytes of its
-    ///   own — an **expected** absence, logged at `debug!`, whose manifest still ships;
+    /// - the `original` sentinel, which references the original blob and is local to this device —
+    ///   an **expected** absence, logged at `debug!`;
     /// - an embedding-role manifest, out of scope as above — also `debug!`;
     /// - a still-role `format` outside the closed set, which is the structural rejection the
     ///   tier table specifies;
@@ -910,8 +911,7 @@ impl Workspace {
     /// lose, and a stale thumbnail is regenerable.
     ///
     /// Beside the blobs it returns the signed manifests a receiver opens them with (#556): one
-    /// for each blob it keeps and one for each `original` sentinel, canonically encoded. A
-    /// manifest whose derivative is skipped is skipped with it.
+    /// for each blob it keeps, canonically encoded. A manifest whose derivative is skipped is skipped with it.
     fn derivative_blobs(&self, asset: &AssetState, album: &AlbumKeys, epoch: u32) -> DerivativeSet {
         let dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
         let stem = asset.asset_id.simple().to_string();
@@ -938,27 +938,22 @@ impl Workspace {
         for manifest in manifests {
             let role_name = derivative_role_name(manifest.core.role);
 
+            // The marker stays here. A receiver reads from the sidecar's dimensions that the
+            // original is this tier. `debug!`, because an expected absence logged as a warning
+            // trains people to ignore warnings.
+            if is_original_marker(&manifest) {
+                tracing::debug!(
+                    asset_id = %asset.asset_id,
+                    role = role_name,
+                    "upload bundle: this tier is the original itself; nothing to ship"
+                );
+                continue;
+            }
+
             // The closed-format check the tier table calls a structural rejection. It answers
             // `Ok(None)` for an embedding-role manifest, whose `embedding/{model_id}/{task}`
             // grammar this set deliberately does not model, so those pass through untouched.
-            match verify_still_format(&manifest) {
-                Ok(Some(DerivativeFormat::Original)) => {
-                    // A reference to the original blob, not a missing file: the receiver
-                    // resolves it against the original it already has. `debug!`, because an
-                    // expected absence logged as a warning trains people to ignore warnings.
-                    // The manifest still ships: it is how the receiver learns the tier *is*
-                    // the original rather than missing.
-                    tracing::debug!(
-                        asset_id = %asset.asset_id,
-                        role = role_name,
-                        "upload bundle: `original` sentinel references the original blob; \
-                         shipping its manifest and no derivative bytes"
-                    );
-                    if let Some(encoded) = encode_manifest(&manifest, asset, role_name) {
-                        set.manifests.push(encoded);
-                    }
-                    continue;
-                }
+            match verify_derivative_format(&manifest) {
                 Ok(None) => {
                     // An embedding-role manifest. Its `embedding/{model_id}/{task}` grammar is not
                     // in the still format set, and nothing produces one yet: `capsule_core::ml`

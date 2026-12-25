@@ -70,8 +70,15 @@ pub fn op_envelope(core: &ManifestCore) -> ManifestEnvelope {
 #[must_use]
 pub fn chain_after(records: &[ProvenanceRecord], head: Option<Hash32>) -> &[ProvenanceRecord] {
     let start = head
-        .and_then(|head| records.iter().position(|r| r.record_hash() == head))
-        .map_or_else(|| records.len().saturating_sub(1), |at| at + 1);
+        .and_then(|head| {
+            records
+                .iter()
+                .position(|r| r.record_hash() == head)
+                .map(|at| at + 1)
+                // A head this device never held is behind the checkpoint that stands for it.
+                .or_else(|| records.iter().position(|r| r.manifest.core.follows(&head)))
+        })
+        .unwrap_or_else(|| records.len().saturating_sub(1));
     records.get(start..).unwrap_or_default()
 }
 

@@ -56,8 +56,9 @@
 //!    because a device id in your directory is not something another account can borrow.
 //!
 //! And what the server does **not** do, stated plainly so invariant 7 is not read as more than
-//! it is: it holds no keys and never parses `manifest_cbor`, so it cannot check `device_sig` at
-//! all. It checks that the *claimed* identity is the caller's and that the claimed device is
+//! it is: it holds no album keys, and it reads `manifest_cbor` only to see whether it is a
+//! checkpoint, the one write whose `device_sig` it checks ([`crate::upload::checkpoint`]). Of the
+//! others it checks that the *claimed* identity is the caller's and that the claimed device is
 //! one the caller published — never that the signature over those bytes is real. Deciding
 //! whether a stored record is authentic is a key-holder's job and stays one, in `verify_asset`
 //! on the client.
@@ -119,10 +120,11 @@ use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::index::authority::{AuthorityFault, WritePrecondition};
-use crate::index::{DeleteTerms, FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
+use crate::index::{DeleteTerms, FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome, Released};
 use crate::ledger::LedgerEvent;
 use crate::problem::RetryAfterHeader;
-use crate::store::{AlbumId, AssetId, OwnerId};
+use crate::store::{AlbumId, AssetId, OwnerId, UserId};
+use crate::upload::checkpoint::{self, Verdict};
 use crate::upload::envelope::{GateContext, GateReject, ManifestEnvelope, check_op};
 use crate::upload::{AlbumWriteAccess, UploadContext, WriteRole};
 
@@ -480,6 +482,15 @@ pub async fn apply_op(
     // ledgered: a malformed one is the client's `400`, and refusing it after the ledger append
     // would leave an entry for an op that never reached the index's checks.
     let prior_provenance_hash = prior_hash(&request.manifest_envelope)?;
+    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
+    let releases = releases(
+        &upload,
+        &caller,
+        &asset_id,
+        &request.manifest_envelope,
+        &manifest,
+    )
+    .await?;
     let retention_until = retention_window(&request.manifest_envelope)?
         .map(|asked| crate::store::deadline(now, asked));
     note_a_clock_ahead(&request.manifest_envelope, now);
@@ -507,23 +518,25 @@ pub async fn apply_op(
     }
 
     // The owner ledger, before the index is touched (#753): an op the ledger cannot record is
-    // refused, so no lifecycle change exists that a rebuild from the blob root would miss.
-    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
+    // refused, so no lifecycle change exists that a rebuild from the blob root would miss. A
+    // checkpoint judged stale changes nothing, so it is not in there for a rebuild to weigh again.
     let op_action = wire_action(action);
-    attestation
-        .append_to_ledger(
-            &owner,
-            lifecycle_event(&asset_id, op_action, manifest_hash, None, &terms),
-            now,
-        )
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                %error, %owner, asset = %asset_id,
-                "the owner ledger could not record a lifecycle write; nothing was applied"
-            );
-            OpRejection::unavailable()
-        })?;
+    if releases.as_ref().is_none_or(|it| it.onto != manifest_hash) {
+        attestation
+            .append_to_ledger(
+                &owner,
+                lifecycle_event(&asset_id, op_action, manifest_hash, None, &terms),
+                now,
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    %error, %owner, asset = %asset_id,
+                    "the owner ledger could not record a lifecycle write; nothing was applied"
+                );
+                OpRejection::unavailable()
+            })?;
+    }
 
     // Invariant 15: what this handler read is decided again in the transaction that writes.
     let authority = WritePrecondition {
@@ -555,6 +568,7 @@ pub async fn apply_op(
                 address,
                 size: bytes.len() as u64,
             }),
+        releases,
         retention_until,
         terms: terms.clone(),
         at: now,
@@ -627,6 +641,73 @@ pub async fn apply_op(
         OpOutcome::NotFound => {
             tracing::info!(%owner, asset = %asset_id, "a lifecycle write was refused: not this album's asset");
             Err(OpRejection::album_access_denied())
+        }
+    }
+}
+
+/// What the record `bytes` releases of `asset`'s chain, when it is a checkpoint; judged before
+/// anything of the op is stored or ledgered.
+///
+/// This is the one lifecycle write whose signature the server checks: it is asked to let go of
+/// signed records, which no later reader could take back. An asset or a row that is not there, or
+/// a checkpoint the row already holds, is left for the index to answer.
+async fn releases(
+    upload: &UploadContext,
+    caller: &UserId,
+    asset: &AssetId,
+    envelope: &ManifestEnvelope,
+    bytes: &[u8],
+) -> Result<Option<Released>, OpRejection> {
+    let carries = crate::ledger::manifest::parse(bytes)
+        .is_ok_and(|manifest| manifest.core.checkpoint.is_some());
+    if !carries {
+        return Ok(None);
+    }
+    let unavailable = |error: &dyn std::fmt::Display| {
+        tracing::error!(%error, %asset, "a checkpoint could not be judged");
+        OpRejection::unavailable()
+    };
+    let directory = upload
+        .authority()
+        .device_directory(caller)
+        .await
+        .map_err(|error| unavailable(&error))?;
+    let manifest =
+        crate::upload::signer::check_signed_manifest(bytes, envelope, caller, directory.as_ref())
+            .map_err(|reject| {
+                tracing::info!(%caller, %asset, reason = reject.as_str(), "a checkpoint was refused: its signer is not verified");
+                OpRejection::from_gate(reject.gate())
+            })?;
+    let Some(checkpoint) = &manifest.core.checkpoint else {
+        return Ok(None);
+    };
+    let row = upload
+        .index()
+        .read(asset)
+        .await
+        .map_err(|error| unavailable(&error))?;
+    let address = parse_address(&hash_bytes(bytes).to_hex())?;
+    let Some(row) = row.filter(|row| !row.chain().any(|held| *held == address)) else {
+        return Ok(None);
+    };
+    match checkpoint::judge(upload, &row, &manifest, checkpoint)
+        .await
+        .map_err(|error| unavailable(&error))?
+    {
+        Verdict::Releases(released) => Ok(Some(released)),
+        // Judged against itself, which is no head it can extend: the index answers with the head
+        // it holds, or that it has applied this record before.
+        Verdict::Stale => Ok(Some(Released {
+            onto: hash_bytes(bytes),
+            records: Vec::new(),
+            missed: Vec::new(),
+        })),
+        Verdict::Refused(reason) => {
+            tracing::info!(%caller, %asset, reason, "a checkpoint was refused");
+            Err(OpRejection::invalid(
+                error_codes::UPLOAD_ENVELOPE_MISMATCH,
+                &format!("the checkpoint may not stand for the records it names: {reason}"),
+            ))
         }
     }
 }
@@ -851,8 +932,7 @@ impl OpRejection {
                 error_codes::UPLOAD_MALFORMED_REQUEST,
                 "the manifest is not a well-formed lifecycle bundle",
             ),
-            // Reachable only from upload finalization's signer check, which this surface does
-            // not run. Mapped rather than unwrapped so the match stays total.
+            // A checkpoint's: the one record whose signature this surface checks.
             GateReject::SignatureUnverified => invalid(
                 error_codes::UPLOAD_ENVELOPE_MISMATCH,
                 "the manifest does not verify under its signing device's published key",

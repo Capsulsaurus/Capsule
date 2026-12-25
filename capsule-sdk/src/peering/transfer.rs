@@ -230,7 +230,9 @@ pub fn ingest<S: Read + Seek>(
             Some(head) if head == artifact_head => outcome.identical.push(*asset_id),
             Some(head) => {
                 let chain = artifact.provenance_chain(asset_id)?.unwrap_or_default();
-                if chain.iter().any(|record| record.record_hash() == *head) {
+                if chain.iter().any(|record| {
+                    record.record_hash() == *head || record.manifest.core.follows(head)
+                }) {
                     to_apply.push(*asset_id);
                 } else {
                     tracing::warn!(asset = %asset_id, "peer sent stale state; quarantining");

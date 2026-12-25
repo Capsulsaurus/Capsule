@@ -9,7 +9,7 @@
 //! [`rawshift-image`] performs format sniffing, pixel decode, and the byte encode, while this
 //! module owns:
 //!
-//! - **the closed format sets** — [`StillFormat`](crate::media::StillFormat) (what Capsule
+//! - **the closed format sets** — [`StillFormat`] (what Capsule
 //!   models as a still) and [`DerivativeFormat`](crate::derivative_format::DerivativeFormat) (what a signed
 //!   `DerivativeManifest.format` may say);
 //! - **the pixel budget and the panic guard**, because a third-party pre-1.0 decoder is fed
@@ -50,7 +50,7 @@
 //! previews at source resolution; without it both tiers are AVIF alone, the preview is held to
 //! 3072 px, and the JXL master is a recorded deferral.
 //!
-//! **Embedded previews** ([`extract_embedded_preview`](crate::media::extract_embedded_preview))
+//! **Embedded previews** ([`extract_embedded_preview`])
 //! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same
 //! IFD walk and pixel budget, and never developed, uploaded or signed. They are a stand-in on
 //! the render ladder until an encoded tier exists, not a derivative.
@@ -81,14 +81,15 @@ pub use self::decode::{
     decode_embedded_preview, decode_frame, decode_guarded, extract_embedded_preview,
 };
 pub use self::derivative::{
-    DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, SealedDerivative,
-    StillDerivatives, generate_still_derivatives, provisional_thumbnail,
+    DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, GeneratorStanding,
+    STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, generate_still_derivatives,
+    provisional_thumbnail, still_generator, still_standing,
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
 pub use self::rendition::{RenditionFormat, RenditionSize, render_still};
 pub use self::resize::{capped_dimensions, downscale_rgba8};
-// `DerivativeFormat` and `verify_still_format` are deliberately *not* re-exported here: they are
+// `DerivativeFormat` and `verify_derivative_format` are deliberately *not* re-exported here: they are
 // owned by the unconditional `crate::derivative_format`, because the crates that receive a
 // manifest build without this feature, and that module is their one public path.
 

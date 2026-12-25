@@ -57,6 +57,7 @@ fn core() -> ManifestCore {
         prior_provenance_hash: None,
         retention_until: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
     }
 }

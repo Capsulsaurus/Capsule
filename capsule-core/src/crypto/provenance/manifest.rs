@@ -16,12 +16,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::action::{Action, DerivativeRole};
+use super::checkpoint::Checkpoint;
+use super::newer::NewerVersion;
+use super::record::{RecordDecodeError, text_at};
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{BlobKind, DescribedBlob, NO_EPOCH, StreamId};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
+use crate::crypto::primitives::ProtocolDate;
 use crate::crypto::signed_kind::SignedKind;
 
 /// Current asset-manifest schema string.
@@ -30,34 +34,43 @@ pub const ASSET_MANIFEST_VERSION: &str = "asset-manifest/v1";
 pub const ASSET_MANIFEST_SCHEMA: u16 = 1;
 /// Current derivative-manifest schema string.
 pub const DERIVATIVE_MANIFEST_VERSION: &str = "derivative-manifest/v1";
+/// The number [`DERIVATIVE_MANIFEST_VERSION`] ends in.
+pub const DERIVATIVE_MANIFEST_SCHEMA: u16 = 1;
 
 /// What a manifest's signed `version` is to this build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManifestSchema {
     /// The schema this build implements.
     Current,
-    /// An asset manifest of a later schema. It is held: kept verbatim and never applied, because
+    /// A manifest of the same kind and a later schema. It is held: kept verbatim and never applied, because
     /// its fields may mean what this build cannot know, until the user updates.
     Newer {
         /// The schema number it declares.
         found: u64,
     },
-    /// An older schema, or not an asset-manifest version at all. Refused.
+    /// An older schema, or not a version of this kind of manifest at all. Refused.
     Unsupported,
 }
 
 impl ManifestSchema {
-    /// Classify a signed `version` string.
+    /// Classify the signed `version` string of an asset manifest.
     pub fn of(version: &str) -> Self {
-        if version == ASSET_MANIFEST_VERSION {
-            return Self::Current;
-        }
+        Self::classify(version, "asset-manifest/v", ASSET_MANIFEST_SCHEMA)
+    }
+
+    /// Classify the signed `version` string of a derivative manifest.
+    pub fn of_derivative(version: &str) -> Self {
+        Self::classify(version, "derivative-manifest/v", DERIVATIVE_MANIFEST_SCHEMA)
+    }
+
+    fn classify(version: &str, prefix: &str, current: u16) -> Self {
         // Only the canonical spelling of a number counts, so one schema has one name.
         match version
-            .strip_prefix("asset-manifest/v")
+            .strip_prefix(prefix)
             .and_then(|n| n.parse::<u64>().ok().filter(|v| v.to_string() == n))
         {
-            Some(found) if found > u64::from(ASSET_MANIFEST_SCHEMA) => Self::Newer { found },
+            Some(found) if found == u64::from(current) => Self::Current,
+            Some(found) if found > u64::from(current) => Self::Newer { found },
             _ => Self::Unsupported,
         }
     }
@@ -251,6 +264,10 @@ pub struct ManifestCore {
     /// `an_absent_lineage_is_wire_absent_and_does_not_move_the_signature` exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgraded_from: Option<crate::crypto::upgrade::UpgradeLineage>,
+    /// The records this one stands for, on a `metadata-update` of the asset's owner that releases
+    /// them ([`Checkpoint`]). Wire-absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Checkpoint>,
     /// Keys a newer writer added that this build does not know, preserved verbatim and signed
     /// over. Empty (and so wire-absent) on everything this build writes.
     ///
@@ -327,6 +344,7 @@ impl<'de> Deserialize<'de> for ManifestCore {
             retention_until: m.take_opt("retention_until")?,
             departed: m.take_opt("departed")?,
             upgraded_from: m.take_opt("upgraded_from")?,
+            checkpoint: m.take_opt("checkpoint")?,
             unknown: m.into_unknown(),
         })
     }
@@ -476,7 +494,8 @@ impl AssetManifest {
     /// - `key_epoch` is set only for an action that keeps an earlier file, and is below `amk_version`;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
     ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`), and
-    ///   `metadata_key_commitment` with it.
+    ///   `metadata_key_commitment` with it;
+    /// - `checkpoint` is set only for a `metadata-update`, and ends at the record it follows.
     ///
     /// The first two are mirrored by the server envelope; the wrapped-key rule is the
     /// signature-visible presence rule for an adopted web-upload drop, enforced here at
@@ -502,6 +521,10 @@ impl AssetManifest {
         let binds = core.action.binds_metadata_blob();
         let blob_hash_rule = core.metadata_blob_hash.is_some() == binds
             && core.metadata_key_commitment.is_some() == binds;
+        let checkpoint_rule = core.checkpoint.as_ref().is_none_or(|checkpoint| {
+            core.action == Action::MetadataUpdate
+                && checkpoint.well_formed(core.prior_provenance_hash)
+        });
         let sealed_epoch_rule = core.sealed_epoch.is_none() || core.key_mode == KeyMode::Wrapped;
         prior_rule
             && retention_rule
@@ -509,10 +532,42 @@ impl AssetManifest {
             && key_epoch_rule
             && sealed_epoch_rule
             && blob_hash_rule
+            && checkpoint_rule
     }
 }
 
+/// Which kind of code made a derivative. Closed, like every signed enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GeneratorFamily {
+    /// A still image: decode, resize, encode.
+    Still,
+    /// A video transcode.
+    Video,
+    /// A model's embedding.
+    Embedding,
+}
+
+/// What made a derivative, so that a later build can tell its work from an earlier one's
+/// (design/core/media/derivative-versions.md).
+///
+/// Two are compared only for one role and format. It holds these three keys and no other: a reader
+/// refuses a fourth, so what is added later goes beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Generator {
+    /// The kind of code.
+    pub family: GeneratorFamily,
+    /// Counts the changes to that code that affect its output, from 1.
+    pub version: u16,
+    /// The number of a row of settings, from 1. It says nothing to a build that does not list it.
+    pub params: u16,
+}
+
 /// The signed core of a derivative manifest (thumbnail / preview / embedding).
+///
+/// The key `cuts` is reserved for the signed lengths at which a partly fetched preview may be shown.
+/// Nothing writes it, and a reader keeps it unread among [`unknown`](Self::unknown).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DerivativeCore {
     /// Schema version string (`derivative-manifest/v1`).
@@ -550,7 +605,7 @@ pub struct DerivativeCore {
     /// `media::generate_still_derivatives` only ever writes
     /// [`DerivativeFormat::mime`](crate::derivative_format::DerivativeFormat::mime); and
     /// verification, via
-    /// [`verify_still_format`](crate::derivative_format::verify_still_format), which rejects a
+    /// [`verify_derivative_format`](crate::derivative_format::verify_derivative_format), which rejects a
     /// still-role manifest whose value is outside the set and leaves the embedding-role grammar
     /// alone.
     ///
@@ -588,6 +643,10 @@ pub struct DerivativeCore {
     pub model_id: Option<String>,
     /// Model version (embeddings only).
     pub model_version: Option<String>,
+    /// The code and settings that made the derivative. Wire-absent on a manifest older than the
+    /// field, which reads as outdated, and on the local `original` marker, which nothing generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<Generator>,
     /// RFC3339 generation time.
     pub generated_at: String,
     /// Chain link per `(source_asset_id, role)`; null for the first of that role.
@@ -621,6 +680,7 @@ impl<'de> Deserialize<'de> for DerivativeCore {
             generated_by_client: m.take("generated_by_client")?,
             model_id: m.take_opt("model_id")?,
             model_version: m.take_opt("model_version")?,
+            generator: m.take_opt("generator")?,
             generated_at: m.take("generated_at")?,
             prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
             unknown: m.into_unknown(),
@@ -686,6 +746,40 @@ impl DerivativeCore {
 }
 
 impl DerivativeManifest {
+    /// Decode one manifest, reading its signed version before anything else: a newer one may hold
+    /// fields, roles or formats this build could only misread.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordDecodeError::Newer`] for a manifest of a later schema, or of a later protocol date
+    /// that does not decode here, and [`RecordDecodeError::Malformed`] for anything else that does
+    /// not decode.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value: Value =
+            cbor::from_slice(bytes).map_err(|e| RecordDecodeError::Malformed(e.to_string()))?;
+        if let Some(ManifestSchema::Newer { found }) =
+            text_at(&value, &["core", "version"]).map(ManifestSchema::of_derivative)
+        {
+            tracing::warn!(found, "derivative manifest: newer than this build reads");
+            return Err(NewerVersion::Derivative(found).into());
+        }
+        cbor::from_slice(bytes).map_err(|error| {
+            match text_at(&value, &["core", "protocol_version"]).map(ProtocolDate::of) {
+                Some(ProtocolDate::Newer(found)) => NewerVersion::Protocol(found).into(),
+                _ => RecordDecodeError::Malformed(error.to_string()),
+            }
+        })
+    }
+
+    /// Whether the manifest is of the schema this build implements and carries the two fields that
+    /// are wire-optional only on fixtures older than them, neither of which needs a key to judge.
+    #[must_use]
+    pub fn structural_ok(&self) -> bool {
+        ManifestSchema::of_derivative(&self.core.version) == ManifestSchema::Current
+            && self.core.amk_version.is_some()
+            && self.core.protocol_version.is_some()
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         self.core.signing_bytes()

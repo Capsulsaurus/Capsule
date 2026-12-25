@@ -556,6 +556,11 @@ impl crate::fetch::BlobSource for Blobs {
 /// A real asset's chain: created, edited twice and deleted, each record its canonical CBOR,
 /// oldest first. The library is returned so it outlives the bytes' borrow-free contents.
 fn real_chain() -> (tempfile::TempDir, Vec<Vec<u8>>) {
+    chain_after_edits(0)
+}
+
+/// [`real_chain`] with `edits` more edits before its two tags.
+fn chain_after_edits(edits: usize) -> (tempfile::TempDir, Vec<Vec<u8>>) {
     use capsule_library::lifecycle::Workspace;
 
     let dir = tempfile::TempDir::new().unwrap();
@@ -572,6 +577,9 @@ fn real_chain() -> (tempfile::TempDir, Vec<Vec<u8>>) {
     let album = ws.default_album_id();
     ws.ensure_album(album, "Imports").unwrap();
     let asset = ws.import_asset(album, &src).unwrap();
+    for n in 0..edits {
+        ws.set_caption(&asset, &n.to_string()).unwrap();
+    }
     ws.tag_add(&asset, "dusk").unwrap();
     ws.tag_add(&asset, "night").unwrap();
     ws.soft_delete(&asset, 30).unwrap();
@@ -872,5 +880,36 @@ async fn a_longer_stretch_is_proven_by_walking_it() {
         descends(&fetcher(), &broken, &held_at(&chain[0], false), &deleted)
             .await
             .is_err()
+    );
+}
+
+/// A server that let go of what a checkpoint stands for still serves the whole history, and a
+/// reader held at one of those records is brought forward by it.
+#[tokio::test]
+async fn the_history_walk_steps_over_what_a_checkpoint_replaced() {
+    let (_lib, chain) = chain_after_edits(65);
+    let checkpoint = chain
+        .iter()
+        .position(|record| {
+            let record = capsule_core::crypto::provenance::ProvenanceRecord::decode(record);
+            record.unwrap().manifest.core.checkpoint.is_some()
+        })
+        .expect("a checkpoint");
+    let served = [&chain[..1], &chain[checkpoint..]].concat();
+    let (head, before) = served.split_last().unwrap();
+    let source = Blobs::new(served.clone());
+    let history = fetch_history(&fetcher(), &source, head).await.unwrap();
+    assert_eq!(history, before.to_vec());
+
+    let entry = serving(head, ChangeKind::Deleted);
+    for held in [&chain[0], &chain[7], &chain[checkpoint]] {
+        let held = held_at(held, false);
+        assert!(descends(&fetcher(), &source, &held, &entry).await.unwrap());
+    }
+    let elsewhere = held_at(b"elsewhere", false);
+    assert!(
+        !descends(&fetcher(), &source, &elsewhere, &entry)
+            .await
+            .unwrap()
     );
 }

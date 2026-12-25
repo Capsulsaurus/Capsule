@@ -40,6 +40,7 @@ fn record(action: Action, prior: Option<Hash32>) -> ProvenanceRecord {
         action,
         prior_provenance_hash: prior,
         upgraded_from: None,
+        checkpoint: None,
         retention_until: None,
         unknown: Default::default(),
     };

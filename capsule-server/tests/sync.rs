@@ -339,6 +339,7 @@ async fn delete(
             },
             metadata: None,
             original: None,
+            releases: None,
             retention_until: Some(retention_until),
             at: Timestamp::UNIX_EPOCH,
         })
@@ -489,6 +490,7 @@ async fn apply(
             provenance,
             metadata: None,
             original,
+            releases: None,
             retention_until: None,
             at: Timestamp::UNIX_EPOCH,
         })

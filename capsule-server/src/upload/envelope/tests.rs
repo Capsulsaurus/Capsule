@@ -319,6 +319,14 @@ fn a_still_derivative_in_the_closed_set_is_accepted() {
             Ok(()),
             "a {role} in JPEG XL is the format this build produces"
         );
+        let marker = derivative_envelope(role, "original");
+        let mut view = declared(&marker, BlobRole::Derivative);
+        view.content_type = "original";
+        assert_eq!(
+            check_create(&view, &marker, &context(&policy_admitting("original"))),
+            Err(GateReject::UnknownDerivativeFormat("original".to_owned())),
+            "the marker that a tier is the original is never sent"
+        );
     }
 }
 

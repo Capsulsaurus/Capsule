@@ -23,6 +23,10 @@ extension FFISyncDriver {
         held: Bool,
         localChainHead: Data?
     ) async throws -> EntryJudgement {
+        // Before anything is fetched: the original may be one this device never gets the key of.
+        if let waiting = try verbs.waitsFor(entry), held || entry.kind != .deleted || !windowClosed(entry, key: key) {
+            return .judged(SyncVerdict(outcome: waiting, plaintext: nil))
+        }
         if !held, entry.metadataBlob.isEmpty {
             return try await .judged(adoptFromRecords(entry, key: key, localChainHead: localChainHead))
         }
@@ -116,6 +120,7 @@ extension FFISyncDriver {
             removeStaged(plaintext)
             throw error
         }
+        if case .addressDisagreement = opened { try keepDisagreeing(staged) }
         return SyncVerdict(opened, plaintext: plaintext, key: key)
     }
 
@@ -294,6 +299,11 @@ struct SyncVerdict {
     /// The quarantine reason an opened entry whose plaintext does not hash to
     /// the signed sidecar's digest is passed with.
     static let digestMismatchReason = "DigestMismatch"
+    /// The quarantine reason an entry is passed with when the bytes served for
+    /// its original are not the ones a custody receipt held here names.
+    static let addressDisagreementReason = "AddressDisagreement"
+    /// The pending reason of an applied entry whose original's key is not here.
+    static let keyNotHeldReason = "KeyNotHeld"
     /// The quarantine reason an entry of an unheld asset is passed with when
     /// its earlier records do not decode or run past the walk's bound, so its
     /// chain can never verify from its create.
@@ -307,25 +317,48 @@ struct SyncVerdict {
     /// The verified plaintext, present only for an `applied` outcome of an
     /// opened entry.
     let plaintext: URL?
+    /// Why the asset cannot be read here, for a quarantined outcome that is
+    /// about a blob's bytes.
+    let unreadable: FFIUnreadableState?
 
-    init(outcome: FfiSyncApplyOutcome, plaintext: URL?) {
+    init(outcome: FfiSyncApplyOutcome, plaintext: URL?, unreadable: FFIUnreadableState? = nil) {
         self.outcome = outcome
         self.plaintext = plaintext
+        if case let .quarantined(reason, _) = outcome {
+            self.unreadable = unreadable ?? FFIUnreadableState(quarantineReason: reason)
+        } else {
+            self.unreadable = nil
+        }
     }
 
     /// The verdict `openSyncedOriginal` answered with, `plaintext` being the
     /// destination it was asked to open to. An original that applied but did
-    /// not open writes nothing, so it is passed as quarantined, with the
-    /// asset id as its detail.
+    /// not open writes nothing, so it is passed as quarantined with the state
+    /// it is in, except one whose key is not here yet: that one is pending, as
+    /// an entry whose epoch key has not arrived is.
     init(_ opened: FfiOpenedOriginal, plaintext: URL, key: String) {
         switch opened {
         case let .opened(facts):
             self.init(outcome: .applied(facts: facts), plaintext: plaintext)
         case let .refused(outcome):
             self.init(outcome: outcome, plaintext: nil)
-        case let .undecryptable(facts):
-            syncLog.error("original of \(key, privacy: .public) did not decrypt; nothing written")
-            self.init(outcome: .quarantined(reason: Self.undecryptableReason, detail: facts.assetId), plaintext: nil)
+        case .undecryptable(_, .keyNotHeld):
+            self.init(outcome: .pending(reason: Self.keyNotHeldReason), plaintext: nil)
+        case let .undecryptable(_, unreadable):
+            let state = FFIUnreadableState(unreadable)
+            syncLog.error("original of \(key, privacy: .public) did not open: \(state.rawValue, privacy: .public); nothing written")
+            self.init(
+                outcome: .quarantined(reason: Self.undecryptableReason, detail: state.rawValue),
+                plaintext: nil,
+                unreadable: state
+            )
+        case let .addressDisagreement(_, expected):
+            syncLog.error("bytes served for \(key, privacy: .public) are not the ones its receipt names; nothing written")
+            self.init(
+                outcome: .quarantined(reason: Self.addressDisagreementReason, detail: expected),
+                plaintext: nil,
+                unreadable: .addressDisagreement
+            )
         case let .digestMismatch(facts):
             syncLog.error("original of \(key, privacy: .public) does not match its signed digest; nothing written")
             self.init(outcome: .quarantined(reason: Self.digestMismatchReason, detail: facts.assetId), plaintext: nil)

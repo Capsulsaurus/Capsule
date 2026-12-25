@@ -8,13 +8,13 @@
 //! and hands it back on the next call, which is what lets a view upgrade in place without this
 //! side holding a per-view object. [`embedded_preview`] reads one file and holds nothing either.
 //! Neither touches a workspace, so neither is a method of
-//! [`FfiWorkspace`].
+//! [`FfiWorkspace`](super::FfiWorkspace).
 //!
 //! # An app keeps no ladder
 //!
 //! The apps render the rung [`render_step`] names and obtain the rung its `next` names. The
 //! order, the stand-in rule for the embedded preview and the never-downgrade rule live only in
-//! [`crate::fetch::ladder`](crate::fetch::render_step).
+//! [`render_step`](crate::fetch::render_step).
 
 use std::collections::BTreeSet;
 use std::path::Path;

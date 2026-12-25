@@ -4,10 +4,10 @@
 //!
 //! [Server Filesystem § Rebuild] confines manifest decoding to a single module, shared by the
 //! index rebuild, the [integrity scrub](crate::scrub) and the upload path's
-//! [signer check](crate::upload::signer), and fuzzed. The write path decodes exactly one blob:
-//! a provenance blob at finalization, so that its signature is verified against the device that
-//! signed it rather than taken on the uploader's word. Everything else it stores verbatim and
-//! never opens.
+//! [signer check](crate::upload::signer), and fuzzed. The write path decodes exactly two kinds
+//! of blob at finalization, a provenance blob and a derivative manifest, so that each signature is
+//! verified against the device that made it rather than taken on the uploader's word. Everything
+//! else it stores verbatim and never opens.
 //!
 //! Every byte this module reads came from a client, so it is bounded before it is decoded
 //! ([`MAX_MANIFEST_BYTES`]), and it decodes through `capsule_core`'s own types rather than a
@@ -41,8 +41,10 @@
 //! [Server Filesystem § Rebuild]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#rebuild
 
 use capsule_core::crypto::provenance::{
-    AssetManifest, ManifestSchema, NewerVersion, ProvenanceRecord, RecordDecodeError,
+    AssetManifest, DerivativeManifest, ManifestSchema, NewerVersion, ProvenanceRecord,
+    RecordDecodeError,
 };
+use capsule_core::derivative_format::verify_derivative_format;
 
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 
@@ -62,8 +64,8 @@ pub enum ManifestFault {
         /// Its length.
         size: u64,
     },
-    /// Not the CBOR encoding of a provenance record or an asset manifest.
-    #[error("the bytes do not decode as a provenance record or an asset manifest")]
+    /// Not the CBOR encoding of what the blob's role says it is.
+    #[error("the bytes do not decode as a provenance record or a manifest")]
     Undecodable,
     /// A provenance record, or the manifest in it, of a version this build does not read: a
     /// newer client wrote it.
@@ -75,10 +77,14 @@ pub enum ManifestFault {
     /// A record whose manifest names another asset, or another predecessor, than the record.
     #[error("the provenance record and the manifest inside it disagree")]
     RecordMismatch,
-    /// A manifest whose fields break a presence rule ([`AssetManifest::structural_ok`]), or whose
-    /// signed version is older than this build implements or is not an asset manifest's.
+    /// A manifest whose fields break a presence rule ([`AssetManifest::structural_ok`],
+    /// [`DerivativeManifest::structural_ok`]), or whose signed version is older than this build
+    /// implements or is another kind of manifest's.
     #[error("the manifest breaks a structural rule")]
     Structural,
+    /// A thumbnail or preview manifest whose signed format is outside the closed set.
+    #[error("the derivative manifest names a format outside the closed set")]
+    UnknownFormat,
 }
 
 impl ManifestFault {
@@ -90,6 +96,7 @@ impl ManifestFault {
             Self::NewerVersion(_) => "newer_version",
             Self::RecordMismatch => "record_mismatch",
             Self::Structural => "structural",
+            Self::UnknownFormat => "unknown_format",
         }
     }
 }
@@ -163,6 +170,49 @@ pub fn parse_valid(bytes: &[u8]) -> Result<AssetManifest, ManifestFault> {
     Ok(manifest)
 }
 
+/// Decode `bytes` as a signed derivative manifest.
+///
+/// # Errors
+///
+/// [`ManifestFault::TooLarge`] past the ceiling, [`ManifestFault::NewerVersion`] for a later
+/// schema, and [`ManifestFault::Undecodable`] for anything that is not a derivative manifest.
+pub fn parse_derivative(bytes: &[u8]) -> Result<DerivativeManifest, ManifestFault> {
+    let size = bytes.len() as u64;
+    if size > MAX_MANIFEST_BYTES {
+        tracing::debug!(
+            size,
+            "a derivative manifest over the ceiling was not decoded"
+        );
+        return Err(ManifestFault::TooLarge { size });
+    }
+    DerivativeManifest::decode(bytes).map_err(|error| {
+        tracing::debug!(size, %error, "bytes did not decode as a derivative manifest");
+        match error {
+            RecordDecodeError::Newer(newer) => ManifestFault::NewerVersion(newer),
+            RecordDecodeError::Malformed(_) => ManifestFault::Undecodable,
+        }
+    })
+}
+
+/// [`parse_derivative`], then the key-free rules a derivative manifest is received under: its
+/// schema and presence rules, and the closed set of still formats, over the signed value.
+///
+/// # Errors
+///
+/// Whatever [`parse_derivative`] refuses, [`ManifestFault::Structural`] and
+/// [`ManifestFault::UnknownFormat`].
+pub fn parse_valid_derivative(bytes: &[u8]) -> Result<DerivativeManifest, ManifestFault> {
+    let manifest = parse_derivative(bytes)?;
+    if !manifest.structural_ok() {
+        return Err(ManifestFault::Structural);
+    }
+    verify_derivative_format(&manifest).map_err(|format| {
+        tracing::debug!(%format, "a derivative manifest names a format outside the closed set");
+        ManifestFault::UnknownFormat
+    })?;
+    Ok(manifest)
+}
+
 /// Read the manifest stored at `address` and [`parse`] it.
 ///
 /// `None` when the store does not hold the blob. A blob over the ceiling is refused from its
@@ -177,6 +227,28 @@ pub async fn read(
     blobs: &dyn BlobStore,
     address: &ContentAddress,
 ) -> Result<Option<Result<AssetManifest, ManifestFault>>, BlobError> {
+    let bytes = read_bounded(blobs, address).await?;
+    Ok(bytes.map(|bytes| parse(&bytes?)))
+}
+
+/// [`read`] for a derivative manifest, parsed by [`parse_derivative`].
+///
+/// # Errors
+///
+/// The store's own failure, as for [`read`].
+pub async fn read_derivative(
+    blobs: &dyn BlobStore,
+    address: &ContentAddress,
+) -> Result<Option<Result<DerivativeManifest, ManifestFault>>, BlobError> {
+    let bytes = read_bounded(blobs, address).await?;
+    Ok(bytes.map(|bytes| parse_derivative(&bytes?)))
+}
+
+/// The bytes at `address`, unless the store's own `stat` says they are over the ceiling.
+async fn read_bounded(
+    blobs: &dyn BlobStore,
+    address: &ContentAddress,
+) -> Result<Option<Result<Vec<u8>, ManifestFault>>, BlobError> {
     let Some(stat) = blobs.stat(address).await? else {
         return Ok(None);
     };
@@ -184,10 +256,7 @@ pub async fn read(
         return Ok(Some(Err(ManifestFault::TooLarge { size: stat.size })));
     }
     let span = usize::try_from(stat.size).unwrap_or(usize::MAX);
-    let Some(bytes) = blobs.read_at(address, 0, span).await? else {
-        return Ok(None);
-    };
-    Ok(Some(parse(&bytes)))
+    Ok(blobs.read_at(address, 0, span).await?.map(Ok))
 }
 
 #[cfg(test)]

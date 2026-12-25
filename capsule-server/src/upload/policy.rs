@@ -37,8 +37,8 @@ use jiff::Timestamp;
 /// It carries two disjoint things: the **originals** a client imports, and the **derivatives**
 /// its ladder generates (every
 /// [`DerivativeFormat::STILL_DELIVERY_ORDER`](capsule_core::derivative_format::DerivativeFormat::STILL_DELIVERY_ORDER)
-/// value mapped through `mime()`, plus `video/mp4` for the H.264 baseline video preview, which
-/// the stills-only derivative set does not model). The still set is not restated here: the
+/// value mapped through `mime()`, and the video preview's `video/mp4`, segment index and segment).
+/// The set is not restated here: the
 /// [Thumbnails and Previews](../../../capsule-docs/src/content/docs/design/thumbnails.md) tier
 /// table is the closed set, `capsule_core::derivative_format` is that table as a type, and this
 /// server is a receiver that must accept every value it admits — the tests below fail the moment
@@ -60,6 +60,8 @@ pub const DEFAULT_CONTENT_TYPES: &[&str] = &[
     "image/gif",
     "image/tiff",
     "video/mp4",
+    "video/iso.segment",
+    "application/vnd.capsule.segments",
     "video/quicktime",
     "video/webm",
     "application/octet-stream",

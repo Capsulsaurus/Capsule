@@ -597,6 +597,7 @@ fn signed_derivative_at_epoch(
         generated_by_client: "capsule-core/test".into(),
         model_id: None,
         model_version: None,
+        generator: None,
         generated_at: "2026-09-02T00:00:00Z".into(),
         prior_provenance_hash: None,
         unknown: Default::default(),
@@ -915,7 +916,7 @@ fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
         "embeddings are not this reader's business until something produces them"
     );
     assert_eq!(
-        verify_still_format(&signed_derivative(
+        verify_derivative_format(&signed_derivative(
             asset_id,
             DerivativeRole::Embedding,
             "embedding/ocelia-dev/semantic-search",
@@ -1014,11 +1015,10 @@ fn a_skipped_derivative_ships_no_manifest() {
     );
 }
 
-/// The `original` sentinel has no blob, and its manifest **still ships**: it is the only way a
-/// receiver learns that a tier is the original rather than missing. Out-of-scope and rejected
-/// manifests ship nothing.
+/// The `original` sentinel is local: neither a blob nor its manifest ships. Out-of-scope and
+/// rejected manifests ship nothing either.
 #[test]
-fn the_original_sentinel_ships_its_manifest_and_no_blob() {
+fn the_original_sentinel_is_never_shipped() {
     let lib = TempDir::new().unwrap();
     let src = TempDir::new().unwrap();
     let (_album, asset_id) = library_with_a_thumbnailed_asset(&lib, &src);
@@ -1035,7 +1035,7 @@ fn the_original_sentinel_ships_its_manifest_and_no_blob() {
         &ws,
         asset_id,
         &[
-            sentinel.clone(),
+            sentinel,
             signed_derivative(
                 asset_id,
                 DerivativeRole::Embedding,
@@ -1056,11 +1056,7 @@ fn the_original_sentinel_ships_its_manifest_and_no_blob() {
         bundle.derivatives.is_empty(),
         "no tier here has bytes to ship"
     );
-    assert_eq!(
-        shipped_manifests(&bundle),
-        vec![sentinel],
-        "the sentinel's manifest ships, and only it"
-    );
+    assert_eq!(shipped_manifests(&bundle), vec![]);
 }
 
 // ─── The original as a bounded-memory source ─────────────────────────────────

@@ -37,7 +37,7 @@ use crate::problem::RetryAfterHeader;
 use crate::quota::QuotaContext;
 use crate::routes::sync::SyncTag;
 use crate::store::UserId;
-use crate::sync::reannounce::{self, Answer, MAX_REANNOUNCE_BATCH, Reannounce};
+use crate::sync::reannounce::{self, Answer, FirstReceived, MAX_REANNOUNCE_BATCH, Reannounce};
 use crate::upload::UploadContext;
 
 // ===========================================================================================
@@ -154,10 +154,12 @@ pub async fn reannounce_manifests(
 ) -> Result<Json<ReannounceResponse>, ReannounceRejection> {
     let manifests = parse(&request)?;
     let caller = UserId::new(credential.user.as_str());
+    let received = FirstReceived::default();
     let context = Reannounce {
         upload: &upload,
         attestation: &attestation,
         quotas: quota.quotas(),
+        received: &received,
         moderation: moderation.store(),
     };
 

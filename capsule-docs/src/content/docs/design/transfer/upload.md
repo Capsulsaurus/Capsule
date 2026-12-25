@@ -244,9 +244,9 @@ F2. The staged bytes are re-hashed against the declaration. A mismatch fails the
 
 F3. Envelope checks re-run before the commit against the current clock and authority, so a device revoked or an album closed since creation does not slip through.
 
-F4. A provenance blob is admitted only as the canonical encoding of a manifest that agrees with the envelope and whose device signature verifies under the key the uploader's published directory holds for an unrevoked device.
+F4. A provenance blob is admitted only as the canonical encoding of a manifest that agrees with the envelope and whose device signature verifies under the key the uploader's published directory holds for an unrevoked device. A derivative manifest is held to the same: it names the envelope's asset, and the device that generated it signed it.
 
-F5. The header of an original and of a metadata blob is compared with the manifest that names it, when the later of the two finalizes ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
+F5. The header of an original, a metadata blob or a derivative is compared with the manifest that names it, when the later of the two finalizes ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
 
 F5.1. A manifest that names a second file under a key epoch and nonce prefix its asset has used is refused with `error.upload.nonce_reused` (:rule[design/cryptography/encryption#Q4]).
 

@@ -418,6 +418,7 @@ async fn trash(fixture: &Fixture, asset: &AssetId) {
             },
             metadata: None,
             original: None,
+            releases: None,
             retention_until: Some(Timestamp::MAX),
             at: Timestamp::UNIX_EPOCH,
         })

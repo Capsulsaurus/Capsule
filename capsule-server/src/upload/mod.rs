@@ -64,6 +64,7 @@ pub mod adopt;
 pub mod advice;
 pub mod authority;
 pub mod body;
+pub mod checkpoint;
 pub mod chunk;
 pub mod driving;
 pub mod envelope;

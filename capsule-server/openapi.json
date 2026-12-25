@@ -47863,7 +47863,7 @@
               "string",
               "null"
             ],
-            "description": "The derivative's role — `thumbnail`, `preview`, or `embedding` — copied from its signed\n`DerivativeManifest.role`. **Required on a `derivative` blob and refused on every other**.\n\nThe server cannot read the signed derivative manifest (it is key-free), so the closed\nstill-format check the tier table requires of every receiver runs over this declared\npair instead. A forged pair buys nothing: the client that verifies the signed manifest\nruns the same check over the signed values."
+            "description": "The derivative's role — `thumbnail`, `preview`, or `embedding` — copied from its signed\n`DerivativeManifest.role`. **Required on a `derivative` blob and refused on every other**.\n\nThe derivative and its signed manifest arrive in either order, so the closed still-format\ncheck the tier table requires of every receiver runs over this declared pair when the\nsession opens. A forged pair buys nothing: the signed manifest is held to the same check\nwhen it finalizes, and by every client that verifies it."
           },
           "derivative_format": {
             "type": [

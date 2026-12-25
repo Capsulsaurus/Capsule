@@ -6,7 +6,7 @@
 //! [`evaluate_alerts`], [`pre_arm_deadlines`] and [`next_alert_deadline`] are free
 //! `#[uniffi::export]` functions rather
 //! than methods on
-//! [`FfiWorkspace`]. The workspace holds none of the predicate's
+//! [`FfiWorkspace`](super::FfiWorkspace). The workspace holds none of the predicate's
 //! inputs — there is no persisted last-sync instant, no client-side quota type, and no
 //! quarantine table — so a method would take the same [`FfiNotifyInput`] and then lock a mutex
 //! it never reads. The predicate is a pure function of caller-supplied state, and the boundary
@@ -21,7 +21,7 @@
 //! means a quota response has been seen.
 //!
 //! Timestamps cross as **RFC 3339 strings**, following the `changed_at` precedent on
-//! [`FfiSyncApplyOutcome`]: Kotlin and Swift each have their own
+//! [`FfiSyncApplyOutcome`](super::FfiSyncApplyOutcome): Kotlin and Swift each have their own
 //! instant type and no shared integer convention worth guessing at. A string that does not parse
 //! is [`FfiError::InvalidArgument`], never a panic.
 

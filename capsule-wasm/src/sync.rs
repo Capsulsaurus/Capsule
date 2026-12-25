@@ -100,7 +100,9 @@ impl ResyncedEntry {
         entry.head()?;
         let prior = ProvenanceRecord::decode(&self.record)
             .ok()?
-            .prior_provenance_hash?;
+            .manifest
+            .core
+            .kept_prior()?;
         Some(Walk {
             held: self.held?.hash,
             next: prior,
@@ -132,12 +134,20 @@ impl Walk {
         if self.next == self.held {
             return ControlFlow::Break(true);
         }
-        match ProvenanceRecord::decode(record).map(|record| record.prior_provenance_hash) {
-            Ok(Some(prior)) => {
+        let Ok(record) = ProvenanceRecord::decode(record) else {
+            return ControlFlow::Break(false);
+        };
+        let core = &record.manifest.core;
+        // A checkpoint stands for the held head: the server no longer has to serve it.
+        if core.follows(&self.held) {
+            return ControlFlow::Break(true);
+        }
+        match core.kept_prior() {
+            Some(prior) => {
                 self.next = prior;
                 ControlFlow::Continue(())
             }
-            Ok(None) | Err(_) => ControlFlow::Break(false),
+            None => ControlFlow::Break(false),
         }
     }
 }

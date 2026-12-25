@@ -10,7 +10,7 @@ use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::p256::MockP256Element;
 use crate::crypto::keys::{AmkVersion, HybridSigningKey, P256HybridSigningKey, Signer as _};
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
-use crate::crypto::provenance::{DerivativeCore, DerivativeRole};
+use crate::crypto::provenance::{DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeRole};
 
 const USER: u128 = 0x05E2;
 const DEVICE: u128 = 0xD1;
@@ -81,6 +81,7 @@ impl Fixture {
             generated_by_client: "capsule-cli/0.1.0".into(),
             model_id: None,
             model_version: None,
+            generator: None,
             generated_at: "2026-05-31T12:00:00Z".into(),
             prior_provenance_hash: prior,
             unknown: Default::default(),

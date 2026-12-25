@@ -30,6 +30,7 @@ use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
+use capsule_core::derivative_format::is_original_marker;
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
     DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative,
@@ -305,6 +306,10 @@ pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDeriva
     for manifest in &manifests {
         let epoch = manifest.core.amk_version.unwrap_or(AmkVersion(0));
         sealed.push((epoch, manifest.core.key_commitment));
+        if is_original_marker(manifest) {
+            // It is never sent, so a link that named it would name nothing a receiver can find.
+            continue;
+        }
         match cbor::to_canonical_vec(manifest) {
             Ok(canonical) => {
                 heads.insert(manifest.core.role, hash::hash_bytes(&canonical));

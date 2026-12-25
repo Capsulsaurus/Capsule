@@ -1027,7 +1027,7 @@ async fn apply_in(
     // Invariant 17, decided under the row lock rather than by the caller: a read-compare-write
     // above this port has a window in which two ops chain onto the same head, which is the
     // double-apply the invariant exists to catch.
-    if op.prior_provenance_hash != row.chain_head {
+    if !super::extends_chain(&row, op) {
         tracing::info!(
             asset = %op.asset_id,
             action = op.action.as_str(),
@@ -1080,6 +1080,7 @@ async fn apply_in(
     // The provenance blob is re-pointed on every op: the chain *is* a succession of manifests,
     // so the newest one is what the feed must serve.
     set_singular(&mut row, BlobRole::Provenance, &op.provenance);
+    super::release(&mut row, op);
     if let Some(metadata) = &op.metadata {
         set_singular(&mut row, BlobRole::Metadata, metadata);
     }

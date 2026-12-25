@@ -7,7 +7,8 @@ use capsule_core::crypto::keys::{
 };
 use capsule_core::crypto::primitives::CRYPTO_SUITE_ID;
 use capsule_core::crypto::provenance::{
-    ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceRecord,
+    ASSET_MANIFEST_VERSION, Action, DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeRole,
+    KeyMode, ManifestCore, ProvenanceRecord,
 };
 
 use super::*;
@@ -96,6 +97,7 @@ fn core() -> ManifestCore {
         action: Action::Create,
         prior_provenance_hash: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: None,
     }
@@ -379,4 +381,126 @@ fn each_reject_has_a_stable_name() {
     unique.sort_unstable();
     unique.dedup();
     assert_eq!(unique.len(), names.len());
+}
+
+fn derivative_core() -> DerivativeCore {
+    DerivativeCore {
+        version: DERIVATIVE_MANIFEST_VERSION.into(),
+        crypto_suite_id: CRYPTO_SUITE_ID,
+        protocol_version: Some(PROTOCOL.to_owned()),
+        // Neither its epoch nor its time is the envelope's.
+        amk_version: Some(AmkVersion(7)),
+        source_asset_id: id(ASSET),
+        role: DerivativeRole::Preview,
+        format: "image/jxl".into(),
+        ciphertext_hash: Hash32([0x33; 32]),
+        nonce_prefix: [1; 7],
+        plaintext_size: 1,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
+        generated_by_device: id(ORIGIN),
+        generated_by_client: "capsule-cli/0.1.0".into(),
+        model_id: None,
+        model_version: None,
+        generator: None,
+        generated_at: "2026-07-01T00:00:00Z".into(),
+        prior_provenance_hash: None,
+        unknown: Default::default(),
+    }
+}
+
+fn derivative_blob(core: DerivativeCore, signer: &HybridSigningKey) -> Vec<u8> {
+    let manifest = core.sign(signer, signer).expect("a software key signs");
+    capsule_core::cbor::to_canonical_vec(&manifest).expect("a manifest encodes")
+}
+
+fn check_derivative(bytes: &[u8], directory: Option<&DeviceDirectory>) -> Result<(), SignerReject> {
+    check_signed_derivative(bytes, &envelope_for(&core()), &UserId::new(USER), directory)
+        .map(|_| ())
+}
+
+#[test]
+fn a_derivative_manifest_is_admitted_under_its_generating_device() {
+    let own = derivative_blob(derivative_core(), &origin_key());
+    assert_eq!(check_derivative(&own, Some(&directory())), Ok(()));
+
+    // Another device of the account may generate a derivative of the asset later.
+    let mut core = derivative_core();
+    core.generated_by_device = id(DELEGATE);
+    let later = derivative_blob(core, &delegate_key());
+    assert_eq!(check_derivative(&later, Some(&directory())), Ok(()));
+}
+
+#[test]
+fn a_derivative_manifest_is_refused_by_the_first_thing_that_is_wrong() {
+    let bytes = derivative_blob(derivative_core(), &origin_key());
+    assert_eq!(
+        check_derivative(&bytes, None),
+        Err(SignerReject::NoDirectory)
+    );
+    assert_eq!(
+        check_derivative(&bytes, Some(&directory_of(OTHER_USER, false))),
+        Err(SignerReject::NoDirectory)
+    );
+    assert_eq!(
+        check_derivative(&bytes, Some(&directory_of(USER, true))),
+        Err(SignerReject::Revoked)
+    );
+    let forged = derivative_blob(derivative_core(), &delegate_key());
+    assert_eq!(
+        check_derivative(&forged, Some(&directory())),
+        Err(SignerReject::BadSignature)
+    );
+    // The signed `null` of an unset field, spelled another way.
+    let mut respelled = bytes.clone();
+    let null = respelled
+        .iter()
+        .position(|byte| *byte == 0xF6)
+        .expect("the manifest spells some field null");
+    respelled[null] = 0xF7;
+    assert_eq!(
+        check_derivative(&respelled, Some(&directory())),
+        Err(SignerReject::NotCanonical)
+    );
+    assert_eq!(
+        check_derivative(&blob(core(), &origin_key()), Some(&directory())),
+        Err(SignerReject::NotAManifest(ManifestFault::Undecodable)),
+        "an asset's record is not a derivative's manifest"
+    );
+
+    type Mutation = fn(&mut DerivativeCore);
+    let cases: [(SignerReject, Mutation); 6] = [
+        (SignerReject::EnvelopeDisagrees("file_id"), |core| {
+            core.source_asset_id = id(DELEGATE);
+        }),
+        (SignerReject::EnvelopeDisagrees("crypto_suite_id"), |core| {
+            core.crypto_suite_id = 2;
+        }),
+        (
+            SignerReject::EnvelopeDisagrees("protocol_version"),
+            |core| {
+                core.protocol_version = Some("2026-05-30".into());
+            },
+        ),
+        (
+            SignerReject::NotAManifest(ManifestFault::Structural),
+            |core| core.amk_version = None,
+        ),
+        (
+            SignerReject::NotAManifest(ManifestFault::UnknownFormat),
+            |core| core.format = "image/jpeg".into(),
+        ),
+        (
+            SignerReject::NotAManifest(ManifestFault::UnknownFormat),
+            |core| core.format = "original".into(),
+        ),
+    ];
+    for (reject, mutate) in cases {
+        let mut core = derivative_core();
+        mutate(&mut core);
+        assert_eq!(
+            check_derivative(&derivative_blob(core, &origin_key()), Some(&directory())),
+            Err(reject)
+        );
+    }
 }

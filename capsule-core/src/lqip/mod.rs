@@ -16,7 +16,7 @@
 //! for `wasm32-unknown-unknown` (chromahash has zero runtime dependencies and ships a
 //! `simd128` backend). The one part that cannot be unconditional is the bridge to the sidecar
 //! record, because `crate::sidecar` is itself `native`-gated; that lives in
-//! [`sidecar`](crate::lqip::sidecar), behind the same gate, over this same encoder.
+//! [`sidecar`], behind the same gate, over this same encoder.
 //!
 //! # The contract
 //!
@@ -39,9 +39,9 @@
 //!
 //! # Versioned fallback
 //!
-//! [`LQIP_FORMAT_V1`](crate::lqip::LQIP_FORMAT_V1) tags the payload inside the sidecar. A reader
+//! [`LQIP_FORMAT_V1`] tags the payload inside the sidecar. A reader
 //! that does not recognize the version — or that holds bytes `from_bytes` rejects — paints the
-//! solid `dominant_color` fill instead of misrendering (see [`render`](crate::lqip::render)).
+//! solid `dominant_color` fill instead of misrendering (see [`render`]).
 //! That is the mechanism that makes a future chromahash revision a versioned change rather than a
 //! silent break, and it is also what makes any stale non-chromahash payload degrade to a flat
 //! colour rather than to noise.

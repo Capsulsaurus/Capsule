@@ -65,7 +65,7 @@ T2. An album keeps deleted photos for 30 days by default, or for the longer time
 
 T3. The server refuses a hard purge before the deadline, whatever its configuration, and never purges a delete that carries none.
 
-T4. Only a `trash-restore`, or a signed `delete` of the asset's creator or the album's owner that ends sooner, changes when a purge is due. A delete by anyone else has at least its album's window (:rule[design/authorization#D4]).
+T4. Only a `trash-restore`, or a signed `delete` of the asset's creator or the album's owner that ends sooner, changes when a purge is due. A delete by anyone else has at least its album's window (:rule[design/authorization#D4]). A checkpoint that replaced a restore counts as it, on a server that had not seen the restore (:rule[design/filesystem/server#U4]).
 
 T5. A restore before the deadline recovers the asset and appends a record. The delete stays in the chain.
 

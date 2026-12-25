@@ -91,17 +91,21 @@ extension FFISyncDriverFixture {
         }
 
         @Test("a page whose apply fails partway is not kept, and lists nothing as indexed")
-        func failedApplyKeepsNothingOfItsPage() async throws {
+        func failedApplyKeepsNothingOfItsPage() async {
+            let entries = [entry(assetA, record: Data([1]), kind: .updated), entry(assetB, record: Data([2]), metadata: true)]
             let verbs = ScriptedVerbs(
-                pages: [.success(page([entry(assetA, record: Data([1])), entry(assetB, record: Data([2]))], next: Data([1])))],
-                openings: [Data([2]): .refused(outcome: .pending(reason: "AmkNotYetLocal"))]
+                pages: [.success(page(entries, next: Data([1])))],
+                chainHeads: [assetA: Data([0])],
+                metadataFailure: FfiError.Fetch(code: nil, detail: "unreachable")
             )
             let store = MemoryStore()
             let sink = DrainSink()
 
-            await #expect(throws: FFISyncError.pending(assetID: assetB, reason: "AmkNotYetLocal")) {
+            await #expect(throws: FfiError.self) {
                 try await driver(verbs, store: store, sink: sink).sync()
             }
+
+            #expect(verbs.applies.count == 1)
 
             #expect(store.state == nil)
             #expect(store.saves == 0)
@@ -211,7 +215,7 @@ extension FFISyncDriverFixture {
         @Test(
             "an applied entry whose original does not open is quarantined and writes nothing",
             arguments: [
-                FfiOpenedOriginal.undecryptable(facts: facts(Data([1]), metadata: metadataFacts)),
+                FfiOpenedOriginal.undecryptable(facts: facts(Data([1]), metadata: metadataFacts), state: .sealedBad),
                 FfiOpenedOriginal.digestMismatch(facts: facts(Data([1]), metadata: metadataFacts)),
             ]
         )
@@ -333,7 +337,7 @@ extension FFISyncDriverFixture {
         }
 
         @Test("a page that claims more without advancing the cursor stops the drain")
-        func stalledCursorStops() async throws {
+        func stalledCursorStops() async {
             let verbs = ScriptedVerbs(pages: [.success(page([], next: Data(), more: true))])
 
             await #expect(throws: FeedDrainError.cursorStalled) {

@@ -30,35 +30,35 @@ pub mod drop;
 /// Always compiled: pure over its two traits, no native deps.
 pub mod ambient;
 
-/// Share-link generation, encapsulation crypto, and the recipient-side [`sharing::ShareReader`]
-/// path. Always compiled: it depends only on `cbor` + `crypto`, both of which
-/// target `wasm32-unknown-unknown`, so the browser share viewer (via `capsule-wasm`) can unwrap
-/// a link client-side. The native issuer (`ShareLinkIssuer` on `capsule-library`'s `Workspace`)
-/// is not needed in the browser; only the pure crypto + recipient-open path is.
+// Share-link generation, encapsulation crypto, and the recipient-side `sharing::ShareReader`
+// path. Always compiled: it depends only on `cbor` + `crypto`, both of which
+// target `wasm32-unknown-unknown`, so the browser share viewer (via `capsule-wasm`) can unwrap
+// a link client-side. The native issuer (`ShareLinkIssuer` on `capsule-library`'s `Workspace`)
+// is not needed in the browser; only the pure crypto + recipient-open path is.
 pub mod sharing;
 
-/// Client build identification — the `client_version` / `generated_by_client` grammar and the
-/// build-embedded git commit. Always compiled: pure string formatting, no native deps.
+// Client build identification — the `client_version` / `generated_by_client` grammar and the
+// build-embedded git commit. Always compiled: pure string formatting, no native deps.
 pub mod client_build;
 
 /// The file extension an original is named by for its sidecar `content_type` — the one table
 /// the library's adoption and a restore share. Always compiled: a pure string table.
 pub mod content_type;
 
-/// The closed set of still-derivative formats and the structural check over it — the tier
-/// table's format column as a type. Always compiled, and for the same reason [`lqip`] is: the
-/// crates that *receive* a `DerivativeManifest` (`capsule-server`, `capsule-wasm`) build with
-/// `default-features = false`, so a check they cannot link is a check that never runs. Depends
-/// only on [`crypto::provenance`]. The one public path to its items: `media` does not
-/// re-export them.
+// The closed set of still-derivative formats and the structural check over it — the tier
+// table's format column as a type. Always compiled, and for the same reason `lqip` is: the
+// crates that *receive* a `DerivativeManifest` (`capsule-server`, `capsule-wasm`) build with
+// `default-features = false`, so a check they cannot link is a check that never runs. Depends
+// only on `crypto::provenance`. The one public path to its items: `media` does not
+// re-export them.
 pub mod derivative_format;
 
-/// LQIP — the chromahash placeholder carried in the signed sidecar's `lqip` field.
-/// Always compiled, and deliberately so: the placeholder is produced by the import pipeline,
-/// read by the apps through the FFI crates, and read by the browser through `capsule-wasm`, so
-/// there is exactly one implementation and every surface links it. `chromahash` has zero
-/// runtime dependencies and targets `wasm32-unknown-unknown`. The one `native`-gated part is
-/// [`lqip::sidecar`], because [`sidecar`] itself is.
+// LQIP — the chromahash placeholder carried in the signed sidecar's `lqip` field.
+// Always compiled, and deliberately so: the placeholder is produced by the import pipeline,
+// read by the apps through the FFI crates, and read by the browser through `capsule-wasm`, so
+// there is exactly one implementation and every surface links it. `chromahash` has zero
+// runtime dependencies and targets `wasm32-unknown-unknown`. The one `native`-gated part is
+// `lqip::sidecar`, because `sidecar` itself is.
 pub mod lqip;
 
 // The metadata document, what search compares, and the values both are made of: pure, and what
@@ -93,11 +93,11 @@ pub mod exif;
 pub mod federation;
 #[cfg(feature = "native")]
 pub mod import;
-/// Still decode, orientation, metadata normalisation and derivative generation over
-/// `rawshift-image` (`media` feature, implied by `native`). Feature-gated
-/// rather than `native`-gated so the codec stack is one manifest edit away from being dropped
-/// from a size-constrained build, and so the `wasm32-unknown-unknown` sealing surface provably
-/// does not link it. See [`media`].
+// Still decode, orientation, metadata normalisation and derivative generation over
+// `rawshift-image` (`media` feature, implied by `native`). Feature-gated
+// rather than `native`-gated so the codec stack is one manifest edit away from being dropped
+// from a size-constrained build, and so the `wasm32-unknown-unknown` sealing surface provably
+// does not link it. See `media`.
 #[cfg(feature = "media")]
 pub mod media;
 #[cfg(feature = "native")]

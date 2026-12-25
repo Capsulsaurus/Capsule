@@ -384,7 +384,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
     // And one whose derivative manifest the delegate signed itself.
     let thumbnail = b"a thumbnail".to_vec();
     let foreign = HybridSigningKey::from_seed64(&[0xDE; 64]);
-    let derivative = DerivativeCore {
+    let core = DerivativeCore {
         version: "derivative-manifest/v1".into(),
         crypto_suite_id: fixture.bundle.crypto_suite_id,
         protocol_version: Some(fixture.bundle.protocol_version.clone()),
@@ -401,12 +401,12 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
         generated_by_client: "capsule-cli/0.1.0".into(),
         model_id: None,
         model_version: None,
+        generator: None,
         generated_at: fixture.bundle.timestamp.clone(),
         prior_provenance_hash: None,
         unknown: Default::default(),
-    }
-    .sign(&foreign, &foreign)
-    .expect("signs");
+    };
+    let derivative = core.clone().sign(&foreign, &foreign).expect("signs");
     let forged = edited(&sealed.contents, |h| {
         append_member(
             h,
@@ -417,6 +417,28 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
         append_member(h, BlobRole::Derivative, "image/jxl", thumbnail.clone());
     });
     assert!(tampered(fixture.verify(&forged)));
+
+    // The origin's own signature admits a thumbnail, and not the marker it keeps to itself.
+    for (format, admitted) in [("image/jxl", true), ("original", false)] {
+        let signed = DerivativeCore {
+            format: format.into(),
+            ..core.clone()
+        }
+        .sign(
+            fixture.workspace.device_signer(),
+            fixture.workspace.device_signer(),
+        )
+        .expect("signs");
+        let handed = edited(&sealed.contents, |h| {
+            append_member(
+                h,
+                BlobRole::DerivativeManifest,
+                "application/octet-stream",
+                cbor::to_canonical_vec(&signed).expect("encodes"),
+            );
+        });
+        assert_eq!(!tampered(fixture.verify(&handed)), admitted, "{format}");
+    }
 }
 
 #[test]

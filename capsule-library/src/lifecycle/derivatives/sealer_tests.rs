@@ -36,7 +36,7 @@ fn existing_derivatives_reports_every_persisted_sealing() {
     let device = HybridSigningKey::from_seed_bytes(&[31; 32], &[32; 32]);
     let write = HybridSigningKey::from_seed_bytes(&[33; 32], &[34; 32]);
 
-    let manifest = |role, prefix: [u8; 7]| {
+    let manifest = |role, format: &str, prefix: [u8; 7]| {
         DerivativeCore {
             version: DERIVATIVE_MANIFEST_VERSION.into(),
             crypto_suite_id: CRYPTO_SUITE_ID,
@@ -44,7 +44,7 @@ fn existing_derivatives_reports_every_persisted_sealing() {
             amk_version: Some(AmkVersion(1)),
             source_asset_id: asset_id,
             role,
-            format: "image/jxl".into(),
+            format: format.into(),
             ciphertext_hash: hash::hash_bytes(b"bytes"),
             nonce_prefix: prefix,
             plaintext_size: 1,
@@ -54,6 +54,7 @@ fn existing_derivatives_reports_every_persisted_sealing() {
             generated_by_client: "capsule-core/test".into(),
             model_id: None,
             model_version: None,
+            generator: None,
             generated_at: "2026-09-02T00:00:00Z".into(),
             prior_provenance_hash: None,
             unknown: Default::default(),
@@ -62,8 +63,13 @@ fn existing_derivatives_reports_every_persisted_sealing() {
         .expect("signing")
     };
     let manifests = vec![
-        manifest(DerivativeRole::Thumbnail, [1, 1, 1, 1, 1, 1, 1]),
-        manifest(DerivativeRole::Preview, [2, 2, 2, 2, 2, 2, 2]),
+        manifest(
+            DerivativeRole::Thumbnail,
+            "image/jxl",
+            [1, 1, 1, 1, 1, 1, 1],
+        ),
+        manifest(DerivativeRole::Preview, "image/jxl", [2, 2, 2, 2, 2, 2, 2]),
+        manifest(DerivativeRole::Thumbnail, "original", [3, 3, 3, 3, 3, 3, 3]),
     ];
     fs::write(
         dir.path()
@@ -73,7 +79,12 @@ fn existing_derivatives_reports_every_persisted_sealing() {
     .unwrap();
 
     let existing = existing_derivatives(dir.path(), asset_id);
-    let sealed = [1, 2].map(|n| (AmkVersion(1), Hash32([n; 32])));
+    let sealed = [1, 2, 3].map(|n| (AmkVersion(1), Hash32([n; 32])));
     assert_eq!(existing.sealed, sealed);
     assert_eq!(existing.heads.len(), 2, "and both roles have a chain head");
+    assert_eq!(
+        existing.heads[&DerivativeRole::Thumbnail],
+        manifests[0].link_hash(),
+        "the marker is never sent, so no link names it"
+    );
 }

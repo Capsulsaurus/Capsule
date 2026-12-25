@@ -496,6 +496,60 @@ fn a_metadata_blob_other_than_the_committed_one_is_refused() {
     );
 }
 
+/// A peer may hold a marker from before senders kept it back. The entry is taken without it.
+#[test]
+fn a_pulled_derivative_marker_is_left_out_and_the_entry_stands() {
+    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::provenance::{
+        DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeRole,
+    };
+
+    let key = HybridSigningKey::from_seed64(&[1; 64]);
+    let derivative = |format: &str| {
+        let core = DerivativeCore {
+            version: DERIVATIVE_MANIFEST_VERSION.into(),
+            crypto_suite_id: 1,
+            protocol_version: None,
+            amk_version: None,
+            source_asset_id: asset(1),
+            role: DerivativeRole::Thumbnail,
+            format: format.into(),
+            ciphertext_hash: original(),
+            nonce_prefix: [0; 7],
+            plaintext_size: 1,
+            key_commitment: Hash32([0; 32]),
+            chunk_root: Hash32([0; 32]),
+            generated_by_device: uuid::Uuid::from_u128(8),
+            generated_by_client: String::new(),
+            model_id: None,
+            model_version: None,
+            generator: None,
+            generated_at: String::new(),
+            prior_provenance_hash: None,
+            unknown: Default::default(),
+        };
+        capsule_core::cbor::to_canonical_vec(&core.sign(&key, &key).expect("signs"))
+            .expect("encodes")
+    };
+    let thumbnail = derivative("image/avif");
+    let mut served = entry(asset(1), 1, "created", Some(&create(1)));
+    served["derivative_manifests"] = serde_json::json!([
+        BASE64.encode(derivative("original")),
+        BASE64.encode(&thumbnail)
+    ]);
+
+    let screened = screen(
+        page(vec![served], "c", false),
+        &PulledAlbum::default(),
+        &established(),
+    )
+    .expect("the entry is sound");
+    assert_eq!(
+        screened.page.entries[0].derivative_manifests,
+        vec![thumbnail]
+    );
+}
+
 #[test]
 fn derivative_manifests_are_bounded_and_must_decode() {
     let bytes = create(1);

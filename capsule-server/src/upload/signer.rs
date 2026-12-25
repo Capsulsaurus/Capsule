@@ -1,6 +1,7 @@
-//! The signer check: a provenance blob is admitted only as a manifest its signer signed.
+//! The signer check: a provenance blob, or a derivative manifest, is admitted only as a manifest
+//! its signer signed.
 //!
-//! # Why the write path decodes this one blob
+//! # Why the write path decodes these blobs
 //!
 //! The rest of the upload surface is key-free: it validates the envelope projection a client
 //! declared ([`super::envelope`]) and stores bytes it never opens. That is enough while the
@@ -38,20 +39,30 @@
 //! device this directory does not list); a revoked device fails 3; a delegate that altered a
 //! byte of the manifest fails 3, and one that swapped the envelope fails 2.
 //!
+//! # A derivative manifest
+//!
+//! [`check_signed_derivative`] makes the same admission for a `derivative_manifest` blob, whose
+//! signed core says less: it names its source asset, its epoch and the device that generated it,
+//! and neither an album nor an account. So 2 becomes the asset, the suite and the protocol date,
+//! and 3 judges the generating device by the uploader's directory in force. Its epoch and its time
+//! are its own and are compared with nothing: a derivative may be made after the asset it belongs
+//! to, under a later epoch.
+//!
 //! [Peering § Delegation]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/peering.md#delegation
 //! [Transfer — Upload]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/transfer/upload.md#quota-and-permissions
 
 use capsule_core::crypto::keys::DeviceDirectory;
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceRecord};
+use capsule_core::crypto::provenance::{AssetManifest, DerivativeManifest, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::verify_device_signature;
+use capsule_core::crypto::verify_derivative::verify_derivative_device_signature;
 use uuid::Uuid;
 
 use super::authority::{DeviceFault, DeviceInForce};
 use super::envelope::{GateReject, ManifestEnvelope};
-use crate::ledger::manifest::{ManifestFault, parse_valid};
+use crate::ledger::manifest::{ManifestFault, parse_valid, parse_valid_derivative};
 use crate::store::UserId;
 
-/// Why a provenance blob was not admitted as its signer's manifest.
+/// Why a signed manifest's blob was not admitted as its signer's.
 ///
 /// Finer than the wire answer, which is one `error.upload.envelope_rejected` for all of them:
 /// the variant is the operator's log line ([`Self::as_str`]), and [`Self::gate`] is what the
@@ -59,12 +70,12 @@ use crate::store::UserId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SignerReject {
     /// The bytes are not a manifest this build can verify.
-    #[error("the provenance blob is not a verifiable manifest: {0}")]
+    #[error("the blob is not a verifiable manifest: {0}")]
     NotAManifest(ManifestFault),
     /// The bytes decode, but are not the canonical encoding of what they decode to. The signed
     /// values may be intact, yet the chain head is the hash of the bytes, so a re-spelling would
     /// leave the server holding a head the signer's next record does not chain onto.
-    #[error("the provenance blob is not canonically encoded")]
+    #[error("the manifest is not canonically encoded")]
     NotCanonical,
     /// The signed manifest disagrees with the envelope the session was opened under. Carries
     /// the field.
@@ -138,6 +149,59 @@ pub fn check_signed_manifest(
     }
     verify_device_signature(&manifest, directory).map_err(|reason| {
         tracing::debug!(?reason, "the manifest's device signature was refused");
+        SignerReject::BadSignature
+    })?;
+    Ok(manifest)
+}
+
+/// Admit `bytes` — a `derivative_manifest` blob's exact bytes — only as a manifest for the asset
+/// `envelope` names, signed by a device `uploader`'s published `directory` lists and has not
+/// revoked.
+///
+/// # Errors
+///
+/// The [`SignerReject`] naming the first check that failed.
+pub fn check_signed_derivative(
+    bytes: &[u8],
+    envelope: &ManifestEnvelope,
+    uploader: &UserId,
+    directory: Option<&DeviceDirectory>,
+) -> Result<DerivativeManifest, SignerReject> {
+    let manifest = parse_valid_derivative(bytes).map_err(SignerReject::NotAManifest)?;
+    if !capsule_core::cbor::to_canonical_vec(&manifest).is_ok_and(|encoded| encoded == bytes) {
+        return Err(SignerReject::NotCanonical);
+    }
+    let core = &manifest.core;
+    for (holds, field) in [
+        (
+            same_uuid(&envelope.file_id, core.source_asset_id),
+            "file_id",
+        ),
+        (
+            core.crypto_suite_id == envelope.crypto_suite_id,
+            "crypto_suite_id",
+        ),
+        (
+            core.protocol_version.as_ref() == Some(&envelope.protocol_version),
+            "protocol_version",
+        ),
+    ] {
+        if !holds {
+            return Err(SignerReject::EnvelopeDisagrees(field));
+        }
+    }
+    let directory = directory
+        .filter(|directory| directory.core.user_id.to_string() == uploader.as_str())
+        .ok_or(SignerReject::NoDirectory)?;
+    if DeviceInForce::judge(Some(directory), core.generated_by_device) == Err(DeviceFault::Revoked)
+    {
+        return Err(SignerReject::Revoked);
+    }
+    verify_derivative_device_signature(&manifest, directory).map_err(|reason| {
+        tracing::debug!(
+            ?reason,
+            "the derivative manifest's device signature was refused"
+        );
         SignerReject::BadSignature
     })?;
     Ok(manifest)

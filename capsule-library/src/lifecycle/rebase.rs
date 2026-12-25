@@ -68,11 +68,11 @@ impl Workspace {
             tracing::warn!(why, "rebase: the held chain stands");
             Ok(None)
         };
-        let base = accepted.first().and_then(|r| r.prior_provenance_hash);
+        let first = accepted.first().map(|record| &record.manifest.core);
         let records = held.chain.records();
         let Some(shared) = records
             .iter()
-            .position(|r| Some(r.record_hash()) == base)
+            .rposition(|r| first.is_some_and(|first| first.follows(&r.record_hash())))
             .map(|position| position + 1)
         else {
             return refused("the record names a prior this device does not hold");
@@ -94,12 +94,12 @@ impl Workspace {
             return refused("the album or the original is another");
         }
 
-        let mut chain = ProvenanceChain::new();
-        for record in kept.iter().cloned().chain(accepted) {
-            chain
-                .append(record)
-                .map_err(|e| LifecycleError::Cbor(format!("accepted chain: {e}")))?;
-        }
+        let chain = match ProvenanceChain::of(kept.iter().cloned().chain(accepted)) {
+            Ok(chain) => chain,
+            Err(error) => {
+                return refused(&format!("the accepted records do not follow it: {error}"));
+            }
+        };
         // The accepted sidecar: the entry's, or the live one an earlier record binds.
         let Some((position, binding)) = chain
             .records()
@@ -118,7 +118,8 @@ impl Workspace {
                     return refused("the accepted metadata is not here");
                 }
             };
-        if too_deep(&sidecar, position as u64 + 1).is_some() {
+        let depth = chain.depth_of(position).unwrap_or(0);
+        if too_deep(&sidecar, depth).is_some() {
             return refused("the accepted metadata is deeper than its record");
         }
         let trashing = own
@@ -135,8 +136,8 @@ impl Workspace {
             });
         Ok(Some(Accepted {
             fork: Fork {
-                shared: shared as u64,
-                accepted: chain.records().len() as u64,
+                shared: held.chain.depth_of(shared - 1).unwrap_or(0),
+                accepted: chain.depth(),
                 device,
             },
             had_own: !own.is_empty(),
@@ -253,7 +254,7 @@ impl Workspace {
             head = record.record_hash();
             records.push(record);
         }
-        if record.prior_provenance_hash != Some(head) {
+        if !record.manifest.core.follows(&head) {
             tracing::warn!("sync-adopt: the entry does not follow the fetched history");
             return diverged(facts);
         }

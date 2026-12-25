@@ -63,6 +63,7 @@ fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestC
         prior_provenance_hash: Some(Hash32([2; 32])),
         retention_until: retention_until.map(str::to_string),
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
     }
 }

@@ -61,7 +61,7 @@ A key that is present and null signs differently from one that is absent. The ru
 
 W1. `prior_provenance_hash` and `retention_until` encode as a present `null` when unset. So do a derivative's `model_id` and `model_version`, and its `prior_provenance_hash`.
 
-W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `sealed_epoch`, `departed`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version` and `protocol_version`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
+W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `sealed_epoch`, `departed`, `metadata_blob_hash`, `upgraded_from` and `checkpoint`, and a derivative's `amk_version`, `protocol_version` and `generator`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
 
 W3. A key the reader does not know is kept verbatim, re-emitted canonically beside the known ones, and covered by both signatures. A record that only adds a key verifies on an older reader, and stripping the key breaks it ([](/design/versioning/#system-invariants), 2).
 
@@ -108,7 +108,41 @@ C3. A chain starts with exactly one `create`, and each later record names the ha
 
 C4. Clients keep the verified head. Every record of the chain is verified again on a restore.
 
-C5 (planned #1479). A signed checkpoint lets the server release superseded records ([](/design/filesystem/server/#uniform-opaque-blobs)). Until its form, its signer and its checks are fixed, a superseded record is released only by a purge.
+C5. A checkpoint also follows every record it stands for ([](#checkpoints)). A reader that lacks some of them, or all, goes from the last record it holds to the checkpoint.
+
+:::
+
+### Checkpoints
+
+An album edited every day grows a chain that each new device has to fetch and verify whole. A checkpoint ends that: it is an ordinary edit that also says which records before it nobody needs any more.
+
+```text
+checkpoint = { after, replaced }      a signed field of a `metadata-update`
+after      = hash of the record before the run, which is kept
+replaced   = hashes of the run, oldest first; the last is `prior_provenance_hash`
+```
+
+::source{file="capsule-core/src/crypto/provenance/checkpoint.rs" symbol="Checkpoint"}
+
+It is a field and not an action, so the update that carries it seals the live metadata again, and the newest sidecar stays bound to a kept record. A client older than the field reads an ordinary edit.
+
+:::rules[Checkpoints]{complete}
+
+K1. `replaced` holds 1 to 4096 hashes, none twice and none equal to `after`, and ends at the record's own prior. The field on another action, a third key in it, or another shape is a structural error.
+
+K2. A checkpoint stands only for a `metadata-update`, a `delete` or a `trash-restore`. The `create`, a `replace`, a derivative record, an earlier checkpoint and a record of a version the reader does not implement are kept for good, and `after` names one of these.
+
+K3. Only the account whose device signed the `create` signs one. A write key of a shared album is not enough.
+
+K4. None is made of an asset in the trash: the open `delete` is what its window and its purge are read from.
+
+K5. The records a reader holds after `after` must be the start of `replaced`, in order. One that is missing from the list, or listed elsewhere, refuses the checkpoint, so it cannot hide an edit from a device that saw it. A reader that never saw the run learns from the signed list how many records there were and their hashes, and not what they said.
+
+K6. A record's position counts the replaced records too, so an edit made after a checkpoint still ranks after every edit before it ([](/design/metadata/merge/#register-order)).
+
+K7. The owner's client puts one on the first edit after more than 64 replaceable records since the last kept one. It goes on keeping the records it holds. Two devices that each make one at once are ordinary concurrent edits: the server takes the first, and the second device makes its edit again on it.
+
+K8. The server releases records only on a checkpoint whose device signature it has checked, and only the ones it held and could read when it judged it (:rule[design/filesystem/server#U5]). A client that keeps no chain judges a checkpoint from the `create`, never from the head it verified before.
 
 :::
 
@@ -122,7 +156,7 @@ A1. The attacker can append.
 
 A2. It cannot rewrite a past record, which needs a signature of the device that signed it. Whoever also holds the past keys of those devices can.
 
-A3. It cannot remove a record, because the successors carry its hash.
+A3. It cannot remove a record a reader holds, because the successors carry its hash. With a device key of the owner it can make a checkpoint, and the server then releases edits, deletes and restores for good. The checkpoint still lists their hashes, so what is gone is their content and not that they were there.
 
 :::
 
@@ -150,7 +184,7 @@ S1. A client's copy, beside the asset and kept after a hard delete as a tombston
 
 S2. The server reads the prior hash, the action and the retention time, to enforce the chain's advance and the purge floor without a key ([](/design/threat-model/validation/#server-side-validation-invariants)).
 
-S3. No interface overwrites or deletes a record. The action set has no such action, and a write that does not advance the chain is refused.
+S3. No interface overwrites or deletes a record. The action set has no such action, and a write that does not advance the chain is refused. A checkpoint is the one write that lets the server release records, and it advances the chain.
 
 :::
 
@@ -164,7 +198,7 @@ A thumbnail is what people look at, so replacing one is as good as replacing the
 
 D1. A derivative manifest is signed like an asset manifest, with both signatures, and names the source asset and the role. A valid one for another asset is refused.
 
-D2 (planned #1499). `role` is `thumbnail`, `preview` or `embedding`, and `format` is a closed set. The format `original` means that the tier is the original itself. It is local, has no blob, and is never sent and never accepted from a peer ([](/design/thumbnails/#derivative-provenance)). The role set is enforced today, and the refusal of `original` is not.
+D2. `role` is `thumbnail`, `preview` or `embedding`, and `format` is a closed set. The format `original` means that the tier is the original itself. It is local, has no blob, and is never sent and never accepted from a peer ([](/design/thumbnails/#derivative-provenance)).
 
 D3. Every real write carries `amk_version` and `protocol_version`. They are absent only in fixtures older than the fields.
 
@@ -174,31 +208,31 @@ D5. A receiver walks a role's chain from its start. A refused or forked link sto
 
 D6. The manifest travels as a blob of its own, served verbatim. Only it has the prefix and epoch that open the derivative.
 
-D7 (planned #1363). The server verifies a derivative manifest's device signature at finalize, as it does an asset's.
+D7. The server admits a derivative manifest at finalize only for the session's asset and under the device signature of an unrevoked device in the uploader's directory, as it does an asset's. Its epoch and time are its own, because a derivative may be made long after its photo.
 
 :::
 
 ## Failure Modes
 
-| Failure                                     | Contained by                                                                | Outcome                                  |
-| ------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------- |
-| An old, valid manifest is served again      | The chain, at client and server                                             | Quarantine                               |
-| A suite is downgraded                       | Both signatures                                                             | Quarantine                               |
-| A derivative is poisoned                    | Its chain and signatures                                                    | Refused. The existing derivative is kept |
-| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement), planned | Refused at upload                        |
+| Failure                                     | Contained by                                                       | Outcome                                  |
+| ------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------- |
+| An old, valid manifest is served again      | The chain, at client and server                                    | Quarantine                               |
+| A suite is downgraded                       | Both signatures                                                    | Quarantine                               |
+| A derivative is poisoned                    | Its chain and signatures                                           | Refused. The existing derivative is kept |
+| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement) | Refused at upload                        |
 
 ## Validation
 
 - Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `a_replace_never_carries_a_wrapped_file_key`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
 - Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `only_the_create_introduces_a_wrapped_file_key`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`. A synced chain that changes its file key (:rule[M6]): `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_chain_that_changes_its_file_key_is_refused`. The epoch of the file key (:rule[M9]): `provenance/record/tests.rs::a_later_record_keeps_the_epoch_of_the_file_key`, `capsule-library/src/lifecycle/provenance/tests.rs::an_older_asset_is_still_changed_after_a_rotation`, `capsule-library/src/lifecycle/sharing/tests.rs::a_link_opens_a_file_whose_record_is_of_a_later_epoch`.
+- Checkpoints: `capsule-core/src/crypto/provenance/checkpoint/tests.rs::a_checkpoint_follows_whatever_part_of_its_run_is_held`, `a_held_record_the_checkpoint_leaves_out_refuses_it`, `only_the_assets_owner_signs_one`, `a_kept_record_is_never_replaced`, `an_asset_in_the_trash_is_not_checkpointed`, `a_checkpoint_is_due_after_a_long_run`, `a_malformed_checkpoint_breaks_the_structure`. Between devices: `capsule-library/src/lifecycle/rebase/tests.rs::a_device_that_never_saw_the_replaced_records_adopts_the_checkpoint`, `a_device_behind_a_checkpoint_keeps_its_own_edit`, `two_checkpoints_at_once_leave_one`, `a_checkpoint_over_a_held_delete_leaves_the_asset_live`. A client without a chain: `capsule-cli/src/syncverify/tests.rs::a_checkpoint_after_the_verified_head_is_judged_from_the_create`. The server: `capsule-server/tests/ops.rs::a_checkpoint_releases_records_only_on_the_owners_signature`, `a_checkpoint_over_a_lost_record_is_taken_and_edits_go_on`, `capsule-server/src/sync/reannounce/tests.rs::a_checkpoint_is_judged_against_the_records_held`.
 - Unknown keys: `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
-- Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`.
+- Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`. The server's check (:rule[D7]): `capsule-server/tests/upload.rs::a_derivative_manifest_is_admitted_only_under_its_signers_key`, `a_derivative_manifest_of_a_device_revoked_since_creation_is_refused`, `a_derivative_manifest_is_never_adopted_across_assets`.
 - Legacy: `verify_asset/tests.rs::a_forged_device_sig_is_not_diagnosed_as_legacy`.
 - The server refuses another encoding: `capsule-server/src/upload/signer/tests.rs::a_re_encoding_that_decodes_to_the_same_manifest_is_refused`.
 
-Not tested: a truncated history shown to a first-time reader, which cannot be detected, and a second valid signature on a record.
+Not tested: a record a checkpoint leaves out, shown to a reader that never held it, which cannot be detected either; a truncated history shown to a first-time reader, which cannot be detected, and a second valid signature on a record.
 
 ## Gaps
 
-- [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
-- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.
+A history of more than 4096 records since the last kept one gets no checkpoint, because no reader walks that far either.

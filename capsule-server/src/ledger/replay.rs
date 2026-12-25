@@ -63,6 +63,8 @@ pub struct Custody {
     pub reannounced: bool,
     /// What resolved it.
     pub resolution: Resolution,
+    /// The position of the entry that resolved it.
+    pub resolved_at: Option<u64>,
 }
 
 /// What makes a purge entry one a rebuild may act on.
@@ -183,6 +185,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                     received_at: received_at.clone(),
                     reannounced: *reannounced,
                     resolution: Resolution::Unresolved,
+                    resolved_at: None,
                 });
             }
             LedgerEvent::Indexed {
@@ -194,13 +197,15 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                 &mut out,
                 &mut open,
                 upload_id,
+                entry.core.seq,
                 Resolution::Indexed {
                     sync_seq: *sync_seq,
                     album_seq: *album_seq,
                 },
             ),
             LedgerEvent::Refused { upload_id, .. } => {
-                resolve(&mut out, &mut open, upload_id, Resolution::Refused);
+                let seq = entry.core.seq;
+                resolve(&mut out, &mut open, upload_id, seq, Resolution::Refused);
             }
             LedgerEvent::Directory { .. }
             | LedgerEvent::Lifecycle { .. }
@@ -231,6 +236,8 @@ pub struct Lifecycle {
     pub sync_seq: Option<u64>,
     /// The album position recorded with it.
     pub album_seq: Option<u64>,
+    /// The ledger position of the entry that recorded them.
+    pub answered_at: Option<u64>,
     /// What a `delete`'s retention window was judged with.
     pub terms: Option<DeleteTerms>,
     /// The server's clock when the first entry was written: when the op was accepted.
@@ -280,6 +287,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
         {
             open.sync_seq = Some(*seq);
             open.album_seq = *album_seq;
+            open.answered_at = Some(entry.core.seq);
             continue;
         }
         out.push(Lifecycle {
@@ -289,6 +297,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
             manifest_hash: *manifest_hash,
             sync_seq: *sync_seq,
             album_seq: *album_seq,
+            answered_at: sync_seq.map(|_| entry.core.seq),
             terms: terms.clone(),
             recorded_at: entry.core.recorded_at.clone(),
             confirmed: false,
@@ -334,16 +343,18 @@ pub fn directory(entries: &[LedgerEntry]) -> Vec<DirectoryOffer> {
         .collect()
 }
 
-/// Resolve every open custody entry for `upload` with `resolution`.
+/// Resolve every open custody entry for `upload` with `resolution`, which the entry at `seq` holds.
 fn resolve(
     out: &mut [Custody],
     open: &mut BTreeMap<&str, Vec<usize>>,
     upload: &str,
+    seq: u64,
     resolution: Resolution,
 ) {
     if let Some(pending) = open.remove(upload) {
         for at in pending {
             out[at].resolution = resolution;
+            out[at].resolved_at = Some(seq);
         }
     }
 }

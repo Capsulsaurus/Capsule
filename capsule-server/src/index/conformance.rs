@@ -26,7 +26,7 @@
 //! Every case scopes its owners and assets to itself, so cases may share one index and
 //! [`run_all`] does.
 
-use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore, HybridSigningKey};
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
@@ -36,7 +36,8 @@ use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, FeedPosition,
     HoldOutcome, LifecycleOp, Loss, LossRecord, NamedBlobs, OpAction, OpBlob, OpOutcome,
-    PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
+    PendingAsset, PurgeOutcome, Receipted, Released, Reservation, RestoreOutcome, ServingHold,
+    SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner};
@@ -1088,6 +1089,7 @@ pub(crate) fn op(
         provenance: sized(&format!("{case}prov{n}")),
         original: None,
         metadata: None,
+        releases: None,
         retention_until: None,
         at: Timestamp::UNIX_EPOCH,
     }
@@ -2064,6 +2066,154 @@ pub async fn a_lifecycle_write_repoints_the_provenance_blob(index: &dyn AssetInd
         Some((asset, BlobRole::Provenance)),
         "the superseded manifest is still the asset's provenance record, not the current one"
     );
+}
+
+/// `edits` metadata updates of `case`'s asset, then the checkpoint that stands for them.
+async fn edited(index: &dyn AssetIndex, case: &str, edits: u8) -> (AssetId, LifecycleOp) {
+    let (asset, _) = publish(index, case, 1).await;
+    for n in 1..=edits {
+        let mut edit = op(
+            case,
+            1,
+            OpAction::MetadataUpdate,
+            head_of(index, &asset).await,
+            hash_bytes(format!("{case}-{n}").as_bytes()),
+        );
+        edit.provenance = sized(&format!("{case}-edit-{n}"));
+        assert!(matches!(
+            ok(index.apply_op(edit).await, "edit"),
+            OpOutcome::Applied { .. }
+        ));
+    }
+    let row = ok(index.read(&asset).await, "read").expect("the row exists");
+    let mut checkpoint = op(
+        case,
+        1,
+        OpAction::MetadataUpdate,
+        row.chain_head,
+        hash_bytes(format!("{case}-checkpoint").as_bytes()),
+    );
+    checkpoint.provenance = sized(&format!("{case}-checkpoint"));
+    checkpoint.releases = Some(Released {
+        onto: row.chain_head.expect("a head"),
+        records: row.chain().skip(1).cloned().collect(),
+        missed: Vec::new(),
+    });
+    (asset, checkpoint)
+}
+
+/// A checkpoint takes the head and hands the records it releases to the collector, and only those.
+/// Judged against another head than the row now has, it is stale and writes nothing.
+pub async fn a_checkpoint_releases_the_records_it_was_judged_against(index: &dyn AssetIndex) {
+    let (asset, mut checkpoint) = edited(index, "checkpoint", 4).await;
+    let before = ok(index.read(&asset).await, "read").expect("the row exists");
+    let released = checkpoint.releases.as_mut().expect("it releases");
+    // One the server could not read is left out, and is kept.
+    let unjudged = released.records.remove(1);
+    let released = released.clone();
+
+    let mut stale = checkpoint.clone();
+    stale.releases = Some(Released {
+        onto: hash_bytes(b"checkpoint-3"),
+        records: released.records.clone(),
+        missed: Vec::new(),
+    });
+    assert_eq!(
+        ok(index.apply_op(stale).await, "a stale checkpoint"),
+        OpOutcome::StaleChain {
+            head: before.chain_head
+        }
+    );
+    assert_eq!(ok(index.read(&asset).await, "read").as_ref(), Some(&before));
+
+    let OpOutcome::Applied { row, .. } =
+        ok(index.apply_op(checkpoint.clone()).await, "a checkpoint")
+    else {
+        panic!("the checkpoint applies");
+    };
+    let kept = vec![before.superseded[0].clone(), unjudged.clone()];
+    assert_eq!(row.superseded, kept);
+    assert_eq!(row.chain_head, Some(checkpoint.manifest_hash));
+    assert_eq!(
+        ok(index.read(&asset).await, "read").map(|row| row.superseded),
+        Some(kept)
+    );
+    assert_eq!(ok(index.reference_count(&unjudged).await, "count"), 1);
+    for gone in &released.records {
+        assert_eq!(ok(index.reference_count(gone).await, "count"), 0);
+        assert!(ok(index.let_go(gone).await, "let go"), "{gone}");
+    }
+    assert!(matches!(
+        ok(index.apply_op(checkpoint).await, "again"),
+        OpOutcome::Replayed { .. }
+    ));
+}
+
+/// An index behind at a delete takes the checkpoint past it and its restore, and the asset is live
+/// with nothing left to purge by, even when the delete's window has closed. After the purge there
+/// is nothing to bring back.
+pub async fn a_checkpoint_brings_back_an_asset_that_is_not_purged(index: &dyn AssetIndex) {
+    for (case, purged) in [("checkpoint-behind", false), ("checkpoint-purged", true)] {
+        let (asset, mut checkpoint) = edited(index, case, 1).await;
+        let mut delete = op(
+            case,
+            1,
+            OpAction::Delete,
+            head_of(index, &asset).await,
+            hash_bytes(format!("{case}-delete").as_bytes()),
+        );
+        delete.provenance = sized(&format!("{case}-delete"));
+        delete.retention_until = Some(Timestamp::UNIX_EPOCH);
+        let deleted = delete.manifest_hash;
+        ok(index.apply_op(delete).await, "delete");
+        assert!(
+            matches!(
+                ok(index.apply_op(checkpoint.clone()).await, "judged before it"),
+                OpOutcome::StaleChain { .. }
+            ),
+            "a checkpoint judged before the delete landed"
+        );
+        checkpoint.releases.as_mut().expect("it releases").onto = deleted;
+        if purged {
+            let outcome = index.purge(&asset, Timestamp::UNIX_EPOCH).await;
+            assert!(matches!(ok(outcome, "purge"), PurgeOutcome::Purged(_)));
+            assert_eq!(
+                ok(index.apply_op(checkpoint).await, "after the purge"),
+                OpOutcome::RetentionElapsed {
+                    retention_until: Timestamp::UNIX_EPOCH
+                }
+            );
+            continue;
+        }
+        ok(index.apply_op(checkpoint).await, "a checkpoint");
+        let row = ok(index.read(&asset).await, "read").expect("the row exists");
+        assert_eq!(row.state, AssetState::Visible);
+        assert_eq!(row.retention_until, None);
+        assert_eq!(
+            ok(index.purge(&asset, Timestamp::MAX).await, "purge"),
+            PurgeOutcome::NotTombstoned
+        );
+    }
+}
+
+/// A hold deletes nothing, so a checkpoint of a held asset is taken and every record stays.
+pub async fn a_checkpoint_releases_nothing_of_a_held_asset(index: &dyn AssetIndex) {
+    let (asset, mut checkpoint) = edited(index, "checkpoint-hold", 2).await;
+    let releases = checkpoint.releases.as_mut().expect("it releases");
+    // One the row had not reached: the hold keeps that too.
+    releases.missed = vec![sized("checkpoint-hold-missed").address];
+    let held = [releases.records.clone(), releases.missed.clone()].concat();
+    ok(
+        index.set_hold(&asset, Some(ServingHold::LegalHold)).await,
+        "hold",
+    );
+    let OpOutcome::Applied { row, .. } = ok(index.apply_op(checkpoint).await, "a checkpoint")
+    else {
+        panic!("the checkpoint applies");
+    };
+    assert_eq!(row.superseded[1..], held);
+    let stored = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(stored.superseded, row.superseded);
 }
 
 /// A superseded manifest is a **provenance reference** of the asset that moved past it (#1188),
@@ -4158,6 +4308,9 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_size_repair_fills_only_a_zero_size(index).await;
     a_lifecycle_write_retains_the_manifest_it_supersedes(index).await;
     a_superseded_manifest_is_served_as_a_provenance_reference(index).await;
+    a_checkpoint_releases_the_records_it_was_judged_against(index).await;
+    a_checkpoint_brings_back_an_asset_that_is_not_purged(index).await;
+    a_checkpoint_releases_nothing_of_a_held_asset(index).await;
     references_are_counted_from_the_rows_that_name_them(index).await;
     purging_drops_the_references_and_keeps_the_tombstone(index).await;
     a_purge_records_what_it_let_go(index).await;

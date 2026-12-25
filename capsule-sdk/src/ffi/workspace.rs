@@ -1879,6 +1879,31 @@ impl FfiWorkspace {
         })
     }
 
+    /// What a feed entry **waits for**, as the verdict the apply verbs would answer, or `None`
+    /// when nothing it needs is missing here. Only its record is read, so an app asks before it
+    /// downloads an original it may never have the key of, and asks again at each sync.
+    ///
+    /// The verdicts are `Pending` with `AmkNotYetLocal` or `NotAdmitted`, and `Quarantined` with
+    /// `UnknownAlbum` or `Rejected.WrongEpoch`. Hold the entry, show it as waiting and go on with
+    /// the feed: a member may never be given the keys of an album's earlier epochs. `None` says
+    /// nothing else of the entry, which may still be refused.
+    ///
+    /// # Errors
+    ///
+    /// [`FfiError::InvalidArgument`] for a malformed `album_id`; [`FfiError::Workspace`] when the
+    /// workspace itself fails.
+    pub fn sync_entry_waits_for(
+        &self,
+        album_id: Vec<u8>,
+        manifest_cbor: Vec<u8>,
+    ) -> Result<Option<FfiSyncApplyOutcome>, FfiError> {
+        let album_id = uuid_from_bytes("album_id", &album_id)?;
+        self.with(|ws| {
+            let waiting = ws.waiting_for(album_id, &manifest_cbor)?;
+            Ok(waiting.map(FfiSyncApplyOutcome::from))
+        })
+    }
+
     /// [`apply_sync_entry_from_file`](Self::apply_sync_entry_from_file) for an entry of an asset
     /// this workspace **holds**, with no original fetched: the original is the one the held
     /// chain's head commits to, which this workspace verified when it adopted or imported it.
@@ -2016,7 +2041,7 @@ impl FfiWorkspace {
             self.with(|ws| Ok(ws.asset(&record.manifest.core.file_id).is_some()))
                 .unwrap_or(false)
         });
-        if let Some(prior) = record.and_then(|record| record.prior_provenance_hash)
+        if let Some(prior) = record.and_then(|record| record.manifest.core.kept_prior())
             && held
             && history.last().map(|bytes| hash_bytes(bytes)) == Some(prior)
         {

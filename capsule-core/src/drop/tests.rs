@@ -293,6 +293,7 @@ fn adoption_rewrap_verifies_and_decrypts() {
         action: Action::Create,
         prior_provenance_hash: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: None,
     };

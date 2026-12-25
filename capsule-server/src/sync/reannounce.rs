@@ -23,8 +23,10 @@
 //!   refused: nothing it carries proves which came first.
 //!
 //! The clock-drift check (invariant 8) is deliberately not run: a manifest being re-announced is
-//! old by definition. Signatures are not checked, as they are not on an upload: the server is
-//! key-free, and every client runs `verify_asset` on what the feed serves.
+//! old by definition. Device signatures are not checked either, although an upload's are: every
+//! client runs `verify_asset` on what the feed serves. The exception is a checkpoint in the walked
+//! chain, which has to carry the device signature of the account that signed the `create`
+//! ([`checkpoint::is_signed`]), because it makes the server let go of records.
 //!
 //! # What is restored
 //!
@@ -33,7 +35,9 @@
 //! walked back through the store, one `prior_provenance_hash` at a time, to the asset's `create`:
 //! every manifest before the head is the row's superseded chain, which the scrub walks
 //! back to the `create` and the collector counts as referenced, so a partial chain would read as
-//! broken and lose its older manifests to collection. Every blob, the chain's manifests included,
+//! broken and lose its older manifests to collection. What a checkpoint replaced is in the chain too
+//! as far as the store still has it, because nothing tells whether the lost row had let go of it.
+//! Every other blob, the chain's manifests included,
 //! must be in the store, or the answer names what is missing and nothing is written: the client
 //! re-uploads through the transfer protocol.
 //!
@@ -63,7 +67,7 @@
 //! the announced head meets the row's head, the records after it are applied in order as the
 //! lifecycle writes they are, each through [`AssetIndex::apply_op_under`] and ledgered as the
 //! ops route ledgers one. A row whose head the walk does not meet holds something this chain
-//! does not descend from and is left alone. A `replace` is an upload, so a stretch holding one is
+//! does not descend from and is left alone, unless a checkpoint in the chain replaced it. A `replace` is an upload, so a stretch holding one is
 //! answered as missing that manifest.
 //!
 //! [`AssetIndex::apply_op_under`]: crate::index::AssetIndex::apply_op_under
@@ -82,6 +86,8 @@
 //!
 //! [Server Filesystem § Sync Epoch and Client Re-Announce]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#sync-epoch-and-client-re-announce
 
+use std::collections::BTreeMap;
+
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore};
 use capsule_i18n::error_codes;
@@ -93,12 +99,13 @@ use crate::blob::ContentAddress;
 use crate::index::authority::WritePrecondition;
 use crate::index::{
     AssetRow, AssetState, BlobRef, DeleteTerms, FeedPosition, LifecycleOp, NamedBlobs, OpAction,
-    OpBlob, OpOutcome, RestoreOutcome,
+    OpBlob, OpOutcome, RestoreOutcome, restore_window_closed,
 };
-use crate::ledger::{LedgerEvent, manifest};
+use crate::ledger::{LedgerEvent, OwnerLedger, manifest};
 use crate::moderation::{ModerationStore, standing_holds};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
+use crate::upload::checkpoint::{self, Verdict};
 use crate::upload::{AlbumWriteAccess, UploadContext};
 
 /// The most manifests one request may re-announce.
@@ -113,6 +120,12 @@ pub const MAX_REANNOUNCE_BATCH: usize = 64;
 /// per edit, derivative and trash move, so a real chain is far shorter; a longer one is answered
 /// as malformed rather than read without bound.
 pub const MAX_CHAIN_WALK: usize = 256;
+
+/// The most replaced records a lost row's checkpoints may name together, each looked up in the store.
+///
+/// A client makes a checkpoint of a little more than 64 records, so the longest chain the walk takes
+/// names about half as many.
+const MAX_REPLACED_LOOKUPS: usize = 32_768;
 
 /// Why a re-announced manifest was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +201,62 @@ pub struct Reannounce<'a> {
     pub quotas: &'a dyn QuotaStore,
     /// The moderation record, which says what is still held.
     pub moderation: &'a dyn ModerationStore,
+    /// When the owner ledgers first recorded each restore, read once for one request.
+    pub received: &'a FirstReceived,
+}
+
+/// When each owner's ledger first recorded each `trash-restore`, by its asset and record.
+///
+/// Reading a ledger takes its owner's lock and decodes all of it, so one request reads each at most
+/// once, however many late restores it announces. What the request itself appends since is received
+/// now, which is what a restore without an entry is judged by.
+#[derive(Debug, Default)]
+pub struct FirstReceived(tokio::sync::Mutex<BTreeMap<OwnerId, ReceivedRestores>>);
+
+type ReceivedRestores = BTreeMap<(String, Hash32), Timestamp>;
+
+impl FirstReceived {
+    async fn of(
+        &self,
+        ledger: &dyn OwnerLedger,
+        owner: &OwnerId,
+        asset: &AssetId,
+        hash: Hash32,
+    ) -> Result<Option<Timestamp>, Unavailable> {
+        let mut read = self.0.lock().await;
+        if !read.contains_key(owner) {
+            let scan = ledger
+                .scan(owner)
+                .await
+                .map_err(|error| Unavailable(format!("read the owner ledger: {error}")))?;
+            let mut restores = ReceivedRestores::new();
+            for entry in scan.entries {
+                let LedgerEvent::Lifecycle {
+                    asset_id,
+                    action,
+                    manifest_hash: Some(hash),
+                    ..
+                } = entry.core.event
+                else {
+                    continue;
+                };
+                if action != OpAction::TrashRestore.as_str() {
+                    continue;
+                }
+                let Ok(at) = entry.core.recorded_at.parse::<Timestamp>() else {
+                    continue;
+                };
+                let first = restores.entry((asset_id, hash)).or_insert(at);
+                *first = at.min(*first);
+            }
+            tracing::debug!(%owner, restores = restores.len(), "read when an owner's restores were received");
+            read.insert(owner.clone(), restores);
+        }
+        let key = (asset.as_str().to_owned(), hash);
+        Ok(read
+            .get(owner)
+            .and_then(|restores| restores.get(&key).copied()))
+    }
 }
 
 /// One manifest of the walked chain, newest first.
@@ -296,6 +365,10 @@ pub async fn reannounce(
         }
     };
 
+    let replaced = match still_stored(context.upload, &owner, &album, &asset, &chain).await? {
+        Ok(replaced) => replaced,
+        Err(reason) => return Ok(refuse(Some(&asset), Refusal::Malformed, reason)),
+    };
     if chain.head().manifest.core.action == Action::Delete {
         store_manifest(context.upload, &chain.head().address, bytes).await?;
     }
@@ -305,6 +378,7 @@ pub async fn reannounce(
         album_retention_secs,
         &asset,
         &chain,
+        &replaced,
     )
     .await?
     {
@@ -430,12 +504,6 @@ impl Chain {
         &self.walked[self.base]
     }
 
-    /// The manifests from the `create` up to and including the base, oldest first: what the
-    /// restore ledgers as provenance custody, so a rebuild reproduces the superseded chain.
-    fn through_base(&self) -> impl Iterator<Item = &Walked> {
-        self.walked[self.base..].iter().rev()
-    }
-
     /// The manifests the restore ledgers as lifecycle ops, oldest first: every one after the base,
     /// and every delete and restore, which decide whether the asset is in the trash wherever in the
     /// chain they are.
@@ -450,6 +518,8 @@ impl Chain {
 
 /// Walk back from the head to the asset's `create`, noting the newest manifest that names a
 /// metadata blob on the way.
+///
+/// A checkpoint is walked past the records it stands for, once its owner's signature is checked.
 ///
 /// To the `create` and not only to the metadata: every manifest before the head is the row's
 /// superseded chain, which the scrub walks back to a `create` and the collector
@@ -485,6 +555,19 @@ async fn walk(
             let Some((base, metadata)) = base else {
                 return Ok(Err(Walk::Malformed("a create names no metadata")));
             };
+            let owner = current.core.created_by_user;
+            for later in &walked {
+                if later.manifest.core.checkpoint.is_none() {
+                    continue;
+                }
+                let signed = later.manifest.core.created_by_user == owner
+                    && checkpoint::is_signed(upload, &later.manifest)
+                        .await
+                        .map_err(|error| Unavailable(error.to_string()))?;
+                if !signed {
+                    return Ok(Err(Walk::Malformed("the owner did not sign a checkpoint")));
+                }
+            }
             return Ok(Ok(Chain {
                 walked,
                 base,
@@ -495,7 +578,7 @@ async fn walk(
             return Ok(Err(Walk::Malformed("the chain is longer than the walk")));
         }
         // `structural_ok` holds every manifest here to "a predecessor iff not a create".
-        let Some(prior) = current.core.prior_provenance_hash else {
+        let Some(prior) = current.core.kept_prior() else {
             return Ok(Err(Walk::Malformed("a non-create names no predecessor")));
         };
         let address = address_of(prior)?;
@@ -525,13 +608,61 @@ async fn walk(
     }
 }
 
+/// The records the checkpoints of a walked chain replaced that the store still has, oldest first,
+/// under the index in `walked` of the checkpoint; or why the chain is refused.
+///
+/// The row is lost, and with it whether the index had let go of them or a hold kept them, so the
+/// restored row names every one. None is asked of the client.
+async fn still_stored(
+    upload: &UploadContext,
+    owner: &OwnerId,
+    album: &AlbumId,
+    asset: &AssetId,
+    chain: &Chain,
+) -> Result<Result<BTreeMap<usize, Vec<ContentAddress>>, &'static str>, Unavailable> {
+    let checkpoints = || {
+        chain.walked.iter().enumerate().filter_map(|(at, walked)| {
+            let checkpoint = walked.manifest.core.checkpoint.as_ref()?;
+            Some((at, checkpoint))
+        })
+    };
+    if checkpoints()
+        .map(|(_, checkpoint)| checkpoint.replaced.len())
+        .sum::<usize>()
+        > MAX_REPLACED_LOOKUPS
+    {
+        return Ok(Err("its checkpoints replaced too many records"));
+    }
+    let mut found = BTreeMap::new();
+    for (at, checkpoint) in checkpoints() {
+        let run = checkpoint::run_without_a_row(upload, asset, checkpoint)
+            .await
+            .map_err(|error| Unavailable(error.to_string()))?;
+        let Some(run) = run else {
+            return Ok(Err("a checkpoint stands for an asset in the trash"));
+        };
+        let mut stored = Vec::new();
+        for record in run {
+            if record.manifest.is_some()
+                && !filed_elsewhere(upload, owner, album, &record.address).await?
+            {
+                stored.push(record.address);
+            }
+        }
+        tracing::debug!(%asset, stored = stored.len(), "looked up the records a checkpoint replaced");
+        found.insert(at, stored);
+    }
+    Ok(Ok(found))
+}
+
 /// The row a walked chain implies, and the blobs it names, or what the store lacks.
 struct Restore {
     row: AssetRow,
     /// The provenance blobs from the `create` through the metadata-bearing manifest, oldest
     /// first, then the metadata and original blobs, with the sizes the store reports: what the
-    /// custody entries name.
-    custody: Vec<BlobRef>,
+    /// custody entries name. A delete or restore that is ledgered as the op it is has `None` at its
+    /// place.
+    custody: Vec<Option<BlobRef>>,
 }
 
 /// Assemble the row, after checking the store holds every blob it names.
@@ -541,15 +672,24 @@ async fn assemble(
     album_retention_secs: u64,
     asset: &AssetId,
     chain: &Chain,
+    replaced: &BTreeMap<usize, Vec<ContentAddress>>,
 ) -> Result<Result<Restore, Vec<ContentAddress>>, Unavailable> {
     let (owner, album) = (&authority.owner, &authority.album);
     let head = chain.head();
+    // The provenance records from `walked[newest]` back to the `create`, oldest first, each
+    // checkpoint after what the store still has of its run, each with the walked record it is.
+    let records = |newest: usize| {
+        (newest..chain.walked.len()).rev().flat_map(|at| {
+            let run = replaced.get(&at).into_iter().flatten();
+            let walked = &chain.walked[at];
+            run.map(|address| (address, None))
+                .chain([(&walked.address, Some(walked))])
+        })
+    };
     let metadata = address_of(chain.metadata)?;
     let original = address_of(head.manifest.core.ciphertext_hash)?;
-    let wanted: Vec<&ContentAddress> = chain
-        .walked
-        .iter()
-        .map(|walked| &walked.address)
+    let wanted: Vec<&ContentAddress> = records(0)
+        .map(|(address, _)| address)
         .chain([&metadata, &original])
         .collect();
     // A tombstone needs none of the bytes its live asset did.
@@ -564,7 +704,7 @@ async fn assemble(
     );
     let deleted = retention.is_some();
     let mut missing = Vec::new();
-    let mut sizes = std::collections::BTreeMap::new();
+    let mut sizes = BTreeMap::new();
     for address in wanted {
         if sizes.contains_key(address) || missing.contains(address) {
             continue;
@@ -629,10 +769,10 @@ async fn assemble(
             metadata: Some(metadata.clone()),
         }),
         // Oldest first, and never the head itself, which is the row's provenance blob.
-        superseded: chain.walked[1..]
-            .iter()
-            .rev()
-            .map(|walked| walked.address.clone())
+        superseded: records(0)
+            .map(|(address, _)| address)
+            .filter(|address| **address != head.address)
+            .cloned()
             .collect(),
         hold: None,
         retention_until: retention.flatten(),
@@ -641,16 +781,19 @@ async fn assemble(
     };
     Ok(Ok(Restore {
         row,
-        custody: chain
-            .through_base()
-            .map(|walked| blob(BlobRole::Provenance, &walked.address))
+        custody: records(chain.base)
+            .map(|(address, walked)| {
+                let is_op = walked.is_some_and(Walked::trashes);
+                (!is_op).then(|| blob(BlobRole::Provenance, address))
+            })
             .chain(
                 [
                     blob(BlobRole::Metadata, &metadata),
                     blob(BlobRole::Original, &original),
                 ]
                 .into_iter()
-                .filter(|blob| sizes.contains_key(&blob.address)),
+                .filter(|blob| sizes.contains_key(&blob.address))
+                .map(Some),
             )
             .collect(),
     }))
@@ -701,7 +844,7 @@ fn deadline_after(
     now: Timestamp,
 ) -> Option<Option<Timestamp>> {
     let mut running = None;
-    for walked in chain.ops() {
+    for walked in chain.walked.iter().rev() {
         let core = &walked.manifest.core;
         match core.action {
             Action::Delete => {
@@ -711,6 +854,8 @@ fn deadline_after(
                 running = Some(terms.deadline(owner, created_by, running, asked, now));
             }
             Action::TrashRestore => running = None,
+            // The restore may be among the records it stands for, and it is never of a trashed asset.
+            _ if core.checkpoint.is_some() => running = None,
             _ => {}
         }
     }
@@ -782,6 +927,15 @@ async fn advance(
         .walked
         .iter()
         .position(|walked| row.chain_head == Some(walked.hash))
+        .or_else(|| {
+            // The oldest record that says it follows the row's head: a checkpoint standing for it.
+            let head = row.chain_head?;
+            let next = chain
+                .walked
+                .iter()
+                .rposition(|walked| walked.manifest.core.follows(&head))?;
+            Some(next + 1)
+        })
     else {
         tracing::info!(%asset, "the row's head is not in the announced chain; left as it is");
         return Ok(Answer::AlreadyIndexed { asset });
@@ -839,6 +993,7 @@ async fn advance(
     let ledger = context.attestation.ledger();
     let signer = context.attestation.signer();
     let mut position = row.position();
+    let mut row = row.clone();
     for (walked, action, metadata) in ops {
         let core = &walked.manifest.core;
         let terms = terms_of(authority, album_retention_secs, core);
@@ -850,7 +1005,28 @@ async fn advance(
             sync_seq: position.map(|position| position.owner),
             album_seq: position.map(|position| position.album),
         };
+        let releases = match &core.checkpoint {
+            None => None,
+            Some(checkpoint) => {
+                match checkpoint::judge(context.upload, &row, &walked.manifest, checkpoint)
+                    .await
+                    .map_err(|error| Unavailable(error.to_string()))?
+                {
+                    Verdict::Releases(released) => Some(released),
+                    Verdict::Stale => return Ok(Answer::AlreadyIndexed { asset }),
+                    Verdict::Refused(reason) => {
+                        return Ok(refuse(Some(&asset), Refusal::Malformed, reason));
+                    }
+                }
+            }
+        };
         let now = context.upload.clock().now();
+        let closed = restore_window_closed(row.state, row.retention_until, false, now).is_some();
+        let accepted = if action == OpAction::TrashRestore && closed {
+            first_received(context, &authority.owner, &asset, walked.hash, now).await?
+        } else {
+            now
+        };
         let size = context
             .upload
             .blobs()
@@ -876,9 +1052,10 @@ async fn advance(
             },
             metadata,
             original: None,
+            releases,
             retention_until: asked_until(core, now),
             terms: terms.clone(),
-            at: now,
+            at: accepted,
         };
         let outcome = context
             .upload
@@ -887,7 +1064,10 @@ async fn advance(
             .await
             .map_err(|error| Unavailable(format!("apply a re-announced record: {error}")))?;
         position = match &outcome {
-            OpOutcome::Applied { row, .. } => row.position(),
+            OpOutcome::Applied { row: applied, .. } => {
+                row = (**applied).clone();
+                applied.position()
+            }
             OpOutcome::Replayed {
                 sync_seq,
                 album_seq,
@@ -917,6 +1097,25 @@ async fn advance(
         asset,
         sync_seq: position.map(|position| position.told_to(owns)),
     })
+}
+
+/// When this server first received the record `hash`, as the owner's ledger has it, or `now` when it
+/// holds no entry of it.
+///
+/// An index that came back from a backup may lack a restore its ledger holds. The delete's window is
+/// judged by that entry's time, because the restore was in time then. The time its device signed
+/// proves nothing: a slow clock would open a window that has closed.
+async fn first_received(
+    context: Reannounce<'_>,
+    owner: &OwnerId,
+    asset: &AssetId,
+    hash: Hash32,
+    now: Timestamp,
+) -> Result<Timestamp, Unavailable> {
+    let ledger = context.attestation.ledger();
+    let received = context.received.of(ledger, owner, asset, hash).await?;
+    tracing::info!(%asset, ?received, "a restore came back after the window of its delete");
+    Ok(received.map_or(now, |received| received.min(now)))
 }
 
 /// The lifecycle token a manifest replayed as an op is ledgered under, as the ops route ledgers it.
@@ -958,17 +1157,17 @@ async fn commit(
 
     // Before the index is touched: a row never exists without the entries a rebuild needs. The
     // provenance entries run from the `create` to the base, oldest first, so a replay supersedes
-    // each with the next as the live index did. A delete or restore among them is ledgered as the op it is, at its place, and every op at the
-    // instant the row was judged at, which is what a rebuild counts a window from.
+    // each with the next as the live index did. A delete or restore among them is ledgered as the
+    // op it is, at its place, and every op at the instant the row was judged at, which is what a
+    // rebuild counts a window from.
     let judged_at = restore.row.updated_at;
     let mut ops = lifecycle_events(chain, authority, album_retention_secs, None).into_iter();
-    let mut through_base = chain.through_base();
     for blob in &restore.custody {
-        if through_base.next().is_some_and(Walked::trashes) {
+        let Some(blob) = blob else {
             let event = ops.next().expect("a delete or restore is an op");
             append(event, judged_at).await?;
             continue;
-        }
+        };
         let content_hash = Hash32::from_hex(blob.address.as_str())
             .map_err(|_| Unavailable("a content address is not a digest".to_owned()))?;
         let event = LedgerEvent::Custody {

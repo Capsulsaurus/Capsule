@@ -124,7 +124,7 @@ impl Workspace {
     /// or this device cannot write it, and one that can will.
     fn taking(&mut self, source: &Uuid, heir: &Uuid) -> Result<Option<AssetState>> {
         let (entry, from) = (&self.assets[heir], &self.assets[source].sidecar);
-        let depth = entry.chain.records().len() as u64 + 1;
+        let depth = entry.chain.depth() + 1;
         let mut sidecar = entry.sidecar.clone();
         if !sidecar.take_from(from, depth) {
             return Ok(None);

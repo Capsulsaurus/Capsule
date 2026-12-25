@@ -120,6 +120,7 @@ fn manifest_bytes(name: &str, metadata: &ContentAddress) -> Vec<u8> {
         action: Action::Create,
         prior_provenance_hash: None,
         upgraded_from: None,
+        checkpoint: None,
         unknown: Default::default(),
         retention_until: None,
     };
@@ -246,6 +247,7 @@ impl Harness {
                 },
                 metadata: None,
                 original: None,
+                releases: None,
                 retention_until: None,
                 at: Timestamp::UNIX_EPOCH,
             })
@@ -757,6 +759,7 @@ async fn a_mirrored_fact_that_disagrees_with_the_signed_manifest_is_reported() {
                 .expect("a provenance blob"),
             metadata: None,
             original: None,
+            releases: None,
             retention_until: None,
             at: Timestamp::UNIX_EPOCH,
         })
@@ -813,6 +816,7 @@ async fn a_provenance_blob_that_is_not_a_manifest_is_reported_rather_than_assume
             },
             metadata: None,
             original: None,
+            releases: None,
             retention_until: None,
             at: Timestamp::UNIX_EPOCH,
         })
@@ -954,6 +958,7 @@ async fn purging_a_tombstone_takes_the_chain_with_it() {
             provenance: delete_manifest,
             metadata: None,
             original: None,
+            releases: None,
             retention_until: Some(Timestamp::UNIX_EPOCH),
             at: Timestamp::UNIX_EPOCH,
         })

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::checkpoint;
 use super::manifest::{AssetManifest, ManifestCore, ManifestSchema};
 use super::newer::NewerVersion;
 use crate::cbor;
@@ -72,11 +73,10 @@ fn known_record_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D
     Ok(version)
 }
 
-/// The text a signed `field` of the manifest inside an undecoded record holds, if it has one.
-fn manifest_text<'a>(record: &'a ciborium::Value, field: &str) -> Option<&'a str> {
-    ["manifest", "core", field]
-        .into_iter()
-        .try_fold(record, |value, key| {
+/// The text at `path`, a key per level, of a structure that is not decoded yet, if it has one.
+pub(super) fn text_at<'a>(value: &'a ciborium::Value, path: &[&str]) -> Option<&'a str> {
+    path.iter()
+        .try_fold(value, |value, key| {
             let map = value.as_map()?;
             map.iter()
                 .find(|(k, _)| k.as_text() == Some(key))
@@ -131,7 +131,7 @@ impl ProvenanceRecord {
             return Err(NewerVersion::Record(found).into());
         }
         if let Some(ManifestSchema::Newer { found }) =
-            manifest_text(&value, "version").map(ManifestSchema::of)
+            text_at(&value, &["manifest", "core", "version"]).map(ManifestSchema::of)
         {
             tracing::warn!(
                 found,
@@ -140,7 +140,7 @@ impl ProvenanceRecord {
             return Err(NewerVersion::Manifest(found).into());
         }
         cbor::from_slice(bytes).map_err(|error| {
-            let date = manifest_text(&value, "protocol_version").map(ProtocolDate::of);
+            let date = text_at(&value, &["manifest", "core", "protocol_version"]).map(ProtocolDate::of);
             if let Some(ProtocolDate::Newer(found)) = date {
                 tracing::warn!(%found, %error, "provenance record: of a later protocol date, and does not decode");
                 return NewerVersion::Protocol(found).into();
@@ -183,12 +183,22 @@ pub enum ChainError {
     /// without replacing the bytes.
     #[error("record changes how the asset's file key is obtained")]
     FileKeyChanged,
+    /// A checkpoint its reader may not take: one another account than the asset's owner signed,
+    /// that stands for a record which is kept for good, or that was made in the trash.
+    #[error("the checkpoint may not stand for the records it names")]
+    BadCheckpoint,
 }
 
 /// An in-memory append-only provenance chain for one asset.
+///
+/// It may hold less than the whole: a checkpoint is appended behind the records it stands for,
+/// behind some of them, or behind the kept record before them. [`depth`](Self::depth) counts them
+/// all the same.
 #[derive(Debug, Clone, Default)]
 pub struct ProvenanceChain {
     records: Vec<ProvenanceRecord>,
+    /// The position of each of `records` in the whole chain, from 1.
+    depths: Vec<u64>,
 }
 
 /// The manifest that seals the metadata in effect after `records`, oldest first: the newest one
@@ -245,71 +255,104 @@ impl ProvenanceChain {
         spent
     }
 
+    /// The chain of `records`, oldest first, each appended as [`append`](Self::append) takes it.
+    ///
+    /// # Errors
+    ///
+    /// The first record that does not follow the ones before it.
+    pub fn of(records: impl IntoIterator<Item = ProvenanceRecord>) -> Result<Self, ChainError> {
+        let mut chain = Self::new();
+        for record in records {
+            chain.append(record)?;
+        }
+        Ok(chain)
+    }
+
     /// Append a record, enforcing the chain invariants:
     /// the first record must be a `create` with a null prior; every later record's prior
-    /// must equal the current head; and each record's manifest prior must mirror it.
+    /// must equal the current head, or its checkpoint must stand for what is held after the record
+    /// it names; and each record's manifest prior must mirror it.
     pub fn append(&mut self, record: ProvenanceRecord) -> Result<(), ChainError> {
-        if !record.mirrors_manifest() {
-            return Err(ChainError::MirrorMismatch);
-        }
-        match self.head() {
-            None => {
-                if !record.manifest.core.action.is_create()
-                    || record.prior_provenance_hash.is_some()
-                {
-                    return Err(ChainError::BadRoot);
-                }
-            }
-            Some(head) => {
-                if record.manifest.core.action.is_create() {
-                    return Err(ChainError::BadRoot);
-                }
-                if record.prior_provenance_hash != Some(head) {
-                    return Err(ChainError::BrokenLink);
-                }
-                let prior = self
-                    .records
-                    .last()
-                    .expect("a chain with a head has a record");
-                if !record.manifest.core.keeps_file_key_of(&prior.manifest.core) {
-                    return Err(ChainError::FileKeyChanged);
-                }
-            }
-        }
+        let depth = place(&self.records, &self.depths, &record)?;
         self.records.push(record);
+        self.depths.push(depth);
         Ok(())
+    }
+
+    /// The position of the head in the whole chain, from 1, counting the records a checkpoint
+    /// stands for. Zero when empty.
+    #[must_use]
+    pub fn depth(&self) -> u64 {
+        self.depths.last().copied().unwrap_or(0)
+    }
+
+    /// [`depth`](Self::depth) of the record at `index` of [`records`](Self::records).
+    #[must_use]
+    pub fn depth_of(&self, index: usize) -> Option<u64> {
+        self.depths.get(index).copied()
+    }
+
+    /// The position a record with the manifest `core` has in the whole chain, when the record it
+    /// names as kept before it is held here.
+    #[must_use]
+    pub fn depth_after(&self, core: &ManifestCore) -> Option<u64> {
+        let kept = core.kept_prior()?;
+        let index = self
+            .records
+            .iter()
+            .position(|record| record.record_hash() == kept)?;
+        let replaced = core
+            .checkpoint
+            .as_ref()
+            .map_or(0, |checkpoint| checkpoint.replaced.len() as u64);
+        Some(self.depth_of(index)? + replaced + 1)
     }
 
     /// Walk the chain forward from `create`, asserting every link and mirror holds. Detects
     /// a dropped or rewritten record as a non-matching prior hash. (Signature verification
     /// is `verify_asset`'s job; this is structural chain integrity.)
     pub fn verify_walk(records: &[ProvenanceRecord]) -> Result<(), ChainError> {
-        let mut expected_prior: Option<Hash32> = None;
-        for (i, rec) in records.iter().enumerate() {
-            if !rec.mirrors_manifest() {
-                return Err(ChainError::MirrorMismatch);
-            }
-            let is_create = rec.manifest.core.action.is_create();
-            if i == 0 {
-                if !is_create || rec.prior_provenance_hash.is_some() {
-                    return Err(ChainError::BadRoot);
-                }
-            } else {
-                if is_create {
-                    return Err(ChainError::BadRoot);
-                }
-                if rec.prior_provenance_hash != expected_prior {
-                    return Err(ChainError::BrokenLink);
-                }
-                let prior = &records[i - 1].manifest.core;
-                if !rec.manifest.core.keeps_file_key_of(prior) {
-                    return Err(ChainError::FileKeyChanged);
-                }
-            }
-            expected_prior = Some(rec.record_hash());
+        let mut depths = Vec::with_capacity(records.len());
+        for (i, record) in records.iter().enumerate() {
+            depths.push(place(&records[..i], &depths, record)?);
         }
         Ok(())
     }
+}
+
+/// The position `record` takes in the whole chain behind the held records `before`, whose own
+/// positions are `depths`.
+fn place(
+    before: &[ProvenanceRecord],
+    depths: &[u64],
+    record: &ProvenanceRecord,
+) -> Result<u64, ChainError> {
+    if !record.mirrors_manifest() {
+        return Err(ChainError::MirrorMismatch);
+    }
+    let core = &record.manifest.core;
+    let (Some(last), Some(depth)) = (before.last(), depths.last()) else {
+        return if core.action.is_create() && record.prior_provenance_hash.is_none() {
+            Ok(1)
+        } else {
+            Err(ChainError::BadRoot)
+        };
+    };
+    if core.action.is_create() {
+        return Err(ChainError::BadRoot);
+    }
+    let earlier = if let Some(checkpoint) = &core.checkpoint {
+        checkpoint::judge(checkpoint, record, before, depths)?
+    } else if record.prior_provenance_hash == Some(last.record_hash()) {
+        *depth
+    } else {
+        return Err(ChainError::BrokenLink);
+    };
+    // No record a checkpoint stands for changes the key, so the last one held speaks for the rest.
+    if !core.keeps_file_key_of(&last.manifest.core) {
+        return Err(ChainError::FileKeyChanged);
+    }
+    Ok(earlier + 1)
 }
 
 #[cfg(test)]

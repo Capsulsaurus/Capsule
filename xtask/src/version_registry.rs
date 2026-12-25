@@ -241,11 +241,17 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Derivative manifest",
-        declared: "{DERIVATIVE_MANIFEST_VERSION}",
-        constants: &[(
-            "DERIVATIVE_MANIFEST_VERSION",
-            "capsule-core/src/crypto/provenance/manifest.rs",
-        )],
+        declared: "{DERIVATIVE_MANIFEST_VERSION} and its number, {DERIVATIVE_MANIFEST_SCHEMA}",
+        constants: &[
+            (
+                "DERIVATIVE_MANIFEST_SCHEMA",
+                "capsule-core/src/crypto/provenance/manifest.rs",
+            ),
+            (
+                "DERIVATIVE_MANIFEST_VERSION",
+                "capsule-core/src/crypto/provenance/manifest.rs",
+            ),
+        ],
         bump: "Non-additive change",
         class: "R",
     },
@@ -602,8 +608,11 @@ const TOOLING: &[Row] = &[
     },
     Row {
         scheme: "Derivative generator",
-        declared: "planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362))",
-        constants: &[],
+        declared: "{STILL_GENERATOR_VERSION}, with a number for each row of settings",
+        constants: &[(
+            "STILL_GENERATOR_VERSION",
+            "capsule-core/src/media/derivative.rs",
+        )],
         bump: "Output change",
         class: "F",
     },

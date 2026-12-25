@@ -485,6 +485,7 @@ pub async fn a_shared_blob_survives_purging_one_holder(
                 },
                 original: None,
                 metadata: None,
+                releases: None,
                 retention_until: Some(at(1)),
                 at: at(1),
             })
@@ -696,6 +697,7 @@ impl LinkCase {
                     provenance: sized(provenance),
                     original: None,
                     metadata: metadata.map(sized),
+                    releases: None,
                     retention_until: Some(
                         crate::store::Clock::now(self.clock.as_ref())
                             + SignedDuration::from_secs(5),

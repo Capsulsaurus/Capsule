@@ -432,6 +432,7 @@ impl Workspace {
             prior_provenance_hash: None,
             retention_until: None,
             upgraded_from: None,
+            checkpoint: None,
             unknown: Default::default(),
         };
         let manifest = core.sign(self.device_signer.as_ref(), write_tier)?;

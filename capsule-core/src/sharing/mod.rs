@@ -5,26 +5,26 @@
 //! the link and never reaches the server; an optional passphrase wraps the keys a second time via
 //! the password-based KDF, unwrapped **client-side** (the server stores and returns only the
 //! wrapped material). The serving endpoints live in the server's share module; this module owns
-//! link generation, the encapsulation crypto, and the recipient's side ([`ShareReader`](crate::sharing::ShareReader)).
+//! link generation, the encapsulation crypto, and the recipient's side ([`ShareReader`]).
 //!
 //! ## Cryptographic shape
 //!
 //! Per link:
 //!
-//! 1. A fresh [`LinkKeys`](crate::sharing::LinkKeys): a random **link secret** and a hybrid signing key that signs for this
-//!    link and nothing else. The [`LinkFragment`](crate::sharing::LinkFragment) is the secret and the SHA-256 of the signing
+//! 1. A fresh [`LinkKeys`]: a random **link secret** and a hybrid signing key that signs for this
+//!    link and nothing else. The [`LinkFragment`] is the secret and the SHA-256 of the signing
 //!    key's public half.
-//! 2. The scope's [`ScopeMaterial`](crate::sharing::ScopeMaterial) (one file key per covered asset, never an album key) is
+//! 2. The scope's [`ScopeMaterial`] (one file key per covered asset, never an album key) is
 //!    serialized to canonical CBOR and sealed in a key envelope under
 //!    `HKDF(link_secret, salt=opaque_id)`. The sealed bytes are opaque to the server.
 //! 3. **If** a passphrase is supplied, that sealed blob is wrapped a **second** time under
 //!    an [Argon2id][pw] key ([`crate::crypto::pwkdf`]) — the passphrase never leaves the
 //!    client, and the server stores only this wrapped form (served from
-//!    `/s/{opaque-id}/wrapped-secret`). See [`WrappedScope`](crate::sharing::WrappedScope).
-//! 4. What the viewer needs besides the keys is a [`ShareMetadata`](crate::sharing::ShareMetadata) record: each covered asset's
+//!    `/s/{opaque-id}/wrapped-secret`). See [`WrappedScope`].
+//! 4. What the viewer needs besides the keys is a [`ShareMetadata`] record: each covered asset's
 //!    content address and key-free parameters, and the sealed scope or the hash of the wrapped one.
 //!    The link's key signs it, and it is sealed under another key derived from the link secret.
-//!    [`publish_share`](crate::sharing::publish_share) builds it, and it is uploaded as the blob at the link's `metadata_hash`.
+//!    [`publish_share`] builds it, and it is uploaded as the blob at the link's `metadata_hash`.
 //!
 //! A recipient opens the record with [`ShareReader::open`](crate::sharing::ShareReader::open), which refuses one the fragment's key
 //! did not sign, and the keys with [`ShareReader::unlock`](crate::sharing::ShareReader::unlock). A link-only scope travels inside the
