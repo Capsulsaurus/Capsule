@@ -57,7 +57,6 @@ extension FFISyncDriverFixture {
                 ("Rejected.CiphertextHashMismatch", .corrupt),
                 ("Binding.Unreadable.Unsupported", .unsupported),
                 ("Binding.Unreadable.BadStructure", .badStructure),
-                ("Binding.Unreadable.KeyNotHeld", .keyNotHeld),
                 ("Binding.Unreadable.WrongKey", .wrongKey),
                 ("Binding.Unreadable.SealedBad", .sealedBad),
                 ("Rejected.ForgedChain", nil),
@@ -73,23 +72,6 @@ extension FFISyncDriverFixture {
 
             #expect(drain.unreadable[assetA] == listed)
             #expect(drain.quarantined == 1)
-        }
-
-        @Test("an original whose key is not here yet stops the drain, so the next sync tries it again")
-        func missingKeyIsPending() async throws {
-            let verbs = ScriptedVerbs(
-                pages: [Self.onePage(Data([1]))],
-                openings: [Data([1]): Self.undecryptable(.keyNotHeld)]
-            )
-            let catalog = RecordingCatalog()
-            let store = MemoryStore()
-
-            await #expect(throws: FFISyncError.pending(assetID: assetA, reason: SyncVerdict.keyNotHeldReason)) {
-                try await driver(verbs, store: store, catalog: catalog, sink: DrainSink()).sync()
-            }
-
-            #expect(store.saves == 0)
-            #expect(catalog.writes.isEmpty)
         }
 
         @Test("bytes that disagree with a receipt are listed and kept, also by the drains after")

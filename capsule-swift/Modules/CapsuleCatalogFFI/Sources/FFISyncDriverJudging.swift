@@ -23,6 +23,10 @@ extension FFISyncDriver {
         held: Bool,
         localChainHead: Data?
     ) async throws -> EntryJudgement {
+        // Before anything is fetched: the original may be one this device never gets the key of.
+        if let waiting = try verbs.waitsFor(entry), held || entry.kind != .deleted || !windowClosed(entry, key: key) {
+            return .judged(SyncVerdict(outcome: waiting, plaintext: nil))
+        }
         if !held, entry.metadataBlob.isEmpty {
             return try await .judged(adoptFromRecords(entry, key: key, localChainHead: localChainHead))
         }

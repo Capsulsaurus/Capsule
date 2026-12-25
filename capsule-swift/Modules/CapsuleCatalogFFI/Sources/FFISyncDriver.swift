@@ -63,9 +63,11 @@ private let syncLog = Logger(subsystem: CapsuleLog.subsystem, category: "sync-dr
 /// logged and passed and writes nothing; an asset that cannot be read stays in
 /// ``FFISyncDrain/unreadable`` until an entry of it applies. An entry whose
 /// original the server does not hold yet is passed, since the feed lists the
-/// asset again once it lands; a pending one (its key not here yet) stops the
-/// drain before its page is kept, so the next sync retries it. A page that
-/// fails for any reason keeps the position and heads from before it.
+/// asset again once it lands. One that waits, because its album, its key or an
+/// admission is not here yet, is held (``FFIHeldEntry``) and the feed goes on:
+/// a member may never be given the keys of an album's earlier epochs. Each
+/// drain judges what is held again. A page that fails for any reason keeps the
+/// position and heads from before it.
 ///
 /// When the server moves the library to a new sync epoch the pull starts over
 /// by itself, and the heads stand: an entry that does not follow the head held
@@ -93,12 +95,12 @@ public actor FFISyncDriver {
     /// so the judging of one entry (`FFISyncDriverJudging.swift`) can fetch
     /// and stage through them.
     let verbs: any FFISyncDriverVerbs
-    private let store: any FFISyncStateStoring
+    let store: any FFISyncStateStoring
     let stagingDirectory: URL
-    private let catalog: any FFISyncCatalogWriting
+    let catalog: any FFISyncCatalogWriting
     private let drained: @Sendable (FFISyncDrain) async -> Void
     /// The state the last kept page saved, loaded on the first drain.
-    private var state: FFISyncState?
+    var state: FFISyncState?
     /// Every asset a kept page has listed since this driver started.
     private var listed: Set<String> = []
     /// The drain in flight, which a concurrent sync joins.
@@ -148,9 +150,8 @@ public actor FFISyncDriver {
     /// Drain the feed from the kept cursor to its end, joining the drain in
     /// flight when there is one.
     ///
-    /// - Throws: the pull's, a fetch's or the workspace's error, or
-    ///   ``FFISyncError/pending(assetID:reason:)``, each after `drained` has
-    ///   been handed what the pages before it kept;
+    /// - Throws: the pull's, a fetch's or the workspace's error, after
+    ///   `drained` has been handed what the pages before it kept;
     ///   `FeedDrainError.cursorStalled` for a page that claims more without
     ///   advancing the cursor.
     @discardableResult
@@ -180,7 +181,7 @@ public actor FFISyncDriver {
             throw error
         }
         syncLog.info(
-            "sync drained: pages=\(tally.pages, privacy: .public) applied=\(tally.applied, privacy: .public) level=\(tally.level, privacy: .public) quarantined=\(tally.quarantined, privacy: .public) awaiting=\(tally.awaitingOriginal, privacy: .public) skipped=\(tally.skipped, privacy: .public) newly_indexed=\(tally.newlyIndexed.count, privacy: .public) resynced=\(tally.resynced, privacy: .public)"
+            "sync drained: pages=\(tally.pages, privacy: .public) applied=\(tally.applied, privacy: .public) level=\(tally.level, privacy: .public) quarantined=\(tally.quarantined, privacy: .public) waiting=\(tally.waiting, privacy: .public) awaiting=\(tally.awaitingOriginal, privacy: .public) skipped=\(tally.skipped, privacy: .public) newly_indexed=\(tally.newlyIndexed.count, privacy: .public) resynced=\(tally.resynced, privacy: .public)"
         )
         // Every entry is past, so no partial download will be resumed.
         try? clearStaging(keepingPartials: false)
@@ -190,13 +191,14 @@ public actor FFISyncDriver {
 
     private func applyPages(into tally: inout FFISyncDrain) async throws {
         var kept = loadState()
-        tally.unreadable = kept.unreadable
+        tally.unreadable = kept.notReadable
         try clearStaging()
         var heldIDs: [String: String] = [:]
         for id in try verbs.assetIds() {
             if let key = FFIPurgeDelivery.feedKey(id) { heldIDs[key] = id }
         }
         var known = listed.union(kept.heads.keys)
+        var isFromTheStart = false
         while true {
             let page: FfiSyncPage
             do {
@@ -204,13 +206,15 @@ public actor FFISyncDriver {
             } catch let error where Self.isUnreadablePosition(error) && !kept.position.isEmpty {
                 syncLog.error("the kept sync position is unreadable; reading the feed again from its start")
                 kept.position = Data()
+                isFromTheStart = true
                 continue
             }
             if page.resyncing, !tally.resynced {
                 syncLog.info("the server moved this library to a new sync epoch; resyncing from the start")
                 tally.resynced = true
             }
-            var fold = PageFold(state: kept, known: known)
+            var fold = PageFold(state: kept, known: known, isResyncing: isFromTheStart || page.resyncing)
+            fold.tally.pages = 1
             fold.state.reannounceDue = kept.reannounceDue || page.resyncing
             for entry in page.entries {
                 try await apply(entry, into: &fold, heldIDs: &heldIDs)
@@ -226,13 +230,14 @@ public actor FFISyncDriver {
             known = fold.known
             listed.formUnion(fold.listed)
             tally.add(fold.tally)
-            tally.unreadable = kept.unreadable
+            tally.unreadable = kept.notReadable
             let pagesSoFar = tally.pages
             syncLog.debug(
                 "sync page \(pagesSoFar, privacy: .public) kept: \(page.entries.count, privacy: .public) entries, more=\(page.hasMore, privacy: .public)"
             )
             guard page.hasMore else { break }
         }
+        try await judgeHeldAgain(into: &tally, heldIDs: &heldIDs)
         await reannounceIfDue()
     }
 
@@ -251,80 +256,6 @@ public actor FFISyncDriver {
             state = kept
         } catch {
             syncLog.error("re-announcing after the resync failed: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    /// Judge one entry against the head this device holds for its asset, and
-    /// apply it when it is not level. An asset the workspace adopts while it
-    /// is applied joins `heldIDs`: the adoption is the workspace's own write,
-    /// kept whether or not the page is.
-    private func apply(_ entry: FfiFeedEntry, into fold: inout PageFold, heldIDs: inout [String: String]) async throws {
-        guard let key = FFIPurgeDelivery.feedKey(entry.assetId) else {
-            syncLog.debug("feed entry names no asset id this library uses")
-            fold.tally.skipped += 1
-            return
-        }
-        fold.listed.insert(key)
-        if fold.known.insert(key).inserted {
-            fold.tally.newlyIndexed.append(key)
-        }
-        guard !entry.manifestCbor.isEmpty else {
-            syncLog.debug("entry of \(key, privacy: .public) carries no record")
-            fold.tally.skipped += 1
-            return
-        }
-        let record = FFIPurgeDelivery.headHash(entry.manifestCbor)
-        let applied = fold.state.heads[key]
-        let own = try heldIDs[key].map { try FFIPurgeDelivery.headHash(verbs.provenanceHead(assetId: $0)) }
-        if record == applied || record == own {
-            syncLog.trace("entry of \(key, privacy: .public) is level with the head held here")
-            fold.state.heads[key] = record
-            fold.state.unreadable[key] = nil
-            fold.tally.level += 1
-            return
-        }
-        let verdict: SyncVerdict?
-        switch try await judge(entry, key: key, held: heldIDs[key] != nil, localChainHead: applied ?? own) {
-        case .awaitingOriginal:
-            fold.tally.awaitingOriginal += 1
-            return
-        case let .judged(judged):
-            verdict = judged
-        }
-        guard let verdict else {
-            fold.tally.skipped += 1
-            return
-        }
-        defer {
-            if let plaintext = verdict.plaintext { removeStaged(plaintext) }
-        }
-        if case let .applied(facts) = verdict.outcome, facts.adopted {
-            heldIDs[key] = facts.assetId
-        }
-        try await settle(verdict, key: key, into: &fold)
-    }
-
-    /// Fold the chokepoint's verdict on the entry of `key` into the page,
-    /// writing an applied one into the catalog first.
-    private func settle(_ verdict: SyncVerdict, key: String, into fold: inout PageFold) async throws {
-        switch verdict.outcome {
-        case let .applied(facts):
-            let write = try await catalog.write(facts, original: verdict.plaintext)
-            syncLog.debug(
-                "entry of \(key, privacy: .public) applied: \(facts.action, privacy: .public), catalog \(String(describing: write), privacy: .public)"
-            )
-            fold.state.heads[key] = facts.provenanceHead
-            fold.state.unreadable[key] = nil
-            fold.tally.applied += 1
-        case let .pending(reason):
-            syncLog.info("entry of \(key, privacy: .public) held pending: \(reason, privacy: .public)")
-            throw FFISyncError.pending(assetID: key, reason: reason)
-        case let .quarantined(reason, detail):
-            syncLog.warning(
-                "entry of \(key, privacy: .public) quarantined: \(reason, privacy: .public) \(detail ?? "", privacy: .public)"
-            )
-            if let unreadable = verdict.unreadable { fold.state.unreadable[key] = unreadable }
-            fold.tally.quarantined += 1
         }
     }
 
@@ -387,14 +318,4 @@ public actor FFISyncDriver {
         guard let error = error as? FfiError, case .InvalidArgument = error else { return false }
         return true
     }
-}
-
-/// One page's effect while its entries are applied, kept only once all are.
-private struct PageFold {
-    var state: FFISyncState
-    /// The assets listed before this page or earlier in it.
-    var known: Set<String>
-    /// The assets this page lists.
-    var listed: Set<String> = []
-    var tally = FFISyncDrain()
 }

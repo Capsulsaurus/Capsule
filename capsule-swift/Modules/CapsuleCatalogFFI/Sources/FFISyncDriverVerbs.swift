@@ -5,7 +5,7 @@ import Foundation
 /// The session and workspace verbs a sync of the managed lane drives, bound
 /// to one server: `FfiSession.syncPull`, `FfiSession.syncReannounce`, `FfiSession.fetchBlobToPath`,
 /// `FfiSession.fetchMetadataBlob`, `FfiSession.fetchProvenanceHistory`, `FfiWorkspace.applySyncEntryFromFile`,
-/// `FfiWorkspace.applyHeldSyncEntry`, `FfiWorkspace.openSyncedOriginal`,
+/// `FfiWorkspace.applyHeldSyncEntry`, `FfiWorkspace.syncEntryWaitsFor`, `FfiWorkspace.openSyncedOriginal`,
 /// `FfiWorkspace.openSyncedHistory`, `FfiWorkspace.provenanceHead` and
 /// `FfiWorkspace.assetIds`, and nothing else of either, plus the pure
 /// `syncedHistorySources` and `syncedRetentionClosed`.
@@ -41,6 +41,9 @@ protocol FFISyncDriverVerbs: Sendable {
     /// a record that is not a `delete` or signs no readable window. Pure and
     /// offline; `FfiError.Sync` when the record does not decode.
     func retentionClosed(manifestCbor: Data, changedAt: String) throws -> Bool
+    /// The verdict `entry` waits under, read from its record alone, or `nil`
+    /// when this device lacks nothing it needs.
+    func waitsFor(_ entry: FfiFeedEntry) throws -> FfiSyncApplyOutcome?
     /// Run the sync chokepoint over `head` with the original's ciphertext read
     /// from the file at `path`. Writes nothing.
     func applySyncEntry(_ head: FfiSyncHead, ciphertextAt path: URL) throws -> FfiSyncApplyOutcome
@@ -121,6 +124,10 @@ struct FFISessionSyncVerbs: FFISyncDriverVerbs {
 
     func retentionClosed(manifestCbor: Data, changedAt: String) throws -> Bool {
         try syncedRetentionClosed(manifestCbor: manifestCbor, changedAt: changedAt)
+    }
+
+    func waitsFor(_ entry: FfiFeedEntry) throws -> FfiSyncApplyOutcome? {
+        try workspace.syncEntryWaitsFor(albumId: entry.albumId, manifestCbor: entry.manifestCbor)
     }
 
     func applySyncEntry(_ head: FfiSyncHead, ciphertextAt path: URL) throws -> FfiSyncApplyOutcome {

@@ -19,25 +19,30 @@ struct FFISyncState: Codable, Equatable, Sendable {
     /// One stays until an entry of it applies: the feed does not list it again
     /// by itself, so nothing else would say that it exists.
     var unreadable: [String: FFIUnreadableState] = [:]
+    /// The entries that wait for something, keyed as ``heads`` and in the
+    /// feed's order, since the position is past them.
+    var held: [String: [FFIHeldEntry]] = [:]
 
     enum CodingKeys: String, CodingKey {
         case position
         case reannounceDue
         case heads
         case unreadable
+        case held
     }
 }
 
 extension FFISyncState {
-    /// Reads a state saved before ``unreadable`` was kept as one listing none,
-    /// so its position and heads are not lost.
+    /// Reads a state saved before ``unreadable`` or ``held`` was kept as one
+    /// with none, so its position and heads are not lost.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
             position: values.decode(Data.self, forKey: .position),
             reannounceDue: values.decode(Bool.self, forKey: .reannounceDue),
             heads: values.decode([String: Data].self, forKey: .heads),
-            unreadable: values.decodeIfPresent([String: FFIUnreadableState].self, forKey: .unreadable) ?? [:]
+            unreadable: values.decodeIfPresent([String: FFIUnreadableState].self, forKey: .unreadable) ?? [:],
+            held: values.decodeIfPresent([String: [FFIHeldEntry]].self, forKey: .held) ?? [:]
         )
     }
 }
@@ -76,6 +81,9 @@ public struct FFISyncDrain: Sendable, Equatable {
     /// The assets the drain listed that the feed had not listed before it, in
     /// the order the feed first listed them, as the workspace names them.
     public var newlyIndexed: [String] = []
+    /// Entries held because what reading them needs is not here yet: their
+    /// album, their key or a writer's admission.
+    public var waiting = 0
     /// Pages applied, each one's position kept.
     public var pages = 0
     /// Entries the chokepoint verified and applied.
@@ -98,24 +106,18 @@ public struct FFISyncDrain: Sendable, Equatable {
     /// drain started over from the feed's start.
     public var resynced = false
     /// Every asset this device cannot read as of the last kept page, and why,
-    /// those of earlier drains included.
+    /// those that wait and those of earlier drains included.
     public var unreadable: [String: FFIUnreadableState] = [:]
 
     /// Fold a kept page's tally into the drain's.
     mutating func add(_ page: FFISyncDrain) {
         newlyIndexed += page.newlyIndexed
-        pages += 1
+        waiting += page.waiting
+        pages += page.pages
         applied += page.applied
         level += page.level
         quarantined += page.quarantined
         awaitingOriginal += page.awaitingOriginal
         skipped += page.skipped
     }
-}
-
-/// Why a sync stopped before the feed's end.
-enum FFISyncError: Error, Equatable {
-    /// The chokepoint holds an entry whose epoch key has not arrived here
-    /// yet. Its page is not applied, so the next sync pulls it again.
-    case pending(assetID: String, reason: String)
 }

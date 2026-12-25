@@ -44,6 +44,7 @@ extension FFISyncDriverFixture {
     /// the blobs its history names are the ones scripted for it, else
     /// ``defaultSources``; an open against a history adopts unless scripted otherwise, and an asset
     /// adopted by either open is held from then on, its chain head the entry's.
+    /// An entry waits only for the manifests scripted to, until ``arrive(_:opening:)``.
     /// A delete's retention window is closed only for the manifests scripted as
     /// closed, and a held apply answers the verdict scripted for its manifest,
     /// else an adopted `delete`.
@@ -63,7 +64,8 @@ extension FFISyncDriverFixture {
         private var retentionCalls: [RetentionCall] = []
         private var blobSizes: [UInt64] = []
         private let verdicts: [Data: FfiSyncApplyOutcome]
-        private let openings: [Data: FfiOpenedOriginal]
+        private var waiting: [Data: FfiSyncApplyOutcome]
+        private var openings: [Data: FfiOpenedOriginal]
         private let histories: [Data: Result<[Data], any Error>]
         private let historyOpenings: [Data: FfiOpenedOriginal]
         private let sources: [Data: Result<FfiHistorySources, any Error>]
@@ -74,6 +76,7 @@ extension FFISyncDriverFixture {
         init(
             pages: [Result<FfiSyncPage, any Error>],
             verdicts: [Data: FfiSyncApplyOutcome] = [:],
+            waiting: [Data: FfiSyncApplyOutcome] = [:],
             openings: [Data: FfiOpenedOriginal] = [:],
             histories: [Data: Result<[Data], any Error>] = [:],
             historyOpenings: [Data: FfiOpenedOriginal] = [:],
@@ -85,6 +88,7 @@ extension FFISyncDriverFixture {
             self.metadataFailure = metadataFailure
             self.pages = pages
             self.verdicts = verdicts
+            self.waiting = waiting
             self.openings = openings
             self.histories = histories
             self.historyOpenings = historyOpenings
@@ -139,6 +143,19 @@ extension FFISyncDriverFixture {
 
         func enqueue(_ more: [Result<FfiSyncPage, any Error>]) {
             lock.withLock { pages += more }
+        }
+
+        /// What `manifest` waited for has arrived: it opens, unless it is
+        /// scripted to answer `opening` now.
+        func arrive(_ manifest: Data, opening: FfiOpenedOriginal? = nil) {
+            lock.withLock {
+                waiting[manifest] = nil
+                openings[manifest] = opening
+            }
+        }
+
+        func waitsFor(_ entry: FfiFeedEntry) -> FfiSyncApplyOutcome? {
+            lock.withLock { waiting[entry.manifestCbor] }
         }
 
         func syncPull(state: Data, pageSize _: UInt32) throws -> FfiSyncPage {

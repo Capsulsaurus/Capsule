@@ -26,6 +26,8 @@ public enum FFIUnreadableState: String, Codable, Sendable, Equatable, CaseIterab
     /// The server signed a receipt for its address and serves other bytes
     /// under it. The bytes are kept as evidence.
     case addressDisagreement = "address_disagreement"
+    /// It was made in an epoch that is closed, and no writer has admitted it.
+    case notAdmitted = "not_admitted"
 
     init(_ state: FfiUnreadable) {
         switch state {
@@ -45,10 +47,28 @@ public enum FFIUnreadableState: String, Codable, Sendable, Equatable, CaseIterab
         case "Binding.BlobHashMismatch", "Binding.Unreadable.Corrupt", "Rejected.CiphertextHashMismatch": self = .corrupt
         case "Binding.Unreadable.Unsupported": self = .unsupported
         case "Binding.Unreadable.BadStructure": self = .badStructure
-        case "Binding.Unreadable.KeyNotHeld": self = .keyNotHeld
         case "Binding.Unreadable.WrongKey": self = .wrongKey
         case "Binding.Unreadable.SealedBad": self = .sealedBad
         default: return nil
+        }
+    }
+}
+
+extension SyncVerdict {
+    /// The quarantine reasons that pass by themselves, once another device of
+    /// the album or the account has given this one what it lacks.
+    private static let waitingReasons: Set<String> = [
+        "UnknownAlbum",
+        "Rejected.WrongEpoch",
+        "Binding.Unreadable.KeyNotHeld",
+    ]
+
+    /// What the entry waits for, or `nil` for one that was judged.
+    var waitsFor: FFIUnreadableState? {
+        switch outcome {
+        case .applied: nil
+        case let .pending(reason): reason == "NotAdmitted" ? .notAdmitted : .keyNotHeld
+        case let .quarantined(reason, _): Self.waitingReasons.contains(reason) ? .keyNotHeld : nil
         }
     }
 }
