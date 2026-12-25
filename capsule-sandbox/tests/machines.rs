@@ -1,0 +1,323 @@
+//! Each fault takes effect, seen by programs that know nothing of Capsule, and no guest reaches the
+//! host (development/sandbox, Validation).
+//!
+//! They need KVM, podman and `CAPSULE_SANDBOX_DIR`, so CI does not run them:
+//! `mise run test-sandbox`, which runs them one at a time, since one sandbox is up at a time.
+
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+fn sandbox(words: &[&str]) -> (i32, Value) {
+    let task = concat!(env!("CARGO_MANIFEST_DIR"), "/../mise-tasks/sandbox");
+    let output = Command::new(task)
+        .args(words)
+        .stdin(Stdio::null())
+        .output()
+        .expect("the task starts");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let document = serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("{words:?} printed no document ({error}): {text}"));
+    (output.status.code().unwrap_or(-1), document)
+}
+
+fn verb(words: &[&str]) -> Value {
+    let (code, document) = sandbox(words);
+    assert_eq!(
+        (code, &document["ok"]),
+        (0, &json!(true)),
+        "{words:?}: {document}"
+    );
+    document["data"].clone()
+}
+
+/// The exit code and output of a shell line in a guest.
+fn shell(guest: &str, line: &str) -> (i64, String) {
+    let data = verb(&["exec", guest, "--deadline", "60", "--", "bash", "-c", line]);
+    let text = data["from_guest"]["stdout"]["text"]
+        .as_str()
+        .unwrap_or_default();
+    (
+        data["exit_code"].as_i64().unwrap_or(-1),
+        text.trim().to_owned(),
+    )
+}
+
+/// A run that ends with the test, whatever the test did.
+struct Run;
+
+impl Run {
+    fn of(guests: &str) -> Self {
+        sandbox(&["down"]);
+        verb(&["up", "--guests", guests, "--seed", "5"]);
+        Self
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        sandbox(&["down"]);
+    }
+}
+
+const PING: &str = "ping -c 20 -i 0.05 -W 1 10.77.0.22";
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_guest_reaches_its_neighbours_and_neither_the_host_nor_the_internet() {
+    let _run = Run::of("router,client-1,client-2");
+    assert_eq!(shell("client-1", PING).0, 0);
+    // Context 2 is the machine under the guest. In the host's own namespace its sshd answers here.
+    let dial = "import socket,sys\nfor cid in (1,2):\n  for port in (22,1024,2222):\n    s=socket.socket(40,1); s.settimeout(3)\n    try:\n      s.connect((cid,port))\n      if cid==2: print('reached',port, s.recv(20))\n    except OSError: pass\n";
+    let data = verb(&["exec", "client-1", "--", "python3", "-c", dial]);
+    assert_eq!(data["from_guest"]["stdout"]["text"], "");
+    for address in ["1.1.1.1", "10.0.2.2", "192.168.122.1", "172.17.0.1"] {
+        let line = format!("timeout 3 bash -c '</dev/tcp/{address}/22'; ip route get {address}");
+        let (code, said) = shell("client-1", &line);
+        assert_ne!(code, 0, "{address}: {said}");
+    }
+    assert!(!shell("client-1", "ip route").1.contains("default"));
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output() {
+    let _run = Run::of("router,client-1");
+    assert_eq!(shell("client-1", "id -u; exit 7"), (7, "1000".to_owned()));
+    let long = verb(&["exec", "client-1", "--", "seq", "100000"]);
+    let stdout = &long["from_guest"]["stdout"];
+    assert!(stdout["text"].as_str().unwrap().len() <= 4096 && stdout["file"].is_string());
+    let (code, late) = sandbox(&["exec", "client-1", "--deadline", "1", "--", "sleep", "30"]);
+    assert_eq!((code, &late["error"]["reason"]), (32, &json!("deadline")));
+    let tty = verb(&["exec", "client-1", "--tty", "--", "tty"]);
+    assert!(
+        tty["from_guest"]["stdout"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("/dev/pts")
+    );
+    let lines = verb(&[
+        "exec", "client-1", "--line", "a b", "--line", "$c", "--", "cat",
+    ]);
+    assert_eq!(lines["from_guest"]["stdout"]["text"], "a b\n$c\n");
+    let environment = shell("client-1", "env; ls -a ~").1.to_lowercase();
+    for word in ["token", "github", "anthropic", ".ssh", "secret"] {
+        assert!(!environment.contains(word), "{word}");
+    }
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_power_cut_keeps_what_was_flushed_and_loses_what_was_not() {
+    let _run = Run::of("router,client-1");
+    shell(
+        "client-1",
+        "head -c 3000000 /dev/urandom >kept; sync; sha256sum kept >kept.sum; sync",
+    );
+    // Written to the disk and never flushed: `oflag=direct` goes past the page cache.
+    shell(
+        "client-1",
+        "truncate -s 40M loose; sync; dd if=/dev/zero bs=64k count=600 status=none | tr '\\0' x | dd of=loose bs=64k iflag=fullblock conv=notrunc oflag=direct status=none",
+    );
+    let cut = verb(&["power", "cut", "client-1"]);
+    assert!(cut["lost"].as_u64().unwrap() > 0, "{cut}");
+    verb(&["power", "on", "client-1"]);
+    assert_eq!(shell("client-1", "sha256sum -c --status kept.sum").0, 0);
+    let (_, written) = shell("client-1", "tr -d '\\0' <loose | wc -c");
+    let written: u64 = written.parse().unwrap();
+    assert!(written < 600 * 65536, "every unflushed write survived");
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_disk_fails_reads_writes_and_flushes_on_their_own_and_fills_and_rots() {
+    let _run = Run::of("router,client-1");
+    shell(
+        "client-1",
+        "head -c 2000000 /dev/urandom >file; sha256sum file >sum; sync",
+    );
+    let read = "dd if=file of=/dev/null iflag=direct bs=1M status=none";
+    let write = "dd if=/dev/zero of=new oflag=direct bs=1M count=1 status=none";
+    let flush = "dd if=/dev/zero of=new bs=4k count=1 conv=fsync status=none";
+
+    verb(&["disk", "fail", "client-1", "read"]);
+    assert_ne!(shell("client-1", read).0, 0);
+    verb(&["disk", "heal", "client-1"]);
+    assert_eq!(shell("client-1", read).0, 0);
+
+    for errors in ["flush", "write", "read-only"] {
+        verb(&["disk", "fail", "client-1", errors]);
+        let line = if errors == "flush" { flush } else { write };
+        assert_ne!(shell("client-1", line).0, 0, "{errors}");
+        assert_eq!(shell("client-1", read).0, 0, "{errors}: a read still works");
+        verb(&["disk", "heal", "client-1"]);
+        // The file system went read-only, as on a real machine. A boot brings it back.
+        verb(&["power", "cut", "client-1"]);
+        verb(&["power", "on", "client-1"]);
+        assert_eq!(shell("client-1", flush).0, 0, "{errors}: after a boot");
+    }
+
+    let full = verb(&["disk", "fill", "client-1", "--leave", "100000"]);
+    assert!(full["free_bytes"].as_u64().unwrap() <= 1_000_000, "{full}");
+    assert_ne!(shell("client-1", "head -c 5000000 /dev/zero >more").0, 0);
+    verb(&["disk", "heal", "client-1"]);
+    assert_eq!(shell("client-1", "head -c 5000000 /dev/zero >more").0, 0);
+
+    verb(&["disk", "flip", "client-1", "--path", "/data/home/file"]);
+    assert_ne!(shell("client-1", "sha256sum -c --status sum").0, 0);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn one_clock_moves_and_drifts_and_the_others_do_not() {
+    let _run = Run::of("router,client-1,client-2");
+    let now = |guest: &str| shell(guest, "date +%s").1.parse::<i64>().unwrap();
+    let before = now("client-2") - now("client-1");
+    assert!(before.abs() <= 3);
+    verb(&["clock", "set", "client-1", "--offset", "7776000"]);
+    let ahead = now("client-1") - now("client-2");
+    assert!((ahead - 7_776_000).abs() <= 5, "{ahead}");
+    verb(&["power", "cut", "client-1"]);
+    verb(&["power", "on", "client-1"]);
+    assert!(
+        (now("client-1") - now("client-2") - 7_776_000).abs() <= 5,
+        "through a boot"
+    );
+    verb(&["clock", "set", "client-1", "--offset", "-86400"]);
+    assert!((now("client-1") - now("client-2") + 86_400).abs() <= 5);
+    verb(&["clock", "drift", "client-2", "--ppm", "100000"]);
+    let run = "python3 -c 'import time; a=time.time(); b=time.clock_gettime(4); time.sleep(5); print((time.time()-a)/(time.clock_gettime(4)-b))'";
+    let ratio: f64 = shell("client-2", run).1.parse().unwrap();
+    assert!((ratio - 1.1).abs() < 0.02, "{ratio}");
+}
+
+/// A TLS listener on server-a, and what client-1 gets from it.
+const FETCH: &str = "import ssl,socket\n\
+c=ssl.create_default_context(cafile='/etc/sandbox/tls/authority.crt')\n\
+s=c.wrap_socket(socket.create_connection(('server-a.sandbox',443),5),server_hostname='server-a.sandbox')\n\
+s.sendall(b'GET / HTTP/1.1\\r\\nHost: server-a.sandbox\\r\\nConnection: close\\r\\n\\r\\n')\n\
+print(s.recv(12).decode())\n";
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn the_network_delays_loses_repeats_slows_splits_and_cuts() {
+    let _run = Run::of("router,client-1,client-2");
+    let average = || -> f64 {
+        let (_, said) = shell("client-1", "ping -c 10 -i 0.05 -W 2 10.77.0.22 | tail -1");
+        said.split('/')
+            .nth(4)
+            .and_then(|ms| ms.parse().ok())
+            .unwrap_or(f64::MAX)
+    };
+    assert!(average() < 20.0);
+    verb(&["net", "shape", "client-1", "--delay-ms", "100"]);
+    // Both ways, so twice.
+    assert!((195.0..260.0).contains(&average()));
+    verb(&["net", "shape", "client-1", "--loss", "40"]);
+    let lost = shell(
+        "client-1",
+        "ping -c 60 -i 0.02 -W 1 10.77.0.22 | grep -o '[0-9.]*% packet'",
+    )
+    .1;
+    let lost: f64 = lost.trim_end_matches("% packet").parse().unwrap();
+    assert!((35.0..95.0).contains(&lost), "{lost}");
+    verb(&["net", "shape", "client-1", "--duplicate", "50"]);
+    assert!(shell("client-1", PING).1.contains("DUP!"));
+    verb(&[
+        "net",
+        "shape",
+        "client-1",
+        "--delay-ms",
+        "20",
+        "--reorder",
+        "50",
+    ]);
+    let order = shell(
+        "client-1",
+        "ping -c 60 -i 0.005 -W 1 10.77.0.22 | grep -o 'icmp_seq=[0-9]*' | cut -d= -f2",
+    )
+    .1;
+    let order: Vec<u32> = order.lines().filter_map(|n| n.parse().ok()).collect();
+    assert!(order.windows(2).any(|pair| pair[0] > pair[1]), "{order:?}");
+
+    let serve = "systemd-run --user --quiet --collect python3 -c 'import socket\ns=socket.create_server((\"\",9000))\nwhile True:\n  c,_=s.accept()\n  try: c.sendall(bytes(4000000)); c.close()\n  except OSError: pass'";
+    shell("client-2", serve);
+    let fetch = "python3 -c 'import socket,time\nt=time.time(); n=0; e=\"\"\ntry:\n  s=socket.create_connection((\"10.77.0.22\",9000),5)\n  while True:\n    d=s.recv(65536)\n    if not d: break\n    n+=len(d)\nexcept OSError as x: e=type(x).__name__\nprint(n, round(time.time()-t,2), e)'";
+    verb(&["net", "heal"]);
+    let whole = shell("client-1", fetch).1;
+    assert!(whole.starts_with("4000000 "), "{whole}");
+    verb(&["net", "shape", "client-1", "--rate-kbit", "16000"]);
+    let slow = shell("client-1", fetch).1;
+    let seconds: f64 = slow.split(' ').nth(1).unwrap().parse().unwrap();
+    assert!((1.7..4.0).contains(&seconds), "{slow}");
+    verb(&["net", "heal"]);
+    verb(&["net", "cut", "client-1", "client-2", "--after", "1000000"]);
+    let cut = shell("client-1", fetch).1;
+    let bytes: u64 = cut.split(' ').next().unwrap().parse().unwrap();
+    assert!(
+        (100_000..1_500_000).contains(&bytes) && cut.contains("ConnectionResetError"),
+        "{cut}"
+    );
+    verb(&["net", "heal"]);
+    verb(&["net", "partition", "client-1", "client-2"]);
+    assert_ne!(shell("client-1", PING).0, 0);
+    assert_eq!(
+        shell("client-1", "ping -c 2 -W 1 10.77.0.1").0,
+        0,
+        "the others still answer"
+    );
+    verb(&["net", "heal"]);
+    assert_eq!(shell("client-1", PING).0, 0);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_proxy_in_the_path_is_seen_through_only_by_whoever_checks_the_certificate() {
+    let _run = Run::of("router,server-a,client-1");
+    for guest in ["server-a", "client-1"] {
+        verb(&["install", guest, "--revision", "HEAD"]);
+    }
+    let fetch = || verb(&["exec", "client-1", "--", "python3", "-c", FETCH]);
+    assert_eq!(fetch()["exit_code"], 0);
+    verb(&["net", "proxy", "client-1", "server-a", "--trusted"]);
+    assert_eq!(
+        fetch()["exit_code"],
+        0,
+        "a certificate of the trusted authority"
+    );
+    verb(&["net", "heal"]);
+    verb(&["net", "proxy", "client-1", "server-a"]);
+    let refused = fetch();
+    assert_ne!(refused["exit_code"], 0);
+    let said = refused["from_guest"]["stderr"]["text"].as_str().unwrap();
+    assert!(said.contains("CERTIFICATE_VERIFY_FAILED"), "{said}");
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_restore_goes_back_and_down_leaves_nothing() {
+    let run = Run::of("router,client-1");
+    shell("client-1", "echo one >file");
+    verb(&["snapshot", "first"]);
+    shell("client-1", "echo two >file");
+    verb(&["restore", "first"]);
+    assert_eq!(shell("client-1", "cat file").1, "one");
+    let report = verb(&["report"]);
+    assert!(report["last_actions"][0]["host_clock"].is_string());
+    assert!(
+        report["last_actions"][1]["guest_clocks"]["client-1"].is_string(),
+        "{report}"
+    );
+    drop(run);
+    let names = Command::new("podman")
+        .args(["ps", "--format", "{{.Names}}"])
+        .output()
+        .expect("podman runs");
+    assert!(
+        !String::from_utf8_lossy(&names.stdout)
+            .lines()
+            .any(|name| name == "capsule-sandbox")
+    );
+    let (code, document) = sandbox(&["exec", "client-1", "--", "true"]);
+    assert_eq!((code, &document["error"]["reason"]), (23, &json!("not_up")));
+}

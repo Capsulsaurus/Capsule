@@ -1,0 +1,10 @@
+[Unit]
+Description=The tool's control channel: sshd on vsock, never on the network
+
+[Socket]
+ListenStream=vsock::22
+Accept=yes
+MaxConnections=64
+
+[Install]
+WantedBy=sockets.target

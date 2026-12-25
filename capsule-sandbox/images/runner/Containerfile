@@ -1,0 +1,20 @@
+# Where the sandbox tool, its QEMU processes and its oracle run: an unprivileged container on the
+# host, with no network. The tool itself is built from the checkout and mounted read-only.
+FROM docker.io/library/debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+
+# mke2fs reads the guest's tar with the locale's encoding, and some certificate names are not ASCII.
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates postgresql-common \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.conf \
+    # The oracle opens a copy of a server's database here, never in the guest.
+    && apt-get install -y --no-install-recommends \
+        e2fsprogs ffmpeg libarchive13t64 libheif-examples libheif-plugin-x265 libimage-exiftool-perl openssh-client openssl postgresql-18 \
+        procps python3-minimal qemu-system-x86 qemu-utils socat util-linux \
+    && apt-get clean
+
+COPY corpus.py /usr/share/capsule-sandbox/corpus.py
+COPY sandbox-enter /usr/local/bin/sandbox-enter
+RUN chmod 755 /usr/local/bin/sandbox-enter

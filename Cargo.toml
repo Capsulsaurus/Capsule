@@ -6,6 +6,7 @@ members = [
     "capsule-e2e",
     "capsule-i18n",
     "capsule-library",
+    "capsule-sandbox",
     "capsule-sdk",
     "capsule-wasm",
     "capsule-server",

@@ -1,0 +1,445 @@
+//! The scenarios of the Sandbox page: each is verbs in an order, what the client has to say, and
+//! what the oracle is asked. A scenario is judged by the oracle and by nothing a guest says about
+//! itself (cycle, E1).
+
+mod plays;
+
+use serde_json::{Value, json};
+
+use crate::cli::{self, Cli};
+use crate::corpus::{PASSPHRASE, PASSWORD};
+use crate::error::{Failure, Reason, Result};
+use crate::guest::Spec;
+use crate::machine::Machine;
+use crate::oracle::{self, Plant, Question};
+use crate::seed::Seed;
+use crate::state::State;
+
+/// One scenario.
+pub struct Scenario {
+    /// Its name.
+    pub name: &'static str,
+    /// What the person or the adversary wants, in one line.
+    pub goal: &'static str,
+    /// What the build under test lacks, with the issue. Such a scenario is reported as not run,
+    /// which is never a pass.
+    pub blocked: Option<&'static str>,
+    /// The guests it needs.
+    guests: &'static str,
+    play: fn(&mut Play) -> Result<Question>,
+}
+
+/// Every scenario, the ten of the page first and in its order.
+pub const SCENARIOS: [Scenario; 13] = [
+    Scenario {
+        name: "lost-laptop",
+        goal: "import, push, lose the laptop, recover on a new one",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::lost_laptop,
+    },
+    Scenario {
+        name: "power-cuts",
+        goal: "push while power is cut at random points",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::power_cuts,
+    },
+    Scenario {
+        name: "offline-edits",
+        goal: "two devices edit offline for a week and sync",
+        blocked: Some("`capsule sync` applies nothing to a library (#1775)"),
+        guests: "router,server-a,client-1,client-2",
+        play: plays::lost_laptop,
+    },
+    Scenario {
+        name: "old-backup",
+        goal: "a server restored from last month's backup",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::old_backup,
+    },
+    Scenario {
+        name: "hostile-server",
+        goal: "a server that substitutes, withholds or rolls back",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::hostile_server,
+    },
+    Scenario {
+        name: "purge",
+        goal: "delete, wait past retention, purge",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::purge,
+    },
+    Scenario {
+        name: "stolen-token",
+        goal: "a stolen session token",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::stolen_token,
+    },
+    Scenario {
+        name: "full-disk",
+        goal: "a full disk on either side",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::full_disk,
+    },
+    Scenario {
+        name: "upgrade-mid-upload",
+        goal: "upgrade in the middle of an upload",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::upgrade_mid_upload,
+    },
+    Scenario {
+        name: "shared-album",
+        goal: "an album shared across two servers, one hostile",
+        blocked: Some("no command adds a second member to an album (#1787, after #1786)"),
+        guests: "router,server-a,server-b,client-1,client-2",
+        play: plays::lost_laptop,
+    },
+    Scenario {
+        name: "drill",
+        goal: "the upgrade drill: data of an older build, opened by this one",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::drill,
+    },
+    Scenario {
+        name: "drill-half",
+        goal: "the upgrade drill with the server or the client alone upgraded, and then taken back",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::drill_half,
+    },
+    Scenario {
+        name: "drill-cut",
+        goal: "the upgrade drill with the power cut during each step",
+        blocked: None,
+        guests: "router,server-a,client-1,client-2",
+        play: plays::drill_cut,
+    },
+];
+
+/// A scenario being played.
+pub struct Play {
+    /// The run it plays on.
+    pub machine: Machine,
+    /// Its own chance.
+    pub seed: Seed,
+    /// The build under test.
+    pub revision: String,
+    /// The older build.
+    pub previous: Option<String>,
+    /// What was seen on the way that the oracle cannot see on a disk. Each is a violation.
+    pub complaints: Vec<String>,
+    /// What was measured, for the result.
+    pub notes: serde_json::Map<String, Value>,
+}
+
+/// What a command in a guest gave back.
+pub struct Said {
+    /// Its exit code.
+    pub code: i64,
+    /// Its one JSON document, or null.
+    pub document: Value,
+    /// The first of what it said on standard error.
+    pub error: String,
+}
+
+impl Play {
+    /// Does one verb, as the command line would, and journals it.
+    pub fn verb(&mut self, words: &[&str]) -> Result<Value> {
+        use clap::Parser as _;
+        let args: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        let all = std::iter::once("capsule-sandbox").chain(words.iter().copied());
+        let verb = Cli::try_parse_from(all)
+            .map_err(|error| Failure::new(Reason::Internal, format!("a scenario's verb: {error}")))?
+            .verb;
+        cli::journaled(&mut self.machine, &args, |machine| cli::act(machine, verb))
+    }
+
+    /// Runs `capsule` on a client with lines of standard input.
+    pub fn capsule(&mut self, guest: &str, lines: &[&str], args: &[&str]) -> Result<Said> {
+        let mut command = vec!["capsule"];
+        command.extend(args);
+        self.exec(guest, 600, lines, &command)
+    }
+
+    /// Runs any command.
+    pub fn exec(
+        &mut self,
+        guest: &str,
+        deadline: u64,
+        lines: &[&str],
+        command: &[&str],
+    ) -> Result<Said> {
+        let deadline = deadline.to_string();
+        let mut words = vec!["exec", guest, "--deadline", &deadline];
+        for line in lines {
+            words.extend(["--line", line]);
+        }
+        words.push("--");
+        words.extend(command);
+        let data = self.verb(&words)?;
+        let stdout = &data["from_guest"]["stdout"];
+        // The document may be longer than what is inlined; the file then has it all.
+        let text = match stdout["file"].as_str() {
+            None => stdout["text"].as_str().unwrap_or_default().to_owned(),
+            Some(file) => {
+                let relative = file.trim_start_matches("$CAPSULE_SANDBOX_DIR/");
+                std::fs::read_to_string(self.machine.state.path(relative)).unwrap_or_default()
+            }
+        };
+        Ok(Said {
+            code: data["exit_code"].as_i64().unwrap_or(-1),
+            document: serde_json::from_str(&text).unwrap_or(Value::Null),
+            error: data["from_guest"]["stderr"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        })
+    }
+
+    /// Runs `capsule`, which has to succeed.
+    pub fn must(&mut self, guest: &str, lines: &[&str], args: &[&str]) -> Result<Value> {
+        let said = self.capsule(guest, lines, args)?;
+        if said.code == 0 {
+            return Ok(said.document);
+        }
+        Err(Failure::new(
+            Reason::Violation,
+            format!(
+                "`capsule {}` on {guest} exited {}",
+                args.join(" "),
+                said.code
+            ),
+        )
+        .with(json!({ "from_guest": said.error, "document": said.document })))
+    }
+
+    /// Records something that must not have happened.
+    pub fn complain(&mut self, what: impl Into<String>) {
+        self.complaints.push(what.into());
+    }
+
+    /// Installs a revision on a guest, pointed at server-a.
+    pub fn install(&mut self, guest: &str, revision: &str) -> Result<Value> {
+        self.verb(&["install", guest, "--revision", revision])
+    }
+}
+
+/// The passphrase's flag, which most commands take.
+const PASS: &str = "--passphrase-stdin";
+
+/// `list`, or a run of one scenario and its verdict.
+pub fn run(
+    state: &State,
+    name: &str,
+    seed: u64,
+    revision: Option<&str>,
+    previous: Option<&str>,
+    plant: Option<Plant>,
+) -> Result<Value> {
+    if name == "list" {
+        let all: Vec<_> = SCENARIOS
+            .iter()
+            .map(|one| json!({ "name": one.name, "goal": one.goal, "blocked": one.blocked }))
+            .collect();
+        return Ok(json!({ "scenarios": all }));
+    }
+    let scenario = SCENARIOS
+        .iter()
+        .find(|one| one.name == name)
+        .ok_or_else(|| {
+            Failure::new(
+                Reason::Unknown,
+                "no scenario of that name; `scenario list` names them",
+            )
+        })?;
+    if let Some(blocked) = scenario.blocked {
+        return Err(Failure::new(Reason::NotRun, blocked));
+    }
+    let revision = revision
+        .ok_or_else(|| Failure::new(Reason::Usage, "--revision names the build under test"))?;
+    let begun = std::time::Instant::now();
+    if let Ok(mut old) = Machine::current(state) {
+        old.down()?;
+    }
+    let specs = scenario
+        .guests
+        .split(',')
+        .map(Spec::named)
+        .collect::<Result<Vec<_>>>()?;
+    let machine = Machine::up(state, &specs, seed)?;
+    machine.run.journal(&json!({
+        "action": ["up", "--guests", scenario.guests, "--seed", seed.to_string()],
+        "scenario": name,
+        "seed": seed,
+        "ok": true,
+    }))?;
+    let mut play = Play {
+        machine,
+        seed: Seed::new(seed).fork(name),
+        revision: revision.to_owned(),
+        previous: previous.map(str::to_owned),
+        complaints: Vec::new(),
+        notes: serde_json::Map::new(),
+    };
+    let played = play_out(&mut play, scenario, plant);
+    let result = json!({
+        "scenario": name,
+        "seed": seed,
+        "run": play.machine.record.id,
+        "seconds": begun.elapsed().as_secs(),
+        "complaints": play.complaints,
+        "notes": play.notes,
+        "oracle": played.as_ref().ok(),
+    });
+    // The guests go whatever happened; the snapshot the oracle read, and the journal, stay.
+    play.machine.down()?;
+    match played {
+        Err(failure) => Err(Failure {
+            detail: Some(json!({ "scenario": result, "detail": failure.detail })),
+            ..failure
+        }),
+        Ok(_) if !play.complaints.is_empty() => {
+            Err(Failure::new(Reason::Violation, "the scenario saw what it must not").with(result))
+        }
+        Ok(_) => Ok(result),
+    }
+}
+
+fn play_out(play: &mut Play, scenario: &Scenario, plant: Option<Plant>) -> Result<Value> {
+    play.verb(&["capture", "start"])?;
+    let mut question = (scenario.play)(play)?;
+    play.verb(&["capture", "stop"])?;
+    "verdict".clone_into(&mut question.snapshot);
+    question.plant = plant;
+    play.verb(&["snapshot", "verdict"])?;
+    oracle::judge(&play.machine, &question)
+}
+
+/// The account of every scenario.
+const EMAIL: &str = "person@example.com";
+
+impl Play {
+    /// A library on client-1 with an account and a recovery secret, which is returned.
+    pub fn begin(&mut self, revision: &str) -> Result<String> {
+        for guest in ["server-a", "client-1", "client-2"] {
+            self.install(guest, revision)?;
+        }
+        self.must(
+            "client-1",
+            &[PASSPHRASE],
+            &["library", "init", "photos", "--json"],
+        )?;
+        self.must(
+            "client-1",
+            &[PASSWORD, PASSPHRASE],
+            &[
+                "auth",
+                "register",
+                "--library",
+                "photos",
+                "--email",
+                EMAIL,
+                "--password-stdin",
+                PASS,
+                "--json",
+            ],
+        )?;
+        let said = self.exec(
+            "client-1",
+            120,
+            &[PASSPHRASE],
+            &["sh", "-c", "capsule auth escrow --library photos --passphrase-stdin --json | tee escrow.jsonl | head -1"],
+        )?;
+        let secret = said.document["recovery_secret"].as_str().map(str::to_owned);
+        secret.ok_or_else(|| {
+            Failure::new(
+                Reason::Violation,
+                "`capsule auth escrow` gave no recovery secret",
+            )
+            .with(json!({ "from_guest": said.error, "document": said.document }))
+        })
+    }
+
+    /// Imports a set on client-1.
+    pub fn import(&mut self, set: &str) -> Result<Value> {
+        self.verb(&["corpus", "client-1", set])?;
+        let source = format!("source/{set}");
+        self.must(
+            "client-1",
+            &[PASSPHRASE],
+            &["import", "--library", "photos", PASS, "--json", &source],
+        )
+    }
+
+    /// Pushes client-1's library.
+    pub fn push(&mut self) -> Result<Said> {
+        self.capsule(
+            "client-1",
+            &[PASSPHRASE],
+            &["push", "--library", "photos", PASS, "--json"],
+        )
+    }
+
+    /// Recovers the account on client-2 and downloads every original.
+    pub fn recover(&mut self, secret: &str) -> Result<Said> {
+        self.must(
+            "client-2",
+            &[PASSWORD],
+            &[
+                "auth",
+                "login",
+                "--email",
+                EMAIL,
+                "--password-stdin",
+                "--json",
+            ],
+        )?;
+        self.must(
+            "client-2",
+            &[secret, PASSPHRASE],
+            &[
+                "auth",
+                "recover",
+                "--library",
+                "photos",
+                "--recovery-secret-stdin",
+                PASS,
+                "--json",
+            ],
+        )?;
+        self.must(
+            "client-2",
+            &[PASSPHRASE],
+            &["sync", "--library", "photos", PASS, "--json"],
+        )?;
+        self.download()
+    }
+
+    /// Downloads every original to `restored` on client-2.
+    pub fn download(&mut self) -> Result<Said> {
+        self.capsule(
+            "client-2",
+            &[PASSPHRASE],
+            &[
+                "restore",
+                "--library",
+                "photos",
+                "--out",
+                "restored",
+                PASS,
+                "--json",
+            ],
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

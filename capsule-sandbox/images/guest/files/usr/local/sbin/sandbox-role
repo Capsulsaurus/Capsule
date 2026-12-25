@@ -1,0 +1,60 @@
+#!/bin/bash
+# Runs at every boot of a guest. The kernel command line says which guest it is:
+#   sandbox.name=client-1 sandbox.addr=10.77.0.21 sandbox.ports=0
+# A router has one port per guest and bridges them; every other guest has one interface.
+set -euo pipefail
+
+name=guest addr=10.77.0.99 ports=0
+for word in $(</proc/cmdline); do
+    case "$word" in
+        sandbox.name=*) name="${word#*=}" ;;
+        sandbox.addr=*) addr="${word#*=}" ;;
+        sandbox.ports=*) ports="${word#*=}" ;;
+    esac
+done
+
+echo "$name" >/etc/hostname
+echo "$name" >/proc/sys/kernel/hostname
+{
+    echo "127.0.0.1 localhost"
+    echo "10.77.0.1 router"
+    echo "10.77.0.11 server-a server-a.sandbox"
+    echo "10.77.0.12 server-b server-b.sandbox"
+    echo "10.77.0.21 client-1"
+    echo "10.77.0.22 client-2"
+    echo "10.77.0.23 client-3"
+} >/etc/hosts
+
+ip link set lo up
+if [ "$ports" -gt 0 ]; then
+    # Every packet between two guests goes through IP filtering here, bridged or not, so that one
+    # rule set can cut, reset or redirect a connection.
+    modprobe br_netfilter
+    ip link add segment type bridge stp_state 0 forward_delay 0
+    echo 1 >/proc/sys/net/bridge/bridge-nf-call-iptables
+    for port in $(seq 0 $((ports - 1))); do
+        ip link set "eth$port" master segment up
+    done
+    ip addr add "$addr/24" dev segment
+    ip link set segment up
+else
+    ip addr add "$addr/24" dev eth0
+    ip link set eth0 up multicast on
+    # mDNS needs a route for its group; there is no default route on purpose.
+    ip route add 224.0.0.0/4 dev eth0
+fi
+
+# Errors make the file system read-only, as they do on a machine whose disk is going.
+mount -t ext4 -o errors=remount-ro,noatime /dev/vdb /data
+install -d -o person -g person -m 755 /data/home
+[ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+
+# The run's login key, handed over by the tool as a firmware string and never stored in the image.
+modprobe qemu_fw_cfg
+key=$(tr -d '\0' </sys/firmware/qemu_fw_cfg/by_name/opt/sandbox/key/raw 2>/dev/null || true)
+if [ -n "$key" ]; then
+    install -d -m 755 /etc/sandbox
+    echo "$key" >/etc/sandbox/authorized_keys
+    chmod 644 /etc/sandbox/authorized_keys
+fi
+echo "sandbox: $name is $addr"
