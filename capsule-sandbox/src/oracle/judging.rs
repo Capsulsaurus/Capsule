@@ -3,8 +3,8 @@
 //!
 //! A data directory is a program. Its configuration names commands to run and libraries to load,
 //! and its catalogue has a superuser who can do both. Whoever had the guest may have written it. So
-//! this runs where nothing is worth taking: no network, no other mount that can be written to, and
-//! nothing of the state directory but the copy. The configuration and the environment are the
+//! this runs where nothing is worth taking: no network, and nothing of the state directory but the copy, which it
+//! can only read. It works on a second copy in memory whose size the kernel holds. The configuration and the environment are the
 //! tool's, and never the guest's, so that an honest copy is judged the same way every time.
 
 use std::fs;
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::disks::{Scratch, files_under};
+use super::disks::{self, Scratch};
 use super::evidence::{Doctor, Evidence, Request};
 use crate::error::{Context as _, Failure, Reason, Result};
 use crate::process::{self, Output};
@@ -50,6 +50,7 @@ const CONFIGURATION: &str = "listen_addresses = ''\n\
     session_preload_libraries = ''\n\
     local_preload_libraries = ''\n\
     event_triggers = off\n\
+    dynamic_shared_memory_type = mmap\n\
     max_worker_processes = 0\n";
 
 /// Answers the request that lies beside the copy in `at`.
@@ -58,7 +59,13 @@ pub fn answer(at: &Path) -> Result<Evidence> {
         serde_json::from_slice(&fs::read(at.join("request.json")).doing("reading the request")?)
             .doing("decoding the request")?;
     let request = request.checked()?;
-    let copy = at.join("copy");
+    let work = Scratch::new("judged")?;
+    let copy = work.0.join("server");
+    fs::create_dir(&copy).doing("making a copy to work on")?;
+    let mut room = disks::COPY_ROOM;
+    for part in ["pg", "blobs"] {
+        disks::copy_plain(&at.join("copy"), part, &copy.join(part), &mut room)?;
+    }
     let database = Database::open(&copy.join("pg"))?;
     let blobs = copy.join("blobs");
     let binary = Path::new(BUILDS)
@@ -180,7 +187,6 @@ fn configure(data: &Path, home: &Path) -> Result<Vec<String>> {
 impl Database {
     /// Starts PostgreSQL on a copied data directory.
     fn open(data: &Path) -> Result<Self> {
-        files_under(data)?;
         let home = Scratch::new("postgres")?;
         let arguments = configure(data, &home.0)?;
         let server = Command::new(format!("{POSTGRES}/postgres"))

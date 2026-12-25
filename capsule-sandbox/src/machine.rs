@@ -152,7 +152,10 @@ impl Machine {
     pub fn save(&self) -> Result<()> {
         let path = self.state.claim(self.run.path.join("run.json"))?;
         let text = serde_json::to_vec_pretty(&self.record).doing("encoding the run")?;
-        fs::write(path, text).doing("writing the run")
+        // Whole or not at all: `hold` reads it while verbs write it.
+        let new = self.state.claim(self.run.path.join("run.json.new"))?;
+        fs::write(&new, text).doing("writing the run")?;
+        fs::rename(new, path).doing("writing the run")
     }
 
     /// Starts a new run of the machines in `specs`, on empty data disks.
@@ -184,7 +187,9 @@ impl Machine {
             last.drop_disks()?;
         }
         machine.save()?;
-        fs::write(state.claim(state.current())?, &id).doing("naming the run")?;
+        let new = state.claim(state.path("runs/current.new"))?;
+        fs::write(&new, &id).doing("naming the run")?;
+        fs::rename(new, state.claim(state.current())?).doing("naming the run")?;
         machine.make_keys()?;
         for spec in specs {
             machine.make_disks(spec)?;

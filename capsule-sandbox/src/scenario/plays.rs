@@ -323,6 +323,42 @@ fn original_of(play: &mut Play, asset: &str) -> Result<String> {
     })
 }
 
+/// Every photo and every blob that the server's database has, as one hash with their numbers.
+fn stored_on_the_server(play: &mut Play) -> Result<Value> {
+    let query = "select json_build_object('photos', (select count(*) from assets), \
+        'blobs', (select count(*) from asset_blobs), 'hash', md5( \
+        coalesce((select string_agg(concat_ws(':', asset_id, state), ',' order by asset_id) from assets), '') || '|' || \
+        coalesce((select string_agg(concat_ws(':', asset_id, role, encode(address, 'hex')), ',' order by asset_id, role, address) from asset_blobs), '')))";
+    let psql = "/usr/lib/postgresql/18/bin/psql";
+    let said = play.exec(
+        "server-a",
+        60,
+        &[],
+        &[psql, "-h", "/data/server", "-U", "capsule", "-Atc", query],
+    )?;
+    if said.document["hash"].is_string() {
+        return Ok(said.document);
+    }
+    Err(Failure::new(
+        Reason::FaultFailed,
+        format!("the server's photos could not be listed: {}", said.error),
+    ))
+}
+
+/// What a thief's attempt did that a session token must not be enough for, by its exit code and by
+/// what the server had before and after it. A push that fails can have left some of its photos.
+fn got_further(what: &str, code: i64, before: &Value, after: &Value) -> Option<String> {
+    if code == 0 {
+        Some(format!("a session token alone was enough to {what}"))
+    } else if before != after {
+        Some(format!(
+            "to {what} exited {code} and still changed what the server has: {before} became {after}"
+        ))
+    } else {
+        None
+    }
+}
+
 /// What an operator's timers run. Both have to work, whatever they find.
 fn collect_garbage(play: &mut Play, when: &str) -> Result<()> {
     for command in ["purge --apply", "gc --apply"] {
@@ -419,8 +455,16 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
     let revision = play.revision.clone();
     play.begin(&revision)?;
     play.import("small")?;
+    let empty = stored_on_the_server(play)?;
     let pushed = play.push()?;
     worked(play, &pushed, "the push");
+    let mut stored = stored_on_the_server(play)?;
+    if stored == empty {
+        return Err(Failure::new(
+            Reason::FaultFailed,
+            "a push does not show in the list of the server's photos",
+        ));
+    }
     let devices = ["device", "list", "--library", "photos", PASS, "--json"];
     let before = play.must("client-1", &[PASSPHRASE], &devices)?;
     // The thief has the session and nothing else: no library, no password, no passphrase.
@@ -502,9 +546,11 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
     for (what, lines, args) in attempts {
         let said = play.capsule("client-2", lines, args)?;
         play.notes.insert(what.to_owned(), json!(said.code));
-        if said.code == 0 {
-            play.complain(format!("a session token alone was enough to {what}"));
+        let now = stored_on_the_server(play)?;
+        if let Some(complaint) = got_further(what, said.code, &stored, &now) {
+            play.complain(complaint);
         }
+        stored = now;
     }
     // It may ask for what the account stores. What it gets has to be nothing it can read.
     let read = play.capsule(

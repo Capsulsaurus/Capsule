@@ -18,7 +18,8 @@
 #                             guest's data can reach
 #
 # A server's copied database is opened in a container of its own (`judge`), since a data directory
-# can run commands. It has no network, no vsock, and nothing of the state directory but the copy.
+# can run commands. It has no network, no vsock, and nothing of the state directory but the copy,
+# which it cannot write to. All it can fill is a tmpfs of a fixed size, and what it prints is cut.
 set -euo pipefail
 
 name=capsule-sandbox
@@ -27,7 +28,8 @@ verb="${1:-context}"
 [ $# -eq 0 ] || shift
 
 # A machine with no systemd user session has podman make its own control groups: set
-# CAPSULE_SANDBOX_CGROUPS=cgroupfs there.
+# CAPSULE_SANDBOX_CGROUPS=cgroupfs there. An ordinary user's groups then hold no limit, so what
+# --memory and --pids-limit say below does not bind; the size of a tmpfs does.
 podman() {
     command podman ${CAPSULE_SANDBOX_CGROUPS:+"--cgroup-manager=$CAPSULE_SANDBOX_CGROUPS"} "$@"
 }
@@ -50,7 +52,7 @@ own_state() {
         fail 11 not_our_directory "CAPSULE_SANDBOX_DIR holds something else: name an empty or a new directory"
     fi
     state="$(realpath "$state")"
-    for one in "${made[@]}" build/{registry,target,last.log,seccomp.json,guest.tar}; do
+    for one in "${made[@]}" build/{registry,target,last.log,judge.log,seccomp.json,guest.tar}; do
         [ ! -L "$state/$one" ] || fail 11 linked_state "$one in CAPSULE_SANDBOX_DIR is a link: remove it"
     done
     for one in "${made[@]}" build/registry build/target; do
@@ -144,10 +146,14 @@ json.dump(profile, open(sys.argv[1], "w"))
 PY
 }
 
+# podman would give a read-only container some tmpfs of half the machine's memory each, and keep
+# all it prints in a file. The kernel holds the size of the ones named here, and nothing is kept.
 confined=(
     --userns=keep-id --network=none --cap-drop=all --read-only --security-opt no-new-privileges
-    --tmpfs /tmp
+    --read-only-tmpfs=false --log-driver=none
 )
+# The tool reads the guests' disks here, and a corpus is made here.
+roomy=(--tmpfs '/tmp:rw,nosuid,nodev,size=6g')
 # What the tool has of the state directory. The images' step and `clean` meet no guest.
 marked=(-v "$state/tool:/tool:ro" -v "$state/$marker:/state/$marker:ro")
 run_state=(
@@ -159,11 +165,26 @@ run_state=(
 
 # Opens the copy of one server's files that the tool has laid in judge-<server>/, and prints what was
 # found. The copy is hostile and runs commands here. SELinux confines this container, as `z` allows.
+# Its /tmp is twice what the tool copies for it (COPY_ROOM), and all of this container's to write.
 judge() {
     podman run --rm --init --name "$name-judge" "${confined[@]}" \
+        --tmpfs /tmp:rw,nosuid,nodev,size=2g \
         --pids-limit 256 --memory 4g --timeout 900 \
-        -v "$state/tool:/tool:ro,z" -v "$state/builds:/builds:ro,z" -v "$state/judge-$1:/copy:z" \
+        -v "$state/tool:/tool:ro,z" -v "$state/builds:/builds:ro,z" -v "$state/judge-$1:/copy:ro,z" \
         localhost/capsule-sandbox-runner /tool/capsule-sandbox judge </dev/null
+}
+
+# Keeps the first 64 KiB, and reads the rest so that whoever writes it is not held up.
+some() {
+    head -c 65536
+    cat >/dev/null
+}
+
+# Hands an answer to the tool, which reads up to its own limit. When that ends, for whichever reason,
+# the judging container ends with it: the answer is whole, too long, or the run is over.
+hand_over() {
+    podman exec -i "$name" sandbox-enter answer "$1" >/dev/null || true
+    podman stop --ignore --time 0 "$name-judge" >/dev/null 2>&1 || true
 }
 
 # Runs a verb that ends in a question for the oracle. Exit code 53 says that the copies are ready:
@@ -171,17 +192,19 @@ judge() {
 # are, text from an adversary. This script reads none of it.
 judged() {
     local said code=0 server
-    said="$(podman exec "$name" sandbox-enter "$@" </dev/null)" || code=$?
+    said="$(podman exec "$name" sandbox-enter "$@" </dev/null | head -c 4194304)" || code=$?
     if [ "$code" -ne 53 ]; then
         printf '%s\n' "$said"
         return "$code"
     fi
+    : >"$state/build/judge.log"
     for server in server-a server-b; do
         if [ -f "$state/judge-$server/request.json" ]; then
             # One that fails gives no answer, and that is a server that was not checked.
-            judge "$server" 2>>"$log" | podman exec -i "$name" sandbox-enter answer "$server" >/dev/null || true
+            judge "$server" 2> >(some >>"$state/build/judge.log") | hand_over "$server" || true
         fi
     done
+    podman container exists "$name" || fail 23 not_up "the run ended while it was judged"
     podman exec "$name" sandbox-enter verdict </dev/null
 }
 
@@ -193,8 +216,8 @@ start() {
     if ! podman container exists "$name"; then
         # The container's own limit ends a run whose tool has died; the tool's ends it cleanly
         # a little earlier (rule B3).
-        podman run -d --rm --init --name "$name" "${confined[@]}" "${run_state[@]}" \
-            --pids-limit 4096 --tmpfs /run/sandbox \
+        podman run -d --rm --init --name "$name" "${confined[@]}" "${roomy[@]}" "${run_state[@]}" \
+            --pids-limit 4096 --tmpfs /run/sandbox:rw,nosuid,nodev,size=64m \
             --security-opt label=disable --security-opt "seccomp=$state/build/seccomp.json" \
             --sysctl net.vsock.child_ns_mode=local --device /dev/kvm --device /dev/vhost-vsock \
             --timeout "$((minutes * 60 + 120))" --memory 18g \
@@ -214,7 +237,7 @@ case "$verb" in
     images)
         build_images
         build_tool
-        podman run --rm "${confined[@]}" "${marked[@]}" --security-opt label=disable \
+        podman run --rm "${confined[@]}" "${roomy[@]}" "${marked[@]}" --security-opt label=disable \
             -v "$state/build/guest.tar:/guest.tar:ro" -v "$state/images:/state/images" -v "$state/corpus:/state/corpus" \
             localhost/capsule-sandbox-runner /tool/capsule-sandbox images "$@"
         ;;
@@ -240,7 +263,7 @@ case "$verb" in
         ;;
     clean)
         podman container exists "$name" && fail 23 still_up "run down first"
-        podman run --rm "${confined[@]}" "${run_state[@]/:ro/}" --security-opt label=disable \
+        podman run --rm "${confined[@]}" "${roomy[@]}" "${run_state[@]/:ro/}" --security-opt label=disable \
             localhost/capsule-sandbox-runner /tool/capsule-sandbox clean "$@" </dev/null
         rm -f "$state/build/guest.tar"
         ;;

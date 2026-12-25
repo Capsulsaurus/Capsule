@@ -977,9 +977,16 @@ fn replay(state: &State, run: &str) -> Result<Value> {
     Ok(json!({ "replayed": results.len(), "ended_the_same": same }))
 }
 
+/// How long a look at the disk may take, and how long stopping the guests may.
+const PATIENCE: (Duration, Duration) = (Duration::from_secs(10), Duration::from_mins(1));
+
 /// Keeps the namespace open. Stops every guest when its time is up (rule B3), and earlier when their
 /// disks and logs reach `ceiling` (rule B1). Every write of a guest is kept in a log, so one that
 /// only overwrites a file could fill the machine's disk otherwise.
+///
+/// It fails closed. When the disk cannot be measured in time or the guests cannot be stopped, this
+/// ends, and it is the container's first process: every guest and every verb ends with it, and the
+/// host script then stops the judging container.
 fn hold(state: &State, minutes: u64, ceiling: u64) -> Result<Value> {
     check_isolated()?;
     fs::write(
@@ -990,36 +997,78 @@ fn hold(state: &State, minutes: u64, ceiling: u64) -> Result<Value> {
     let until = Instant::now() + Duration::from_mins(minutes);
     while Instant::now() < until {
         thread::sleep(Duration::from_secs(1));
-        // One that fails here is tried again a second later: a verb may be writing the record.
-        let _ = stop_when_full(state, ceiling, |machine| {
-            Ok(machine.any_on() && !machine.down()?.is_empty())
+        let measured = state.clone();
+        let looked = within(PATIENCE.0, "measuring the disk", move || {
+            measured.about_full(ceiling)
         });
+        if let Some((why, last)) = to_stop(looked) {
+            let stopping = state.clone();
+            let because = why.clone();
+            let stopped = within(PATIENCE.1, "stopping the guests", move || {
+                stop(&stopping, &because, |machine| {
+                    Ok(machine.any_on() && !machine.down()?.is_empty())
+                })
+            });
+            if last {
+                return Err(why);
+            }
+            stopped?;
+        }
     }
     let stopped = Machine::current(state)?.down()?;
     Ok(json!({ "stopped": stopped, "because": "the wall-clock limit passed" }))
 }
 
-/// Calls `stop` with the run in progress when its files reach `ceiling`, and writes it down if that
-/// stopped a guest.
-fn stop_when_full(
+/// What a look at the disk asks for: why the guests have to stop, and whether the run is over with
+/// it. A look that failed is no reason to go on.
+fn to_stop(looked: Result<Option<Failure>>) -> Option<(Failure, bool)> {
+    match looked {
+        Ok(None) => None,
+        Ok(Some(full)) => Some((full, false)),
+        Err(blind) => Some((blind, true)),
+    }
+}
+
+/// What `work` returns, or a failure when that takes longer than `patience`. The work is then left
+/// where it hangs.
+fn within<T: Send + 'static>(
+    patience: Duration,
+    what: &str,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (done, wait) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = done.send(work());
+    });
+    wait.recv_timeout(patience).unwrap_or_else(|_| {
+        Err(Failure::new(
+            Reason::Deadline,
+            format!("{what} took over {} s", patience.as_secs()),
+        ))
+    })
+}
+
+/// Calls `stop` with the run in progress, and writes down `why` if that stopped a guest. Without a
+/// run there is nothing to stop.
+fn stop(
     state: &State,
-    ceiling: u64,
+    why: &Failure,
     stop: impl FnOnce(&mut Machine) -> Result<bool>,
-) -> Result<bool> {
-    let Some(full) = state.about_full(ceiling)? else {
-        return Ok(false);
-    };
+) -> Result<()> {
+    if !state.current().exists() {
+        return Ok(());
+    }
     let mut machine = Machine::current(state)?;
     if stop(&mut machine)? {
         machine.run.journal(&json!({
             "action": ["down"],
             "host_clock": Timestamp::now().to_string(),
-            "because": full.message,
-            "reason": full.reason.name(),
+            "because": why.message,
+            "reason": why.reason.name(),
             "ok": true,
         }))?;
     }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use crate::error::{Context as _, Failure, Reason, Result};
 use crate::guest::Role;
 
 /// The most of one judging container's answers that is read.
-pub const ANSWER_LIMIT: u64 = 256 << 20;
+pub const ANSWER_LIMIT: u64 = 64 << 20;
 
 /// The servers a judging container may be started for: the names of the state directory's mounts.
 pub const JUDGED: [&str; 2] = ["server-a", "server-b"];

@@ -183,8 +183,13 @@ pub fn prepare(machine: &Machine, question: &Question) -> Result<()> {
         let copy = to.join("copy");
         state.claim_tree(&copy)?;
         fs::create_dir(&copy).doing("making a judging container's copy")?;
-        for part in ["pg", "blobs"] {
-            disks::copy_plain(&from.join(part), &copy.join(part))?;
+        let mut room = disks::COPY_ROOM;
+        let copied = ["pg", "blobs"]
+            .iter()
+            .try_for_each(|part| disks::copy_plain(&from, part, &copy.join(part), &mut room));
+        if copied.is_err() {
+            fs::remove_dir_all(&copy).doing("removing a copy that did not fit")?;
+            continue;
         }
         let caption = defects.then(|| a_caption(state)).transpose()?;
         let request = Request {
@@ -211,8 +216,6 @@ pub fn clear(machine: &Machine) -> Result<()> {
         }
         let copy = at.join("copy");
         if copy.exists() {
-            // What ran there may have closed its directories.
-            files_under(&copy)?;
             fs::remove_dir_all(&copy).doing("removing the last question's copy")?;
         }
     }
@@ -347,6 +350,10 @@ pub fn examine(machine: &Machine, question: &Question) -> Result<Vec<Check>> {
                 Ok(server) => servers.push(server),
                 Err(failure) => disks.unchecked.push(format!("{name}: {}", failure.message)),
             }
+        } else if record.guests[name].build.is_some() {
+            disks
+                .unchecked
+                .push(format!("{name}: it has no server directory"));
         }
     }
 
@@ -874,7 +881,7 @@ fn check_blobs(servers: &[ServerCopy], question: &Question) -> Result<Check> {
             continue;
         }
         let mut stored = BTreeMap::new();
-        for path in files_under(&server.root.join("blobs/blobs")).unwrap_or_default() {
+        for path in files_under(&server.root.join("blobs/blobs"))? {
             let name = path
                 .file_stem()
                 .unwrap_or_default()

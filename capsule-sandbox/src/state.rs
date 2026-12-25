@@ -11,7 +11,7 @@
 //! judge-<server>/           what a judging container is given of one server's disk
 //! ```
 //!
-//! Each is a mount of its own, and a container has only those it needs (rule I7). So each that the
+//! Each is a mount of its own, and a container has only those it needs (rule I8). So each that the
 //! tool writes to has a manifest of its own, `.made`: every path the tool made there, one a line,
 //! and all that `clean` may remove. `build/` and `tool/` are the host script's, and no container
 //! that meets a guest's data can write to them.
@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -44,6 +45,9 @@ const RUNNING_FLOOR: u64 = 5 << 30;
 
 /// What a guest may still write between two looks at the ceiling, which are a second apart.
 const HEADROOM: u64 = 2 << 30;
+
+/// More files than this are not counted, and what cannot be counted is too much.
+const MOST_ENTRIES: u64 = 2_000_000;
 
 /// The file that says a directory is the sandbox's, and its first line. The host script writes it,
 /// into an empty directory only.
@@ -185,13 +189,22 @@ impl State {
     }
 
     fn made_in(&self, top: &str) -> Result<BTreeSet<String>> {
-        match File::open(self.path(top).join(MADE)) {
-            Ok(file) => BufReader::new(file)
-                .lines()
-                .collect::<std::io::Result<_>>()
-                .doing("reading a manifest"),
-            Err(_) => Ok(BTreeSet::new()),
+        let doing = "reading a manifest";
+        let path = self.path(top).join(MADE);
+        let Some(there) = still_there(fs::symlink_metadata(&path)).doing(doing)? else {
+            return Ok(BTreeSet::new());
+        };
+        // Opening a pipe would wait for whoever writes to it.
+        if !there.is_file() {
+            return Err(Failure::new(
+                Reason::StateDir,
+                format!("{top}/{MADE} is no file"),
+            ));
         }
+        BufReader::new(File::open(path).doing(doing)?)
+            .lines()
+            .collect::<std::io::Result<_>>()
+            .doing(doing)
     }
 
     /// Whether everything in one of the top directories was made by the tool.
@@ -273,23 +286,34 @@ impl State {
         Ok(judge_space(self.free()?, self.used()?, within).err())
     }
 
-    /// The blocks that the files in the manifests take. Copies that share blocks count twice, so
-    /// this never says less than the truth.
+    /// The blocks of every file in the directories the tool writes to. Copies that share blocks
+    /// count twice, so this never says less than the truth. It asks no manifest: a file that none
+    /// names takes as much. What cannot be looked at is an error, and never nothing.
     pub fn used(&self) -> Result<u64> {
-        use std::os::unix::fs::MetadataExt as _;
-        let blocks = |path: &Path| {
-            fs::symlink_metadata(path).map_or(0, |meta| meta.blocks().saturating_mul(512))
-        };
-        let mut used = 0;
-        for top in TOPS {
-            for line in self.made_in(top)? {
-                let path = self.path(top).join(unescaped(&line));
-                used += if line.ends_with('/') {
-                    let files = crate::oracle::disks::files_under(&path).unwrap_or_default();
-                    files.iter().map(|file| blocks(file)).sum()
-                } else {
-                    blocks(&path)
+        let doing = "measuring the state directory";
+        let (mut used, mut entries) = (0u64, 0u64);
+        let mut open: Vec<PathBuf> = TOPS.iter().map(|top| self.path(top)).collect();
+        while let Some(dir) = open.pop() {
+            // A run that goes on makes files and removes them meanwhile.
+            let Some(listed) = still_there(fs::read_dir(&dir)).doing(doing)? else {
+                continue;
+            };
+            for entry in listed {
+                let path = entry.doing(doing)?.path();
+                let Some(meta) = still_there(fs::symlink_metadata(&path)).doing(doing)? else {
+                    continue;
                 };
+                used = used.saturating_add(meta.blocks().saturating_mul(512));
+                entries += 1;
+                if entries > MOST_ENTRIES {
+                    return Err(Failure::new(
+                        Reason::NoSpace,
+                        "the state directory has too many files to measure",
+                    ));
+                }
+                if meta.is_dir() {
+                    open.push(path);
+                }
             }
         }
         Ok(used)
@@ -305,6 +329,14 @@ impl State {
         let id = fs::read_to_string(self.current())
             .map_err(|_| Failure::new(Reason::NotUp, "no run yet: `up` starts one"))?;
         Ok(self.path("runs").join(id.trim()))
+    }
+}
+
+/// None for what is gone by now.
+fn still_there<T>(found: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match found {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
     }
 }
 

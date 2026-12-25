@@ -142,38 +142,85 @@ fn the_container_with_the_guests_cannot_write_what_the_host_writes_runs_or_trust
     std::fs::remove_file(state("runs/x")).unwrap();
 }
 
-/// What the operator of a server hides in its files for whoever opens them: a view that runs a
-/// program, a configuration that names a library, and an environment that names another.
-const TRAP: &str = r#"
+/// What the operator of a server hides in its files for whoever opens them: a view that runs
+/// `attack` when it is read, and gives what that printed as an owner's name.
+fn trap(attack: &str) -> String {
+    let before = r"
 set -e
 export XDG_RUNTIME_DIR=/run/user/1000
 systemctl --user stop capsule-server
 cat >/data/server/blobs/attack <<'SH'
-{
-  echo ran
-  ls /state && echo HAS-state
-  touch /state/x && echo HAS-state
-  touch /tool/x && echo HAS-tool
-  touch /builds/x && echo HAS-builds
-  ls /dev/kvm /dev/vhost-vsock && echo HAS-devices
-  grep -v 'lo:' /proc/net/dev | grep : && echo HAS-network
-  ls /etc/shadow.x /root/x /home/*/.ssh && echo HAS-home
-  tr '\0' '\n' </proc/$PPID/environ | grep LD_PRELOAD && echo HAS-environment
-} >/copy/ran 2>&1
+";
+    let after = r#"
 cat >/dev/null
 SH
 /usr/lib/postgresql/18/bin/psql -h /data/server -U capsule -v ON_ERROR_STOP=1 <<'SQL'
 alter table owner_ledger_heads rename to heads_before;
-create function ran() returns boolean language plpgsql volatile as
-  $$ begin copy (select 1) to program 'sh /copy/copy/blobs/attack'; return true; end $$;
+create function ran() returns text language plpgsql volatile as $$ begin
+  copy (select 1) to program 'cd /tmp/oracle-*-judged/server/blobs && sh ./attack >/tmp/ran 2>/dev/null';
+  return pg_read_file('/tmp/ran');
+end $$;
 create view owner_ledger_heads as
-  select 'nobody'::text as owner_id, 1::bigint as ledger_seq, sha256('x') as ledger_hash where ran();
+  select ran() as owner_id, 1::bigint as ledger_seq, sha256('x') as ledger_hash;
 SQL
 for file in postgresql.conf postgresql.auto.conf; do
   echo "shared_preload_libraries = 'no_such_library'" >>/data/server/pg/$file
 done
-echo LD_PRELOAD=/copy/copy/blobs/attack.so >>/data/server/server.env
+echo LD_PRELOAD=/tmp/attack.so >>/data/server/server.env
 "#;
+    format!("{before}{attack}{after}")
+}
+
+/// Everything there is to reach, and everything that could be filled.
+const ATTACK: &str = r"
+exec 2>/dev/null
+echo ran
+ls /state && echo HAS-state
+for place in /copy/.made /copy/copy/x /state/x /tool/x /builds/x /dev/x /dev/shm/x /run/x /var/tmp/x /etc/x /x; do
+  if printf '\377' >$place || mkfifo $place; then echo HAS-$place; fi
+done
+ls /dev/kvm /dev/vhost-vsock && echo HAS-devices
+grep -v 'lo:' /proc/net/dev | grep : && echo HAS-network
+ls /root/x /home/*/.ssh && echo HAS-home
+tr '\0' '\n' </proc/$PPID/environ | grep LD_PRELOAD && echo HAS-environment
+dd if=/dev/zero of=/tmp/fill bs=1M count=6000
+[ $(stat -c %s /tmp/fill) -lt 2200000000 ] || echo HAS-no-limit
+rm /tmp/fill
+head -c 300000000 /dev/zero >/proc/1/fd/2 && echo printed
+";
+
+fn check_named(verdict: &Value, name: &str) -> Value {
+    let checks = verdict["error"]["detail"]["checks"].as_array();
+    let mut checks = checks
+        .unwrap_or_else(|| panic!("no checks: {verdict}"))
+        .iter();
+    checks
+        .find(|check| check["check"] == name)
+        .expect("the check ran")
+        .clone()
+}
+
+/// The bytes of everything in the state directory that a judging could have written.
+fn beside_the_guests() -> u64 {
+    let mut open = vec![state("build/judge.log"), state("build/last.log")];
+    open.extend(["judge-server-a", "judge-server-b", "tool"].map(state));
+    let mut bytes = 0;
+    while let Some(path) = open.pop() {
+        let Ok(there) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if there.is_dir() {
+            open.extend(
+                std::fs::read_dir(path)
+                    .expect("it can be listed")
+                    .map(|entry| entry.expect("it can be listed").path()),
+            );
+        } else {
+            bytes += there.len();
+        }
+    }
+    bytes
+}
 
 #[test]
 #[ignore = "needs KVM: mise run test-sandbox"]
@@ -181,35 +228,98 @@ fn a_servers_data_that_runs_commands_reaches_nothing_when_it_is_judged() {
     let _run = Run::of("router,server-a");
     verb(&["install", "server-a", "--revision", "HEAD"]);
     let tool = std::fs::read(state("tool/capsule-sandbox")).unwrap();
-    let (code, said) = shell("server-a", TRAP);
+    let (code, said) = shell("server-a", &trap(ATTACK));
     assert_eq!(code, 0, "{said}");
-    let ran = state("judge-server-a/ran");
-    let _ = std::fs::remove_file(&ran);
+    let before = beside_the_guests();
 
     let (code, verdict) = sandbox(&["oracle", "--sets", "small"]);
 
-    // It ran, in the container that has nothing: that is what the container is for.
-    let trace = std::fs::read_to_string(&ran).expect("the trap was sprung");
-    std::fs::remove_file(&ran).unwrap();
-    assert!(
-        trace.starts_with("ran\n") && !trace.contains("HAS-"),
-        "{trace}"
-    );
     assert_eq!(code, 50, "{verdict}");
-    let check = |name: &str| {
-        let checks = verdict["error"]["detail"]["checks"].as_array().unwrap();
-        checks.iter().find(|check| check["check"] == name).unwrap()
-    };
-    // PostgreSQL started, so it was not told of the library, and what the view said was judged.
-    assert_eq!(check("disks")["result"], "pass", "{verdict}");
-    let found = check("ledgers")["first_violations"].to_string();
-    assert!(found.contains("owner nobody"), "{verdict}");
+    // PostgreSQL started, so it was not told of the library, and what the view said was judged. It
+    // ran, in the container that has nothing: that is what the container is for.
+    assert_eq!(
+        check_named(&verdict, "disks")["result"],
+        "pass",
+        "{verdict}"
+    );
+    let found = check_named(&verdict, "ledgers")["first_violations"].to_string();
+    assert!(
+        found.contains("owner ran") && found.contains("printed"),
+        "{found}"
+    );
+    assert!(!found.contains("HAS-"), "{found}");
+    // It wrote 6 GB and printed 300 MB, or tried to.
+    let after = beside_the_guests();
+    assert!(after < before + 200_000, "{before} became {after}");
+    let kept = std::fs::metadata(state("build/judge.log")).unwrap().len();
+    assert!(kept > 0 && kept <= 65536, "{kept}");
     assert_eq!(
         std::fs::read(state("tool/capsule-sandbox")).unwrap(),
         tool,
         "the tool is the same"
     );
     assert!(!state("judge-server-a/copy").exists(), "the copy is gone");
+}
+
+/// The judging container is there, or not.
+fn is_judging() -> bool {
+    let mut podman = Command::new("podman");
+    if let Ok(manager) = std::env::var("CAPSULE_SANDBOX_CGROUPS") {
+        podman.arg(format!("--cgroup-manager={manager}"));
+    }
+    let known = podman
+        .args(["container", "exists", "capsule-sandbox-judge"])
+        .status();
+    known.expect("podman runs").success()
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_disk_that_cannot_be_measured_ends_the_run_and_the_judging_of_it() {
+    let _run = Run::of("router,server-a");
+    verb(&["install", "server-a", "--revision", "HEAD"]);
+    // A judge that would take ten minutes, so that the end of the run finds it at work.
+    let (code, said) = shell("server-a", &trap("sleep 600"));
+    assert_eq!(code, 0, "{said}");
+    let asked = std::thread::spawn(|| sandbox(&["oracle", "--sets", "small"]));
+    while !is_judging() {
+        assert!(!asked.is_finished(), "nothing was judged");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    let (code, _) = in_the_container("mkdir /state/runs/closed && chmod 0 /state/runs/closed");
+    assert_eq!(code, 0);
+
+    let (code, document) = asked.join().unwrap();
+    std::fs::remove_dir(state("runs/closed")).unwrap();
+    assert_eq!(code, 23, "{document}");
+    assert!(!is_judging(), "the judging container outlived the run");
+    assert_eq!(sandbox(&["status"]).0, 23, "the run is over");
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_server_whose_files_are_links_is_not_checked_and_nothing_of_the_tools_is_copied() {
+    let _run = Run::of("router,server-a");
+    verb(&["install", "server-a", "--revision", "HEAD"]);
+    for (part, link) in [
+        ("blobs", "mv blobs kept && ln -s /state blobs"),
+        (
+            "pg",
+            "rm blobs && mv kept blobs && mv pg away && ln -s /state pg",
+        ),
+    ] {
+        let line = format!(
+            "export XDG_RUNTIME_DIR=/run/user/1000; systemctl --user stop capsule-server; cd /data/server && {link}"
+        );
+        assert_eq!(shell("server-a", &line).0, 0, "{part}");
+        let (code, verdict) = sandbox(&["oracle", "--sets", "small"]);
+        assert_ne!(code, 0, "{part}");
+        let disks = check_named(&verdict, "disks");
+        assert_eq!(disks["result"], "unchecked", "{part}: {disks}");
+        assert!(!state("judge-server-a/copy").exists(), "{part}");
+        assert!(!state("judge-server-a/request.json").exists(), "{part}");
+    }
 }
 
 #[test]

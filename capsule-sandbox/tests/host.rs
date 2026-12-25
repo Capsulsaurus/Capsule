@@ -1,5 +1,5 @@
 //! What the host script does before any container starts: it takes only a directory of its own, and
-//! follows no link in it (development/sandbox, rules B4 and I7). These need neither KVM nor podman.
+//! follows no link in it (development/sandbox, rules B4 and I8). These need neither KVM nor podman.
 
 #![cfg(target_os = "linux")]
 
@@ -55,6 +55,7 @@ fn an_empty_directory_becomes_the_sandboxs_and_a_link_in_it_is_refused() {
     fs::write(&theirs, "precious").unwrap();
     for name in [
         "build/last.log",
+        "build/judge.log",
         "build/seccomp.json",
         "build/guest.tar",
         "tool",

@@ -139,3 +139,30 @@ fn what_running_guests_write_is_seen_before_the_ceiling() {
     let full = state.about_full(ceiling).unwrap().unwrap();
     assert_eq!(full.reason, Reason::NoSpace);
 }
+
+#[test]
+fn files_that_no_manifest_names_count_and_what_cannot_be_measured_is_an_error() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, state) = state();
+    let copy = dir.path().join("judge-server-a");
+    fs::create_dir_all(&copy).unwrap();
+    // The attack: whoever writes there writes the manifest as well.
+    fs::write(copy.join(MADE), [0xff, b'\n']).unwrap();
+    fs::write(copy.join("fill"), vec![1; 2_000_000]).unwrap();
+    assert!(state.used().unwrap() >= 2_000_000);
+
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o0)).unwrap();
+    assert!(state.used().is_err() && state.about_full(DISK_CEILING).is_err());
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn a_manifest_that_is_a_pipe_is_refused_and_not_waited_for() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    let (dir, state) = state();
+    fs::create_dir_all(dir.path().join("runs")).unwrap();
+    let pipe = dir.path().join("runs").join(MADE);
+    mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR, 0).unwrap();
+    let refused = state.claim(state.path("runs/1/x")).unwrap_err();
+    assert_eq!(refused.reason, Reason::StateDir);
+}

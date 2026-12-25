@@ -57,19 +57,32 @@ defaults, each because the design cannot work without it:
 
 The tool refuses to start a guest in a namespace that shares its vsock with the host.
 
+podman also limits each container's memory and processes, and that needs a systemd session of the user. With
+`CAPSULE_SANDBOX_CGROUPS=cgroupfs`, for a machine without one, those two limits do not bind. A server's data that is
+judged there can take the machine's memory for up to fifteen minutes. The limits on disk and on temporary files hold
+either way.
+
 **Judging a server's data.** The oracle has to open a guest's database, and a database is a program: its configuration
 can name a command or a library, and a dump can carry either. So the tool only copies. It takes the plain files of the
-database and of the blob directory, never a link, and ends. The host script then starts one more container for each
-server. That one has the copy and the programs, and nothing else: no network, no state directory, no guest, SELinux and
-seccomp as podman ships them. PostgreSQL runs there under a configuration and an environment that the tool wrote, and so
-does the build's own `capsule-server doctor`. What comes back is text of a limited size, and the tool refuses it unless
-every field has the form it asked for. A guest that takes over its judge can lie about its own server and reach nothing
-else. The records it would have to forge are signed (:rule[O4]).
+database and of the blob directory, refuses either of them when it is a link, and stops at 1 GiB, 100,000 entries or 32
+directories inside one another. A server with more is not checked.
+
+The host script then starts one more container for each server. That one can read the copy and the programs, and has
+nothing else: no network, no state directory, no guest, SELinux and seccomp as podman ships them. It works on a second
+copy in memory, 2 GiB that the kernel holds it to, and can write nowhere else. PostgreSQL runs there under a
+configuration and an environment that the tool wrote, and so does the build's own `capsule-server doctor`. Of its
+answer 64 MiB are read, and of its complaints 64 KiB are kept. The tool refuses an answer unless every field has the form
+it asked for. A guest that takes over its judge can lie about its own server and reach nothing else. The records it
+would have to forge are signed (:rule[O4]).
 
 **What the tool can touch.** The container that runs the guests mounts the images, corpus and builds read-only, and only
 the runs, the snapshots and the copies to be judged as its own to write. The host script keeps what it runs or trusts,
 the tool's program and the seccomp profile among them, in directories that no container with a guest sees. It also
 follows no symbolic link in the state directory, since a tool that was taken over could leave one there for it.
+
+A guest that broke out of QEMU would be an ordinary user in that container. It still has no network and none of the
+host's files, but it could stop the program that watches the disk. So the ceiling of :rule[B1] holds against all that a
+guest writes through its own devices, and not against a flaw in QEMU itself.
 
 **Networking.** The guests share a private segment made of QEMU sockets, so mDNS discovery works and no host privilege
 is needed. There is no route out. Control goes over vsock and never over that segment, so a cut network cannot lose
@@ -106,17 +119,22 @@ I6. Content from a guest is returned inside a labelled field of the JSON output 
 context file or a command.
 
 I7. A guest's data is run, by a database or by the build under test, only in a container that has a copy of it and nothing
-else to reach. Its configuration and environment come from the tool, and its answer is read as hostile text.
+else to reach. Its configuration and environment come from the tool, and its answer is read as hostile text. The kernel
+bounds all it can write, and what it prints is cut at a fixed size.
 
 I8. The container that runs the guests cannot write what the host script writes, runs or trusts, and the host script
 follows no link in the state directory.
+
+I9. The tool follows no link of a guest's, wherever it is. After a disk is read, only directories and plain files are left
+of it, and a disk that holds more than is judged is a machine that was not checked.
 
 :::
 
 :::rules[Resources]{complete}
 
 B1. All guests together use at most 16 GiB of memory, 8 cores and 40 GB of disk. The disk is measured while they run, not
-only before: a run that comes near the ceiling, or leaves the host less than 5 GiB free, is stopped with its evidence kept.
+only before: a run that comes near the ceiling, or leaves the host less than 5 GiB free, is stopped with its evidence kept. Every file there counts,
+whoever made it. When the disk cannot be measured within ten seconds, the whole run ends, its judging included.
 
 B2. State lives under `CAPSULE_SANDBOX_DIR`, which has no default inside the repository. The tool refuses to start with
 less than 20 GB free there, and checks again before each snapshot.
@@ -277,9 +295,10 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 - :rule[I3]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` looks for credentials in a guest's environment and home.
 - Not tested: :rule[I5], because it binds whoever starts an agent. The tool gives no host shell, and cannot take away one that the agent has.
 - :rule[I6]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` reads what a guest said from `from_guest`, and `capsule-sandbox/src/cli/tests.rs::the_manual_names_every_verb_flag_and_reason` builds the context file from the definitions alone.
-- :rule[I7]: `capsule-sandbox/tests/machines.rs::a_servers_data_that_runs_commands_reaches_nothing_when_it_is_judged` plants a server whose data runs commands.
+- :rule[I7]: `capsule-sandbox/tests/machines.rs::a_servers_data_that_runs_commands_reaches_nothing_when_it_is_judged` plants a server whose data runs commands, writes without end and prints without end. `capsule-sandbox/src/oracle/disks/tests.rs::a_copy_ends_where_its_room_does`.
+- :rule[I9]: `capsule-sandbox/tests/machines.rs::a_server_whose_files_are_links_is_not_checked_and_nothing_of_the_tools_is_copied`, `capsule-sandbox/src/oracle/disks/tests.rs::a_link_where_a_copy_starts_is_refused`, `capsule-sandbox/src/oracle/disks/tests.rs::what_a_disk_held_has_no_link_and_no_closed_door_left`.
 - :rule[I8]: `capsule-sandbox/tests/machines.rs::the_container_with_the_guests_cannot_write_what_the_host_writes_runs_or_trusts`, `capsule-sandbox/tests/host.rs::an_empty_directory_becomes_the_sandboxs_and_a_link_in_it_is_refused`.
-- :rule[B1]: `capsule-sandbox/src/guest/tests.rs::all_machines_together_are_under_the_ceiling_and_one_more_is_not`, `capsule-sandbox/tests/machines.rs::a_guest_that_writes_without_end_is_stopped_at_the_disk_ceiling`.
+- :rule[B1]: `capsule-sandbox/src/guest/tests.rs::all_machines_together_are_under_the_ceiling_and_one_more_is_not`, `capsule-sandbox/tests/machines.rs::a_guest_that_writes_without_end_is_stopped_at_the_disk_ceiling`, `capsule-sandbox/tests/machines.rs::a_disk_that_cannot_be_measured_ends_the_run_and_the_judging_of_it`, `capsule-sandbox/src/state/tests.rs::files_that_no_manifest_names_count_and_what_cannot_be_measured_is_an_error`, `capsule-sandbox/src/cli/tests.rs::a_look_that_fails_or_never_returns_ends_the_run`.
 - :rule[B2]: `capsule-sandbox/src/state/tests.rs::too_little_free_space_and_too_much_used_are_refused`.
 - :rule[B3]: `capsule-sandbox/tests/machines.rs::a_run_ends_at_its_wall_clock_limit_and_keeps_its_evidence`.
 - :rule[B4]: `capsule-sandbox/tests/machines.rs::a_restore_goes_back_and_down_leaves_nothing`, `capsule-sandbox/src/state/tests.rs::clean_removes_what_the_manifest_names_and_nothing_else`, `capsule-sandbox/tests/host.rs::a_directory_with_somebodys_files_is_refused_and_left_alone`.

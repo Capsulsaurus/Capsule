@@ -112,11 +112,16 @@ fn a_run_whose_files_pass_the_ceiling_is_stopped_and_says_why() {
     let ceiling = (2 << 30) + 4_000_000;
     let mut stops = 0;
     let mut look = |stopped: bool| {
-        stop_when_full(&state, ceiling, |_| {
+        let Some((why, last)) = to_stop(state.about_full(ceiling)) else {
+            return false;
+        };
+        assert!(!last, "a disk that was measured does not end the container");
+        stop(&state, &why, |_| {
             stops += 1;
             Ok(stopped)
         })
-        .unwrap()
+        .unwrap();
+        true
     };
     assert!(!look(true));
     // What a guest that overwrites one file leaves: a log that only grows.
@@ -131,6 +136,24 @@ fn a_run_whose_files_pass_the_ceiling_is_stopped_and_says_why() {
         "once, when a guest was stopped: {written:?}"
     );
     assert_eq!(written[0]["reason"], "no_space");
+}
+
+#[test]
+fn a_look_that_fails_or_never_returns_ends_the_run() {
+    let blind = Failure::new(Reason::Internal, "it cannot be read");
+    let (_, last) = to_stop(Err(blind)).unwrap();
+    assert!(last);
+
+    // Nobody ever sends: a look at a disk that does not answer.
+    let (kept, never) = std::sync::mpsc::channel::<()>();
+    let looked = within(Duration::from_millis(20), "looking", move || {
+        let _ = never.recv();
+        Ok(None)
+    });
+    drop(kept);
+    let (why, last) = to_stop(looked).unwrap();
+    assert!(last && why.reason == Reason::Deadline);
+    assert!(to_stop(Ok(None)).is_none());
 }
 
 #[test]

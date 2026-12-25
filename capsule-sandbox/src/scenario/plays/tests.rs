@@ -31,3 +31,15 @@ fn only_a_refusal_that_names_a_version_is_one() {
     }
     assert_eq!(met(&said(6, "", named)), Met::Failed, "damage stays damage");
 }
+
+#[test]
+fn a_push_that_fails_and_leaves_a_photo_is_a_thief_who_got_further() {
+    let before = json!({ "photos": 5, "blobs": 25, "hash": "a" });
+    let after = json!({ "photos": 6, "blobs": 28, "hash": "b" });
+    assert_eq!(got_further("write", 4, &before, &before), None);
+    for code in [4, 8] {
+        let said = got_further("write", code, &before, &after).unwrap();
+        assert!(said.contains("still changed"), "{said}");
+    }
+    assert!(got_further("write", 0, &before, &before).is_some());
+}
