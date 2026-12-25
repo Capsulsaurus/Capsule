@@ -291,8 +291,9 @@ fn a_disk_that_cannot_be_measured_ends_the_run_and_the_judging_of_it() {
     let (code, _) = in_the_container("mkdir /state/runs/closed && chmod 0 /state/runs/closed");
     assert_eq!(code, 0);
 
-    let (code, document) = asked.join().unwrap();
+    let ended = asked.join();
     std::fs::remove_dir(state("runs/closed")).unwrap();
+    let (code, document) = ended.unwrap();
     assert_eq!(code, 23, "{document}");
     assert!(!is_judging(), "the judging container outlived the run");
     assert_eq!(sandbox(&["status"]).0, 23, "the run is over");

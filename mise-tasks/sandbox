@@ -205,8 +205,12 @@ judged() {
             judge "$server" 2> >(some >>"$state/build/judge.log") | hand_over "$server" || true
         fi
     done
-    podman container exists "$name" || fail 23 not_up "the run ended while it was judged"
-    podman exec "$name" sandbox-enter verdict </dev/null
+    code=0
+    said="$(podman exec "$name" sandbox-enter verdict </dev/null | head -c 4194304)" || code=$?
+    # A container on its way out still exists, and answers nothing.
+    [ -n "$said" ] || fail 23 not_up "the run ended while it was judged"
+    printf '%s\n' "$said"
+    return "$code"
 }
 
 # Starts the container, once.
