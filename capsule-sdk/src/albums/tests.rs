@@ -124,6 +124,23 @@ async fn provision_sends_the_album_id_and_nothing_else() {
     assert_eq!(requests[0].method, "POST");
 }
 
+/// The one other thing a push tells the server about an album is how long it keeps deleted photos.
+#[tokio::test]
+async fn a_push_tells_the_server_the_albums_window() {
+    let id = album();
+    let (server, seen) = recording(move |_| provisioned(id, true)).await;
+    crate::push::ensure_album(&client_for(&server), id, 90 * 24 * 60 * 60)
+        .await
+        .expect("provision");
+
+    let requests = seen.lock().expect("recorded requests");
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body).expect("JSON");
+    assert_eq!(
+        body,
+        serde_json::json!({ "album_id": id.to_string(), "retention_secs": 7_776_000 })
+    );
+}
+
 /// One spelling only: two devices deriving the same UUID must produce one row, so the client
 /// always sends the canonical lowercase hyphenated form.
 #[tokio::test]

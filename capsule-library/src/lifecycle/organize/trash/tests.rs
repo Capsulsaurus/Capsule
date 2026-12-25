@@ -532,6 +532,44 @@ fn a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone() {
     assert!(!ws.local_heads().contains_key(&trashed));
 }
 
+/// **Missing bytes are never evidence of a purge.** A device that keeps no originals holds a trashed
+/// asset by its sidecar and chain alone, and still lists it, with its window, after a reopen.
+#[test]
+fn a_trashed_asset_whose_original_is_not_here_is_no_tombstone() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (asset, until) = {
+        let (mut ws, ids) = library(&lib, &src, 1);
+        ws.soft_delete(&ids[0], 30).unwrap();
+        fs::remove_file(ws.media_path(ws.asset(&ids[0]).unwrap())).unwrap();
+        (ids[0], until_of(&ws, &ids[0]))
+    };
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.tombstones().is_empty());
+    assert_eq!(until_of(&ws, &asset), until);
+    ws.restore(&asset).unwrap();
+    assert!(ws.trash_entry(&asset).is_none());
+}
+
+/// **The trash keeps the original.** A delete, one that asks for no time included, and a restore of
+/// it leave the bytes where they are, whatever becomes of the records. Only the purge takes them.
+#[test]
+fn a_delete_keeps_the_original_until_the_purge() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 1);
+    let bytes = ws.read_plaintext(&ids[0]).unwrap();
+    for days in [30, 0] {
+        ws.soft_delete(&ids[0], days).unwrap();
+        assert_eq!(ws.read_plaintext(&ids[0]).unwrap(), bytes, "{days}");
+        ws.restore_judged(&ids[0]).unwrap();
+        assert_eq!(ws.read_plaintext(&ids[0]).unwrap(), bytes, "{days}");
+    }
+    let original = ws.media_path(ws.asset(&ids[0]).unwrap());
+    ws.soft_delete(&ids[0], 30).unwrap();
+    ws.purge(&ids[0]).unwrap();
+    assert!(!original.exists());
+}
+
 #[test]
 fn an_older_backup_or_peer_copy_never_resurrects_a_purged_asset() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());

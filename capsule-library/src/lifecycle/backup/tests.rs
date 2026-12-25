@@ -921,6 +921,33 @@ fn a_forward_peer_update_keeps_the_held_media_path() {
     assert_eq!(b.media_path(&b.assets[&held]), path_before);
 }
 
+/// A device that hears of a delete from a peer holds the asset in the trash, with the window the
+/// delete signs, whether it held the asset before or gets the create in the same exchange.
+#[test]
+fn a_delete_heard_from_a_peer_holds_the_asset_in_the_trash() {
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (mut a, mut b, album) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+    let held = *b.assets.keys().next().unwrap();
+    let photo = src.path().join("new.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF a new photo").unwrap();
+    let new = a.import_asset(album, &photo).unwrap();
+    for asset in [held, new] {
+        a.soft_delete(&asset, 30).unwrap();
+    }
+
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    for asset in [held, new] {
+        b.apply_peer_restored(&restored[&asset], &mut artifact, &a.directory)
+            .unwrap();
+        assert!(b.is_trashed(&asset));
+        assert_eq!(b.trash_entry(&asset), a.trash_entry(&asset));
+    }
+}
+
 /// An asset of an album this device does not hold is refused, and nothing of it is written.
 #[test]
 fn a_peer_asset_of_an_album_not_held_is_refused_unwritten() {
