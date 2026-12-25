@@ -80,6 +80,15 @@ fn cut_during_push(play: &mut Play, victim: &str) -> Result<()> {
     Ok(())
 }
 
+/// Waits for a push that a cut of the other side left running.
+fn wait_for_push(play: &mut Play) -> Result<()> {
+    let line =
+        "for _ in $(seq 280); do pgrep -x capsule >/dev/null || exit 0; sleep 1; done; exit 1";
+    let ended = play.exec("client-1", 300, &[], &["bash", "-c", line])?;
+    worked(play, &ended, "waiting for the push that was running");
+    Ok(())
+}
+
 pub(super) fn power_cuts(play: &mut Play) -> Result<Question> {
     let revision = play.revision.clone();
     let secret = play.begin(&revision)?;
@@ -103,6 +112,7 @@ pub(super) fn power_cuts(play: &mut Play) -> Result<Question> {
         cut_during_push(play, victim)?;
     }
     play.verb(&["net", "heal"])?;
+    wait_for_push(play)?;
     // The device is asked for nothing special: the same command again has to finish the work.
     let pushed = play.push()?;
     worked(play, &pushed, "the push after the cuts");
@@ -454,13 +464,37 @@ pub(super) fn full_disk(play: &mut Play) -> Result<Question> {
     let secret = play.begin(&revision)?;
     play.import("bulk")?;
     play.verb(&["disk", "fill", "server-a", "--leave", "90000000"])?;
-    let refused = play.push()?;
-    play.notes
-        .insert("push_to_a_full_server".to_owned(), json!(refused.code));
-    if refused.code == 0 {
+    // A push waits out a full server (upload client page, R2), so it runs on beside the play.
+    let line = format!(
+        "echo {PASSPHRASE} >pass; (setsid capsule push --library photos {PASS} --json <pass >push.log 2>&1; echo $? >push.code) & sleep 30; cat push.code 2>/dev/null || echo null"
+    );
+    let while_full = play.exec("client-1", 60, &[], &["bash", "-c", &line])?;
+    let ended = while_full.document;
+    if ended == json!(0) {
         play.complain("a push to a server without space said it succeeded");
     }
+    let refused = play.exec(
+        "server-a",
+        30,
+        &[],
+        &["grep", "-c", "\"status\":507", "/data/server/server.log"],
+    )?;
+    if refused.code != 0 {
+        play.complain("the full server never answered 507");
+    }
+    play.notes
+        .insert("push_to_a_full_server".to_owned(), ended.clone());
     play.verb(&["disk", "heal", "server-a"])?;
+    if ended.is_null() {
+        // The server names five minutes, and the wait began before the space came back.
+        let line = "for _ in $(seq 560); do test -s push.code && exit \"$(cat push.code)\"; sleep 1; done; exit 124";
+        let resumed = play.exec("client-1", 590, &[], &["bash", "-c", line])?;
+        worked(
+            play,
+            &resumed,
+            "the waiting push, once the server had space",
+        );
+    }
     let pushed = play.push()?;
     worked(play, &pushed, "the push once the server had space");
     play.verb(&["corpus", "client-1", "second"])?;
@@ -507,6 +541,7 @@ pub(super) fn upgrade_mid_upload(play: &mut Play) -> Result<Question> {
     };
     cut_during_push(play, victim)?;
     play.verb(&["net", "heal"])?;
+    wait_for_push(play)?;
     for guest in ["server-a", "client-1", "client-2"] {
         play.install(guest, &new)?;
     }

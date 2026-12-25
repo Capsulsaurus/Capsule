@@ -87,6 +87,8 @@ fn repairs(report: &str) -> Vec<String> {
         if asked
             && !about.starts_with("Free blocks count wrong (")
             && !about.starts_with("Free inodes count wrong (")
+            // The oracle's clock is right, and a guest's may have been set ahead.
+            && !about.contains("is in the future.")
         {
             found.push(about.trim().to_owned());
         }

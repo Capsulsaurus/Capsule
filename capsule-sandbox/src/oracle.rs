@@ -249,7 +249,12 @@ pub fn examine(machine: &Machine, question: &Question) -> Result<Vec<Check>> {
     let mut devices = Devices::default();
     let mut ledgers = Check::new("ledgers");
     for server in &mut servers {
-        if !question.hostile.contains(&server.name) {
+        if question.hostile.contains(&server.name) {
+            // Its records are the adversary's business, and what a device signed is still judged by
+            // the directories it serves: one it forged makes the clients' histories fail.
+            check_ledgers(server, &mut devices, &mut Check::new("ledgers"))?;
+            ledgers.count("hostile_servers", 1);
+        } else {
             check_ledgers(server, &mut devices, &mut ledgers)?;
         }
     }
@@ -746,6 +751,7 @@ fn check_blobs(servers: &[ServerCopy], question: &Question) -> Result<Check> {
     let mut check = Check::new("blobs");
     for server in servers {
         if question.hostile.contains(&server.name) {
+            check.count("hostile_servers", 1);
             continue;
         }
         let mut stored = BTreeMap::new();
@@ -808,6 +814,7 @@ fn check_scrub(servers: &[ServerCopy], question: &Question) -> Result<Check> {
     let mut check = Check::new("server_scrub");
     for server in servers {
         if question.hostile.contains(&server.name) {
+            check.count("hostile_servers", 1);
             continue;
         }
         let mut command = Command::new(&server.binary);

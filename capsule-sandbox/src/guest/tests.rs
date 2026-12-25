@@ -74,6 +74,19 @@ fn no_host_directory_is_mounted_in_a_guest() {
 }
 
 #[test]
+fn the_logged_disk_never_gets_a_merged_request() {
+    let options = every_option();
+    let logged = |option: &&String| option.contains("drive=data");
+    assert!(options.iter().any(|option| logged(&option)));
+    assert!(
+        options
+            .iter()
+            .filter(logged)
+            .all(|option| option.contains("request-merging=off"))
+    );
+}
+
+#[test]
 fn every_machine_has_its_own_numbers() {
     let mut cids: Vec<u32> = SPECS.iter().map(Spec::cid).collect();
     cids.dedup();

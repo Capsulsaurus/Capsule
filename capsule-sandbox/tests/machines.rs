@@ -409,3 +409,80 @@ fn a_role_that_does_what_a_photo_says_is_caught() {
     );
     sandbox(&["down"]);
 }
+
+/// The older builds of the list in the repository.
+fn older_builds() -> impl Iterator<Item = &'static str> {
+    include_str!("../previous-builds.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split(' ').next())
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn what_an_older_build_wrote_opens_in_this_one_in_every_mix() {
+    for build in older_builds() {
+        for drill in ["drill", "drill-half", "drill-cut"] {
+            let played = verb(&["scenario", drill, "--previous", build]);
+            assert_eq!(played["complaints"], json!([]), "{drill} from {build}");
+            assert_eq!(played["oracle"]["passed"], true, "{drill} from {build}");
+        }
+    }
+    sandbox(&["down"]);
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn an_installed_build_is_named_by_its_revision_and_the_hash_of_each_program() {
+    let _run = Run::of("router,client-1");
+    let build = older_builds().last().expect("an older build");
+    let installed = verb(&["install", "client-1", "--revision", build])["build"].clone();
+    assert_eq!(installed["revision"], build, "{installed}");
+    let hash = shell(
+        "client-1",
+        "sha256sum \"$(command -v capsule)\" | cut -d' ' -f1",
+    )
+    .1;
+    assert_eq!(
+        installed["binaries"]["capsule"],
+        hash.as_str(),
+        "{installed}"
+    );
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn the_corpus_has_every_kind_of_file_the_page_names() {
+    let _run = Run::of("router,client-1");
+    let kinds = |set: &str, pattern: &str| {
+        verb(&["corpus", "client-1", set]);
+        let line = format!("find source/{set} -type f {pattern} | wc -l");
+        shell("client-1", &line).1.parse::<u32>().expect("a number")
+    };
+    for ending in ["jpg", "dng", "heic", "mp4"] {
+        assert!(
+            kinds("ordinary", &format!("-name '*.{ending}'")) > 0,
+            "{ending}"
+        );
+    }
+    assert_eq!(kinds("copies", ""), 3);
+    let same = "sha256sum $(find source/copies -type f) | cut -d' ' -f1 | sort -u | wc -l";
+    assert_eq!(shell("client-1", same).1, "1");
+    assert!(kinds("times", "") >= 5);
+    assert!(
+        kinds(
+            "takeout",
+            "-path '*/Takeout/*' -name '*.supplemental-metadata.json'"
+        ) >= 3
+    );
+    verb(&["corpus", "client-1", "names"]);
+    let odd = "import os\nn=os.listdir(b'source/names')\n\
+               text=lambda b: b.decode('utf-8','replace').encode()==b\n\
+               print(max(map(len,n))>200, not all(map(text,n)), any(b'..' in b for b in n))";
+    let quoted = format!("python3 -c \"{odd}\"");
+    assert_eq!(shell("client-1", &quoted).1, "True True True");
+    // More than the `full-disk` scenario leaves above the reserve that a server keeps free.
+    let size = "du -sm source/bulk | cut -f1";
+    verb(&["corpus", "client-1", "bulk"]);
+    assert!(shell("client-1", size).1.parse::<u32>().expect("a size") >= 20);
+}

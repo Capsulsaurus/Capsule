@@ -237,9 +237,11 @@ pub fn arguments(spec: &Spec, boot: &Boot<'_>) -> Vec<String> {
             path(&boot.files.log())
         ),
     );
+    // Merged requests may have as many pieces as one system call takes. The log adds one of its own,
+    // and the write then failed with an error that no fault had asked for.
     give(
         "-device",
-        "virtio-blk-pci,id=data-disk,drive=data".to_owned(),
+        "virtio-blk-pci,id=data-disk,drive=data,request-merging=off".to_owned(),
     );
     give(
         "-device",
