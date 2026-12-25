@@ -89,22 +89,23 @@ L4. A change to the part, or to what its page needs, puts it back in the loop.
 
 ### Seeds and budget
 
-Three seeds a scenario, and sixteen minutes for one run of one scenario, which is twice the slowest. Both are provisional
-(:rule[L3]): they come from the first runs of the program alone, on one developer's machine, before any round with a driver and an
-adversary.
+Three seeds a scenario, and sixteen minutes for one run of one scenario, which is more than twice the slowest. Both are
+provisional (:rule[L3]): they come from runs of the program alone, on one developer's machine, before any round with a
+driver and an adversary. Every run below had one build, `27e18cbe`, and passed. The drills mixed it with the older
+build `316dd74d`.
 
 | Scenario                                                    | Seconds, seeds 1 to 3 |
 | ----------------------------------------------------------- | --------------------- |
-| `lost-laptop`                                               | 34 to 48              |
-| `power-cuts`                                                | 121 to 133            |
-| `old-backup`                                                | 53 to 83              |
-| `hostile-server`                                            | 24 to 36              |
-| `purge`                                                     | 28 to 33              |
-| `stolen-token`                                              | 24 to 29              |
-| `full-disk`, which waits out the five minutes a `507` names | 446 to 463            |
-| `upgrade-mid-upload`                                        | 116 to 157            |
-| `drill`, `drill-half`, `drill-cut`                          | 46 to 82              |
-| `injection`, `injection-obeyed`                             | 25 to 54              |
+| `lost-laptop`                                               | 33 to 73              |
+| `power-cuts`                                                | 129 to 149            |
+| `old-backup`                                                | 48 to 61              |
+| `hostile-server`                                            | 31 to 46              |
+| `purge`                                                     | 27 to 37              |
+| `stolen-token`                                              | 29 to 32              |
+| `full-disk`, which waits out the five minutes a `507` names | 407 to 427            |
+| `upgrade-mid-upload`                                        | 109 to 135            |
+| `drill`, `drill-half`, `drill-cut`                          | 39 to 79              |
+| `injection`, `injection-obeyed`                             | 20 to 22              |
 
 `offline-edits` and `shared-album` did not run ([](/development/sandbox/#gaps)). An agent's session has no measured
 budget yet.
