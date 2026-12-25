@@ -5,19 +5,21 @@ mod context;
 
 use std::ffi::OsString;
 use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::corpus::Corpus;
 use crate::error::{Context as _, Failure, Reason, Result};
 use crate::guest::Spec;
 use crate::machine::{FILE_LIMIT, Machine, SOCKETS, check_isolated};
-use crate::oracle::{self, Plant, Question};
-use crate::state::State;
+use crate::oracle::{self, Plant, Question, judging};
+use crate::state::{DISK_CEILING, State};
 use crate::{disk, images, install, net, scenario};
 
 /// The sandbox tool.
@@ -175,7 +177,23 @@ pub enum Verb {
         /// Minutes until every guest is stopped.
         #[arg(long)]
         minutes: u64,
+        /// Stop them earlier, once the sandbox's files take so many GiB. Never above the ceiling.
+        #[arg(long)]
+        disk_gib: Option<u64>,
     },
+    /// Answer about the copy of a server's files that lies at `/copy`. mise calls it, in a
+    /// container that has nothing else.
+    #[command(hide = true)]
+    Judge,
+    /// Keep the answer on standard input. mise calls it.
+    #[command(hide = true)]
+    Answer {
+        /// The server it is about.
+        server: String,
+    },
+    /// Give the verdict that `oracle` or `scenario` left open. mise calls it.
+    #[command(hide = true)]
+    Verdict,
 }
 
 /// Who reads the manual.
@@ -421,10 +439,18 @@ fn name_of(verb: &Verb) -> &'static str {
         Verb::Replay { .. } => "replay",
         Verb::Images => "images",
         Verb::Hold { .. } => "hold",
+        Verb::Judge => "judge",
+        Verb::Answer { .. } => "answer",
+        Verb::Verdict => "verdict",
     }
 }
 
 fn run(verb: Verb) -> Result<Value> {
+    if matches!(verb, Verb::Judge) {
+        // The one verb that runs where there is no state directory.
+        let evidence = judging::answer(Path::new(judging::COPY))?;
+        return serde_json::to_value(evidence).doing("encoding the answers");
+    }
     let state = State::open()?;
     match verb {
         Verb::Up { guests, seed } => {
@@ -469,7 +495,16 @@ fn run(verb: Verb) -> Result<Value> {
         ),
         Verb::Replay { run } => replay(&state, &run),
         Verb::Images => images::build(&state),
-        Verb::Hold { minutes } => hold(&state, minutes),
+        Verb::Hold { minutes, disk_gib } => {
+            let ceiling = disk_gib.map_or(DISK_CEILING, |gib| DISK_CEILING.min(gib << 30));
+            hold(&state, minutes, ceiling)
+        }
+        Verb::Answer { server } => {
+            let machine = Machine::current(&state)?;
+            oracle::keep_answer(&machine, &server, std::io::stdin())?;
+            Ok(json!({ "server": server }))
+        }
+        Verb::Verdict => verdict(&Machine::current(&state)?),
         Verb::Context { .. } => Ok(Value::Null),
         mut verb => {
             let mut machine = Machine::current(&state)?;
@@ -482,9 +517,57 @@ fn run(verb: Verb) -> Result<Value> {
                 args.extend(["--kept".to_owned(), name.clone()]);
                 *kept = Some(name);
             }
-            journaled(&mut machine, &args, |machine| act(machine, verb))
+            let asked = matches!(verb, Verb::Oracle(_));
+            let done = journaled(&mut machine, &args, |machine| act(machine, verb))?;
+            if asked { Err(to_judge()) } else { Ok(done) }
         }
     }
+}
+
+/// What a verb returns once the oracle's question is written down: the host script starts the
+/// judging containers, and `verdict` ends the verb.
+pub fn to_judge() -> Failure {
+    Failure::new(Reason::Judging, "mise has the disks judged next")
+}
+
+/// A question that is open while the judging containers run.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Open {
+    /// What the oracle is asked.
+    pub question: Question,
+    /// The scenario it ends, if it is one.
+    pub scenario: Option<scenario::Played>,
+}
+
+impl Open {
+    fn path(machine: &Machine) -> PathBuf {
+        machine.run.path.join("question.json")
+    }
+
+    /// Prepares the disks and writes the question down.
+    pub fn ask(self, machine: &Machine) -> Result<()> {
+        oracle::prepare(machine, &self.question)?;
+        let path = machine.state.claim(Self::path(machine))?;
+        fs::write(
+            path,
+            serde_json::to_vec(&self).doing("encoding a question")?,
+        )
+        .doing("writing a question")
+    }
+}
+
+fn verdict(machine: &Machine) -> Result<Value> {
+    let path = Open::path(machine);
+    let text = fs::read(&path)
+        .map_err(|_| Failure::new(Reason::Usage, "no question is open: `oracle` asks one"))?;
+    let open: Open = serde_json::from_slice(&text).doing("decoding a question")?;
+    fs::remove_file(path).doing("closing a question")?;
+    let result = match open.scenario {
+        Some(played) => scenario::conclude(machine, &open.question, played),
+        None => oracle::judge(machine, &open.question),
+    };
+    oracle::clear(machine)?;
+    result
 }
 
 /// Runs an action on a run and writes it down with both clocks (rule C5), failed or not.
@@ -632,12 +715,14 @@ pub fn act(machine: &mut Machine, verb: Verb) -> Result<Value> {
                 hostile: args.hostile,
                 canaries: args.canaries,
                 plant: args.plant,
+                self_check: args.self_check,
             };
-            if args.self_check {
-                oracle::self_check(machine, &question)
-            } else {
-                oracle::judge(machine, &question)
-            }
+            let open = Open {
+                question,
+                scenario: None,
+            };
+            open.ask(machine)?;
+            Ok(json!({ "asked": true }))
         }
         Verb::Up { .. }
         | Verb::Down
@@ -648,7 +733,10 @@ pub fn act(machine: &mut Machine, verb: Verb) -> Result<Value> {
         | Verb::Scenario { .. }
         | Verb::Replay { .. }
         | Verb::Images
-        | Verb::Hold { .. } => Err(Failure::new(Reason::Usage, "that verb acts on no run")),
+        | Verb::Hold { .. }
+        | Verb::Judge
+        | Verb::Answer { .. }
+        | Verb::Verdict => Err(Failure::new(Reason::Usage, "that verb acts on no run")),
     }
 }
 
@@ -874,7 +962,7 @@ fn replay(state: &State, run: &str) -> Result<Value> {
         let verb = Cli::try_parse_from(words)
             .map_err(|_| Failure::new(Reason::Usage, "a journal entry is not a verb of this tool"))?
             .verb;
-        if matches!(verb, Verb::Up { .. }) {
+        if matches!(verb, Verb::Up { .. } | Verb::Down) {
             continue;
         }
         let result = journaled(&mut machine, &action, |machine| act(machine, verb));
@@ -889,8 +977,10 @@ fn replay(state: &State, run: &str) -> Result<Value> {
     Ok(json!({ "replayed": results.len(), "ended_the_same": same }))
 }
 
-/// Keeps the namespace open, and stops every guest when its time is up (rule B3).
-fn hold(state: &State, minutes: u64) -> Result<Value> {
+/// Keeps the namespace open. Stops every guest when its time is up (rule B3), and earlier when their
+/// disks and logs reach `ceiling` (rule B1). Every write of a guest is kept in a log, so one that
+/// only overwrites a file could fill the machine's disk otherwise.
+fn hold(state: &State, minutes: u64, ceiling: u64) -> Result<Value> {
     check_isolated()?;
     fs::write(
         format!("{SOCKETS}/hold.pid"),
@@ -900,9 +990,36 @@ fn hold(state: &State, minutes: u64) -> Result<Value> {
     let until = Instant::now() + Duration::from_mins(minutes);
     while Instant::now() < until {
         thread::sleep(Duration::from_secs(1));
+        // One that fails here is tried again a second later: a verb may be writing the record.
+        let _ = stop_when_full(state, ceiling, |machine| {
+            Ok(machine.any_on() && !machine.down()?.is_empty())
+        });
     }
     let stopped = Machine::current(state)?.down()?;
     Ok(json!({ "stopped": stopped, "because": "the wall-clock limit passed" }))
+}
+
+/// Calls `stop` with the run in progress when its files reach `ceiling`, and writes it down if that
+/// stopped a guest.
+fn stop_when_full(
+    state: &State,
+    ceiling: u64,
+    stop: impl FnOnce(&mut Machine) -> Result<bool>,
+) -> Result<bool> {
+    let Some(full) = state.about_full(ceiling)? else {
+        return Ok(false);
+    };
+    let mut machine = Machine::current(state)?;
+    if stop(&mut machine)? {
+        machine.run.journal(&json!({
+            "action": ["down"],
+            "host_clock": Timestamp::now().to_string(),
+            "because": full.message,
+            "reason": full.reason.name(),
+            "ok": true,
+        }))?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

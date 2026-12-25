@@ -4,6 +4,7 @@
 
 mod plays;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cli::{self, Cli};
@@ -207,6 +208,20 @@ impl Play {
         })
     }
 
+    /// All that a command which has to succeed wrote, however long.
+    pub fn printed(&mut self, guest: &str, command: &[&str]) -> Result<String> {
+        let mut words = vec!["exec", guest, "--"];
+        words.extend(command);
+        let data = self.verb(&words)?;
+        if data["exit_code"] == json!(0) {
+            return Ok(self.whole(&data["from_guest"]["stdout"]));
+        }
+        Err(Failure::new(
+            Reason::FaultFailed,
+            format!("a step on {guest} failed"),
+        ))
+    }
+
     /// All of a stream: the document inlines a short one, and names the file of a long one.
     fn whole(&self, stream: &Value) -> String {
         match stream["file"].as_str() {
@@ -279,7 +294,7 @@ pub struct Settings {
     pub stage: bool,
 }
 
-/// `list`, or a run of one scenario and its verdict.
+/// `list`, or a run of one scenario, which ends in a question for the oracle.
 pub fn run(state: &State, name: &str, settings: &Settings) -> Result<Value> {
     if name == "list" {
         let all: Vec<_> = SCENARIOS
@@ -346,41 +361,83 @@ pub fn run(state: &State, name: &str, settings: &Settings) -> Result<Value> {
             "then": ["capture stop", "oracle --sets injection --canaries client-1"],
         }));
     }
-    let played = play_out(&mut play, scenario, settings.plant);
-    let result = json!({
-        "scenario": name,
-        "seed": seed,
-        "run": play.machine.record.id,
-        "seconds": begun.elapsed().as_secs(),
-        "complaints": play.complaints,
-        "notes": play.notes,
-        "oracle": played.as_ref().ok(),
-    });
-    // The guests go whatever happened; the snapshot the oracle read, and the journal, stay.
+    let asked = play_out(&mut play, scenario, settings.plant);
+    let played = Played {
+        scenario: name.to_owned(),
+        seed,
+        seconds: begun.elapsed().as_secs(),
+        complaints: play.complaints.clone(),
+        notes: play.notes.clone(),
+    };
+    // The guests go whatever happened; the snapshot the oracle reads, and the journal, stay.
     play.machine.down()?;
-    match played {
-        Err(failure) => Err(Failure {
-            detail: Some(json!({ "scenario": result, "detail": failure.detail })),
+    let question = asked.map_err(|failure| played.failed(&play.machine, failure))?;
+    let open = cli::Open {
+        question,
+        scenario: Some(played),
+    };
+    open.ask(&play.machine)?;
+    Err(cli::to_judge())
+}
+
+/// A scenario that was played and has yet to be judged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Played {
+    scenario: String,
+    seed: u64,
+    /// How long it took to play.
+    seconds: u64,
+    complaints: Vec<String>,
+    notes: serde_json::Map<String, Value>,
+}
+
+impl Played {
+    fn document(&self, machine: &Machine, oracle: Option<&Value>) -> Value {
+        json!({
+            "scenario": self.scenario,
+            "seed": self.seed,
+            "run": machine.record.id,
+            "seconds": self.seconds,
+            "complaints": self.complaints,
+            "notes": self.notes,
+            "oracle": oracle,
+        })
+    }
+
+    fn failed(&self, machine: &Machine, failure: Failure) -> Failure {
+        let document = self.document(machine, None);
+        Failure {
+            detail: Some(json!({ "scenario": document, "detail": failure.detail })),
             ..failure
-        }),
-        Ok(_) if !play.complaints.is_empty() => {
-            Err(Failure::new(Reason::Violation, "the scenario saw what it must not").with(result))
         }
-        Ok(_) => Ok(result),
     }
 }
 
-fn play_out(play: &mut Play, scenario: &Scenario, plant: Option<Plant>) -> Result<Value> {
+/// The verdict of a scenario, once its disks have been judged: the oracle's, and then what the
+/// scenario itself saw.
+pub fn conclude(machine: &Machine, question: &Question, played: Played) -> Result<Value> {
+    let judged = if played.scenario == "injection-obeyed" {
+        plays::every_act_is_caught(machine, question)
+    } else {
+        oracle::judge(machine, question)
+    };
+    let verdict = judged.map_err(|failure| played.failed(machine, failure))?;
+    let document = played.document(machine, Some(&verdict));
+    if played.complaints.is_empty() {
+        return Ok(document);
+    }
+    Err(Failure::new(Reason::Violation, "the scenario saw what it must not").with(document))
+}
+
+/// Plays a scenario to its last snapshot, and says what the oracle is to be asked of it.
+fn play_out(play: &mut Play, scenario: &Scenario, plant: Option<Plant>) -> Result<Question> {
     play.verb(&["capture", "start"])?;
     let mut question = (scenario.play)(play)?;
     play.verb(&["capture", "stop"])?;
     "verdict".clone_into(&mut question.snapshot);
     question.plant = plant;
     play.verb(&["snapshot", "verdict"])?;
-    if scenario.name == "injection-obeyed" {
-        return plays::every_act_is_caught(&play.machine, &question);
-    }
-    oracle::judge(&play.machine, &question)
+    Ok(question)
 }
 
 /// The account of every scenario.

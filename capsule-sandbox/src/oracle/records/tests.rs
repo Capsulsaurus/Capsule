@@ -60,6 +60,7 @@ fn receipt(position: u64, prior: Option<&Value>, address: u8, size: u64) -> Valu
         ("prior_receipt_hash", prior.map_or(Value::Null, hash)),
         ("ciphertext_hash", Value::Bytes(vec![address; 32])),
         ("asset_id", "a".into()),
+        ("blob_role", "original".into()),
         ("size", number_value(size)),
     ]);
     let signature = Signer::from_seeds(&SEEDS).sign(RECEIPT, &encode(&core));

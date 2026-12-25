@@ -95,6 +95,45 @@ fn a_journal_is_read_back_as_verbs() {
 }
 
 #[test]
+fn a_run_whose_files_pass_the_ceiling_is_stopped_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::at(dir.path().to_path_buf()).unwrap();
+    let mut machine = Machine {
+        run: crate::state::RunDir::new(&state, state.path("runs/1")),
+        state: state.clone(),
+        record: serde_json::from_value(json!({
+            "id": "1", "seed": 1, "image": "x", "guests": { "client-1": { "on": true } },
+        }))
+        .unwrap(),
+    };
+    machine.save().unwrap();
+    fs::write(state.claim(state.current()).unwrap(), "1").unwrap();
+    let log = state.claim(machine.files("client-1").log()).unwrap();
+    let ceiling = (2 << 30) + 4_000_000;
+    let mut stops = 0;
+    let mut look = |stopped: bool| {
+        stop_when_full(&state, ceiling, |_| {
+            stops += 1;
+            Ok(stopped)
+        })
+        .unwrap()
+    };
+    assert!(!look(true));
+    // What a guest that overwrites one file leaves: a log that only grows.
+    fs::write(&log, vec![1; 5_000_000]).unwrap();
+    assert!(look(true) && look(false));
+    assert_eq!(stops, 2);
+    machine = Machine::current(&state).unwrap();
+    let written = machine.run.entries().unwrap();
+    assert_eq!(
+        written.len(),
+        1,
+        "once, when a guest was stopped: {written:?}"
+    );
+    assert_eq!(written[0]["reason"], "no_space");
+}
+
+#[test]
 fn a_run_without_the_router_is_refused() {
     let failure = named(&["client-1".to_owned()]).unwrap_err();
     assert_eq!(failure.reason, Reason::Usage);

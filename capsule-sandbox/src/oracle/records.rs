@@ -368,6 +368,11 @@ pub fn read_ledger(segments: &[u8], key: &Key) -> Ledger {
                     .faults
                     .push(format!("entry {place}'s signature does not verify"));
             }
+        } else if text(core, "version") == Some("owner-ledger/v1") {
+            // Only a later version leaves an entry to the next signature.
+            ledger
+                .faults
+                .push(format!("entry {place} has no signature"));
         }
         if let Some(event) = get(core, "event") {
             read_event(event, key, &mut ledger, &mut last_receipt);
@@ -451,6 +456,8 @@ pub struct Receipt {
     pub size: u64,
     /// The photo.
     pub asset: String,
+    /// What the blob is of it.
+    pub role: String,
 }
 
 /// Verifies one custody receipt under a server's key.
@@ -470,6 +477,9 @@ pub fn read_receipt(receipt: &Value, key: &Key) -> Result<Receipt, String> {
         size: number(core, "size").ok_or("a receipt has no size")?,
         asset: text(core, "asset_id")
             .ok_or("a receipt names no photo")?
+            .to_owned(),
+        role: text(core, "blob_role")
+            .ok_or("a receipt does not say what its blob is")?
             .to_owned(),
     })
 }

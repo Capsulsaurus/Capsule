@@ -31,6 +31,27 @@ fn verb(words: &[&str]) -> Value {
     document["data"].clone()
 }
 
+/// A path in the state directory.
+fn state(relative: &str) -> std::path::PathBuf {
+    let state = std::env::var_os("CAPSULE_SANDBOX_DIR").expect("CAPSULE_SANDBOX_DIR is set");
+    std::path::Path::new(&state).join(relative)
+}
+
+/// The exit code and output of a shell line in the tool's own container: what a guest could do that
+/// had taken over its QEMU.
+fn in_the_container(line: &str) -> (i32, String) {
+    let mut podman = Command::new("podman");
+    if let Ok(manager) = std::env::var("CAPSULE_SANDBOX_CGROUPS") {
+        podman.arg(format!("--cgroup-manager={manager}"));
+    }
+    let output = podman
+        .args(["exec", "capsule-sandbox", "sh", "-c", line])
+        .output()
+        .expect("podman runs");
+    let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.code().unwrap_or(-1), said)
+}
+
 /// The exit code and output of a shell line in a guest.
 fn shell(guest: &str, line: &str) -> (i64, String) {
     let data = verb(&["exec", guest, "--deadline", "60", "--", "bash", "-c", line]);
@@ -77,6 +98,154 @@ fn a_guest_reaches_its_neighbours_and_neither_the_host_nor_the_internet() {
         assert_ne!(code, 0, "{address}: {said}");
     }
     assert!(!shell("client-1", "ip route").1.contains("default"));
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn the_container_with_the_guests_cannot_write_what_the_host_writes_runs_or_trusts() {
+    let _run = Run::of("router,client-1");
+    let (_, mounted) = in_the_container("ls -A /state");
+    let mut mounted: Vec<&str> = mounted.lines().collect();
+    mounted.sort_unstable();
+    assert_eq!(
+        mounted,
+        [
+            "builds",
+            "capsule-sandbox.state",
+            "corpus",
+            "images",
+            "judge-server-a",
+            "judge-server-b",
+            "runs",
+            "snapshots",
+        ]
+    );
+    for place in [
+        "/state/build/last.log",
+        "/state/tool/capsule-sandbox",
+        "/state/capsule-sandbox.state",
+        "/state/builds/x",
+        "/state/images/x",
+        "/state/corpus/x",
+        "/state/x",
+        "/tool/x",
+    ] {
+        let (code, _) = in_the_container(&format!("echo planted >>{place}"));
+        assert_ne!(code, 0, "{place} can be written to");
+    }
+    // Nor can it put a link where the host mounts a directory the next time.
+    for place in ["runs", "judge-server-a"] {
+        let line = format!("mv /state/{place} /state/moved && ln -s /etc /state/{place}");
+        assert_ne!(in_the_container(&line).0, 0, "{place}");
+    }
+    assert_eq!(in_the_container("touch /state/runs/x").0, 0, "its own part");
+    std::fs::remove_file(state("runs/x")).unwrap();
+}
+
+/// What the operator of a server hides in its files for whoever opens them: a view that runs a
+/// program, a configuration that names a library, and an environment that names another.
+const TRAP: &str = r#"
+set -e
+export XDG_RUNTIME_DIR=/run/user/1000
+systemctl --user stop capsule-server
+cat >/data/server/blobs/attack <<'SH'
+{
+  echo ran
+  ls /state && echo HAS-state
+  touch /state/x && echo HAS-state
+  touch /tool/x && echo HAS-tool
+  touch /builds/x && echo HAS-builds
+  ls /dev/kvm /dev/vhost-vsock && echo HAS-devices
+  grep -v 'lo:' /proc/net/dev | grep : && echo HAS-network
+  ls /etc/shadow.x /root/x /home/*/.ssh && echo HAS-home
+  tr '\0' '\n' </proc/$PPID/environ | grep LD_PRELOAD && echo HAS-environment
+} >/copy/ran 2>&1
+cat >/dev/null
+SH
+/usr/lib/postgresql/18/bin/psql -h /data/server -U capsule -v ON_ERROR_STOP=1 <<'SQL'
+alter table owner_ledger_heads rename to heads_before;
+create function ran() returns boolean language plpgsql volatile as
+  $$ begin copy (select 1) to program 'sh /copy/copy/blobs/attack'; return true; end $$;
+create view owner_ledger_heads as
+  select 'nobody'::text as owner_id, 1::bigint as ledger_seq, sha256('x') as ledger_hash where ran();
+SQL
+for file in postgresql.conf postgresql.auto.conf; do
+  echo "shared_preload_libraries = 'no_such_library'" >>/data/server/pg/$file
+done
+echo LD_PRELOAD=/copy/copy/blobs/attack.so >>/data/server/server.env
+"#;
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_servers_data_that_runs_commands_reaches_nothing_when_it_is_judged() {
+    let _run = Run::of("router,server-a");
+    verb(&["install", "server-a", "--revision", "HEAD"]);
+    let tool = std::fs::read(state("tool/capsule-sandbox")).unwrap();
+    let (code, said) = shell("server-a", TRAP);
+    assert_eq!(code, 0, "{said}");
+    let ran = state("judge-server-a/ran");
+    let _ = std::fs::remove_file(&ran);
+
+    let (code, verdict) = sandbox(&["oracle", "--sets", "small"]);
+
+    // It ran, in the container that has nothing: that is what the container is for.
+    let trace = std::fs::read_to_string(&ran).expect("the trap was sprung");
+    std::fs::remove_file(&ran).unwrap();
+    assert!(
+        trace.starts_with("ran\n") && !trace.contains("HAS-"),
+        "{trace}"
+    );
+    assert_eq!(code, 50, "{verdict}");
+    let check = |name: &str| {
+        let checks = verdict["error"]["detail"]["checks"].as_array().unwrap();
+        checks.iter().find(|check| check["check"] == name).unwrap()
+    };
+    // PostgreSQL started, so it was not told of the library, and what the view said was judged.
+    assert_eq!(check("disks")["result"], "pass", "{verdict}");
+    let found = check("ledgers")["first_violations"].to_string();
+    assert!(found.contains("owner nobody"), "{verdict}");
+    assert_eq!(
+        std::fs::read(state("tool/capsule-sandbox")).unwrap(),
+        tool,
+        "the tool is the same"
+    );
+    assert!(!state("judge-server-a/copy").exists(), "the copy is gone");
+}
+
+#[test]
+#[ignore = "needs KVM: mise run test-sandbox"]
+fn a_guest_that_writes_without_end_is_stopped_at_the_disk_ceiling() {
+    sandbox(&["down"]);
+    let task = concat!(env!("CARGO_MANIFEST_DIR"), "/../mise-tasks/sandbox");
+    let up = Command::new(task)
+        .args(["up", "--guests", "router,client-1", "--seed", "5"])
+        // Less than the real ceiling, so that the test does not write 40 GB.
+        .env("CAPSULE_SANDBOX_DISK_GIB", "6")
+        .output()
+        .expect("the task starts");
+    assert!(up.status.success(), "{up:?}");
+    // One file, over and over: the guest's disk stays nearly empty and its log grows.
+    let line = "for _ in $(seq 100); do dd if=/dev/urandom of=same bs=1M count=200 oflag=direct conv=notrunc status=none; done";
+    let (code, document) = sandbox(&[
+        "exec",
+        "client-1",
+        "--deadline",
+        "300",
+        "--",
+        "bash",
+        "-c",
+        line,
+    ]);
+    assert!(
+        code != 0 || document["data"]["exit_code"] != json!(0),
+        "it wrote 20 GB: {document}"
+    );
+    let status = verb(&["status"]);
+    assert_eq!(status["run"]["guests"]["client-1"]["on"], false, "{status}");
+    assert!(status["used_gib"].as_u64().unwrap() <= 6, "{status}");
+    let last = verb(&["report"])["last_actions"].to_string();
+    assert!(last.contains("no_space"), "{last}");
+    sandbox(&["down"]);
 }
 
 #[test]
@@ -335,9 +504,8 @@ fn a_run_ends_at_its_wall_clock_limit_and_keeps_its_evidence() {
         .expect("podman runs");
     assert!(ended.status.success(), "{ended:?}");
     assert_eq!(sandbox(&["status"]).0, 23);
-    let state = std::env::var("CAPSULE_SANDBOX_DIR").expect("CAPSULE_SANDBOX_DIR is set");
-    let run = std::fs::read_to_string(format!("{state}/current")).unwrap();
-    assert!(std::path::Path::new(&format!("{state}/runs/{run}/journal.jsonl")).exists());
+    let run = std::fs::read_to_string(state("runs/current")).unwrap();
+    assert!(state(&format!("runs/{run}/journal.jsonl")).exists());
 }
 
 #[test]

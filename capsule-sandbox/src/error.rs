@@ -38,13 +38,15 @@ pub enum Reason {
     Unchecked,
     /// A scenario needs something the build under test does not have.
     NotRun,
+    /// The disks are ready to be judged, which mise then has done. Never a verb's last word.
+    Judging,
     /// Anything else: a bug in the tool, or a disk that failed.
     Internal,
 }
 
 impl Reason {
     /// Every reason, for `context` and for the test that no two share a code.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Usage,
         Self::RunsAsRoot,
         Self::StateDir,
@@ -61,6 +63,7 @@ impl Reason {
         Self::Violation,
         Self::Unchecked,
         Self::NotRun,
+        Self::Judging,
         Self::Internal,
     ];
 
@@ -83,6 +86,7 @@ impl Reason {
             Self::Violation => 50,
             Self::Unchecked => 51,
             Self::NotRun => 52,
+            Self::Judging => 53,
             Self::Internal => 70,
         }
     }
@@ -106,6 +110,7 @@ impl Reason {
             Self::Violation => "violation",
             Self::Unchecked => "unchecked",
             Self::NotRun => "not_run",
+            Self::Judging => "judging",
             Self::Internal => "internal",
         }
     }

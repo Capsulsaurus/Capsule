@@ -1,20 +1,20 @@
-//! A snapshot's disks as directories, and a server's database as a running copy, without asking a
-//! guest anything (rule O1).
+//! A snapshot's disks as directories, without asking a guest anything (rule O1).
 
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 use crate::error::{Context as _, Failure, Reason, Result};
 use crate::machine::copy_disk;
-use crate::process::{self, Output, tool};
+use crate::process::{self, tool};
 use crate::state::State;
-
-const POSTGRES: &str = "/usr/lib/postgresql/18/bin";
 
 /// A directory in the container's memory that goes when this value does.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ impl Drop for Scratch {
 /// The disk may have been cut off in the middle of a write, so its journal is played on a copy of
 /// it first. Returns what `e2fsck` had to repair beyond the journal.
 pub fn extract(state: &State, disk: &Path, to: &Path) -> Result<Vec<String>> {
-    let copy = state.claim(state.path("work/oracle.raw"))?;
+    let copy = state.claim(state.path("runs/work/oracle.raw"))?;
     copy_disk(disk, &copy)?;
     let copied = copy.display().to_string();
     let mut journal = Command::new("e2fsck");
@@ -124,96 +124,44 @@ pub fn ends_with(path: &Path, end: &str) -> bool {
         .is_some_and(|name| name.ends_with(end.as_bytes()))
 }
 
-/// The settings a server's operator wrote, from the file on its disk.
-pub fn settings(server: &Path) -> Result<Vec<(String, String)>> {
-    Ok(fs::read_to_string(server.join("server.env"))
-        .doing("reading the server's settings")?
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .collect())
-}
-
-/// A copy of a server's database, running in the container.
-#[derive(Debug)]
-pub struct Database {
-    server: Child,
-    socket: Scratch,
-}
-
-impl Database {
-    /// Starts PostgreSQL on a copied data directory.
-    pub fn open(data: &Path) -> Result<Self> {
-        files_under(data)?;
-        let _ = fs::remove_file(data.join("postmaster.pid"));
-        let socket = Scratch::new("socket")?;
-        let server = Command::new(format!("{POSTGRES}/postgres"))
-            .arg("-D")
-            .arg(data)
-            .args(["-c", "listen_addresses=", "-c"])
-            .arg(format!("unix_socket_directories={}", socket.0.display()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .doing("starting PostgreSQL on a copy")?;
-        let database = Self { server, socket };
-        let until = Instant::now() + Duration::from_mins(1);
-        while database.query("select 1").is_err() {
-            if Instant::now() > until {
-                return Err(Failure::new(
-                    Reason::Unchecked,
-                    "the server's database does not open",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
+/// Copies the directories and regular files under `from` into the new directory `to`, and nothing
+/// else: a link that a hostile guest made stays behind.
+pub fn copy_plain(from: &Path, to: &Path) -> Result<()> {
+    let doing = "copying a server's files";
+    fs::DirBuilder::new().mode(0o700).create(to).doing(doing)?;
+    let _ = fs::set_permissions(from, fs::Permissions::from_mode(0o700));
+    for entry in fs::read_dir(from).doing(doing)? {
+        let entry = entry.doing(doing)?;
+        let kind = entry.file_type().doing(doing)?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_plain(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), &target).doing(doing)?;
+            // PostgreSQL refuses a data file that its group can write to, and a blob is read-only.
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).doing(doing)?;
         }
-        Ok(database)
     }
-
-    /// The URL other programs reach it at.
-    pub fn url(&self) -> String {
-        format!(
-            "postgres://capsule@localhost/capsule?host={}",
-            self.socket.0.display()
-        )
-    }
-
-    fn client(&self, program: &str, args: &[&str]) -> Result<Output> {
-        let mut command = Command::new(format!("{POSTGRES}/{program}"));
-        command
-            .args(["-h", &self.socket.0.display().to_string(), "-U", "capsule"])
-            .args(args);
-        process::run(command, &[], Duration::from_mins(5))?.success(Reason::Unchecked, program)
-    }
-
-    /// The rows of a query, their columns apart.
-    pub fn query(&self, sql: &str) -> Result<Vec<Vec<String>>> {
-        let args = [
-            "-d", "capsule", "-X", "-q", "-A", "-t", "-F", "\t", "-c", sql,
-        ];
-        Ok(self
-            .client("psql", &args)?
-            .text()
-            .lines()
-            .map(|line| line.split('\t').map(str::to_owned).collect())
-            .collect())
-    }
-
-    /// Writes every row as text. On the disk a long value is compressed, and a search of its bytes
-    /// alone would miss what is in it.
-    pub fn dump(&self, to: &Path) -> Result<()> {
-        let to = to.display().to_string();
-        self.client("pg_dump", &["-d", "capsule", "--inserts", "-f", &to])?;
-        Ok(())
-    }
+    Ok(())
 }
 
-impl Drop for Database {
-    fn drop(&mut self) {
-        let _ = self.server.kill();
-        let _ = self.server.wait();
+/// The key a server signs with, from the settings on its disk. Nothing else in them is used.
+pub fn attestation_seed(server: &Path) -> Result<[u8; 64]> {
+    let file = server.join("server.env");
+    // A link would name a file of this container.
+    if !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+        return Err(Failure::new(
+            Reason::Unchecked,
+            "the server has no settings",
+        ));
     }
+    let settings = fs::read(file).doing("reading the server's settings")?;
+    String::from_utf8_lossy(&settings)
+        .lines()
+        .find_map(|line| line.strip_prefix("ATTESTATION_KEY_SEED="))
+        .and_then(|value| STANDARD.decode(value).ok())
+        .and_then(|seed| seed.try_into().ok())
+        .ok_or_else(|| Failure::new(Reason::Unchecked, "no attestation key of 64 bytes"))
 }
 
 #[cfg(test)]

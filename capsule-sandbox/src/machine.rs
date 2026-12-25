@@ -184,7 +184,7 @@ impl Machine {
             last.drop_disks()?;
         }
         machine.save()?;
-        fs::write(state.claim(state.path("current"))?, &id).doing("naming the run")?;
+        fs::write(state.claim(state.current())?, &id).doing("naming the run")?;
         machine.make_keys()?;
         for spec in specs {
             machine.make_disks(spec)?;
@@ -193,7 +193,8 @@ impl Machine {
         Ok(machine)
     }
 
-    fn any_on(&self) -> bool {
+    /// Whether a guest of this run is on.
+    pub fn any_on(&self) -> bool {
         self.record.guests.keys().any(|name| {
             Spec::named(name).is_ok_and(|spec| Qmp::connect(&self.qmp_path(&spec)).is_ok())
         })
@@ -709,15 +710,25 @@ impl Machine {
             .collect();
         // Freezing puts all a guest has written on its disk; stopping them all makes the copies
         // of one moment.
-        for spec in &on {
-            self.root(spec, "sync && fsfreeze --freeze /data")?;
-        }
-        let copied = self.copy_all(&dir, &guests, &on);
-        for spec in &on {
-            self.qmp(spec)?.run("cont", json!({}))?;
-            self.root(spec, "fsfreeze --unfreeze /data")?;
-        }
-        copied?;
+        while_held(
+            &on,
+            |spec| {
+                self.root(spec, "sync && fsfreeze --freeze /data")
+                    .map(|_| ())
+            },
+            || self.copy_all(&dir, &guests, &on),
+            |spec| {
+                // Both are harmless for a guest that is not stopped or not frozen.
+                let runs = self
+                    .qmp(spec)
+                    .and_then(|mut qmp| qmp.run("cont", json!({})));
+                let thawed = self.root(
+                    spec,
+                    "fsfreeze --unfreeze /data 2>/dev/null || sync -f /data",
+                );
+                runs.and(thawed.map(|_| ()))
+            },
+        )?;
         let record = self.state.claim(dir.join("run.json"))?;
         fs::write(
             record,
@@ -826,6 +837,21 @@ impl Machine {
         let text = self.root(spec, "date +%s")?.text();
         text.parse().doing("reading a guest's clock")
     }
+}
+
+/// Holds every guest, does `body`, and lets every one of them go again, whichever step failed: a
+/// guest that stays frozen fails whatever is asked of it next. The first failure is the one that is
+/// returned.
+fn while_held<G>(
+    guests: &[G],
+    hold: impl Fn(&G) -> Result<()>,
+    body: impl FnOnce() -> Result<()>,
+    release: impl Fn(&G) -> Result<()>,
+) -> Result<()> {
+    let done = guests.iter().try_for_each(&hold).and_then(|()| body());
+    // Not `try_for_each`: one that cannot be let go must not keep the others.
+    let released: Vec<Result<()>> = guests.iter().map(release).collect();
+    done.and(released.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -17,15 +17,21 @@ fn clean_removes_what_the_manifest_names_and_nothing_else() {
     fs::write(&outside, b"not ours").unwrap();
     let mut manifest = OpenOptions::new()
         .append(true)
-        .open(state.path("manifest"))
+        .open(state.path("runs/.made"))
         .unwrap();
+    // What a hostile guest that got into the container could write there.
     writeln!(manifest, "../outside.txt").unwrap();
+    writeln!(manifest, "link/theirs.txt").unwrap();
+    let person = tempfile::tempdir().unwrap();
+    fs::write(person.path().join("theirs.txt"), b"not ours").unwrap();
+    std::os::unix::fs::symlink(person.path(), state.path("runs/link")).unwrap();
 
     let removed = state.clean().unwrap();
 
     assert_eq!(removed, ["runs/1/guests/a/data.raw"]);
     assert!(!state.path("runs/1/guests").exists());
     assert!(theirs.exists() && outside.exists());
+    assert!(person.path().join("theirs.txt").exists());
     fs::remove_file(outside).unwrap();
 }
 
@@ -34,14 +40,39 @@ fn a_claim_is_recorded_before_the_file_is_there() {
     let (_dir, state) = state();
     let path = state.claim(state.path("snapshots/x/a.raw")).unwrap();
     assert!(!path.exists());
-    let manifest = fs::read_to_string(state.path("manifest")).unwrap();
-    assert_eq!(manifest, "snapshots/x/a.raw\n");
+    let manifest = fs::read_to_string(state.path("snapshots/.made")).unwrap();
+    assert_eq!(manifest, "x/a.raw\n");
 }
 
 #[test]
 fn a_claim_outside_the_state_directory_is_refused() {
     let (_dir, state) = state();
     assert!(state.claim(PathBuf::from("/etc/passwd")).is_err());
+    for place in ["tool/capsule-sandbox", "runs", "runs/../tool/x", "manifest"] {
+        assert!(state.claim(state.path(place)).is_err(), "{place}");
+    }
+}
+
+#[test]
+fn a_directory_without_the_sandboxs_mark_is_refused() {
+    let (_dir, state) = state();
+    assert_eq!(state.check_marked().unwrap_err().reason, Reason::StateDir);
+    fs::write(state.path(MARKER.0), "something else\n").unwrap();
+    assert!(state.check_marked().is_err());
+    fs::write(state.path(MARKER.0), format!("{}\n", MARKER.1)).unwrap();
+    state.check_marked().unwrap();
+}
+
+#[test]
+fn a_whole_tree_of_the_tools_is_counted_and_removed() {
+    let (_dir, state) = state();
+    let copy = state.path("judge-server-a/copy");
+    fs::create_dir_all(copy.join("pg")).unwrap();
+    state.claim_tree(&copy).unwrap();
+    fs::write(copy.join("pg/one"), vec![1; 100_000]).unwrap();
+    assert!(state.used().unwrap() >= 100_000);
+    assert_eq!(state.clean().unwrap(), ["judge-server-a/copy/"]);
+    assert!(!copy.exists());
 }
 
 #[test]
@@ -88,8 +119,23 @@ fn the_journal_reads_back_in_order() {
 
 #[test]
 fn too_little_free_space_and_too_much_used_are_refused() {
-    assert!(judge_space(FREE_FLOOR, DISK_CEILING).is_ok());
+    assert!(judge_space(FREE_FLOOR, DISK_CEILING, STARTING).is_ok());
     for (free, used) in [(FREE_FLOOR - 1, 0), (FREE_FLOOR, DISK_CEILING + 1)] {
-        assert_eq!(judge_space(free, used).unwrap_err().reason, Reason::NoSpace);
+        let refused = judge_space(free, used, STARTING).unwrap_err();
+        assert_eq!(refused.reason, Reason::NoSpace);
     }
+}
+
+#[test]
+fn what_running_guests_write_is_seen_before_the_ceiling() {
+    let (_dir, state) = state();
+    let log = state
+        .claim(state.path("runs/1/guests/a/writes.log"))
+        .unwrap();
+    fs::write(&log, b"").unwrap();
+    let ceiling = HEADROOM + 1_000_000;
+    assert!(state.about_full(ceiling).unwrap().is_none());
+    fs::write(&log, vec![1; 2_000_000]).unwrap();
+    let full = state.about_full(ceiling).unwrap().unwrap();
+    assert_eq!(full.reason, Reason::NoSpace);
 }

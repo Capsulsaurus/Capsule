@@ -2,32 +2,39 @@
 //!
 //! What it does not check, and says on the page: a manifest's write signature, which needs an album
 //! key, and the plaintext of what a server holds, which nobody but a client can open.
+//!
+//! It has two halves. [`prepare`] copies each server's database and blobs to a place a judging
+//! container is given ([`judging`]), and the host script starts one for each. [`judge`] then reads
+//! what they answered. Nothing of a guest's is run here, beside the state directory.
 
 pub mod canaries;
 pub mod disks;
+pub mod evidence;
+pub mod judging;
 pub mod leaks;
 pub mod records;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Seek as _, SeekFrom, Write as _};
+use std::io::{Read, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
 
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use self::disks::{Database, Scratch, ends_with, files_under};
+use self::disks::{Scratch, ends_with, files_under};
+use self::evidence::{Doctor, Evidence, JUDGED, Request};
 use self::records::{Devices, Key, Ledger, Link};
 use crate::corpus::Corpus;
 use crate::error::{Context as _, Failure, Reason, Result};
 use crate::guest::{Role, Spec};
 use crate::machine::{Machine, Record, hash_file};
-use crate::process;
+use crate::state::State;
 
 /// What the oracle was asked.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Question {
     /// The snapshot it judges.
     pub snapshot: String,
@@ -44,10 +51,12 @@ pub struct Question {
     pub canaries: Option<String>,
     /// A defect to plant in the oracle's copy.
     pub plant: Option<Plant>,
+    /// Whether every defect is planted in turn, and the verdict is on the oracle itself.
+    pub self_check: bool,
 }
 
 /// A defect, planted in the oracle's own copy of the evidence, that one check must catch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
 pub enum Plant {
     /// One original has a byte changed everywhere it is.
     OriginalAltered,
@@ -136,15 +145,120 @@ struct ServerCopy {
     name: String,
     root: PathBuf,
     key: Key,
-    database: Database,
-    binary: PathBuf,
-    settings: Vec<(String, String)>,
+    evidence: Evidence,
     ledgers: BTreeMap<String, Ledger>,
 }
 
-/// Judges a snapshot. The document is the same for a pass and a failure; a failure is an error as
-/// well, so that the exit code says it.
+/// Where the state directory has what a judging container is given of a server.
+fn judged_at(state: &State, server: &str) -> PathBuf {
+    state.path(format!("judge-{server}"))
+}
+
+fn answer_of(machine: &Machine, server: &str) -> PathBuf {
+    machine.run.path.join(format!("answers/{server}.json"))
+}
+
+/// Copies what each server in the snapshot stores to where its judging container finds it, with a
+/// request beside it. A server that cannot be copied gets no request, and [`judge`] says that it
+/// was not checked.
+pub fn prepare(machine: &Machine, question: &Question) -> Result<()> {
+    clear(machine)?;
+    let state = &machine.state;
+    let dir = machine.snapshot_dir(&question.snapshot)?;
+    let record = snapshot_record(&dir)?;
+    let defects = question.self_check || question.plant.is_some();
+    for (name, guest) in &record.guests {
+        let (true, Some(build)) = (JUDGED.contains(&name.as_str()), &guest.build) else {
+            continue;
+        };
+        let scratch = Scratch::new(&format!("copy-{name}"))?;
+        if disks::extract(state, &dir.join(format!("{name}.data.raw")), &scratch.0).is_err() {
+            continue;
+        }
+        let from = scratch.0.join("server");
+        let Ok(seed) = disks::attestation_seed(&from) else {
+            continue;
+        };
+        let to = judged_at(state, name);
+        let copy = to.join("copy");
+        state.claim_tree(&copy)?;
+        fs::create_dir(&copy).doing("making a judging container's copy")?;
+        for part in ["pg", "blobs"] {
+            disks::copy_plain(&from.join(part), &copy.join(part))?;
+        }
+        let caption = defects.then(|| a_caption(state)).transpose()?;
+        let request = Request {
+            server: name.clone(),
+            revision: build.revision.clone(),
+            seed: STANDARD.encode(seed),
+            caption,
+            alter: defects,
+        };
+        let request = serde_json::to_vec(&request).doing("encoding a request")?;
+        fs::write(state.claim(to.join("request.json"))?, request).doing("writing a request")?;
+    }
+    Ok(())
+}
+
+/// Removes the copies, the requests and the answers of the last question.
+pub fn clear(machine: &Machine) -> Result<()> {
+    for server in JUDGED {
+        let at = judged_at(&machine.state, server);
+        for file in [at.join("request.json"), answer_of(machine, server)] {
+            if file.exists() {
+                fs::remove_file(&file).doing("removing the last question")?;
+            }
+        }
+        let copy = at.join("copy");
+        if copy.exists() {
+            // What ran there may have closed its directories.
+            files_under(&copy)?;
+            fs::remove_dir_all(&copy).doing("removing the last question's copy")?;
+        }
+    }
+    Ok(())
+}
+
+/// Keeps what a judging container printed, for [`judge`] to read.
+pub fn keep_answer(machine: &Machine, server: &str, from: impl Read) -> Result<()> {
+    if !JUDGED.contains(&server) {
+        return Err(Failure::new(Reason::Usage, "no server of that name"));
+    }
+    let path = machine.state.claim(answer_of(machine, server))?;
+    let mut answer = Vec::new();
+    from.take(evidence::ANSWER_LIMIT + 1)
+        .read_to_end(&mut answer)
+        .doing("reading an answer")?;
+    if answer.len() as u64 > evidence::ANSWER_LIMIT {
+        return Err(Failure::new(
+            Reason::TooLarge,
+            "an answer is over its limit",
+        ));
+    }
+    fs::write(path, answer).doing("keeping an answer")
+}
+
+fn snapshot_record(dir: &Path) -> Result<Record> {
+    serde_json::from_slice(
+        &fs::read(dir.join("run.json"))
+            .map_err(|_| Failure::new(Reason::Unknown, "no snapshot of that name"))?,
+    )
+    .doing("decoding the snapshot")
+}
+
+/// Any caption of the corpus.
+fn a_caption(state: &State) -> Result<String> {
+    let captions = Corpus::open(state)?.files;
+    let caption = captions.into_iter().find_map(|item| item.caption);
+    caption.ok_or_else(|| Failure::new(Reason::Internal, "the corpus has no caption"))
+}
+
+/// Judges a snapshot that [`prepare`] was asked about. The document is the same for a pass and a
+/// failure; a failure is an error as well, so that the exit code says it.
 pub fn judge(machine: &Machine, question: &Question) -> Result<Value> {
+    if question.self_check {
+        return self_check(machine, question);
+    }
     let checks = examine(machine, question)?;
     let document = json!({
         "snapshot": question.snapshot,
@@ -168,7 +282,7 @@ pub fn judge(machine: &Machine, question: &Question) -> Result<Value> {
 
 /// Plants every defect in turn and says which its check missed. A miss is a violation of the
 /// oracle's own.
-pub fn self_check(machine: &Machine, question: &Question) -> Result<Value> {
+fn self_check(machine: &Machine, question: &Question) -> Result<Value> {
     let mut results = Vec::new();
     for (plant, name) in Plant::ALL {
         let checks = examine(
@@ -200,11 +314,7 @@ pub fn self_check(machine: &Machine, question: &Question) -> Result<Value> {
 pub fn examine(machine: &Machine, question: &Question) -> Result<Vec<Check>> {
     let state = &machine.state;
     let dir = machine.snapshot_dir(&question.snapshot)?;
-    let record: Record = serde_json::from_slice(
-        &fs::read(dir.join("run.json"))
-            .map_err(|_| Failure::new(Reason::Unknown, "no snapshot of that name"))?,
-    )
-    .doing("decoding the snapshot")?;
+    let record = snapshot_record(&dir)?;
     let corpus = Corpus::open(state)?;
     let scratch = Scratch::new(&question.snapshot)?;
     let mut servers = Vec::new();
@@ -232,8 +342,8 @@ pub fn examine(machine: &Machine, question: &Question) -> Result<Vec<Check>> {
         }
         if spec.role == Role::Client {
             clients.push((name.clone(), root));
-        } else if root.join("server/pg/PG_VERSION").exists() {
-            match open_server(machine, &record, name, &root.join("server"), question.plant) {
+        } else if root.join("server").exists() {
+            match open_server(machine, name, &root.join("server"), question.plant) {
                 Ok(server) => servers.push(server),
                 Err(failure) => disks.unchecked.push(format!("{name}: {}", failure.message)),
             }
@@ -267,7 +377,7 @@ pub fn examine(machine: &Machine, question: &Question) -> Result<Vec<Check>> {
     checks.push(check_receipts(&servers, &clients, question)?);
     checks.push(check_histories(&clients, &devices, question)?);
     checks.push(check_blobs(&servers, question)?);
-    checks.push(check_scrub(&servers, question)?);
+    checks.push(check_scrub(&servers, question));
     if let Some(client) = &question.canaries {
         checks.push(check_canaries(machine, &corpus, &clients, client)?);
     }
@@ -289,46 +399,24 @@ fn change_byte(path: &Path, at: u64) -> Result<()> {
 
 fn open_server(
     machine: &Machine,
-    record: &Record,
     name: &str,
     root: &Path,
     plant: Option<Plant>,
 ) -> Result<ServerCopy> {
-    let settings = disks::settings(root)?;
-    let seed = settings
-        .iter()
-        .find(|(key, _)| key == "ATTESTATION_KEY_SEED")
-        .and_then(|(_, value)| base64::engine::general_purpose::STANDARD.decode(value).ok())
-        .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
-        .ok_or_else(|| Failure::new(Reason::Unchecked, "no attestation key of 64 bytes"))?;
-    let revision = record.guests[name]
-        .build
-        .as_ref()
-        .map(|build| build.revision.clone())
-        .ok_or_else(|| Failure::new(Reason::Unchecked, "nothing was installed"))?;
-    let database = Database::open(&root.join("pg"))?;
+    let seed = disks::attestation_seed(root)?;
+    let answer = fs::read(answer_of(machine, name)).unwrap_or_default();
+    let mut evidence = Evidence::read(&answer)?;
+    let missing = || Failure::new(Reason::Unchecked, "no answer about the planted defect");
     if plant == Some(Plant::CaptionStored) {
-        let caption = Corpus::open(&machine.state)?
-            .files
-            .iter()
-            .find_map(|item| item.caption.clone())
-            .unwrap_or_default();
-        let hidden = base64::engine::general_purpose::STANDARD.encode(format!("xx{caption}"));
-        database.query(&format!(
-            "create table planted (said text); insert into planted values ('{hidden}')"
-        ))?;
+        evidence.dump = evidence.dump_with_caption.take().ok_or_else(missing)?;
     }
-    if matches!(plant, Some(Plant::BlobMissing | Plant::BlobAltered)) {
-        let rows =
-            database.query("select encode(address, 'hex') from asset_blobs order by 1 limit 1")?;
-        if let Some(address) = rows.first().and_then(|row| row.first()) {
-            let blob = blob_path(root, address);
-            if plant == Some(Plant::BlobMissing) {
-                fs::remove_file(&blob).doing("planting a defect")?;
-            } else {
-                change_byte(&blob, 0)?;
-            }
-        }
+    if plant == Some(Plant::BlobAltered) {
+        evidence.doctor = evidence.doctor_when_altered.take().ok_or_else(missing)?;
+    }
+    if plant == Some(Plant::BlobMissing)
+        && let Some(blob) = evidence.blobs.first()
+    {
+        fs::remove_file(blob_path(root, &blob.address)?).doing("planting a defect")?;
     }
     if matches!(plant, Some(Plant::LedgerAltered | Plant::LedgerCut)) {
         for path in files_under(&root.join("blobs/ledger"))? {
@@ -347,13 +435,7 @@ fn open_server(
         name: name.to_owned(),
         root: root.to_path_buf(),
         key: Key::from_seeds(&seed),
-        database,
-        binary: machine
-            .state
-            .path("builds")
-            .join(revision)
-            .join("capsule-server"),
-        settings,
+        evidence,
         ledgers: BTreeMap::new(),
     })
 }
@@ -368,12 +450,21 @@ fn last_frame(bytes: &[u8]) -> usize {
     last
 }
 
-fn blob_path(server: &Path, address: &str) -> PathBuf {
-    server
-        .join("blobs/blobs")
-        .join(&address[..2])
-        .join(&address[2..4])
-        .join(format!("{address}.bin"))
+/// Where a server keeps the blob at `address`, which came from outside and has to be a hash.
+fn blob_path(server: &Path, address: &str) -> Result<PathBuf> {
+    match (address.get(..2), address.get(2..4)) {
+        (Some(one), Some(two)) if address.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            Ok(server
+                .join("blobs/blobs")
+                .join(one)
+                .join(two)
+                .join(format!("{address}.bin")))
+        }
+        _ => Err(Failure::new(
+            Reason::Unchecked,
+            "an address that is no hash",
+        )),
+    }
 }
 
 /// O2. What a client was given to import from (`source/`) does not count as a place that kept it.
@@ -451,7 +542,8 @@ fn check_leaks(
     }
     for server in servers {
         let dump = scratch.0.join(format!("{}.sql", server.name));
-        server.database.dump(&dump)?;
+        fs::write(&dump, Evidence::decode(&server.evidence.dump)?)
+            .doing("writing a database's dump")?;
         searched.push((dump, format!("{}'s database", server.name)));
     }
     let captures: Vec<PathBuf> = files_under(&machine.run.path.join("capture")).unwrap_or_default();
@@ -481,13 +573,15 @@ fn check_leaks(
     Ok(check)
 }
 
+/// How many entries at the end of a ledger are too many without a signature. A server signs one in
+/// 64, and the rest within seconds ([](/design/filesystem/ledger/), L2).
+const UNSIGNED_LIMIT: usize = 64;
+
 /// O4 and O5: every owner's ledger is one unbroken chain, as long as the database says, and the
 /// device directories in it verify.
 fn check_ledgers(server: &mut ServerCopy, devices: &mut Devices, check: &mut Check) -> Result<()> {
     let root = server.root.join("blobs/ledger");
-    let anchors = server
-        .database
-        .query("select owner_id, ledger_seq, encode(ledger_hash, 'hex') from owner_ledger_heads")?;
+    let anchors = server.evidence.anchors.clone();
     for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
         let owner = entry.file_name().to_string_lossy().into_owned();
         let mut segments: Vec<(u64, PathBuf)> = fs::read_dir(entry.path())
@@ -508,15 +602,23 @@ fn check_ledgers(server: &mut ServerCopy, devices: &mut Devices, check: &mut Che
         check.count("entries", ledger.entries);
         check.count("receipts", ledger.receipts);
         let who = format!("{}, owner {owner}", server.name);
+        if ledger.unsigned >= UNSIGNED_LIMIT {
+            check.violations.push(format!(
+                "{who}: its last {} entries have no signature",
+                ledger.unsigned
+            ));
+        }
         check
             .violations
             .extend(ledger.faults.iter().map(|fault| format!("{who}: {fault}")));
-        if let Some(row) = anchors.iter().find(|row| row[0] == owner) {
-            let at: usize = row[1].parse().doing("reading an anchor")?;
-            let hash = at.checked_sub(1).and_then(|at| ledger.hashes.get(at));
-            if hash.map(hex::encode).as_deref() != Some(row[2].as_str()) {
+        if let Some(anchor) = anchors.iter().find(|anchor| anchor.owner == owner) {
+            let last = usize::try_from(anchor.seq)
+                .ok()
+                .and_then(|at| ledger.hashes.get(at.checked_sub(1)?));
+            if last.map(hex::encode).as_ref() != Some(&anchor.hash) {
                 check.violations.push(format!(
-                    "{who}: entry {at} is not the one the database anchors"
+                    "{who}: entry {} is not the one the database anchors",
+                    anchor.seq
                 ));
             }
         }
@@ -534,7 +636,15 @@ fn check_ledgers(server: &mut ServerCopy, devices: &mut Devices, check: &mut Che
         }
         server.ledgers.insert(owner, ledger);
     }
-    if server.ledgers.is_empty() {
+    for anchor in &anchors {
+        if !server.ledgers.contains_key(&anchor.owner) {
+            check.violations.push(format!(
+                "{}, owner {}: the database anchors entry {} and there is no ledger",
+                server.name, anchor.owner, anchor.seq
+            ));
+        }
+    }
+    if server.ledgers.is_empty() && anchors.is_empty() {
         check
             .unchecked
             .push(format!("{} has no ledger", server.name));
@@ -598,23 +708,13 @@ fn check_receipts(
                     continue;
                 }
                 let address = hex::encode(&receipt.address);
-                if blob_path(&server.root, &address).exists() {
+                if blob_path(&server.root, &address)?.exists() {
                     continue;
                 }
-                // It may be gone for a reason: the photo was purged, or its metadata replaced.
-                let purged = server
-                    .ledgers
-                    .values()
-                    .any(|ledger| ledger.purged.contains(&receipt.asset));
-                let row = server.database.query(&format!(
-                    "select (select count(*) from assets where asset_id = '{}'), (select count(*) from asset_blobs where address = decode('{address}', 'hex'))",
-                    receipt.asset.replace('\'', "")
-                ))?;
-                let (asset, named) = (row[0][0] != "0", row[0][1] != "0");
-                if !purged && (named || !asset) {
+                if !may_be_gone(server, &receipt, &address) {
                     check.violations.push(format!(
-                        "{name}: {} said it holds {address}, and does not",
-                        server.name
+                        "{name}: {} said it holds {address}, the {} of {}, and does not",
+                        server.name, receipt.role, receipt.asset
                     ));
                 }
             }
@@ -624,6 +724,21 @@ fn check_receipts(
         check.unchecked.push("no client holds a receipt".to_owned());
     }
     Ok(check)
+}
+
+/// Whether a server may no longer have what it gave a receipt for: the photo was purged, or its
+/// metadata was replaced by a later edit. Nothing replaces an original, a derivative or a record.
+fn may_be_gone(server: &ServerCopy, receipt: &records::Receipt, address: &str) -> bool {
+    let purged = server
+        .ledgers
+        .values()
+        .any(|ledger| ledger.purged.contains(&receipt.asset));
+    let named = || {
+        let blobs = &server.evidence.blobs;
+        blobs.iter().any(|blob| blob.address == address)
+    };
+    let known = server.evidence.assets.contains_key(&receipt.asset);
+    purged || (receipt.role == "metadata" && known && !named())
 }
 
 /// O4: every photo's history on every client.
@@ -770,20 +885,18 @@ fn check_blobs(servers: &[ServerCopy], question: &Question) -> Result<Check> {
             stored.insert(name, size);
         }
         check.count("blobs", stored.len());
-        let rows = server.database.query(
-            "select a.asset_id, b.role, encode(b.address, 'hex'), b.size from asset_blobs b join assets a using (asset_id) where a.state = 'visible'",
-        )?;
-        check.count("references", rows.len());
-        for row in rows {
-            match stored.get(&row[2]) {
-                None => check.violations.push(format!(
-                    "{}: the {} of {} is not stored",
-                    server.name, row[1], row[0]
-                )),
-                Some(size) if size.to_string() != row[3] => check.violations.push(format!(
-                    "{}: the {} of {} has another size than its row",
-                    server.name, row[1], row[0]
-                )),
+        let visible = server.evidence.blobs.iter().filter(|blob| {
+            let state = server.evidence.assets.get(&blob.asset);
+            state.is_some_and(|state| state == "visible")
+        });
+        for blob in visible {
+            check.count("references", 1);
+            let what = format!("{}: the {} of {}", server.name, blob.role, blob.asset);
+            match stored.get(&blob.address) {
+                None => check.violations.push(format!("{what} is not stored")),
+                Some(size) if *size != blob.size => check
+                    .violations
+                    .push(format!("{what} has another size than its row")),
                 Some(_) => {}
             }
         }
@@ -810,46 +923,71 @@ const ORDINARY: [&str; 9] = [
 
 /// O5: the server's own check, by the binary under test, on the copy. The oracle believes its
 /// complaints and never its praise, so this only adds to the checks above.
-fn check_scrub(servers: &[ServerCopy], question: &Question) -> Result<Check> {
+fn check_scrub(servers: &[ServerCopy], question: &Question) -> Check {
     let mut check = Check::new("server_scrub");
     for server in servers {
         if question.hostile.contains(&server.name) {
             check.count("hostile_servers", 1);
             continue;
         }
-        let mut command = Command::new(&server.binary);
-        command.args(["doctor", "--deep", "--json"]).env_clear();
-        for (key, value) in &server.settings {
-            command.env(key, value);
-        }
-        command
-            .env("BLOB_ROOT", server.root.join("blobs"))
-            .env("BLOB_RESERVE", "1MiB")
-            .env("DATABASE_URL", server.database.url());
-        let output = process::run(command, &[], Duration::from_mins(5))?;
-        let Ok(report) = serde_json::from_slice::<Value>(&output.stdout) else {
-            let said = String::from_utf8_lossy(&output.stderr);
-            let last = said.lines().last().unwrap_or_default().to_owned();
-            check
-                .unchecked
-                .push(format!("{}: doctor printed no report: {last}", server.name));
-            continue;
-        };
-        check.count("servers", 1);
-        for finding in report["findings"].as_array().into_iter().flatten() {
-            let code = finding["code"].as_str().unwrap_or("?");
-            let text = format!("{}: {code} {}", server.name, finding["subject"]);
-            if ORDINARY.contains(&code) {
-                check.count("ignored_findings", 1);
-            } else {
-                check.violations.push(text);
-            }
-        }
+        read_doctor(&server.name, &server.evidence.doctor, &mut check);
     }
     if check.looked_at.is_empty() && check.unchecked.is_empty() {
         check.unchecked.push("no server was scrubbed".to_owned());
     }
-    Ok(check)
+    check
+}
+
+/// The checks the doctor has to come back from. `not_applicable` is for a server in memory, which
+/// this one is not.
+const DOCTOR_CHECKS: [&str; 6] = ["database", "clock", "space", "store", "ledgers", "jobs"];
+
+/// What a doctor's report says of a server. A finding counts, and a check that did not come to its
+/// end is one that did not run (rule O6), whatever the others found.
+fn read_doctor(server: &str, doctor: &Doctor, check: &mut Check) {
+    let report = &doctor.report;
+    let (Some(ran), Some(findings)) = (report["checks"].as_array(), report["findings"].as_array())
+    else {
+        check.unchecked.push(format!(
+            "{server}: doctor printed no report and exited {:?}: {}",
+            doctor.code, doctor.said
+        ));
+        return;
+    };
+    check.count("servers", 1);
+    for name in DOCTOR_CHECKS {
+        let one = ran.iter().find(|one| one["name"] == name);
+        let status = one.map_or("missing", |one| one["status"].as_str().unwrap_or("?"));
+        if status != "completed" {
+            let why = one.and_then(|one| one["reason"].as_str()).unwrap_or("");
+            check.unchecked.push(format!(
+                "{server}: doctor's check `{name}` is {status}: {why}"
+            ));
+        }
+    }
+    // 0 is clean and 1 is a finding, which is listed. 3 is a check that did not end, and the report
+    // has to say the same.
+    if report["complete"] != json!(true) || !matches!(doctor.code, Some(0 | 1)) {
+        check.unchecked.push(format!(
+            "{server}: doctor did not complete, and exited {:?}",
+            doctor.code
+        ));
+    }
+    if doctor.code == Some(1) && findings.is_empty() {
+        check
+            .unchecked
+            .push(format!("{server}: doctor exited 1 and lists no finding"));
+    }
+    for finding in findings {
+        let code = finding["code"].as_str().unwrap_or("?");
+        if ORDINARY.contains(&code) {
+            check.count("ignored_findings", 1);
+        } else {
+            check
+                .violations
+                .push(format!("{server}: {code} {}", finding["subject"]));
+        }
+    }
 }
 
 #[cfg(test)]

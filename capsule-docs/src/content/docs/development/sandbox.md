@@ -36,7 +36,9 @@ flowchart LR
   b --- r
   c1 --- r
   c2 --- r
-  tool --> oracle[Oracle in the container]:::store
+  tool -->|copies of the guests' disks| oracle[Oracle in the container]:::store
+  oracle -->|one server's data| judge[Judging container]:::danger
+  judge -->|text, checked as hostile| oracle
 ```
 
 **Machines.** Two servers, so that federation is real, each with its own PostgreSQL. Two or three clients, each a device
@@ -54,6 +56,20 @@ defaults, each because the design cannot work without it:
 | `--sysctl net.vsock.child_ns_mode=local`                     | The guests' namespace gets a vsock of its own. In the host's, a guest that dials context 2 reaches whatever listens there: its sshd answered |
 
 The tool refuses to start a guest in a namespace that shares its vsock with the host.
+
+**Judging a server's data.** The oracle has to open a guest's database, and a database is a program: its configuration
+can name a command or a library, and a dump can carry either. So the tool only copies. It takes the plain files of the
+database and of the blob directory, never a link, and ends. The host script then starts one more container for each
+server. That one has the copy and the programs, and nothing else: no network, no state directory, no guest, SELinux and
+seccomp as podman ships them. PostgreSQL runs there under a configuration and an environment that the tool wrote, and so
+does the build's own `capsule-server doctor`. What comes back is text of a limited size, and the tool refuses it unless
+every field has the form it asked for. A guest that takes over its judge can lie about its own server and reach nothing
+else. The records it would have to forge are signed (:rule[O4]).
+
+**What the tool can touch.** The container that runs the guests mounts the images, corpus and builds read-only, and only
+the runs, the snapshots and the copies to be judged as its own to write. The host script keeps what it runs or trusts,
+the tool's program and the seccomp profile among them, in directories that no container with a guest sees. It also
+follows no symbolic link in the state directory, since a tool that was taken over could leave one there for it.
 
 **Networking.** The guests share a private segment made of QEMU sockets, so mDNS discovery works and no host privilege
 is needed. There is no route out. Control goes over vsock and never over that segment, so a cut network cannot lose
@@ -89,18 +105,26 @@ reads in a guest is untrusted.
 I6. Content from a guest is returned inside a labelled field of the JSON output and is never interpolated into the
 context file or a command.
 
+I7. A guest's data is run, by a database or by the build under test, only in a container that has a copy of it and nothing
+else to reach. Its configuration and environment come from the tool, and its answer is read as hostile text.
+
+I8. The container that runs the guests cannot write what the host script writes, runs or trusts, and the host script
+follows no link in the state directory.
+
 :::
 
 :::rules[Resources]{complete}
 
-B1. All guests together use at most 16 GiB of memory, 8 cores and 40 GB of disk.
+B1. All guests together use at most 16 GiB of memory, 8 cores and 40 GB of disk. The disk is measured while they run, not
+only before: a run that comes near the ceiling, or leaves the host less than 5 GiB free, is stopped with its evidence kept.
 
 B2. State lives under `CAPSULE_SANDBOX_DIR`, which has no default inside the repository. The tool refuses to start with
 less than 20 GB free there, and checks again before each snapshot.
 
 B3. Every run has a wall-clock limit, after which its guests are stopped and its evidence is kept.
 
-B4. `down` leaves nothing running, and `clean` removes only what a manifest in the state directory says the tool made.
+B4. `down` leaves nothing running, and `clean` removes only what a manifest in the state directory says the tool made. The
+tool takes a directory only when it is empty or already its own, so it never claims a person's files.
 
 :::
 
@@ -151,10 +175,11 @@ U1. `install` puts a build, made from a named git revision, on a guest. Every re
 each binary involved.
 
 U2. The upgrade drill writes a library, a server and a backup with the previous build, installs the current one, and
-requires each to open with every original byte-equal, or to be refused with nothing changed.
+requires each to open with every original byte-equal, or to be refused with nothing changed. Only an answer that names the
+version is a refusal: a crash, a usage error and a server that cannot be reached are failures.
 
 U3. The drill also runs with only the client upgraded, only the server upgraded, the upgrade cut by a power loss at
-each step, and the previous build reinstalled afterwards.
+each step, and the previous build reinstalled afterwards, on the client and on the server.
 
 U4. The previous builds a drill covers are every revision that wrote a format still claimed readable, kept as a list in
 the repository.
@@ -162,7 +187,9 @@ the repository.
 :::
 
 The list is `capsule-sandbox/previous-builds.txt`. It begins with the first build whose library, server and backup are
-all claimed readable. Formats still broke before it, on the ground that no release had written them.
+all claimed readable. Formats still broke before it, on the ground that no release had written them. The list has one
+build so far, the commit just before the sandbox itself, and no format has changed since. So the drill has shown that
+it can mix two builds, and has not yet crossed a format change.
 
 :::rules[Oracle]{complete}
 
@@ -176,7 +203,8 @@ captions and the keys planted in it.
 
 O4. It verifies each custody receipt and provenance chain with code that does not come from the build under test.
 
-O5. It checks the system invariants ([](/design/versioning/#system-invariants)) and the server's own scrub.
+O5. It checks the system invariants ([](/design/versioning/#system-invariants)) and the server's own scrub. A scrub that
+did not finish, or a doctor check that says it could not run, counts as not checked.
 
 O6. It reports what it could not check. A check that did not run is a failure, never a pass.
 
@@ -225,8 +253,10 @@ command, and their issues come before the scenarios that need them.
 
 It holds no album key. So it checks a manifest's device signature and not its write signature, and it says nothing of
 the plaintext of what a server stores: a photo counts as kept once a client has it back. It searches a server for
-pieces of each original, and not for every byte, and it does not know the keys a client made for itself. Those limits are
-of what it checks, and no check that it does name passes without having run.
+pieces of each original, and not for every byte, and it does not know the keys a client made for itself. A judging container
+that was taken over can hide what its server lost, so a scenario also asks a client for its originals. Those limits are
+of what it checks, and no check that it does name passes without having run. A replay repeats a
+run's actions and does not judge them again.
 
 ## Validation
 
@@ -243,10 +273,12 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 - :rule[I3]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` looks for credentials in a guest's environment and home.
 - Not tested: :rule[I5], because it binds whoever starts an agent. The tool gives no host shell, and cannot take away one that the agent has.
 - :rule[I6]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output` reads what a guest said from `from_guest`, and `capsule-sandbox/src/cli/tests.rs::the_manual_names_every_verb_flag_and_reason` builds the context file from the definitions alone.
-- :rule[B1]: `capsule-sandbox/src/guest/tests.rs::all_machines_together_are_under_the_ceiling_and_one_more_is_not`.
+- :rule[I7]: `capsule-sandbox/tests/machines.rs::a_servers_data_that_runs_commands_reaches_nothing_when_it_is_judged` plants a server whose data runs commands.
+- :rule[I8]: `capsule-sandbox/tests/machines.rs::the_container_with_the_guests_cannot_write_what_the_host_writes_runs_or_trusts`, `capsule-sandbox/tests/host.rs::an_empty_directory_becomes_the_sandboxs_and_a_link_in_it_is_refused`.
+- :rule[B1]: `capsule-sandbox/src/guest/tests.rs::all_machines_together_are_under_the_ceiling_and_one_more_is_not`, `capsule-sandbox/tests/machines.rs::a_guest_that_writes_without_end_is_stopped_at_the_disk_ceiling`.
 - :rule[B2]: `capsule-sandbox/src/state/tests.rs::too_little_free_space_and_too_much_used_are_refused`.
 - :rule[B3]: `capsule-sandbox/tests/machines.rs::a_run_ends_at_its_wall_clock_limit_and_keeps_its_evidence`.
-- :rule[B4]: `capsule-sandbox/tests/machines.rs::a_restore_goes_back_and_down_leaves_nothing`, `capsule-sandbox/src/state/tests.rs::clean_removes_what_the_manifest_names_and_nothing_else`.
+- :rule[B4]: `capsule-sandbox/tests/machines.rs::a_restore_goes_back_and_down_leaves_nothing`, `capsule-sandbox/src/state/tests.rs::clean_removes_what_the_manifest_names_and_nothing_else`, `capsule-sandbox/tests/host.rs::a_directory_with_somebodys_files_is_refused_and_left_alone`.
 - :rule[C1]: `capsule-sandbox/src/cli/tests.rs::a_wrong_flag_is_one_document_and_the_usage_code`, `capsule-sandbox/src/error/tests.rs::every_reason_has_its_own_exit_code_and_name`.
 - :rule[C2], :rule[C4]: `capsule-sandbox/tests/machines.rs::exec_gives_an_ordinary_user_a_deadline_a_terminal_and_bounded_output`.
 - :rule[C3], :rule[C6]: `capsule-sandbox/src/cli/tests.rs::the_manual_names_every_verb_flag_and_reason`, `capsule-sandbox/src/cli/tests.rs::every_verb_has_one_example_and_it_parses`.
@@ -256,12 +288,12 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 - :rule[F3]: `capsule-sandbox/tests/machines.rs::a_disk_fails_reads_writes_and_flushes_on_their_own_and_fills_and_rots`.
 - :rule[F4]: `capsule-sandbox/tests/machines.rs::one_clock_moves_and_drifts_and_the_others_do_not`.
 - :rule[U1]: `capsule-sandbox/tests/machines.rs::an_installed_build_is_named_by_its_revision_and_the_hash_of_each_program`.
-- :rule[U2], :rule[U3]: `capsule-sandbox/tests/machines.rs::what_an_older_build_wrote_opens_in_this_one_in_every_mix`.
+- :rule[U2], :rule[U3]: `capsule-sandbox/tests/machines.rs::what_an_older_build_wrote_opens_in_this_one_in_every_mix`, `capsule-sandbox/src/scenario/plays/tests.rs::only_a_refusal_that_names_a_version_is_one`.
 - :rule[U4]: `capsule-sandbox/src/scenario/tests.rs::the_older_builds_are_whole_commits_with_a_reason` reads the list. That it is complete is for whoever changes a format, and no test sees a revision that is missing.
 - :rule[D1], :rule[D2]: `capsule-sandbox/tests/machines.rs::the_corpus_has_every_kind_of_file_the_page_names`. Every file comes from `capsule-sandbox/images/runner/corpus.py`, which has no input.
 - :rule[D3]: `capsule-sandbox/tests/machines.rs::a_role_that_does_what_a_photo_says_is_caught`.
 - :rule[F6]: `capsule-sandbox/tests/machines.rs::whoever_holds_a_server_can_change_its_blobs_and_a_client_refuses_them`.
-- :rule[O5]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`.
+- :rule[O5]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`, `capsule-sandbox/src/oracle/tests.rs::a_doctor_that_did_not_finish_a_check_is_not_a_pass`.
 - :rule[O1]: `capsule-sandbox/src/oracle/tests.rs::every_check_that_can_fail_on_data_has_a_planted_defect` and `capsule-sandbox/src/oracle/disks/tests.rs::stale_free_counts_are_no_damage_and_everything_else_is`: every check reads a disk's copy.
 - :rule[O2], :rule[O3]: `capsule-sandbox/tests/machines.rs::a_real_library_passes_the_oracle_and_every_planted_defect_is_caught`, `capsule-sandbox/src/oracle/leaks/tests.rs::a_secret_is_found_in_every_encoding_and_at_every_offset`.
 - :rule[O4]: `capsule-sandbox/src/oracle/records/tests.rs::a_record_that_the_product_signed_verifies_and_a_changed_one_does_not`, `capsule-sandbox/src/oracle/records/tests.rs::a_changed_byte_anywhere_in_a_ledger_is_a_fault`.

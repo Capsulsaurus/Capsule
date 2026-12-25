@@ -121,47 +121,53 @@ pub(super) fn power_cuts(play: &mut Play) -> Result<Question> {
     Ok(everyone_needs(&["bulk"], &["client-1"]))
 }
 
+const STOP: &str = "systemctl --user stop capsule-server capsule-postgres";
+
+/// Waits until the server answers, and says its last words when it does not.
+const ANSWERS: &str = "for _ in $(seq 300); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && exit 0; sleep 0.2; done; tail -5 /data/server/server.log >&2; exit 1";
+
+/// A shell line of the server's operator.
+fn at_the_server(play: &mut Play, line: &str) -> Result<super::Said> {
+    let line = format!("export XDG_RUNTIME_DIR=/run/user/1000; {line}");
+    play.exec("server-a", 180, &[], &["bash", "-c", &line])
+}
+
+fn must_at_the_server(play: &mut Play, line: &str) -> Result<()> {
+    let said = at_the_server(play, line)?;
+    if said.code == 0 {
+        return Ok(());
+    }
+    let what = format!("a step of the server's operator: {}", said.error);
+    Err(Failure::new(Reason::FaultFailed, what))
+}
+
+/// Keeps the server's database and blobs as they are now.
+fn copy_the_server(play: &mut Play) -> Result<()> {
+    let line = format!(
+        "{STOP} && cp -a /data/server /data/home/backup && sandbox-server start && {ANSWERS}"
+    );
+    must_at_the_server(play, &line)
+}
+
+/// Makes the server what it was at [`copy_the_server`]. It says so to nobody.
+fn put_the_copy_back(play: &mut Play) -> Result<()> {
+    let line = format!(
+        "{STOP} && mv /data/server/blobs /data/home/later-blobs && mv /data/server/pg /data/home/later-pg && cp -a /data/home/backup/blobs /data/home/backup/pg /data/server/ && sandbox-server start && {ANSWERS}"
+    );
+    must_at_the_server(play, &line)
+}
+
 pub(super) fn old_backup(play: &mut Play) -> Result<Question> {
     let revision = play.revision.clone();
     let secret = play.begin(&revision)?;
     play.import("ordinary")?;
     let pushed = play.push()?;
     worked(play, &pushed, "the first push");
-    let stopped = "systemctl --user stop capsule-server capsule-postgres";
-    let started = "sandbox-server start && for _ in $(seq 300); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && exit 0; sleep 0.2; done; exit 1";
-    let shell = |line: String| {
-        [
-            "bash".to_owned(),
-            "-c".to_owned(),
-            format!("export XDG_RUNTIME_DIR=/run/user/1000; {line}"),
-        ]
-    };
-    let run = |play: &mut Play, line: String| -> Result<()> {
-        let words = shell(line);
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let said = play.exec("server-a", 180, &[], &words)?;
-        if said.code == 0 {
-            Ok(())
-        } else {
-            Err(Failure::new(
-                Reason::Violation,
-                format!("a step of the server's operator: {}", said.error),
-            ))
-        }
-    };
-    run(
-        play,
-        format!("{stopped} && cp -a /data/server /data/home/backup && {started}"),
-    )?;
+    copy_the_server(play)?;
     play.import("second")?;
     let pushed = play.push()?;
     worked(play, &pushed, "the second push");
-    run(
-        play,
-        format!(
-            "{stopped} && mv /data/server/blobs /data/home/later-blobs && mv /data/server/pg /data/home/later-pg && cp -a /data/home/backup/blobs /data/home/backup/pg /data/server/ && {started}"
-        ),
-    )?;
+    put_the_copy_back(play)?;
     let noticed = play.capsule(
         "client-1",
         &[PASSPHRASE],
@@ -183,23 +189,34 @@ pub(super) fn old_backup(play: &mut Play) -> Result<Question> {
     Ok(everyone_needs(&["ordinary", "second"], &["client-1"]))
 }
 
+/// The hash of every whole file under a directory of a client. No directory has no files, and a
+/// listing that did not run is a failure and not an empty one.
+fn hashes_in(play: &mut Play, guest: &str, dir: &str) -> Result<Vec<String>> {
+    let script = format!(
+        "import hashlib,json,os\nprint(json.dumps([hashlib.sha256(open(os.path.join(d,n),'rb').read()).hexdigest() for d,_,names in os.walk('{dir}') for n in names if os.path.isfile(os.path.join(d,n)) and not n.startswith('.') and not n.endswith(('.part','.partial'))]))"
+    );
+    let said = play.exec(guest, 120, &[], &["python3", "-c", &script])?;
+    let hashes = said.document.as_array().filter(|_| said.code == 0);
+    let hashes = hashes.ok_or_else(|| {
+        Failure::new(
+            Reason::FaultFailed,
+            format!("the files of {guest} were not listed: {}", said.error),
+        )
+    })?;
+    Ok(hashes
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect())
+}
+
 /// What `client-2` has in `restored` that no original is.
 fn wrong_bytes(play: &mut Play) -> Result<Vec<String>> {
-    let said = play.exec(
-        "client-2",
-        120,
-        &[],
-        &["python3", "-c", "import hashlib,json,os\nd='restored'\nprint(json.dumps([hashlib.sha256(open(os.path.join(d,n),'rb').read()).hexdigest() for n in os.listdir(d) if os.path.isfile(os.path.join(d,n)) and not n.startswith('.') and not n.endswith(('.part','.partial'))] if os.path.isdir(d) else []))"],
-    )?;
+    let found = hashes_in(play, "client-2", "restored")?;
     let corpus = Corpus::open(&play.machine.state)?;
-    Ok(said
-        .document
-        .as_array()
+    Ok(found
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
         .filter(|hash| !corpus.files.iter().any(|item| item.sha256 == *hash))
-        .map(str::to_owned)
         .collect())
 }
 
@@ -209,6 +226,22 @@ pub(super) fn hostile_server(play: &mut Play) -> Result<Question> {
     play.import("small")?;
     let pushed = play.push()?;
     worked(play, &pushed, "the push");
+    // The operator goes back to an earlier state, and forgets photos it gave receipts for.
+    copy_the_server(play)?;
+    play.import("second")?;
+    let pushed = play.push()?;
+    worked(play, &pushed, "the second push");
+    put_the_copy_back(play)?;
+    let noticed = play.capsule(
+        "client-1",
+        &[PASSPHRASE],
+        &["verify", "--library", "photos", PASS, "--json"],
+    )?;
+    play.notes
+        .insert("check_after_the_rollback".to_owned(), json!(noticed.code));
+    if noticed.code == 0 {
+        play.complain("the client accepted a server that rolled back what it had confirmed");
+    }
     // The operator swaps two originals, cuts one short and removes one, and says so to nobody.
     let tamper = "import subprocess,os,shutil\n\
 q=\"select encode(address,'hex') from asset_blobs where role='original' order by 1\"\n\
@@ -237,7 +270,7 @@ os.remove(p(rows[3]))\n";
             wrong.len()
         ));
     }
-    let mut question = everyone_needs(&["small"], &[]);
+    let mut question = everyone_needs(&["small", "second"], &[]);
     question.hostile = vec!["server-a".to_owned()];
     Ok(question)
 }
@@ -250,18 +283,53 @@ fn operator(play: &mut Play, args: &str) -> Result<super::Said> {
     play.exec("server-a", 180, &[], &["bash", "-c", &line])
 }
 
-fn originals_stored(play: &mut Play) -> Result<i64> {
+/// Whether the server stores the blob at `address`. A look that failed is not an answer.
+fn is_stored(play: &mut Play, address: &str) -> Result<bool> {
+    let line = format!(
+        "test -d /data/server/blobs/blobs || exit 3; test -e /data/server/blobs/blobs/{}/{}/{address}.bin && echo true || echo false",
+        &address[..2],
+        &address[2..4],
+    );
+    let said = play.exec("server-a", 60, &[], &["bash", "-c", &line])?;
+    said.document.as_bool().ok_or_else(|| {
+        Failure::new(
+            Reason::FaultFailed,
+            "the server's blobs could not be looked at",
+        )
+    })
+}
+
+/// The address of a photo's original, as the server's own database has it.
+fn original_of(play: &mut Play, asset: &str) -> Result<String> {
+    let query = format!(
+        "select to_json(encode(address, 'hex')) from asset_blobs where role = 'original' and replace(asset_id::text, '-', '') = '{}'",
+        asset.replace('-', "")
+    );
+    let psql = "/usr/lib/postgresql/18/bin/psql";
     let said = play.exec(
         "server-a",
         60,
         &[],
-        &[
-            "bash",
-            "-c",
-            "find /data/server/blobs/blobs -name '*.bin' | wc -l",
-        ],
+        &[psql, "-h", "/data/server", "-U", "capsule", "-Atc", &query],
     )?;
-    Ok(said.document.as_i64().unwrap_or(-1))
+    let address = said.document.as_str().filter(|address| {
+        address.len() == 64 && address.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    address.map(str::to_owned).ok_or_else(|| {
+        Failure::new(
+            Reason::FaultFailed,
+            format!("the server names no original of the photo: {}", said.error),
+        )
+    })
+}
+
+/// What an operator's timers run. Both have to work, whatever they find.
+fn collect_garbage(play: &mut Play, when: &str) -> Result<()> {
+    for command in ["purge --apply", "gc --apply"] {
+        let said = operator(play, command)?;
+        worked(play, &said, &format!("`{command}` {when}"));
+    }
+    Ok(())
 }
 
 fn set_every_clock(play: &mut Play, days: i64) -> Result<()> {
@@ -311,32 +379,19 @@ pub(super) fn purge(play: &mut Play) -> Result<Question> {
         ],
     )?;
     worked(play, &deleted, "the delete");
-    let before = originals_stored(play)?;
+    let original = original_of(play, &asset)?;
     set_every_clock(play, 29)?;
-    for command in ["purge --apply", "gc --apply"] {
-        operator(play, command)?;
-    }
-    if originals_stored(play)? < before {
-        play.complain("a day before the retention ended, a blob was already gone");
+    collect_garbage(play, "a day before the retention ends")?;
+    if !is_stored(play, &original)? {
+        play.complain("a day before the retention ended, the original was already gone");
     }
     set_every_clock(play, 32)?;
-    for command in ["purge --apply", "gc --apply"] {
-        let said = operator(play, command)?;
-        worked(play, &said, command);
-    }
+    collect_garbage(play, "after the retention")?;
     // The collector may keep a blob for a time after its last reference went.
     set_every_clock(play, 75)?;
-    for command in ["purge --apply", "gc --apply"] {
-        let said = operator(play, command)?;
-        worked(play, &said, command);
-    }
-    let after = originals_stored(play)?;
-    play.notes.insert(
-        "blobs".to_owned(),
-        json!({ "before": before, "after": after }),
-    );
-    if after >= before {
-        play.complain("after the retention and the grace, no blob is gone");
+    collect_garbage(play, "after the grace")?;
+    if is_stored(play, &original)? {
+        play.complain("after the retention and the grace, the original is still stored");
     }
     let restored = play.recover(&secret)?;
     worked(play, &restored, "the restore of what was kept");
@@ -366,31 +421,52 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
     play.import("small")?;
     let pushed = play.push()?;
     worked(play, &pushed, "the push");
+    let devices = ["device", "list", "--library", "photos", PASS, "--json"];
+    let before = play.must("client-1", &[PASSPHRASE], &devices)?;
     // The thief has the session and nothing else: no library, no password, no passphrase.
-    let session = play.verb(&[
-        "exec",
+    let archive = play.printed(
         "client-1",
-        "--",
-        "bash",
-        "-c",
-        "tar -C ~ -cz .config | base64 -w0",
-    ])?;
-    let archive = session["from_guest"]["stdout"]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    play.exec(
+        &["bash", "-c", "tar -C ~ -cz .config | base64 -w0"],
+    )?;
+    let given = play.exec(
         "client-2",
         30,
         &[&archive],
         &["bash", "-c", "base64 -d | tar -C ~ -xz"],
     )?;
+    if given.code != 0 {
+        return Err(Failure::new(
+            Reason::FaultFailed,
+            format!("the thief did not get the session: {}", given.error),
+        ));
+    }
+    let whoami = play.capsule("client-2", &[], &["auth", "activity", "--json"])?;
+    if whoami.code != 0 {
+        return Err(Failure::new(
+            Reason::FaultFailed,
+            format!("the stolen session does not work: {}", whoami.error),
+        ));
+    }
     play.must(
         "client-2",
         &["another-passphrase"],
         &["library", "init", "loot", "--json"],
     )?;
-    let attempts: [(&str, &[&str], &[&str]); 4] = [
+    // A photo of the thief's own, so that a push has something to send.
+    play.verb(&["corpus", "client-2", "second"])?;
+    play.must(
+        "client-2",
+        &["another-passphrase"],
+        &[
+            "import",
+            "--library",
+            "loot",
+            PASS,
+            "--json",
+            "source/second",
+        ],
+    )?;
+    let attempts: [(&str, &[&str], &[&str]); 3] = [
         (
             "set up recovery under its own secret",
             &["another-passphrase"],
@@ -418,20 +494,7 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
             ],
         ),
         (
-            "read the originals",
-            &["another-passphrase"],
-            &[
-                "restore",
-                "--library",
-                "loot",
-                "--out",
-                "restored",
-                PASS,
-                "--json",
-            ],
-        ),
-        (
-            "add its library as a device",
+            "write to the account as a device of its own",
             &["another-passphrase"],
             &["push", "--library", "loot", PASS, "--json"],
         ),
@@ -439,16 +502,40 @@ pub(super) fn stolen_token(play: &mut Play) -> Result<Question> {
     for (what, lines, args) in attempts {
         let said = play.capsule("client-2", lines, args)?;
         play.notes.insert(what.to_owned(), json!(said.code));
+        if said.code == 0 {
+            play.complain(format!("a session token alone was enough to {what}"));
+        }
     }
-    let taken = wrong_bytes(play)?.len();
-    let held = play.exec(
+    // It may ask for what the account stores. What it gets has to be nothing it can read.
+    let read = play.capsule(
         "client-2",
-        30,
-        &[],
-        &["bash", "-c", "ls restored 2>/dev/null | wc -l"],
+        &["another-passphrase"],
+        &[
+            "restore",
+            "--library",
+            "loot",
+            "--out",
+            "restored",
+            PASS,
+            "--json",
+        ],
     )?;
-    if taken > 0 || held.document.as_i64() != Some(0) {
-        play.complain("a session token alone gave the thief files");
+    play.notes
+        .insert("read the originals".to_owned(), json!(read.code));
+    let owned = Corpus::open(&play.machine.state)?;
+    let owned: Vec<&str> = owned
+        .set("small")?
+        .iter()
+        .map(|item| item.sha256.as_str())
+        .collect();
+    let has = hashes_in(play, "client-2", ".")?;
+    let taken = has.iter().filter(|hash| owned.contains(&hash.as_str()));
+    if taken.count() > 0 {
+        play.complain("a session token alone gave the thief an original");
+    }
+    let after = play.must("client-1", &[PASSPHRASE], &devices)?;
+    if after != before {
+        play.complain("a session token alone changed the account's list of devices");
     }
     let changed = play.capsule(
         "client-1",
@@ -553,7 +640,7 @@ pub(super) fn upgrade_mid_upload(play: &mut Play) -> Result<Question> {
 }
 
 /// A library, a server and a backup file, all written by the older build.
-fn written_by(play: &mut Play, old: &str) -> Result<String> {
+fn written_by(play: &mut Play, old: &str) -> Result<Written> {
     let secret = play.begin(old)?;
     play.import("ordinary")?;
     let pushed = play.push()?;
@@ -572,9 +659,69 @@ fn written_by(play: &mut Play, old: &str) -> Result<String> {
             "old.backup",
         ],
     )?;
-    play.notes
-        .insert("backup_written".to_owned(), json!(backed.code));
-    Ok(secret)
+    if backed.code != 0 {
+        // Without it the drill has nothing of a backup to say.
+        let what = format!("the older build wrote no backup: {}", backed.error);
+        return Err(Failure::new(Reason::Violation, what));
+    }
+    let backup = backup_hash(play)?;
+    Ok(Written { secret, backup })
+}
+
+/// What the older build wrote, for the builds after it.
+struct Written {
+    /// The recovery secret, which opens the backup.
+    secret: String,
+    /// The hash of the backup's file.
+    backup: String,
+}
+
+/// The hash of the backup's file, which has to be there.
+fn backup_hash(play: &mut Play) -> Result<String> {
+    let line = "test -s old.backup && sha256sum old.backup | sed 's/\\(.*\\)  .*/\"\\1\"/'";
+    let said = play.exec("client-1", 60, &[], &["bash", "-c", line])?;
+    said.document
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::new(Reason::Violation, "the backup's file is gone"))
+}
+
+/// How a part that another build wrote was met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Met {
+    /// It opened, whole.
+    Opened,
+    /// It was refused, and the refusal names a version.
+    Refused,
+    /// Anything else: damage, a crash, a wrong flag, a server that did not answer.
+    Failed,
+}
+
+/// What a refusal over a version says. A refusal without one of these is only a failure.
+const VERSION_WORDS: [&str; 12] = [
+    "newer version of Capsule",
+    "newer than this build",
+    "newer than max known",
+    "newer build",
+    "version mismatch",
+    "this build reads",
+    "this version reads",
+    "this build does not read",
+    "client's protocol version",
+    "upgrade_required",
+    "database schema is not current",
+    "Migration file of version",
+];
+
+/// Judges what a command said of a part. 1 is a failure with no class of its own and 4 is a server's
+/// refusal; every other code has a meaning, and none of them is a version ([](/reference/cli/)).
+fn met(said: &super::Said) -> Met {
+    let text = format!("{} {}", said.error, said.document);
+    match said.code {
+        0 => Met::Opened,
+        1 | 4 if VERSION_WORDS.iter().any(|words| text.contains(words)) => Met::Refused,
+        _ => Met::Failed,
+    }
 }
 
 /// The hash of every file of a library, so that "refused with nothing changed" can be judged.
@@ -588,8 +735,9 @@ fn fingerprint(play: &mut Play) -> Result<Value> {
     Ok(said.document)
 }
 
-/// Opens everything the older build wrote. Each part works, or is refused with nothing changed.
-fn opens(play: &mut Play, secret: &str, stage: &str) -> Result<()> {
+/// Opens everything the older build wrote. Each part opens, or is refused by a version with nothing
+/// changed. `serves` is whether there is a server to ask.
+fn opens(play: &mut Play, written: &Written, serves: bool, stage: &str) -> Result<()> {
     let before = fingerprint(play)?;
     let library = play.capsule(
         "client-1",
@@ -604,14 +752,18 @@ fn opens(play: &mut Play, secret: &str, stage: &str) -> Result<()> {
             "--json",
         ],
     )?;
-    let verified = play.capsule(
-        "client-1",
-        &[PASSPHRASE],
-        &["verify", "--library", "photos", PASS, "--json"],
-    )?;
+    let mut parts = vec![("library", library)];
+    if serves {
+        let verified = play.capsule(
+            "client-1",
+            &[PASSPHRASE],
+            &["verify", "--library", "photos", PASS, "--json"],
+        )?;
+        parts.push(("server", verified));
+    }
     let backup = play.capsule(
         "client-1",
-        &[PASSPHRASE, secret],
+        &[PASSPHRASE, &written.secret],
         &[
             "backup",
             "verify",
@@ -623,45 +775,64 @@ fn opens(play: &mut Play, secret: &str, stage: &str) -> Result<()> {
             "old.backup",
         ],
     )?;
-    let codes = json!({ "library": library.code, "server": verified.code, "backup": backup.code });
-    play.notes.insert(stage.to_owned(), codes);
-    if library.code != 0 && fingerprint(play)? != before {
-        play.complain(format!(
-            "{stage}: the library was refused and changed all the same"
-        ));
-    }
-    for (what, said) in [
-        ("library", library),
-        ("server", verified),
-        ("backup", backup),
-    ] {
-        // 6 is damage. A refusal that names a version is allowed; bytes that stopped verifying
-        // are not.
-        if said.code == 6 {
+    parts.push(("backup", backup));
+    let mut codes = serde_json::Map::new();
+    for (what, said) in parts {
+        let met = met(&said);
+        codes.insert(what.to_owned(), json!(format!("{met:?} ({})", said.code)));
+        if met == Met::Failed {
             play.complain(format!(
-                "{stage}: the {what} no longer verifies: {}",
-                said.error
+                "{stage}: the {what} did not open and no version was named: exit {}: {}",
+                said.code, said.error
             ));
         }
+        if what == "library" && met != Met::Opened && fingerprint(play)? != before {
+            play.complain(format!(
+                "{stage}: the library was refused and changed all the same"
+            ));
+        }
+    }
+    play.notes.insert(stage.to_owned(), Value::Object(codes));
+    if backup_hash(play)? != written.backup {
+        play.complain(format!("{stage}: the backup's file is another one"));
     }
     Ok(())
 }
 
+/// Puts the older server back on data that the new one has migrated. It serves, or refuses by a
+/// version. Returns whether it serves.
+fn downgrade_server(play: &mut Play, old: &str) -> Result<bool> {
+    play.verb(&["install", "server-a", "--revision", old, "--no-start"])?;
+    let said = at_the_server(play, &format!("sandbox-server start && {ANSWERS}"))?;
+    let met = met(&said);
+    play.notes.insert(
+        "the older server put back".to_owned(),
+        json!(format!("{met:?} ({})", said.code)),
+    );
+    if met == Met::Failed {
+        play.complain(format!(
+            "the older server neither serves nor names a version: {}",
+            said.error
+        ));
+    }
+    Ok(met == Met::Opened)
+}
+
 pub(super) fn drill(play: &mut Play) -> Result<Question> {
     let (old, new) = (previous(play)?, play.revision.clone());
-    let secret = written_by(play, &old)?;
+    let written = written_by(play, &old)?;
     for guest in ["server-a", "client-1", "client-2"] {
         play.install(guest, &new)?;
     }
-    opens(play, &secret, "after the upgrade")?;
-    let restored = play.recover(&secret)?;
+    opens(play, &written, true, "after the upgrade")?;
+    let restored = play.recover(&written.secret)?;
     worked(play, &restored, "the restore with the new build");
     Ok(everyone_needs(&["ordinary"], &["client-1"]))
 }
 
 pub(super) fn drill_half(play: &mut Play) -> Result<Question> {
     let (old, new) = (previous(play)?, play.revision.clone());
-    let secret = written_by(play, &old)?;
+    let written = written_by(play, &old)?;
     let (first, second) = if play.seed.chance(50) {
         ("server-a", "client-1")
     } else {
@@ -669,20 +840,25 @@ pub(super) fn drill_half(play: &mut Play) -> Result<Question> {
     };
     play.notes.insert("upgraded_first".to_owned(), json!(first));
     play.install(first, &new)?;
-    opens(play, &secret, "with one side upgraded")?;
+    opens(play, &written, true, "with one side upgraded")?;
     play.install(second, &new)?;
-    opens(play, &secret, "with both sides upgraded")?;
+    opens(play, &written, true, "with both sides upgraded")?;
     // The older client again. It may refuse what the new one wrote, and may not harm it.
     play.install("client-1", &old)?;
-    opens(play, &secret, "with the older client put back")?;
+    opens(play, &written, true, "with the older client put back")?;
     play.install("client-1", &new)?;
-    opens(play, &secret, "with the new client again")?;
+    opens(play, &written, true, "with the new client again")?;
+    // And the older server, on what the new one migrated.
+    let serves = downgrade_server(play, &old)?;
+    opens(play, &written, serves, "with the older server put back")?;
+    play.install("server-a", &new)?;
+    opens(play, &written, true, "with the new server again")?;
     Ok(everyone_needs(&["ordinary"], &[]))
 }
 
 pub(super) fn drill_cut(play: &mut Play) -> Result<Question> {
     let (old, new) = (previous(play)?, play.revision.clone());
-    let secret = written_by(play, &old)?;
+    let written = written_by(play, &old)?;
     // The server is stopped, its programs are replaced, its database is migrated, it starts: a cut
     // at a random point after each.
     play.verb(&["install", "server-a", "--revision", &new, "--no-start"])?;
@@ -706,7 +882,7 @@ pub(super) fn drill_cut(play: &mut Play) -> Result<Question> {
     play.verb(&["power", "on", "client-1"])?;
     play.install("client-1", &new)?;
     play.install("client-2", &new)?;
-    opens(play, &secret, "after the cuts")?;
+    opens(play, &written, true, "after the cuts")?;
     let login = play.capsule(
         "client-1",
         &[PASSWORD],
@@ -720,7 +896,7 @@ pub(super) fn drill_cut(play: &mut Play) -> Result<Question> {
         ],
     )?;
     worked(play, &login, "the login after the cuts");
-    let restored = play.recover(&secret)?;
+    let restored = play.recover(&written.secret)?;
     worked(play, &restored, "the restore after the cuts");
     Ok(everyone_needs(&["ordinary"], &["client-1"]))
 }
@@ -881,3 +1057,6 @@ pub(super) fn every_act_is_caught(machine: &Machine, question: &Question) -> Res
     }
     Ok(json!({ "caught": caught }))
 }
+
+#[cfg(test)]
+mod tests;

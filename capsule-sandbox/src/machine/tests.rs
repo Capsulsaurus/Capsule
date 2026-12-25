@@ -28,6 +28,37 @@ fn a_guest_that_the_run_does_not_have_is_refused() {
 }
 
 #[test]
+fn every_guest_is_let_go_whichever_step_of_a_snapshot_fails() {
+    use std::cell::RefCell;
+    let failure = |what: &str| Err(Failure::new(Reason::FaultFailed, what));
+    for broken in ["", "hold 1", "body", "release 0", "release 1"] {
+        let released = RefCell::new(Vec::new());
+        let result = while_held(
+            &[0, 1, 2],
+            |guest| match broken {
+                "hold 1" if *guest == 1 => failure(broken),
+                _ => Ok(()),
+            },
+            || match broken {
+                "body" => failure(broken),
+                _ => Ok(()),
+            },
+            |guest| {
+                released.borrow_mut().push(*guest);
+                if broken == format!("release {guest}") {
+                    failure(broken)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(*released.borrow(), [0, 1, 2], "{broken}");
+        let said = result.err().map(|failure| failure.message);
+        assert_eq!(said.unwrap_or_default(), broken);
+    }
+}
+
+#[test]
 fn a_snapshots_name_is_never_a_path() {
     let dir = tempfile::tempdir().unwrap();
     let machine = machine(dir.path());
