@@ -801,6 +801,13 @@
             },
             {
               "kind": "func",
+              "name": "syncEntryWaitsFor",
+              "signature": "func syncEntryWaitsFor(albumId: Data, manifestCbor: Data) throws -> FfiSyncApplyOutcome?",
+              "doc": "What a feed entry **waits for**, as the verdict the apply verbs would answer, or `None`\nwhen nothing it needs is missing here. Only its record is read, so an app asks before it\ndownloads an original it may never have the key of, and asks again at each sync.\n\nThe verdicts are `Pending` with `AmkNotYetLocal` or `NotAdmitted`, and `Quarantined` with\n`UnknownAlbum` or `Rejected.WrongEpoch`. Hold the entry, show it as waiting and go on with\nthe feed: a member may never be given the keys of an album's earlier epochs. `None` says\nnothing else of the entry, which may still be refused.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a malformed `album_id`; [`FfiError::Workspace`] when the\nworkspace itself fails.",
+              "members": []
+            },
+            {
+              "kind": "func",
               "name": "trash",
               "signature": "func trash() throws -> [FfiTrashEntry]",
               "doc": "Every asset in the trash with its signed retention window, most recently deleted first. An\nasset whose photo was moved to another album is not among them while the photo is there.\n\nThis is the retention data, not the Recently Deleted *view*: a surface that shows the\ntrash still opens it behind the SR1 fresh-local-auth gate, as `Catalog::query_trash`\ndoes.",
@@ -5888,6 +5895,13 @@
               "name": "signedManifest",
               "signature": "fun signedManifest(assetId: kotlin.String): kotlin.ByteArray",
               "doc": "The asset's **head signed manifest** as opaque canonical CBOR.\n\nThis is a serialization of an already-signed structure, not a re-authoring: the two\nsignatures the manifest carries are covered by these bytes, which is why they travel\nverbatim and are never re-modeled on any wire.\n\n**Not what the sync feed carries** — that is\n[`provenance_head`](Self::provenance_head), the record that wraps this manifest with its\nchain position. Handing these bytes to\n[`apply_sync_entry`](Self::apply_sync_entry) is refused as malformed.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "syncEntryWaitsFor",
+              "signature": "fun syncEntryWaitsFor(albumId: kotlin.ByteArray, manifestCbor: kotlin.ByteArray): FfiSyncApplyOutcome?",
+              "doc": "What a feed entry **waits for**, as the verdict the apply verbs would answer, or `None`\nwhen nothing it needs is missing here. Only its record is read, so an app asks before it\ndownloads an original it may never have the key of, and asks again at each sync.\n\nThe verdicts are `Pending` with `AmkNotYetLocal` or `NotAdmitted`, and `Quarantined` with\n`UnknownAlbum` or `Rejected.WrongEpoch`. Hold the entry, show it as waiting and go on with\nthe feed: a member may never be given the keys of an album's earlier epochs. `None` says\nnothing else of the entry, which may still be refused.\n\n# Errors\n\n[`FfiError::InvalidArgument`] for a malformed `album_id`; [`FfiError::Workspace`] when the\nworkspace itself fails.",
               "members": []
             },
             {

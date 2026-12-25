@@ -591,6 +591,46 @@ impl Workspace {
         Ok(Ok(()))
     }
 
+    /// What the record `manifest_cbor` waits for, as the verdict applying it would answer, or
+    /// `None` when nothing it needs is missing here. It costs no fetch: a client asks before it
+    /// downloads an original that it may never have the key of, and again at each sync.
+    ///
+    /// The album, its epoch or its key can arrive later, and a current writer can admit a create
+    /// that came late. `None` says nothing else of the record, which may still be refused.
+    ///
+    /// # Errors
+    ///
+    /// Only a failure of this workspace, as for [`apply_remote_head`](Self::apply_remote_head).
+    pub fn waiting_for(
+        &self,
+        album_id: Uuid,
+        manifest_cbor: &[u8],
+    ) -> Result<Option<SyncApplyOutcome>> {
+        let Ok(record) = ProvenanceRecord::decode(manifest_cbor) else {
+            return Ok(None);
+        };
+        // What it follows is not asked here, so it is taken to follow what it names.
+        let prior = record.manifest.core.prior_provenance_hash;
+        let core = match self.check_record(album_id, manifest_cbor, None, prior)? {
+            Ok(record) => record.manifest.core,
+            Err(refused) => {
+                let waits = match &refused {
+                    SyncApplyOutcome::Pending(_) => true,
+                    SyncApplyOutcome::Quarantined(reason) => matches!(
+                        reason,
+                        QuarantineReason::UnknownAlbum(_)
+                            | QuarantineReason::Rejected(RejectReason::WrongEpoch)
+                    ),
+                    SyncApplyOutcome::Applied(_) => false,
+                };
+                return Ok(waits.then_some(refused));
+            }
+        };
+        let key = self.original_file_key(self.album(&album_id)?, &core);
+        let missing = matches!(key, Err(LifecycleError::NotFound(_)));
+        Ok(missing.then_some(SyncApplyOutcome::Pending(PendingReason::AmkNotYetLocal)))
+    }
+
     /// Decode one provenance record off the wire and run it through the chokepoint: steps 1
     /// and 2 of the module docs, everything an entry's verdict needs but its metadata.
     ///

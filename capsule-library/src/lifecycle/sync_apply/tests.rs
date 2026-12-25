@@ -189,6 +189,35 @@ fn tampered_entries_quarantine_with_named_reasons() {
     );
 }
 
+/// What an entry waits for is read from its record alone: an album this library does not have, or
+/// the key of an epoch it was never given. A record that is refused for good waits for nothing.
+#[test]
+fn an_entry_waits_for_its_album_or_its_key_and_a_bad_one_for_nothing() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, album, _asset, wire) = seeded(&lib, &src);
+    let record = &wire.manifest_cbor;
+    assert_eq!(ws.waiting_for(album, record).unwrap(), None);
+    let foreign = Uuid::now_v7();
+    assert_eq!(
+        ws.waiting_for(foreign, record).unwrap(),
+        Some(SyncApplyOutcome::Quarantined(
+            QuarantineReason::UnknownAlbum(foreign)
+        ))
+    );
+    assert_eq!(ws.waiting_for(album, b"no record").unwrap(), None);
+    let mut forged = ProvenanceRecord::decode(record).unwrap();
+    forged.manifest.core.plaintext_size += 1;
+    let forged = cbor::to_canonical_vec(&forged).unwrap();
+    assert_eq!(ws.waiting_for(album, &forged).unwrap(), None);
+
+    // A member who joined later has the album from epoch 2 on.
+    ws.rotate_epoch(album, &crate::lifecycle::FeedCreates::default())
+        .unwrap();
+    crate::lifecycle::backup::tests::hold_only(&mut ws, album, &[2]);
+    let no_key = SyncApplyOutcome::Pending(PendingReason::AmkNotYetLocal);
+    assert_eq!(ws.waiting_for(album, record).unwrap(), Some(no_key));
+}
+
 /// **The encoding the whole chain rests on.** The bytes the push ladder uploads as the
 /// `provenance` blob — and therefore the bytes the feed serves back as `manifest_cbor` —
 /// are the canonical CBOR of the head record, whose digest is by definition

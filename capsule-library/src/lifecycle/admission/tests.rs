@@ -131,6 +131,11 @@ fn a_late_create_of_a_revoked_device_waits_for_the_users_decision() {
         apply(&pair.b),
         SyncApplyOutcome::Pending(PendingReason::NotAdmitted)
     );
+    let waits = |b: &Workspace| b.waiting_for(pair.album, &wire.manifest_cbor).unwrap();
+    assert_eq!(
+        waits(&pair.b),
+        Some(SyncApplyOutcome::Pending(PendingReason::NotAdmitted))
+    );
 
     let mut torn = head_wire(&pair.a, pair.asset);
     torn.metadata_blob[0] ^= 1;
@@ -140,6 +145,7 @@ fn a_late_create_of_a_revoked_device_waits_for_the_users_decision() {
     let head = entry(pair.album, &wire, None).head();
     assert!(pair.b.admit_late_create(head).unwrap());
     assert!(apply(&pair.b).facts().is_some());
+    assert_eq!(waits(&pair.b), None);
     // Admitted once, it waits for nothing more.
     assert!(!pair.b.admit_late_create(head).unwrap());
 }

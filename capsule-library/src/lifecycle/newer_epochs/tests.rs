@@ -48,6 +48,12 @@ fn a_device_behind_takes_the_new_epoch_and_seals_its_photo_again() {
         b.apply_remote_entry(entry(album, &wire, None)).unwrap(),
         SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(RejectReason::WrongEpoch))
     );
+    assert_eq!(
+        b.waiting_for(album, &wire.manifest_cbor).unwrap(),
+        Some(SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+            RejectReason::WrongEpoch
+        )))
+    );
     assert!(b.reseal_create(&stranded).is_err());
 
     assert_eq!(b.take_newer_epochs(&escrowed).unwrap(), [album]);
@@ -55,6 +61,7 @@ fn a_device_behind_takes_the_new_epoch_and_seals_its_photo_again() {
     let root = b.root().to_path_buf();
     drop(b);
     let mut b = Workspace::open(&root, b"device b", FAST_PARAMS).unwrap();
+    assert_eq!(b.waiting_for(album, &wire.manifest_cbor).unwrap(), None);
     let applied = b.apply_remote_entry(entry(album, &wire, None)).unwrap();
     assert!(applied.facts().is_some(), "{applied:?}");
     assert_eq!(b.verify(&stranded).unwrap(), VerifyOutcome::Accept);

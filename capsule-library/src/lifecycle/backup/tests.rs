@@ -1529,7 +1529,7 @@ fn with_create(
 }
 
 /// Leave `ws` holding `album`'s content keys for `epochs` only, its authority as it was.
-fn hold_only(ws: &mut Workspace, album: Uuid, epochs: &[u32]) {
+pub(in crate::lifecycle) fn hold_only(ws: &mut Workspace, album: Uuid, epochs: &[u32]) {
     let store = ws.album_store_snapshot().unwrap();
     let persisted = store.get(&album).unwrap().authority.as_ref().unwrap();
     let authority = persisted

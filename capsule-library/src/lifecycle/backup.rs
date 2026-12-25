@@ -1482,4 +1482,4 @@ fn sealed_refusal(asset_id: Uuid, why: &str) -> LifecycleError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

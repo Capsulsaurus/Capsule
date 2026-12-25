@@ -687,6 +687,15 @@ async fn ffi_enroll_album_seal_upload_sync_apply_round_trip() {
         local_chain_head: None,
     };
 
+    // Nothing it needs is missing, and an entry of an album that is not here waits for it.
+    let waits = |album: Vec<u8>| workspace.sync_entry_waits_for(album, manifest_cbor.clone());
+    assert!(waits(album_bytes.clone()).unwrap().is_none());
+    match waits(vec![7; 16]).unwrap() {
+        Some(FfiSyncApplyOutcome::Quarantined { reason, .. }) => assert_eq!(reason, "UnknownAlbum"),
+        other => panic!("expected it to wait for its album, got {other:?}"),
+    }
+    assert!(waits(vec![7; 3]).is_err());
+
     let facts = match workspace.apply_sync_entry(entry()).unwrap() {
         FfiSyncApplyOutcome::Applied { facts } => facts,
         other => panic!("expected the entry to apply, got {other:?}"),
