@@ -101,7 +101,7 @@ pub enum Verb {
         /// Which file.
         from: String,
     },
-    /// Copy one set of the synthetic library to `source/` in a client's home.
+    /// Copy one set of the synthetic library to `source/<set>` in a client's home.
     Corpus {
         /// The guest.
         guest: String,
