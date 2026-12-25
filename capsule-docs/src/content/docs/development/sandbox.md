@@ -47,11 +47,11 @@ the tool inside it. QEMU, the tool and the oracle all run there, as an ordinary 
 read-only root, so nothing is installed on the host and no setting of it changes. Three things are looser than podman's
 defaults, each because the design cannot work without it:
 
-| What                                                      | Why                                                                                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--security-opt label=disable`                            | SELinux refuses `/dev/vhost-vsock` to every confined container type                                                             |
-| The packaged seccomp profile without its one `AF_VSOCK` rule | It refuses the socket the control channel is made of                                                                         |
-| `--sysctl net.vsock.child_ns_mode=local`                  | The guests' namespace gets a vsock of its own. In the host's, a guest that dials context 2 reaches whatever listens there: its sshd answered |
+| What                                                         | Why                                                                                                                                          |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--security-opt label=disable`                               | SELinux refuses `/dev/vhost-vsock` to every confined container type                                                                          |
+| The packaged seccomp profile without its one `AF_VSOCK` rule | It refuses the socket the control channel is made of                                                                                         |
+| `--sysctl net.vsock.child_ns_mode=local`                     | The guests' namespace gets a vsock of its own. In the host's, a guest that dials context 2 reaches whatever listens there: its sshd answered |
 
 The tool refuses to start a guest in a namespace that shares its vsock with the host.
 
