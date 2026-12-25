@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use capsule_core::crypto::authority::{Admission, AdmissionCore, AlbumAuthority as _};
+use capsule_core::crypto::authority::{Admission, AdmissionCore, AlbumAuthority as _, Authority};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
@@ -88,25 +88,13 @@ impl Workspace {
         directory: &DeviceDirectory,
         local_chain_head: Option<Hash32>,
     ) -> Result<VerifyOutcome> {
-        let authority = self.authority(album_id)?;
-        let outcome = verify_asset_hashed(
+        Ok(judge_under(
+            self.authority(album_id)?,
             manifest,
             ciphertext_hash,
             directory,
-            authority,
             local_chain_head,
-        );
-        if outcome != VerifyOutcome::Pending(PendingReason::NotAdmitted)
-            || !is_own_and_live(&manifest.core.created_by_device, directory)
-        {
-            return Ok(outcome);
-        }
-        // Everything but the content key was checked before the create was found late.
-        Ok(if authority.has_amk(manifest.core.amk_version) {
-            VerifyOutcome::Accept
-        } else {
-            VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
-        })
+        ))
     }
 
     /// Verify the create of `asset_id`, an entry of the account's feed in `album_id`, and note in
@@ -288,6 +276,34 @@ impl Workspace {
                     != Admission::Late
             })
         })
+    }
+}
+
+/// As [`Workspace::judge_record`], against an `authority` this workspace need not hold yet.
+pub(super) fn judge_under(
+    authority: &Authority,
+    manifest: &AssetManifest,
+    ciphertext_hash: &Hash32,
+    directory: &DeviceDirectory,
+    local_chain_head: Option<Hash32>,
+) -> VerifyOutcome {
+    let outcome = verify_asset_hashed(
+        manifest,
+        ciphertext_hash,
+        directory,
+        authority,
+        local_chain_head,
+    );
+    if outcome != VerifyOutcome::Pending(PendingReason::NotAdmitted)
+        || !is_own_and_live(&manifest.core.created_by_device, directory)
+    {
+        return outcome;
+    }
+    // Everything but the content key was checked before the create was found late.
+    if authority.has_amk(manifest.core.amk_version) {
+        VerifyOutcome::Accept
+    } else {
+        VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
     }
 }
 

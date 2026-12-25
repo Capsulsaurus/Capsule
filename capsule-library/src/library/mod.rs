@@ -29,8 +29,8 @@ pub use error::LibraryError;
 pub use init::init_library;
 pub use key_pins::{
     KeyPinError, KeyPinOutcome, KeyPinRestoreOutcome, PinnedKeys, attestation_key_pins_path,
-    load_pinned_attestation_keys, pin_attestation_keys, read_attestation_key_pins,
-    restore_attestation_key_pins, trust_attestation_key,
+    check_attestation_key_pins, load_pinned_attestation_keys, pin_attestation_keys,
+    read_attestation_key_pins, restore_attestation_key_pins, trust_attestation_key,
 };
 pub use library::Library;
 pub use moderation_evidence::{

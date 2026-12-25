@@ -230,13 +230,19 @@ B5. Each asset's ciphertext is hashed and decrypted, and every record of its cha
 
 B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
 
-B7 (planned #1760). The dry run decodes each asset in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)) and reports what it would do. Today each asset is verified as it is committed, with no separate report.
+B7. A dry run makes every check the restore makes and writes nothing. Its report gives each asset one outcome, the same one the restore then gives it.
 
 B8. A restore never overwrites newer local state. An identical head is a no-op, any other held head is left alone, and only an absent asset is applied, with its chain.
 
-B9 (planned #1760). A divergent head is set aside as a conflict and an older one offered read-only, both shown to the user ([](/design/threat-model/scenarios/#quarantine-surfaces)). Today they are left out without a report.
+B9. An asset the library knows with another head is set aside and named, never left out silently. The report says whether the copy in the file is older, newer or divergent, or whether the library purged the asset.
 
 B10. The MANIFEST records the exporter, the source version and every chain head. Its export time is audit-only.
+
+B11. An added asset takes over its sealed metadata, captions, labels, rating and capture date included, and is filed under that date. The metadata has to be the blob the asset's chain commits to, open under the album's key, and verify under the device that signed the record. If it does not, the original is still worth restoring: the asset gets a stand-in made from its signed history, and the report counts it and names it. Metadata a newer version of Capsule wrote refuses the asset instead, because a stand-in would be signed over what this version cannot read.
+
+B12 (planned #1614). The dry run also decodes each asset, in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
+
+B13 (planned #1868). The version in the file of an asset that was set aside is offered read-only.
 
 :::
 
@@ -312,9 +318,11 @@ O3. Online, the same device also compares the server's generation and hash with 
 
 Q1. A check is due 7 days after setup, then at 90 days, backing off to 180 after two successes in a row. It can be snoozed, at most three times running.
 
-Q2 (planned #1760). An app runs this schedule, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
+Q2 (planned #913). An app runs this schedule, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
 
 Q3. The schedule starts when a device first sees the escrow, and again with every other escrow.
+
+Q4. The command line follows this schedule: `capsule sync` and `capsule status` say when a check is due.
 
 :::
 
@@ -351,6 +359,10 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Commands: `capsule-cli/tests/with_server/backup.rs::a_backup_is_written_checked_and_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_export_takes_only_the_recovery_secret_in_force`, `capsule-library/src/lifecycle/backup/tests.rs::a_check_counts_what_a_restore_would_add_and_adds_nothing`.
+- :rule[B7]: `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`.
+- :rule[B9]: `capsule-library/src/lifecycle/backup/tests.rs::a_photo_set_aside_is_named_with_how_its_history_differs`.
+- :rule[B11]: `capsule-library/src/lifecycle/backup/tests.rs::a_restored_photo_keeps_its_metadata_and_its_folder`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_does_not_stand_is_restored_and_named`, `capsule-library/src/lifecycle/backup/tests.rs::a_photo_whose_metadata_a_newer_version_wrote_is_refused`.
+- :rule[Q4]: `capsule-cli/tests/with_server/alerts.rs::status_raises_each_condition_and_exits_nine`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
 - Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/tests.rs::a_mistyped_new_secret_leaves_the_old_escrow_alone`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
 - Recovery kit and copies: `capsule-core/src/backup/kit/tests.rs`, `capsule-library/src/lifecycle/recovery_copy/tests.rs`, `capsule-server/src/escrow/authority/tests.rs::a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward`, `capsule-server/tests/escrow.rs::a_server_that_lost_the_account_takes_its_directory_and_then_its_escrow`, `capsule-e2e/tests/case_21_recovery_kit.rs`.
@@ -359,5 +371,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296), and the captions, tags,
-ratings and capture dates that a restore from a backup file leaves out [#1856](https://github.com/Capsulsaurus/Capsule/issues/1856).
+Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), and trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

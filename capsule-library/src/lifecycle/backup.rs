@@ -8,9 +8,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use capsule_core::backup::{
-    self, BackupArtifact, BackupAsset, BackupDoc, BackupDocKind, BackupInput, RestoreMode,
+    self, BackupArtifact, BackupAsset, BackupDoc, BackupDocKind, BackupInput,
     VerifyOutcome as RecoveryVerdict,
 };
+use capsule_core::content_type::extension_for;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
@@ -19,19 +20,19 @@ use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyi
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
-use capsule_core::crypto::provenance::{
-    AssetManifest, ProvenanceChain, ProvenanceRecord, sealing_manifest,
-};
+use capsule_core::crypto::provenance::{ProvenanceChain, ProvenanceRecord, sealing_manifest};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome};
 use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
+use capsule_core::sidecar::shape::newer_schema;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::admission::judge_under;
 use super::album::{read_doc_file, stack_doc_path};
 use super::import::{OriginalOwner, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
@@ -49,17 +50,85 @@ const RECOVERED_ALBUM_NAME: &str = "Recovered album";
 pub struct BackupImport {
     /// Assets the artifact carries.
     pub carried: usize,
-    /// Assets written into the library.
+    /// Assets written into the library, those without their metadata included.
     pub added: usize,
+    /// Assets written into the library without their metadata: [`RestoreVerdict::AddedBare`].
+    pub stand_ins: usize,
     /// Assets the library already holds as the artifact has them.
     pub held: usize,
-    /// Assets the library holds with another history. They were left as they are.
+    /// Assets the library holds with another history, or purged. They were left as they are.
     pub differing: usize,
     /// Assets the artifact carried that were not written, and why. Nothing of them was.
     pub refused: Vec<RefusedAsset>,
+    /// Every asset the artifact carries, once each and in its order, with what became of it. The
+    /// counts above are counts of these.
+    pub verdicts: Vec<(Uuid, RestoreVerdict)>,
     /// The device that exported the artifact, when the account's directory lists it as revoked.
     /// The import is not refused for it: every asset was judged on its own.
     pub revoked_exporter: Option<Uuid>,
+}
+
+impl BackupImport {
+    /// Take `verdict` on `asset_id` into the report.
+    fn note(&mut self, asset_id: Uuid, verdict: RestoreVerdict) {
+        self.carried += 1;
+        match &verdict {
+            RestoreVerdict::Added => self.added += 1,
+            RestoreVerdict::AddedBare { reason } => {
+                tracing::warn!(%asset_id, reason, "backup: an asset comes without its metadata");
+                self.added += 1;
+                self.stand_ins += 1;
+            }
+            RestoreVerdict::Held => self.held += 1,
+            RestoreVerdict::SetAside(why) => {
+                tracing::info!(%asset_id, ?why, "backup: an asset is set aside");
+                self.differing += 1;
+            }
+            RestoreVerdict::Refused { reason } => {
+                tracing::warn!(%asset_id, reason, "backup: an asset is refused");
+                self.refused.push(RefusedAsset {
+                    asset_id,
+                    reason: reason.clone(),
+                });
+            }
+        }
+        self.verdicts.push((asset_id, verdict));
+    }
+}
+
+/// What a restore does with one asset an artifact carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreVerdict {
+    /// Written, with its metadata.
+    Added,
+    /// Written, and its original with it. Its metadata could not be taken over, so a stand-in made
+    /// from its signed history is in its place.
+    AddedBare {
+        /// English detail: what the sealed metadata failed.
+        reason: String,
+    },
+    /// The library holds it as the artifact has it.
+    Held,
+    /// The library knows it with another history, which stays as it is.
+    SetAside(SetAside),
+    /// Not written: its original does not open, or its history does not verify.
+    Refused {
+        /// English detail.
+        reason: String,
+    },
+}
+
+/// How the history a library has of an asset differs from the one an artifact carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetAside {
+    /// The library went on from the version the artifact has.
+    Older,
+    /// The artifact goes on from the version the library has.
+    Newer,
+    /// Each has a change the other does not.
+    Divergent,
+    /// The library purged the asset.
+    Purged,
 }
 
 /// One asset a backup carried and the import refused.
@@ -596,38 +665,33 @@ impl Workspace {
     /// do with it. The library is not changed.
     ///
     /// The artifact's own HMAC and signature are checked, every entry is hashed and every original
-    /// is decrypted. An asset's history is judged only by the import, which may refuse an asset
-    /// that this counts in [`BackupImport::added`].
+    /// is decrypted. Each asset's history and metadata are then judged as the import judges them,
+    /// with the album keys the library would hold after it, so the report is the import's own.
+    /// No original is decoded.
     ///
     /// # Errors
     ///
-    /// [`backup::BackupError`] when the artifact does not verify, and an I/O error.
+    /// As [`import_backup`](Self::import_backup), the writes aside.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
     pub fn check_backup(&self, archive: &Path, passphrase: &[u8]) -> Result<BackupImport> {
         let mut artifact = self.open_backup(archive, passphrase)?;
+        if let Some(carried) = artifact.attestation_key_pins() {
+            crate::library::check_attestation_key_pins(&self.root, carried)
+                .map_err(backup::BackupError::from)?;
+        }
         let mut check = BackupImport {
             revoked_exporter: self.revoked_exporter(&artifact),
-            ..self.plan(&mut artifact)?.1
+            ..BackupImport::default()
         };
-        let carried: Vec<Uuid> = artifact
-            .provenance_heads()
-            .iter()
-            .map(|(asset_id, _)| *asset_id)
-            .collect();
+        let keys = self.merged_keys(&artifact)?;
         let held = self.local_heads();
-        for asset_id in carried {
-            match artifact.restored(&asset_id) {
-                Ok(_) if held.contains_key(&asset_id) => {}
-                Ok(_) => check.added += 1,
-                Err(error @ backup::BackupError::Changed(_)) => return Err(error.into()),
-                Err(error) => check.refused.push(RefusedAsset {
-                    asset_id,
-                    reason: error.to_string(),
-                }),
-            }
+        for (asset_id, head) in artifact.provenance_heads().to_vec() {
+            let judged = self.judge_carried(asset_id, head, &held, &keys, &mut artifact)?;
+            check.note(asset_id, judged.verdict());
         }
         tracing::info!(
             carried = check.carried,
+            stand_ins = check.stand_ins,
             refused = check.refused.len(),
             "backup: the artifact is checked"
         );
@@ -658,19 +722,73 @@ impl Workspace {
         revoked_exporter
     }
 
-    /// The assets of `artifact` this library lacks, and the counts of what it carries.
-    fn plan<S: Read + Seek>(
+    /// What a restore does with `asset_id`, whose head in `artifact` is `head`. `held` is
+    /// [`local_heads`](Self::local_heads) from before the restore, and `keys` what the library
+    /// holds once the artifact's album keys are in it. Nothing is written.
+    ///
+    /// An asset whose original does not open is refused even when the library has it: the copy in
+    /// the artifact is worth nothing, and only a report says so while there is another.
+    ///
+    /// # Errors
+    ///
+    /// [`backup::BackupError::Changed`] when the artifact is no longer the one that verified, so no
+    /// asset of it is trusted.
+    fn judge_carried<S: Read + Seek>(
         &self,
+        asset_id: Uuid,
+        head: Hash32,
+        held: &BTreeMap<Uuid, Hash32>,
+        keys: &MergedKeys,
         artifact: &mut BackupArtifact<S>,
-    ) -> Result<(Vec<Uuid>, BackupImport)> {
-        let report = artifact.restore(RestoreMode::Preview, &self.local_heads())?;
-        let counts = BackupImport {
-            carried: report.verified,
-            held: report.identical.len(),
-            differing: report.conflicts.len(),
-            ..BackupImport::default()
+    ) -> Result<Judged> {
+        let restored = match artifact.restored(&asset_id) {
+            Ok(restored) => restored,
+            Err(error @ backup::BackupError::Changed(_)) => return Err(error.into()),
+            Err(error) => return Ok(Judged::refused(&error)),
         };
-        Ok((report.would_add, counts))
+        if let Some(local) = held.get(&asset_id) {
+            return Ok(Judged::Leave(if *local == head {
+                RestoreVerdict::Held
+            } else {
+                RestoreVerdict::SetAside(self.set_aside(&asset_id, &restored.provenance))
+            }));
+        }
+        let authority = keys.authorities.get(&restored.album_id);
+        if let Err(error) = self.restored_stands_under(&restored, &self.directory, authority) {
+            return Ok(Judged::refused(&error));
+        }
+        let metadata = match Self::sealed_metadata(&restored, &self.directory, |epoch| {
+            keys.amk(&restored.album_id, epoch)
+        }) {
+            Ok(sidecar) => Ok(Box::new(sidecar)),
+            Err(SealedFault::Refused(why)) => Err(why),
+            // A stand-in would be signed over a state this build cannot read, and lose it.
+            Err(fault @ SealedFault::Newer) => {
+                return Ok(Judged::refused(&fault));
+            }
+        };
+        Ok(Judged::Add {
+            restored: Box::new(restored),
+            metadata,
+        })
+    }
+
+    /// How the history held of `asset_id` differs from `carried`.
+    fn set_aside(&self, asset_id: &Uuid, carried: &[ProvenanceRecord]) -> SetAside {
+        if self.purged.contains_key(asset_id) {
+            return SetAside::Purged;
+        }
+        let local = self
+            .assets
+            .get(asset_id)
+            .map_or(&[][..], |asset| asset.chain.records());
+        if passes_through(local, carried.last()) {
+            SetAside::Older
+        } else if passes_through(carried, local.last()) {
+            SetAside::Newer
+        } else {
+            SetAside::Divergent
+        }
     }
 
     /// The committing half of [`import_backup`](Self::import_backup), over an opened artifact.
@@ -678,8 +796,8 @@ impl Workspace {
         &mut self,
         artifact: &mut BackupArtifact<S>,
     ) -> Result<BackupImport> {
-        // Before anything is written: an entry whose reconciliation fails is one asset's.
-        let (to_add, mut import) = self.plan(artifact)?;
+        let held = self.local_heads();
+        let mut import = BackupImport::default();
 
         // The pinned attestation-key history first: it is the one step that can refuse on the
         // library's own state (a pin that diverges from the carried one), and a refusal must
@@ -697,34 +815,27 @@ impl Workspace {
         // to prevent. An album already known keeps its write capability and authority and simply
         // gains missing epochs; an unknown album lands read-only with the public authority the artifact carried, since
         // a backup escrows content keys and the admin-signed ledger but no signing capability.
-        self.absorb_recovered_amks(artifact)?;
+        let keys = self.absorb_recovered_amks(artifact)?;
         // Then the albums' and stacks' label records, which need those keys to open: this is
         // what names a recovered album.
         self.absorb_recovered_docs(artifact)?;
 
-        for asset_id in to_add {
-            let admitted = match artifact.restored(&asset_id) {
-                Ok(restored) => self
-                    .restored_stands(&restored, &self.directory)
-                    .map(|()| restored)
-                    .map_err(|error| error.to_string()),
-                // The artifact is no longer the one that verified, so no asset of it is trusted.
-                Err(error @ backup::BackupError::Changed(_)) => return Err(error.into()),
-                Err(error) => Err(error.to_string()),
-            };
-            match admitted {
-                Ok(restored) => {
-                    self.write_restored(&restored, artifact, SidecarSource::StandIn)?;
-                    import.added += 1;
-                }
-                Err(reason) => {
-                    tracing::warn!(%asset_id, reason, "backup: an asset was refused; continuing with the rest");
-                    import.refused.push(RefusedAsset { asset_id, reason });
-                }
+        for (asset_id, head) in artifact.provenance_heads().to_vec() {
+            let judged = self.judge_carried(asset_id, head, &held, &keys, artifact)?;
+            let verdict = judged.verdict();
+            if let Judged::Add { restored, metadata } = judged {
+                let sidecar = match metadata {
+                    Ok(sidecar) => *sidecar,
+                    Err(_) => self.stand_in_sidecar(&restored)?,
+                };
+                self.write_restored(&restored, artifact, sidecar)?;
             }
+            import.note(asset_id, verdict);
         }
         tracing::info!(
             added = import.added,
+            stand_ins = import.stand_ins,
+            set_aside = import.differing,
             refused = import.refused.len(),
             "backup: import complete"
         );
@@ -751,15 +862,34 @@ impl Workspace {
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
     ) -> Result<()> {
+        let authority = self.authorities.get(&restored.album_id);
+        self.restored_stands_under(restored, directory, authority)
+    }
+
+    /// As [`restored_stands`](Self::restored_stands), under the `authority` the album has once the
+    /// artifact's keys are in the library.
+    fn restored_stands_under(
+        &self,
+        restored: &backup::RestoredAsset,
+        directory: &DeviceDirectory,
+        authority: Option<&Authority>,
+    ) -> Result<()> {
         // Before anything of the asset is written, its evidence logs included.
         self.ensure_replaceable(&restored.asset_id)?;
-        self.chain_stands(
-            restored.asset_id,
-            restored.album_id,
-            &restored.provenance,
-            directory,
-        )
-        .map_err(|fault| {
+        let album_id = restored.album_id;
+        let stands = match authority {
+            Some(authority) => chain_stands_under(
+                authority,
+                restored.asset_id,
+                &restored.provenance,
+                directory,
+            ),
+            None => Err(ChainFault {
+                why: format!("nothing says who may write to album {album_id}"),
+                pending: true,
+            }),
+        };
+        stands.map_err(|fault| {
             tracing::warn!(
                 asset_id = %restored.asset_id,
                 why = fault.why,
@@ -781,62 +911,11 @@ impl Workspace {
         records: &[ProvenanceRecord],
         directory: &DeviceDirectory,
     ) -> std::result::Result<(), ChainFault> {
-        let refuse = |why: String| ChainFault {
-            why,
-            pending: false,
-        };
-        let last = records.len();
-        let head_epoch = records
-            .last()
-            .map(|record| record.manifest.core.amk_version);
-        let mut head = None;
-        for (position, record) in records.iter().enumerate() {
-            let core = &record.manifest.core;
-            if record.asset_id != asset_id
-                || core.file_id != asset_id
-                || record.prior_provenance_hash != core.prior_provenance_hash
-            {
-                return Err(refuse(format!("record {position} is not one of its chain")));
-            }
-            let outcome = self
-                .judge_record(
-                    &album_id,
-                    &record.manifest,
-                    &core.ciphertext_hash,
-                    directory,
-                    head,
-                )
-                .map_err(|error| ChainFault {
-                    why: error.to_string(),
-                    pending: true,
-                })?;
-            match outcome {
-                VerifyOutcome::Accept => {}
-                // Reached only once every signature and the placement have verified, so all that
-                // is missing is the content key of an epoch the album has moved past. Every other
-                // pending outcome is one the checks did not finish, and refuses the asset.
-                VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
-                    if position + 1 < last && Some(core.amk_version) < head_epoch => {}
-                VerifyOutcome::Pending(reason) => {
-                    return Err(ChainFault {
-                        why: format!("record {position} is pending: {reason:?}"),
-                        pending: true,
-                    });
-                }
-                VerifyOutcome::TerminalReject(reason) => {
-                    return Err(refuse(format!("record {position} is refused: {reason:?}")));
-                }
-            }
-            head = Some(record.record_hash());
-        }
-        if head.is_none() {
-            return Err(refuse("its chain is empty".to_owned()));
-        }
-        // Which records a checkpoint may stand for is the chain's to say, not one record's.
-        ProvenanceChain::verify_walk(records)
-            .map_err(|error| refuse(format!("its records are no chain: {error}")))?;
-        tracing::debug!(%asset_id, records = last, "the asset's chain verified");
-        Ok(())
+        let authority = self.authority(&album_id).map_err(|error| ChainFault {
+            why: error.to_string(),
+            pending: true,
+        })?;
+        chain_stands_under(authority, asset_id, records, directory)
     }
 
     /// Write one asset a peer's delta artifact restored (`capsule_sdk::peering::PeerRestore`'s
@@ -900,13 +979,16 @@ impl Workspace {
         // says whether any of it is the account's, and the transfer does not check it.
         self.restored_stands(restored, directory)?;
         let forward = self.assets.contains_key(&restored.asset_id);
-        self.write_restored(restored, artifact, SidecarSource::Sealed(directory))?;
+        let held = self.assets.get(&restored.asset_id);
+        let sidecar = self.open_restored_sidecar(restored, held.map(|h| &h.sidecar), directory)?;
+        self.write_restored(restored, artifact, sidecar)?;
         tracing::info!(forward, "peer: restored asset written");
         Ok(())
     }
 
     /// Write a restored asset's original, signed artifacts, evidence logs and index rows, and
-    /// hold it in this workspace. An asset already held keeps its media path and stack.
+    /// hold it in this workspace, with `sidecar` as its metadata. An asset already held keeps its
+    /// media path and stack.
     ///
     /// The original is streamed and checked before anything else is written, so an artifact that
     /// changed since it was opened leaves nothing of the asset here.
@@ -914,7 +996,7 @@ impl Workspace {
         &mut self,
         restored: &backup::RestoredAsset,
         artifact: &mut BackupArtifact<S>,
-        source: SidecarSource<'_>,
+        sidecar: SidecarV1,
     ) -> Result<()> {
         let head = &restored
             .provenance
@@ -928,12 +1010,6 @@ impl Workspace {
                 .append(rec.clone())
                 .map_err(|e| LifecycleError::Cbor(format!("restore chain: {e}")))?;
         }
-        let sidecar = match source {
-            SidecarSource::Sealed(directory) => {
-                self.open_restored_sidecar(restored, head, held.map(|h| &h.sidecar), directory)?
-            }
-            SidecarSource::StandIn => self.stand_in_sidecar(restored, head)?,
-        };
         // Keep `capture_utc` and the sidecar's `capture_timestamp` in agreement: a reopened
         // workspace derives an asset's media directory from that field. A new asset is filed
         // under its sidecar's capture time (wall-clock "now" would file it under a month its
@@ -948,7 +1024,7 @@ impl Workspace {
                     .or_else(|_| head.core.timestamp.parse::<CaptureTime>())
                     .map_or_else(|_| Timestamp::now(), |time| time.order())
                     .as_second(),
-                "bin".to_string(),
+                extension_for(&sidecar.content_type).to_owned(),
                 None,
             ),
         };
@@ -1004,6 +1080,12 @@ impl Workspace {
             usize::try_from(restored.plaintext_size).unwrap_or(usize::MAX),
             OriginalOwner::Device,
         )?;
+        // This device may have written into the sidecar before it lost the asset. No id it gave a
+        // tag then is given to another one now.
+        let issued = asset.sidecar.max_add_counter_for(&self.device_id());
+        if issued.is_some_and(|issued| issued >= self.counter.peek()) {
+            self.counter.reseed_from_max(issued);
+        }
         self.assets.insert(restored.asset_id, asset);
         self.admit_if_late(&restored.asset_id)?;
         if let Some(superseded) = &superseded {
@@ -1100,6 +1182,22 @@ impl Workspace {
     /// Merge a verified artifact's escrowed `(album_id, epoch, amk)` rows — and each album's
     /// public authority ledger — into the durable album keystore, persist it, and re-apply it to
     /// the live workspace so the recovered keys are usable in this session as well as the next.
+    #[tracing::instrument(skip_all)]
+    fn absorb_recovered_amks<S: Read + Seek>(
+        &mut self,
+        artifact: &BackupArtifact<S>,
+    ) -> Result<MergedKeys> {
+        let keys = self.merged_keys(artifact)?;
+        if !artifact.amk_rows().is_empty() {
+            keys.store.save(&self.root, &self.account)?;
+            self.apply_album_store(&keys.store);
+            tracing::info!("backup: album keystore updated from the artifact");
+        }
+        Ok(keys)
+    }
+
+    /// The album keystore as it is once the artifact's keys and authority ledgers are in it, and
+    /// the authority of each album the artifact has a key of. Nothing is written.
     ///
     /// A ledger is adopted only by an album holding no authority ([`AlbumStore::merge_amks`]),
     /// and an adopted ledger must re-verify against the epochs now held before anything is
@@ -1108,21 +1206,14 @@ impl Workspace {
     ///
     /// [`AlbumStore::merge_amks`]: capsule_core::crypto::keys::albumstore::AlbumStore::merge_amks
     #[tracing::instrument(skip_all)]
-    fn absorb_recovered_amks<S: Read + Seek>(
-        &mut self,
-        artifact: &BackupArtifact<S>,
-    ) -> Result<()> {
-        let rows = artifact.amk_rows();
-        if rows.is_empty() {
-            return Ok(());
-        }
+    fn merged_keys<S: Read + Seek>(&self, artifact: &BackupArtifact<S>) -> Result<MergedKeys> {
         let mut by_album: BTreeMap<Uuid, Vec<(Uuid, u32, [u8; 32])>> = BTreeMap::new();
-        for row in rows {
+        for row in artifact.amk_rows() {
             by_album.entry(row.0).or_default().push(row);
         }
 
         let mut store = self.album_store_snapshot()?;
-        let mut recovered_epochs = 0;
+        let mut authorities = BTreeMap::new();
         for (album_id, rows) in by_album {
             let known = store.get(&album_id).is_some();
             let name = store
@@ -1141,23 +1232,25 @@ impl Workspace {
                 carried,
                 &self.device_signer,
             )?;
-            recovered_epochs += added;
+            // One that cannot be used is left out, as `apply_album_store` leaves it out.
+            if let Some(persisted) = store.get(&album_id)
+                && let Some(authority) = persisted.authority.as_ref().and_then(|authority| {
+                    let held = persisted.held_epochs();
+                    authority.restore(album_id, &held, &self.device_signer).ok()
+                })
+            {
+                authorities.insert(album_id, authority);
+            }
             tracing::info!(
                 album_id = %album_id,
                 known_album = known,
                 epochs_added = added,
                 carried_authority,
                 authority_adopted,
-                "backup: escrowed album keys absorbed into the keystore"
+                "backup: escrowed album keys merged into the keystore"
             );
         }
-        store.save(&self.root, &self.account)?;
-        self.apply_album_store(&store);
-        tracing::info!(
-            recovered_epochs,
-            "backup: album keystore updated from the artifact"
-        );
-        Ok(())
+        Ok(MergedKeys { store, authorities })
     }
 
     /// The signed sidecar a restored asset's sealed `metadata_blob` carries: bound to the
@@ -1176,31 +1269,43 @@ impl Workspace {
     fn open_restored_sidecar(
         &self,
         restored: &backup::RestoredAsset,
-        head: &AssetManifest,
         held: Option<&SidecarV1>,
         directory: &DeviceDirectory,
     ) -> Result<SidecarV1> {
-        let blob = restored.metadata_blob.as_slice();
-        if blob.is_empty() {
+        if restored.metadata_blob.is_empty() {
             tracing::warn!(
                 held = held.is_some(),
                 "restore: the asset carries no sealed metadata blob; keeping what is held"
             );
             return Ok(match held {
                 Some(held) => self.relinked(held, &restored.provenance)?,
-                None => self.stand_in_sidecar(restored, head)?,
+                None => self.stand_in_sidecar(restored)?,
             });
         }
-        let sidecar = self.open_sealed_sidecar(
+        let album = self.album(&restored.album_id)?;
+        Self::sealed_metadata(restored, directory, |epoch| album.amks.get(&epoch).copied())
+            .map_err(|fault| sealed_refusal(restored.asset_id, &fault.to_string()))
+    }
+
+    /// The signed sidecar `restored` carries sealed, when it stands and describes the original
+    /// `restored` decrypted. `amk_of` gives the key of an epoch of its album.
+    fn sealed_metadata(
+        restored: &backup::RestoredAsset,
+        directory: &DeviceDirectory,
+        amk_of: impl Fn(u32) -> Option<[u8; 32]>,
+    ) -> std::result::Result<SidecarV1, SealedFault> {
+        if restored.metadata_blob.is_empty() {
+            return Err(SealedFault::Refused("no sealed metadata comes with it"));
+        }
+        let sidecar = open_sealed(
             restored.asset_id,
-            restored.album_id,
             &restored.provenance,
-            blob,
+            &restored.metadata_blob,
             directory,
+            amk_of,
         )?;
         if sidecar.hash != restored.plaintext_hash {
-            return Err(sealed_refusal(
-                restored.asset_id,
+            return Err(SealedFault::Refused(
                 "the sealed sidecar describes another original",
             ));
         }
@@ -1223,58 +1328,11 @@ impl Workspace {
         blob: &[u8],
         directory: &DeviceDirectory,
     ) -> Result<SidecarV1> {
-        let refuse = |why: &str| sealed_refusal(asset_id, why);
-        let Some((position, binding)) = records
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(position, rec)| (position, &rec.manifest.core))
-            .find(|(_, core)| core.action.binds_metadata_blob())
-        else {
-            return Err(refuse(
-                "no manifest in its chain commits to a metadata blob",
-            ));
-        };
-        if binding.metadata_blob_hash != Some(blob_ciphertext_hash(blob)) {
-            return Err(refuse(
-                "the metadata blob is not the one its chain commits to",
-            ));
-        }
-        let epoch = binding.amk_version.0;
-        let Some(amk) = self.album(&album_id)?.amks.get(&epoch).copied() else {
-            return Err(refuse(
-                "the album key of the metadata blob's epoch is not held",
-            ));
-        };
-        let Some(nonce) = blob_nonce(blob) else {
-            return Err(refuse("the metadata blob is truncated"));
-        };
-        let blob_key = Amk::from_bytes(amk).derive_blob_key(&asset_id, &nonce);
-        let plaintext = open_blob(&blob_key, blob)
-            .map_err(|_| refuse("the metadata blob does not open under its album key"))?;
-        let sidecar = SidecarV1::from_canonical_slice(&plaintext, SIDECAR_SCHEMA_V1)
-            .map_err(|_| refuse("the sealed sidecar does not decode"))?;
-        if !signed_with_its_record(&sidecar, binding, directory) {
-            return Err(refuse("the sealed sidecar's signature does not verify"));
-        }
-        if !sidecar.is_sealed_by(binding) {
-            return Err(refuse(
-                "the sealed sidecar names another prior record than its manifest",
-            ));
-        }
-        let depth = ProvenanceChain::of(records.iter().cloned())
-            .ok()
-            .and_then(|chain| chain.depth_of(position));
-        if depth.is_none_or(|depth| sidecar.deepest_write() > depth) {
-            return Err(refuse(
-                "the sealed sidecar holds a write deeper than its record",
-            ));
-        }
-        if sidecar.uuid != asset_id {
-            return Err(refuse("the sealed sidecar describes another asset"));
-        }
-        tracing::debug!(epoch, "sealed sidecar opened and verified");
-        Ok(sidecar)
+        let album = self.album(&album_id)?;
+        open_sealed(asset_id, records, blob, directory, |epoch| {
+            album.amks.get(&epoch).copied()
+        })
+        .map_err(|fault| sealed_refusal(asset_id, &fault.to_string()))
     }
 
     /// `held`, for the chain `records` that replaces the one it was written under. When that chain
@@ -1290,13 +1348,14 @@ impl Workspace {
         Ok(sidecar)
     }
 
-    /// A stand-in sidecar from the head manifest, for an asset whose library never persisted
-    /// a sealed metadata blob: no user metadata survives, because none was carried.
-    fn stand_in_sidecar(
-        &self,
-        restored: &backup::RestoredAsset,
-        head: &AssetManifest,
-    ) -> Result<SidecarV1> {
+    /// A stand-in sidecar from the head manifest, for an asset that comes with no sealed metadata
+    /// or with some that does not stand: no user metadata survives.
+    fn stand_in_sidecar(&self, restored: &backup::RestoredAsset) -> Result<SidecarV1> {
+        let head = &restored
+            .provenance
+            .last()
+            .ok_or_else(|| LifecycleError::Cbor("restored provenance is empty".into()))?
+            .manifest;
         let mut sidecar = SidecarV1 {
             sidecar_schema: SIDECAR_SCHEMA_V1,
             crypto_suite_id: CRYPTO_SUITE_ID,
@@ -1339,16 +1398,60 @@ impl Workspace {
     }
 }
 
-/// Where [`Workspace::write_restored`] takes a restored asset's sidecar from.
-#[derive(Debug, Clone, Copy)]
-enum SidecarSource<'a> {
-    /// The sealed metadata blob, opened and verified under the device that signed its record, in
-    /// this directory of the account's: a peer of the same account sealed it, so its metadata is
-    /// facts this library adopts.
-    Sealed(&'a DeviceDirectory),
-    /// A stand-in from the head manifest, re-signed by this library: a backup may come from
-    /// another account, whose sidecar signature this account cannot vouch for.
-    StandIn,
+/// The album keystore a restore leaves behind, and the authority it judges each album's records by
+/// ([`Workspace::merged_keys`]).
+struct MergedKeys {
+    store: AlbumStore,
+    authorities: BTreeMap<Uuid, Authority>,
+}
+
+impl MergedKeys {
+    fn amk(&self, album_id: &Uuid, epoch: u32) -> Option<[u8; 32]> {
+        let rows = &self.store.get(album_id)?.amks;
+        rows.iter().find(|row| row.1 == epoch).map(|row| row.2)
+    }
+}
+
+/// What a restore is to do with one asset ([`Workspace::judge_carried`]).
+enum Judged {
+    /// Write it, with its metadata or, where that is refused, a stand-in.
+    Add {
+        restored: Box<backup::RestoredAsset>,
+        metadata: std::result::Result<Box<SidecarV1>, &'static str>,
+    },
+    /// Write nothing of it.
+    Leave(RestoreVerdict),
+}
+
+impl Judged {
+    fn refused(error: &dyn std::fmt::Display) -> Self {
+        Self::Leave(RestoreVerdict::Refused {
+            reason: error.to_string(),
+        })
+    }
+
+    fn verdict(&self) -> RestoreVerdict {
+        match self {
+            Self::Add { metadata, .. } => match metadata {
+                Ok(_) => RestoreVerdict::Added,
+                Err(why) => RestoreVerdict::AddedBare {
+                    reason: (*why).to_owned(),
+                },
+            },
+            Self::Leave(verdict) => verdict.clone(),
+        }
+    }
+}
+
+/// Whether the history `records` tells has `record` in it, or a checkpoint that stands for it.
+fn passes_through(records: &[ProvenanceRecord], record: Option<&ProvenanceRecord>) -> bool {
+    let Some(sought) = record.map(ProvenanceRecord::record_hash) else {
+        return false;
+    };
+    records.iter().any(|held| {
+        let checkpoint = held.manifest.core.checkpoint.as_ref();
+        held.record_hash() == sought || checkpoint.is_some_and(|c| c.replaced.contains(&sought))
+    })
 }
 
 /// Merge one album's escrowed AMK `rows` and the authority the artifact `carried` into `store`.
@@ -1468,12 +1571,149 @@ fn restore_evidence_log(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether `records` are the whole verified chain of `asset_id`, in an album `authority` speaks for
+/// ([`Workspace::restored_stands`]).
+fn chain_stands_under(
+    authority: &Authority,
+    asset_id: Uuid,
+    records: &[ProvenanceRecord],
+    directory: &DeviceDirectory,
+) -> std::result::Result<(), ChainFault> {
+    let refuse = |why: String| ChainFault {
+        why,
+        pending: false,
+    };
+    let last = records.len();
+    let head_epoch = records
+        .last()
+        .map(|record| record.manifest.core.amk_version);
+    let mut head = None;
+    for (position, record) in records.iter().enumerate() {
+        let core = &record.manifest.core;
+        if record.asset_id != asset_id
+            || core.file_id != asset_id
+            || record.prior_provenance_hash != core.prior_provenance_hash
+        {
+            return Err(refuse(format!("record {position} is not one of its chain")));
+        }
+        let outcome = judge_under(
+            authority,
+            &record.manifest,
+            &core.ciphertext_hash,
+            directory,
+            head,
+        );
+        match outcome {
+            VerifyOutcome::Accept => {}
+            // Reached only once every signature and the placement have verified, so all that
+            // is missing is the content key of an epoch the album has moved past. Every other
+            // pending outcome is one the checks did not finish, and refuses the asset.
+            VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
+                if position + 1 < last && Some(core.amk_version) < head_epoch => {}
+            VerifyOutcome::Pending(reason) => {
+                return Err(ChainFault {
+                    why: format!("record {position} is pending: {reason:?}"),
+                    pending: true,
+                });
+            }
+            VerifyOutcome::TerminalReject(reason) => {
+                return Err(refuse(format!("record {position} is refused: {reason:?}")));
+            }
+        }
+        head = Some(record.record_hash());
+    }
+    if head.is_none() {
+        return Err(refuse("its chain is empty".to_owned()));
+    }
+    // Which records a checkpoint may stand for is the chain's to say, not one record's.
+    ProvenanceChain::verify_walk(records)
+        .map_err(|error| refuse(format!("its records are no chain: {error}")))?;
+    tracing::debug!(%asset_id, records = last, "the asset's chain verified");
+    Ok(())
+}
+
 /// Why a chain does not stand ([`Workspace::chain_stands`]).
 pub(super) struct ChainFault {
     pub(super) why: String,
     /// The checks could not finish, for want of a key or a newer build: nothing is known to be
     /// wrong.
     pub(super) pending: bool,
+}
+
+/// What [`Workspace::open_sealed_sidecar`] opens, with `amk_of` for the keys of the album's epochs.
+fn open_sealed(
+    asset_id: Uuid,
+    records: &[ProvenanceRecord],
+    blob: &[u8],
+    directory: &DeviceDirectory,
+    amk_of: impl Fn(u32) -> Option<[u8; 32]>,
+) -> std::result::Result<SidecarV1, SealedFault> {
+    let refuse = SealedFault::Refused;
+    let Some((position, binding)) = records
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(position, rec)| (position, &rec.manifest.core))
+        .find(|(_, core)| core.action.binds_metadata_blob())
+    else {
+        return Err(refuse(
+            "no manifest in its chain commits to a metadata blob",
+        ));
+    };
+    if binding.metadata_blob_hash != Some(blob_ciphertext_hash(blob)) {
+        return Err(refuse(
+            "the metadata blob is not the one its chain commits to",
+        ));
+    }
+    let epoch = binding.amk_version.0;
+    let Some(amk) = amk_of(epoch) else {
+        return Err(refuse(
+            "the album key of the metadata blob's epoch is not held",
+        ));
+    };
+    let Some(nonce) = blob_nonce(blob) else {
+        return Err(refuse("the metadata blob is truncated"));
+    };
+    let blob_key = Amk::from_bytes(amk).derive_blob_key(&asset_id, &nonce);
+    let plaintext = open_blob(&blob_key, blob)
+        .map_err(|_| refuse("the metadata blob does not open under its album key"))?;
+    if newer_schema(&plaintext, SIDECAR_SCHEMA_V1).is_some() {
+        return Err(SealedFault::Newer);
+    }
+    let sidecar = SidecarV1::from_canonical_slice(&plaintext, SIDECAR_SCHEMA_V1)
+        .map_err(|_| refuse("the sealed sidecar does not decode"))?;
+    if !signed_with_its_record(&sidecar, binding, directory) {
+        return Err(refuse("the sealed sidecar's signature does not verify"));
+    }
+    if !sidecar.is_sealed_by(binding) {
+        return Err(refuse(
+            "the sealed sidecar names another prior record than its manifest",
+        ));
+    }
+    let depth = ProvenanceChain::of(records.iter().cloned())
+        .ok()
+        .and_then(|chain| chain.depth_of(position));
+    if depth.is_none_or(|depth| sidecar.deepest_write() > depth) {
+        return Err(refuse(
+            "the sealed sidecar holds a write deeper than its record",
+        ));
+    }
+    if sidecar.uuid != asset_id {
+        return Err(refuse("the sealed sidecar describes another asset"));
+    }
+    tracing::debug!(epoch, "sealed sidecar opened and verified");
+    Ok(sidecar)
+}
+
+/// Why sealed metadata is not taken over.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+enum SealedFault {
+    /// A newer version of Capsule wrote it.
+    #[error("a newer version of Capsule wrote its metadata; update Capsule, then try again")]
+    Newer,
+    /// It is not there, or does not stand.
+    #[error("{0}")]
+    Refused(&'static str),
 }
 
 fn sealed_refusal(asset_id: Uuid, why: &str) -> LifecycleError {
