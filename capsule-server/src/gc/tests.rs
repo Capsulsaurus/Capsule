@@ -490,6 +490,24 @@ async fn a_dry_run_changes_nothing() {
     assert!(h.blobs.stat(&orphan).await.expect("stat").is_some());
 }
 
+/// A staged upload publishes an asset before its original lands. The missing original is no
+/// dangling reference, and a pass over the store takes nothing of the asset (O3 of the download
+/// design).
+#[tokio::test]
+async fn an_original_that_has_not_landed_is_no_dangling_reference() {
+    let h = Harness::new();
+    let held = h.publish("staged", b"a thumbnail").await;
+    let original = ContentAddress::parse(&hash_bytes(b"still on the phone").to_hex())
+        .expect("a content address");
+
+    let found = dangling(&h.context, &[held, original])
+        .await
+        .expect("the check runs");
+    assert_eq!(found, Vec::new());
+    let report = collect(&h.context, Mode::Apply).await.expect("a pass");
+    assert!(report.marked.is_empty() && report.swept.is_empty());
+}
+
 #[tokio::test]
 async fn a_dangling_reference_is_reported_and_never_deleted() {
     let h = Harness::new();
@@ -1630,6 +1648,43 @@ async fn a_failed_ledger_append_leaves_the_tombstones_blobs_referenced() {
         .expect("a pass");
     assert_eq!(report.purged, vec![id]);
     assert!(report.unrecorded.is_empty());
+}
+
+/// The receipt of a purged asset is still in the owner's ledger, and still its proof of custody.
+#[tokio::test]
+async fn a_purge_leaves_the_assets_receipts_in_the_ledger() {
+    let h = Harness::new();
+    let held = h.publish("receipted", b"received, then purged").await;
+    let mut draft =
+        crate::attestation::conformance::draft("gc", "up", "receipted", b"received, then purged");
+    draft.asset_id = AssetId::new("receipted");
+    let receipt = crate::attestation::sign_receipt(draft, attestation_key().as_ref(), 1, None);
+    let indexed = LedgerEvent::Indexed {
+        upload_id: receipt.core.upload_id.clone(),
+        asset_id: "receipted".to_owned(),
+        sync_seq: None,
+        album_seq: None,
+        receipt: Some(Box::new(receipt.clone())),
+    };
+    let owner = OwnerId::new("gc-owner");
+    h.attestation
+        .append_to_ledger(&owner, indexed, h.clock.now())
+        .await
+        .expect("the receipt is ledgered");
+    h.delete("receipted", Some(Timestamp::UNIX_EPOCH), 1).await;
+    h.clock.advance(days(1));
+
+    let report = purge_expired(&h.context, Mode::Apply, 10)
+        .await
+        .expect("a pass");
+    assert_eq!(report.purged, vec![AssetId::new("receipted")]);
+    collect(&h.context, Mode::Apply).await.expect("a pass");
+    h.clock.advance(days(2));
+    collect(&h.context, Mode::Apply).await.expect("a pass");
+    assert!(h.blobs.stat(&held).await.expect("stat").is_none());
+
+    let entries = h.ledger.scan(&owner).await.expect("a scan").entries;
+    assert_eq!(entries[0].core.event.receipt(), Some(&receipt));
 }
 
 #[tokio::test]

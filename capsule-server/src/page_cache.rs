@@ -32,3 +32,6 @@ pub(crate) async fn evict(path: &Path) -> std::io::Result<()> {
 pub(crate) async fn evict(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
