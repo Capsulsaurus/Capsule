@@ -201,9 +201,9 @@ run = [
   "printf '<!doctype html><meta http-equiv=\"refresh\" content=\"0; url=capsule_sdk/\"><link rel=\"canonical\" href=\"capsule_sdk/\">\\n' > target/doc/index.html",
 ]
 
-# nextest: cross-binary parallel scheduling + process-per-test isolation. Two
-# invocations — the workspace (default features), then capsule-sdk's `ffi` surface (the
-# `capsule_sdk` uniffi namespace; capsule-core exports none). The workspace run includes `capsule-e2e`, the bounded E2E cases over the
+# nextest: cross-binary parallel scheduling + process-per-test isolation. The workspace
+# (default features) runs first, then the media code of the app build, then capsule-sdk's `ffi`
+# surface (the `capsule_sdk` uniffi namespace; capsule-core exports none) and its `http3` one. The workspace run includes `capsule-e2e`, the bounded E2E cases over the
 # real SDK, library and server composition root (no container, no env gate; issue #409).
 # nextest does not run doctests, so the last step runs them with `cargo test --doc` for
 # the crates whose doctests are part of the contract: capsule-i18n's crate example and
