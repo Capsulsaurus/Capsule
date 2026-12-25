@@ -72,10 +72,11 @@ use crate::auth::oidc::{
 use crate::auth::totp::SecondFactorRemoval;
 use crate::auth::totp::postgres::{PostgresSecondFactorRemoval, PostgresTotp};
 use crate::auth::{
-    AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
-    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
-    OperationalKey, PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens,
-    TotpCodes, TotpContext, TotpStore,
+    AccountAdministration, AccountDirectory, AccountIds, AccountKey, AccountLinks, AccountProfiles,
+    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccountIds,
+    InMemoryAccountStores, InMemoryAccounts, InMemoryTotp, OperationalKey, PasswordChange,
+    PostgresAccountIds, PostgresAccountLinks, PostgresAccounts, SessionTokens, TotpCodes,
+    TotpContext, TotpStore,
 };
 use crate::blob::FilesystemBlobStore;
 use crate::config::{Backends, Config};
@@ -119,12 +120,14 @@ use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
 use crate::index::memory::InMemoryAssetIndex;
 use crate::index::postgres::PostgresAssetIndex;
+use crate::jobs::postgres::PostgresJobRuns;
+use crate::jobs::{InMemoryJobRuns, JobRuns};
 use crate::ledger::rebuild::RebuildContext;
 use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{AnchoredLedger, FilesystemLedger};
 use crate::membership::{MembershipContext, MembershipStore, PostgresMembership};
 use crate::moderation::postgres::PostgresModeration;
-use crate::moderation::{ModerationContext, ModerationStore};
+use crate::moderation::{ModerationAdministration, ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
 use crate::scrub::position::postgres::PostgresScrubPositions;
@@ -143,6 +146,8 @@ use crate::store::{
     OidcAuthorizationStore, OidcDeviceStore, PostgresCohorts, SystemClock, UploadSessionStore,
 };
 use crate::sync::{CursorCodec, SyncContext};
+use crate::upload::hand_off::postgres::PostgresHandOffs;
+use crate::upload::hand_off::{HandOffStore, InMemoryHandOffs};
 use crate::upload::reservation::{ReservationSweep, UploadHousekeeping};
 use crate::upload::{UploadContext, UploadPolicy};
 use crate::verify::VerifyContext;
@@ -253,6 +258,8 @@ pub struct Maintenance {
     pub collection: CollectionContext,
     /// The integrity scrub's collaborators (`scrub`).
     pub scrub: ScrubContext,
+    /// When each scheduled job last succeeded: written by the jobs, judged by `doctor`.
+    pub jobs: Arc<dyn JobRuns>,
     /// The index rebuild's collaborators (`rebuild`): the same index, blobs, owner ledgers and
     /// quota ledger the server writes.
     pub rebuild: RebuildContext,
@@ -264,8 +271,9 @@ pub struct Maintenance {
     /// The operator's acts on the peer list (`peer pin`, `peer block`, `peer unblock`,
     /// `peer show`), over the peer and capability stores the server reads (#476).
     pub peers: PeerAdministration,
-    /// The moderation store, for the operator's report queue (`moderation reports`, #476).
-    pub moderation: Arc<dyn ModerationStore>,
+    /// The operator's moderation acts (`moderation …`), over the stores the server reads. An
+    /// applied one is signed, so it needs `ATTESTATION_KEY_SEED`; reading and dry runs do not.
+    pub moderation: ModerationAdministration,
     /// The operator's acts on accounts (`account …`), over the accounts the server signs in.
     pub accounts: AccountAdministration,
 }
@@ -732,6 +740,8 @@ struct Stores {
     marks: Arc<dyn CollectionStore>,
     /// Where the deep scrub stopped.
     positions: Arc<dyn ScrubPositions>,
+    /// When each scheduled job last succeeded.
+    jobs: Arc<dyn JobRuns>,
     quotas: Arc<dyn QuotaStore>,
     /// The share links: read by the application, and by the collector, which must not sweep a
     /// blob a live link serves (#653). Here rather than in [`Ports`] so both are one store.
@@ -826,6 +836,7 @@ impl Stores {
         // A rebuild restores nothing past a break in a ledger, so what looks like an orphan then
         // may be a healthy blob.
         .with_ledger(self.ledger.clone(), keys.clone());
+        let act_signer = purge_signer.as_ref().map(AttestationContext::shared_signer);
         if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
@@ -849,6 +860,7 @@ impl Stores {
             .with_receipts(self.receipts.clone(), purge_signer)
             // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
             .with_quotas(self.quotas.clone()),
+            jobs: self.jobs.clone(),
             rebuild: RebuildContext::new(
                 self.index.clone(),
                 self.blobs.clone(),
@@ -857,14 +869,20 @@ impl Stores {
                 keys,
                 self.clock.clone(),
             )
-            .with_receipts(self.receipts.clone()),
+            .with_receipts(self.receipts.clone())
+            .with_moderation(self.moderation.clone()),
             quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),
                 self.capabilities.clone(),
                 self.clock.clone(),
             ),
-            moderation: self.moderation.clone(),
+            moderation: ModerationAdministration::new(
+                self.moderation.clone(),
+                self.index.clone(),
+                act_signer,
+                self.clock.clone(),
+            ),
         }
     }
 }
@@ -1008,14 +1026,18 @@ impl Base {
         let pulled = Arc::new(
             InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), self.pulled_budget),
         );
+        let index: Arc<dyn AssetIndex> = Arc::new(
+            InMemoryAssetIndex::with_receipts(receipts.clone())
+                .with_authority(Arc::new(facts.clone())),
+        );
+        facts.moderation.hold_in(&index);
         Stores {
             receipts: receipts.clone(),
-            index: Arc::new(
-                InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
-            ),
+            index,
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
             positions: Arc::new(InMemoryScrubPositions::default()),
+            jobs: Arc::new(InMemoryJobRuns::default()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
             // pull holds for an account as the durable ledger's usage statement does.
             quotas: Arc::new(InMemoryQuota::new().with_pulled(pulled.clone())),
@@ -1051,6 +1073,7 @@ impl Base {
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),
             positions: Arc::new(PostgresScrubPositions::new(connection.clone())),
+            jobs: Arc::new(PostgresJobRuns::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),
             shares: Arc::new(PostgresShares::new(connection.clone())),
             drops: Arc::new(PostgresDrops::new(connection.clone())),
@@ -1215,6 +1238,7 @@ impl AccountStores {
 #[derive(Debug)]
 struct Ports {
     accounts: AccountPorts,
+    account_ids: Arc<dyn AccountIds>,
     account_stores: AccountStores,
     sessions: Arc<dyn AuthStateStore>,
     challenges: Arc<dyn ChallengeStore>,
@@ -1225,6 +1249,7 @@ struct Ports {
     directories: Arc<dyn DeviceDirectoryStore>,
     receipts: Arc<dyn ReceiptLog>,
     escrow: Arc<dyn EscrowStore>,
+    hand_offs: Arc<dyn HandOffStore>,
     enrollments: Arc<dyn EnrollmentStore>,
     channels: Arc<dyn ChannelStore>,
     counters: Arc<dyn CounterStore>,
@@ -1273,8 +1298,16 @@ fn memory_ports(
             .with_hard_cap(config.session_hard_cap),
     );
     let totp = Arc::new(InMemoryTotp::new());
+    let escrow = Arc::new(InMemoryEscrow::new());
     Ok(Ports {
         accounts: AccountPorts::of(accounts.clone()),
+        account_ids: Arc::new(InMemoryAccountIds::new(InMemoryAccountStores {
+            accounts: accounts.clone(),
+            sessions: sessions.clone(),
+            totp: totp.clone(),
+            directories: facts.directories.clone(),
+            escrows: escrow.clone(),
+        })),
         account_stores: AccountStores {
             links: accounts,
             sessions: sessions.clone(),
@@ -1288,7 +1321,8 @@ fn memory_ports(
         members: facts.members,
         directories: facts.directories,
         receipts,
-        escrow: Arc::new(InMemoryEscrow::new()),
+        escrow,
+        hand_offs: Arc::new(InMemoryHandOffs::default()),
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),
         channels: Arc::new(InMemoryChannels::with_default_ttl(clock.clone())),
         counters: Arc::new(InMemoryCounters::new()),
@@ -1316,6 +1350,7 @@ fn durable_ports(
             credentials()?,
             clock.clone(),
         ))),
+        account_ids: Arc::new(PostgresAccountIds::new(db(), account_key.clone())),
         account_stores: AccountStores::durable(connection, state),
         sessions: state.auth(),
         challenges: state.challenges(),
@@ -1326,6 +1361,7 @@ fn durable_ports(
         directories: Arc::new(PostgresDeviceDirectory::new(db())),
         receipts: Arc::new(PostgresReceipts::new(db())),
         escrow: Arc::new(PostgresEscrow::new(db())),
+        hand_offs: Arc::new(PostgresHandOffs::new(db())),
         enrollments: state.enrollments(),
         channels: state.channels(),
         counters: Arc::new(SplitCounters::new(
@@ -1401,6 +1437,7 @@ fn compose(
 
     let Ports {
         accounts,
+        account_ids,
         sessions,
         challenges,
         cohorts,
@@ -1410,6 +1447,7 @@ fn compose(
         directories,
         receipts,
         escrow,
+        hand_offs,
         enrollments,
         channels,
         counters,
@@ -1576,12 +1614,14 @@ fn compose(
         drops.clone(),
         clock.clone(),
         policy,
-    );
+    )
+    .with_hand_offs(hand_offs);
     let app = App::new(Modules {
         auth: AuthContext::new(AuthCollaborators {
             sessions,
             accounts: accounts.accounts,
             registry: accounts.registry,
+            account_ids,
             profiles: accounts.profiles,
             passwords: accounts.passwords,
             challenges,
@@ -1677,4 +1717,4 @@ fn compose(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

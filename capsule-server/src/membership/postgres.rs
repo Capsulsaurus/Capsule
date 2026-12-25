@@ -8,6 +8,9 @@
 //! `revoked_at_version` and `revoked_epoch` set, because a deleted row would make the blob
 //! route's `403` unrenderable (see the module docs).
 //!
+//! `user_blocks` holds one row per account a user blocks. It changes no other table: a read joins it
+//! through `albums.owner_id`, so lifting the block restores what the rosters say.
+//!
 //! # Why the lock is an advisory lock and not `SELECT … FOR UPDATE`
 //!
 //! `apply_roster` has to be one critical section against a concurrent publish, and the row it
@@ -31,6 +34,7 @@
 //! `pg_advisory_xact_lock(classid, objid)` with a class id reserved for this port — not a
 //! wider lock and not a different concurrency story.
 
+use jiff::Timestamp;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait, Value,
@@ -38,8 +42,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{
-    Listing, MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord,
-    grants, precheck, role_from_token, role_token,
+    Block, BlockOutcome, Listing, MAX_BLOCKS, MemberRole, Membership, MembershipStore, Revocation,
+    RosterOutcome, RosterRecord, grants, precheck, role_from_token, role_token,
 };
 use crate::moderation::Standing;
 use crate::postgres::error::Port;
@@ -76,6 +80,12 @@ fn counter_to_column(value: u64) -> Result<i64, StoreError> {
 /// A version or epoch as the port speaks it.
 fn counter_from(value: i64) -> Result<u64, StoreError> {
     u64::try_from(value).map_err(|_| PORT.undecodable(format!("{value} is not a counter")))
+}
+
+/// An instant as the port speaks it.
+fn instant(micros: i64) -> Result<Timestamp, StoreError> {
+    from_micros(micros)
+        .ok_or_else(|| PORT.undecodable(format!("{micros}µs is not a representable instant")))
 }
 
 /// Begin a transaction, or say why not.
@@ -123,9 +133,7 @@ async fn roster_of<C: ConnectionTrait>(
         amk_epoch: counter_from(amk_epoch)?,
         attested_by_device: Uuid::parse_str(&attested_by_device)
             .map_err(|_| PORT.undecodable(format!("`{attested_by_device}` is not a device id")))?,
-        received_at: from_micros(received_at).ok_or_else(|| {
-            PORT.undecodable(format!("{received_at}µs is not a representable instant"))
-        })?,
+        received_at: instant(received_at)?,
         document,
     }))
 }
@@ -157,8 +165,70 @@ async fn live_members<C: ConnectionTrait>(
         .collect()
 }
 
-/// What `user` is to `album`, read through `connection`.
+/// Whether the owner of album `m.album_id` blocks account `m.user_id`.
+const SHUT_OUT: &str = "EXISTS (SELECT 1 FROM user_blocks b JOIN albums a \
+     ON a.owner_id = b.blocker WHERE a.album_id = m.album_id AND b.blocked = m.user_id)";
+
+/// What `user` is to `album`, read through `connection`: what its rosters say, unless its owner
+/// blocks them.
 async fn membership_through<C: ConnectionTrait>(
+    connection: &C,
+    album: &AlbumId,
+    user: &UserId,
+) -> Result<Membership, StoreError> {
+    let listed = listed_through(connection, album, user).await?;
+    if !matches!(listed, Membership::Member { .. }) {
+        return Ok(listed);
+    }
+    let doing = "reading an owner's blocks";
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT r.roster_version, r.amk_epoch FROM album_members m \
+                 JOIN album_rosters r ON r.album_id = m.album_id \
+                 WHERE m.album_id = $1 AND m.user_id = $2 AND {SHUT_OUT}"
+            ),
+            [
+                Value::from(album.as_str().to_owned()),
+                Value::from(user.as_str().to_owned()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing(doing))?;
+    let Some(row) = row else {
+        return Ok(listed);
+    };
+    let failed = PORT.failing(doing);
+    Ok(Membership::Revoked(Revocation {
+        at_version: counter_from(row.try_get("", "roster_version").map_err(&failed)?)?,
+        at_epoch: counter_from(row.try_get("", "amk_epoch").map_err(&failed)?)?,
+    }))
+}
+
+/// Whether either of two accounts blocks the other.
+async fn either_blocks<C: ConnectionTrait>(
+    connection: &C,
+    one: &UserId,
+    other: &UserId,
+) -> Result<bool, StoreError> {
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 AS found FROM user_blocks WHERE (blocker = $1 AND blocked = $2) \
+             OR (blocker = $2 AND blocked = $1) LIMIT 1",
+            [
+                Value::from(one.as_str().to_owned()),
+                Value::from(other.as_str().to_owned()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("reading whether two accounts block each other"))?;
+    Ok(row.is_some())
+}
+
+/// What the rosters of `album` say of `user`, whoever is blocked, read through `connection`.
+async fn listed_through<C: ConnectionTrait>(
     connection: &C,
     album: &AlbumId,
     user: &UserId,
@@ -266,11 +336,21 @@ async fn apply(
         return Ok(outcome);
     }
 
-    if !standing.may_write() {
+    if let Some(owner) = owner {
+        let mut granted = Vec::new();
         for (user, role) in &members {
-            let held = membership_through(&transaction, &roster.album_id, user).await?;
+            let held = listed_through(&transaction, &roster.album_id, user).await?;
             if grants(&held, *role) {
-                return Ok(RosterOutcome::Suspended);
+                granted.push(user);
+            }
+        }
+        if !standing.may_write() && !granted.is_empty() {
+            return Ok(RosterOutcome::Suspended);
+        }
+        // A block that commits after this is read is not missed for good: every read asks again.
+        for user in granted {
+            if either_blocks(&transaction, owner, user).await? {
+                return Ok(RosterOutcome::Blocked { user: user.clone() });
             }
         }
     }
@@ -417,8 +497,11 @@ impl MembershipStore for PostgresMembership {
                 .connection
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "SELECT album_id, revoked_at_version IS NULL AS live \
-                     FROM album_members WHERE user_id = $1 ORDER BY album_id",
+                    format!(
+                        "SELECT m.album_id, \
+                           m.revoked_at_version IS NULL AND NOT {SHUT_OUT} AS live \
+                         FROM album_members m WHERE m.user_id = $1 ORDER BY m.album_id"
+                    ),
                     [Value::from(user.as_str().to_owned())],
                 ))
                 .await
@@ -431,6 +514,125 @@ impl MembershipStore for PostgresMembership {
                             row.try_get::<String>("", "album_id").map_err(&failed)?,
                         ),
                         live: row.try_get("", "live").map_err(&failed)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn set_block<'a>(
+        &'a self,
+        blocker: &'a UserId,
+        blocked: &'a UserId,
+        since: Timestamp,
+    ) -> StoreFuture<'a, BlockOutcome> {
+        Box::pin(async move {
+            let transaction = begin(&self.connection).await?;
+            let pair = || {
+                [
+                    Value::from(blocker.as_str().to_owned()),
+                    Value::from(blocked.as_str().to_owned()),
+                ]
+            };
+            // The rosters' own locks, in one order: a write judged on the old membership has
+            // committed before the block does.
+            let doing = "locking the albums a block closes";
+            let rows = transaction
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT m.album_id FROM album_members m \
+                     JOIN albums a ON a.album_id = m.album_id \
+                     WHERE a.owner_id = $1 AND m.user_id = $2 AND m.revoked_at_version IS NULL \
+                     ORDER BY m.album_id",
+                    pair(),
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            let mut albums = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let album: String = row.try_get("", "album_id").map_err(PORT.failing(doing))?;
+                transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT pg_advisory_xact_lock(hashtext($1))",
+                        [Value::from(album.clone())],
+                    ))
+                    .await
+                    .map_err(PORT.failing(doing))?;
+                albums.push(AlbumId::new(album));
+            }
+
+            let doing = "recording a block";
+            let [by, of] = pair();
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO user_blocks (blocker, blocked, since) SELECT $1::text, $2::text, $3::bigint \
+                     WHERE (SELECT count(*) FROM user_blocks WHERE blocker = $1) < $4 \
+                     ON CONFLICT (blocker, blocked) DO NOTHING",
+                    [
+                        by,
+                        of,
+                        Value::from(to_micros(since)),
+                        Value::from(i64::try_from(MAX_BLOCKS).unwrap_or(i64::MAX)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            let row = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT since FROM user_blocks WHERE blocker = $1 AND blocked = $2",
+                    pair(),
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            let Some(row) = row else {
+                return Ok(BlockOutcome::Full);
+            };
+            let since = instant(row.try_get("", "since").map_err(PORT.failing(doing))?)?;
+            commit(transaction).await?;
+            Ok(BlockOutcome::Blocked { since, albums })
+        })
+    }
+
+    fn lift_block<'a>(&'a self, blocker: &'a UserId, blocked: &'a UserId) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let done = self
+                .connection
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM user_blocks WHERE blocker = $1 AND blocked = $2",
+                    [
+                        Value::from(blocker.as_str().to_owned()),
+                        Value::from(blocked.as_str().to_owned()),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("lifting a block"))?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn blocks_of<'a>(&'a self, blocker: &'a UserId) -> StoreFuture<'a, Vec<Block>> {
+        Box::pin(async move {
+            let doing = "reading an account's blocks";
+            let rows = self
+                .connection
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT blocked, since FROM user_blocks WHERE blocker = $1 \
+                     ORDER BY blocked COLLATE \"C\"",
+                    [Value::from(blocker.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            let failed = PORT.failing(doing);
+            rows.iter()
+                .map(|row| {
+                    Ok(Block {
+                        user: UserId::new(row.try_get::<String>("", "blocked").map_err(&failed)?),
+                        since: instant(row.try_get("", "since").map_err(&failed)?)?,
                     })
                 })
                 .collect()

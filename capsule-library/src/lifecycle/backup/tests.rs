@@ -1785,3 +1785,61 @@ fn an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported() {
     assert_eq!((import.added, import.refused), (1, vec![]));
     assert!(b.asset(&asset).is_some());
 }
+
+/// The album keys in a backup are only as safe as the secret over them, so no other one is taken.
+#[test]
+fn an_export_takes_only_the_recovery_secret_in_force() {
+    let (lib, out) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let archive = out.path().join("backup.tar");
+    assert!(matches!(
+        ws.export_backup(&archive, b"a"),
+        Err(LifecycleError::NoRecoveryCopy)
+    ));
+
+    let secret = [9; 32];
+    let escrow = ws.sign_root_escrow(&secret, FAST_PARAMS, 1, None).unwrap();
+    ws.adopt_recovery_key(&escrow, None).unwrap();
+    ws.keep_recovery_copy(&escrow, Vec::new()).unwrap();
+    assert!(matches!(
+        ws.export_backup(&archive, b"a"),
+        Err(LifecycleError::WrongRecoverySecret)
+    ));
+    assert_eq!(
+        fs::read_dir(out.path()).unwrap().count(),
+        0,
+        "nothing written"
+    );
+
+    ws.export_backup(&archive, &secret).unwrap();
+    assert!(ws.check_backup(&archive, &secret).is_ok());
+}
+
+/// A check says what the import would do, and does none of it.
+#[test]
+fn a_check_counts_what_a_restore_would_add_and_adds_nothing() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let album = a.create_album("Trip").unwrap();
+    let mut import = |name: &str| {
+        let photo = dirs[2].path().join(name);
+        fs::write(&photo, [b"\xFF\xD8\xFF ", name.as_bytes()].concat()).unwrap();
+        a.import_asset(album, &photo).unwrap()
+    };
+    import("one.jpg");
+    let second = import("two.jpg");
+    let archive = dirs[2].path().join("backup.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    a.tag_add(&second, "coast").unwrap();
+    let here = a.check_backup(&archive, b"pw").unwrap();
+    assert_eq!((here.carried, here.added), (2, 0));
+    assert_eq!((here.held, here.differing), (1, 1));
+
+    let mut b = same_account_device(&a, dirs[1].path());
+    let check = b.check_backup(&archive, b"pw").unwrap();
+    assert_eq!((check.carried, check.added, check.held), (2, 2, 0));
+    assert_eq!(check.refused, []);
+    assert!(b.asset(&second).is_none() && !b.has_album(&album));
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap(), check);
+}

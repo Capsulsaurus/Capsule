@@ -326,9 +326,13 @@ async fn an_account_registers_and_signs_in_against_the_running_binary() {
 
     let auth = capsule_sdk::auth::AuthClient::new(&format!("{}/v1/auth", serving.base_url))
         .expect("a base url");
-    auth.register("somebody@example.test", "correct horse battery staple")
-        .await
-        .expect("registration succeeds");
+    auth.register(
+        "somebody@example.test",
+        "correct horse battery staple",
+        &crate::proof(),
+    )
+    .await
+    .expect("registration succeeds");
     let signed_in = auth
         .login("somebody@example.test", "correct horse battery staple")
         .await
@@ -696,6 +700,98 @@ fn a_deep_scrub_re_hashes_the_bytes_it_reads() {
     assert!(!stdout.contains("0 bytes hashed"), "{stdout}");
 }
 
+/// `doctor --json` over `root`: its exit status and its one document.
+fn doctor(root: &std::path::Path, extra: &[&str]) -> (Option<i32>, serde_json::Value) {
+    let (code, stdout, stderr) = run(operator("doctor", root, extra).arg("--json"));
+    let document = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("one document, not {error}: {stdout}{stderr}"));
+    (code, document)
+}
+
+/// Every file under `root`, with its bytes.
+fn everything_in(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("a readable file");
+                found.insert(path, bytes);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_doctor_exits_by_what_it_found_and_changes_nothing() {
+    let (root, _) = seeded_root();
+    let (code, stdout, stderr) = run(&mut operator("doctor", root.path(), &[]));
+    assert_eq!(code, Some(2), "not a whole store: {stdout}{stderr}");
+    assert!(stderr.contains("BLOB_ROOT"), "{stderr}");
+    assert!(
+        !root.path().join("incoming").exists(),
+        "nothing was created"
+    );
+
+    // What the server's first start leaves.
+    run(&mut operator("scrub", root.path(), &[]));
+    let before = everything_in(root.path());
+
+    // Only an orphan, which the collector takes: nobody has to act.
+    let (code, report) = doctor(root.path(), &[]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["schema"], 1);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["findings"][0]["code"], "orphan");
+    assert_eq!(report["findings"][0]["class"], "self_heals");
+
+    // Nothing worse was found, but not every blob was read.
+    let (code, report) = doctor(root.path(), &["--deep", "--budget", "1"]);
+    assert_eq!(code, Some(3), "{report:#}");
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["checks"][3]["name"], "store");
+    assert_eq!(report["checks"][3]["status"], "cut_short");
+
+    // The seeded blob's bytes are not its name's.
+    let (code, report) = doctor(root.path(), &["--deep"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    let counts = report["counts"].as_array().expect("the counts");
+    assert!(
+        counts
+            .iter()
+            .any(|count| count["code"] == "byte_mismatch" && count["count"] == 1),
+        "{report:#}"
+    );
+    assert_eq!(everything_in(root.path()), before);
+
+    let (code, _, stderr) = run(&mut operator("doctor", root.path(), &["--budget", "1"]));
+    assert_eq!(code, Some(2), "{stderr}");
+}
+
+#[test]
+fn a_database_that_does_not_answer_is_the_doctors_finding() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    run(&mut operator("scrub", root.path(), &[]));
+    let root = root.path().display().to_string();
+    let mut command = server(&["doctor", "--json", "--blob-root", &root]);
+    command.env(
+        "DATABASE_URL",
+        "postgres://capsule:not-to-be-shown@127.0.0.1:1/capsule",
+    );
+    let (code, stdout, stderr) = run(&mut command);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("one document");
+    assert_eq!(report["findings"][0]["code"], "database_unreachable");
+    assert_eq!(report["complete"], false);
+    assert!(!stdout.contains("not-to-be-shown"), "{stdout}");
+}
+
 #[test]
 fn a_rebuild_is_a_dry_run_by_default_and_says_so() {
     // Over a root with no owner ledgers there is nothing to replay; the posture line is what an
@@ -898,6 +994,38 @@ fn an_operator_reads_the_moderation_queue() {
     assert_eq!(stdout.trim(), "federated reports (0 on file)");
 }
 
+/// An act on nothing is refused and says so, and one that is only shown needs no key. What an act on
+/// something does is `moderation::administration`'s to assert.
+#[test]
+fn an_operator_is_told_when_there_is_nothing_to_act_on() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let address = "0".repeat(64);
+    let acts: [(&[&str], i32, &str); 5] = [
+        (
+            &["moderation", "suspend", "--user", "nobody"],
+            1,
+            "no account: nobody",
+        ),
+        (&["moderation", "hold", "nothing"], 1, "no asset: nothing"),
+        (
+            &["moderation", "release", "nothing"],
+            1,
+            "no asset: nothing",
+        ),
+        (
+            &["moderation", "holders", &address],
+            0,
+            "assets with these bytes: 0",
+        ),
+        (&["moderation", "holders", "not-a-hash"], 1, ""),
+    ];
+    for (args, expected, line) in acts {
+        let (code, stdout, stderr) = run(&mut operator_act(args, root.path()));
+        assert_eq!(code, Some(expected), "{args:?}: {stdout}\n{stderr}");
+        assert_eq!(stdout.trim(), line, "{args:?}");
+    }
+}
+
 #[test]
 fn a_quota_act_without_memory_is_told_about_the_database() {
     let root = tempfile::tempdir().expect("a scratch directory");
@@ -1093,6 +1221,40 @@ mod postgres_conformance {
         })
     }
 
+    #[tokio::test]
+    async fn the_doctor_is_satisfied_once_every_job_has_run() {
+        let Some(backends) = backends("the doctor's job ages").await else {
+            return;
+        };
+        let root = tempfile::tempdir().expect("a scratch directory");
+        let path = root.path().display().to_string();
+        let durable = |args: &[&str]| {
+            let mut command = server(args);
+            command.args(["--blob-root", &path]);
+            command.envs(backends.environment());
+            run(&mut command)
+        };
+        let (code, stdout, stderr) = durable(&["scrub"]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        let (code, stdout, stderr) = durable(&["doctor"]);
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        assert!(stdout.contains("job_overdue (3, A)"), "{stdout}");
+
+        // A dry run is not the job.
+        durable(&["gc"]);
+        assert_eq!(durable(&["doctor"]).0, Some(1));
+        for job in [
+            &["gc", "--apply"][..],
+            &["purge", "--apply"][..],
+            &["scrub", "--deep"][..],
+        ] {
+            let (code, stdout, stderr) = durable(job);
+            assert_eq!(code, Some(0), "{job:?}: {stdout}{stderr}");
+        }
+        let (code, stdout, stderr) = durable(&["doctor"]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+    }
+
     /// `gc --apply` in the durable profile, with no grace window, over `root`.
     fn durable_gc(root: &std::path::Path, backends: &Backends) -> (Option<i32>, String, String) {
         let root = root.display().to_string();
@@ -1136,9 +1298,13 @@ mod postgres_conformance {
         let serving = Serving::spawn_with(root.path(), &[], &environment);
         let auth = capsule_sdk::auth::AuthClient::new(&format!("{}/v1/auth", serving.base_url))
             .expect("a base url");
-        auth.register("somebody@example.test", "correct horse battery staple")
-            .await
-            .expect("registration succeeds");
+        auth.register(
+            "somebody@example.test",
+            "correct horse battery staple",
+            &crate::proof(),
+        )
+        .await
+        .expect("registration succeeds");
         // `Drop` is `SIGKILL`: the process gets no chance to flush or drain anything.
         drop(serving);
 
@@ -1393,4 +1559,14 @@ fn rotating_an_attestation_key_names_every_setting_it_lacks() {
     ] {
         assert!(stderr.contains(key), "{key} is not in {stderr}");
     }
+}
+
+/// The proof a server on its default domain registers `somebody@example.test` with.
+fn proof() -> capsule_core::crypto::registration::RegistrationProof {
+    let key = capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    capsule_core::crypto::registration::RegistrationProof::sign(
+        &key,
+        "localhost",
+        "somebody@example.test",
+    )
 }

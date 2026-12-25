@@ -63,7 +63,7 @@ fn test_open_lock_released_on_drop() {
     {
         let _lib2 = open_library(&root).unwrap();
     }
-    assert!(!root.join(".library/lock").exists());
+    crate::library::lock::LibraryLock::try_acquire(&root).expect("released on drop");
 }
 
 /// **Newer-catalog refusal.** A catalog stamped by a newer build is refused with a typed
@@ -100,10 +100,8 @@ fn test_open_refuses_a_catalog_newer_than_this_build_untouched() {
         before,
         "a refused catalog must not be written to"
     );
-    assert!(
-        !root.join(".library/lock").exists(),
-        "the lock is released on a refused open"
-    );
+    crate::library::lock::LibraryLock::try_acquire(&root)
+        .expect("the lock is released on a refused open");
     // And the same library opens fine once the stamp is back within range.
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();

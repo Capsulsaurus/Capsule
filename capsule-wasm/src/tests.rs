@@ -285,3 +285,46 @@ fn the_metadata_view_projects_the_record_and_unlocks_it() {
         );
     }
 }
+
+/// The browser gets the core's projection, and a sidecar it cannot read is told apart from one a
+/// newer client wrote.
+#[test]
+fn asset_info_is_the_cores_projection() {
+    let sidecar = hex::decode(
+        include_str!("../../capsule-core/src/sidecar/sidecar_v1/golden_populated.hex").trim(),
+    )
+    .unwrap();
+    let facts = r#"{"albumId":"00000000-0000-0000-0000-0000000000a1","albumName":"Trips",
+        "place":null,"originalHere":false,"inTrash":false,"signedRecords":2}"#;
+    let info: serde_json::Value =
+        serde_json::from_str(&project_info(&sidecar, facts).unwrap()).unwrap();
+    let sections: Vec<&str> = info["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|section| section["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            "caption",
+            "capture",
+            "camera",
+            "location",
+            "organization",
+            "library"
+        ]
+    );
+    let album = &info["sections"][4]["rows"][0];
+    assert_eq!(album["field"], "album");
+    assert_eq!(album["value"]["name"], "Trips");
+
+    assert_eq!(project_info(b"not cbor", facts), Err(err::MALFORMED));
+    assert_eq!(project_info(&sidecar, "{}"), Err(err::MALFORMED));
+    let mut newer = SidecarV1::from_canonical_slice(&sidecar, SIDECAR_SCHEMA_V1).unwrap();
+    newer.sidecar_schema = SIDECAR_SCHEMA_V1 + 1;
+    assert_eq!(
+        project_info(&newer.to_canonical_vec(), facts),
+        Err(err::UNSUPPORTED)
+    );
+}

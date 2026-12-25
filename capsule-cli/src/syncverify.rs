@@ -118,6 +118,9 @@ impl Hold {
         )
     }
 
+    /// The served record does not follow the head this device verified before.
+    pub(crate) const STALE: &'static str = "stale";
+
     /// The album is held here, and the epoch the asset is of, or its key, is not.
     pub(crate) const AWAITING_KEYS: &'static str = "awaiting_keys";
     /// No key of the album is held here.
@@ -347,7 +350,9 @@ fn after_verified(
                 .iter()
                 .position(|core| core.as_ref().is_some_and(|core| core.follows(&head)))
         })
-        .ok_or_else(|| Hold::quarantined("stale", "its chain does not hold the verified head"))?;
+        .ok_or_else(|| {
+            Hold::quarantined(Hold::STALE, "its chain does not hold the verified head")
+        })?;
     if cores[next..]
         .iter()
         .flatten()

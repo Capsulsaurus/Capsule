@@ -32,10 +32,10 @@ use uuid::Uuid;
 
 use crate::client::wire::{Caller, Failed};
 
-mod op_wire;
+pub(crate) mod op_wire;
 
 pub use op_wire::{
-    HeldDelivery, HoldReason, chain_after, judging_clock, op_envelope, plan_delivery, stretch_after,
+    HeldDelivery, HoldReason, chain_after, op_envelope, plan_delivery, stretch_after,
 };
 
 pub use crate::upload::StaticToken;
@@ -198,8 +198,15 @@ impl AlbumClient {
     /// Idempotent: calling it again with the same id succeeds and writes nothing. The id is
     /// sent in its canonical lowercase hyphenated form, which is the only spelling the server
     /// stores, so two devices can never produce two rows for one album.
+    ///
+    /// `retention_secs` is how long the album keeps a deleted photo by default. The server keeps
+    /// what the first call says for the album's life, and never less than 30 days.
     #[instrument(skip(self), fields(album_id = %album_id))]
-    pub async fn provision(&self, album_id: Uuid) -> Result<ProvisionedAlbum, AlbumError> {
+    pub async fn provision(
+        &self,
+        album_id: Uuid,
+        retention_secs: Option<u64>,
+    ) -> Result<ProvisionedAlbum, AlbumError> {
         let id = album_id.hyphenated().to_string();
         let answer = self
             .transport
@@ -213,7 +220,11 @@ impl AlbumClient {
                                 x_capsule_protocol:
                                     capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
                             },
-                            crate::rest::types::ProvisionAlbumRequest { album_id },
+                            crate::rest::types::ProvisionAlbumRequest {
+                                album_id,
+                                retention_secs: retention_secs
+                                    .map_or(crate::rest::Nullable::Absent, crate::rest::Nullable::Value),
+                            },
                         )
                         .await
                 }
@@ -235,6 +246,56 @@ impl AlbumClient {
             album_id: echoed,
             created: wire.created,
         })
+    }
+
+    /// The album the owner pointed their imports at, or `None` for the one their devices derive.
+    ///
+    /// # Errors
+    ///
+    /// Any [`AlbumError`] of the request.
+    #[instrument(skip(self))]
+    pub async fn default_album(&self) -> Result<Option<Uuid>, AlbumError> {
+        let answer = self
+            .transport
+            .caller
+            .call(|client| async move {
+                let params = crate::rest::GetDefaultAlbumParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                };
+                client.get_default_album(params).await
+            })
+            .await?;
+        answer
+            .into_inner()
+            .album_id
+            .into_option()
+            .map(|album| Uuid::parse_str(&album))
+            .transpose()
+            .map_err(|e| AlbumError::Malformed(format!("default album_id: {e}")))
+    }
+
+    /// Point the owner's imports at `album_id`, one of their albums the server knows.
+    ///
+    /// # Errors
+    ///
+    /// Any [`AlbumError`] of the request. An album that is not the caller's, or that the server
+    /// has not been told of, is `403 error.album.not_available`.
+    #[instrument(skip(self), fields(album_id = %album_id))]
+    pub async fn set_default_album(&self, album_id: Uuid) -> Result<(), AlbumError> {
+        self.transport
+            .caller
+            .call(|client| async move {
+                let params = crate::rest::SetDefaultAlbumParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                };
+                let request = crate::rest::types::DefaultAlbumRequest {
+                    album_id: album_id.hyphenated().to_string(),
+                };
+                client.set_default_album(params, request).await
+            })
+            .await?;
+        tracing::info!("the owner's default album is set");
+        Ok(())
     }
 
     /// Publish `signed` as the roster of the album it names.

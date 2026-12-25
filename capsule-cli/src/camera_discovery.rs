@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use eyre::{Result, eyre};
 use serde::Serialize;
 
+use crate::failure::{Kind, of_kind, usage};
+
 /// The DNS-SD service type a PTP/IP camera advertises (ISO 15740 over TCP).
 pub const SERVICE_TYPE: &str = "_ptp._tcp.local.";
 
@@ -211,10 +213,13 @@ pub fn choose(cameras: Vec<DiscoveredCamera>, window: Duration) -> Result<Discov
     let mut cameras = cameras.into_iter();
     match (cameras.next(), cameras.next()) {
         (Some(camera), None) => Ok(camera),
-        (None, _) => Err(eyre!(
-            "No camera answered on the network within {} s. Turn on the camera's Wi-Fi or \
-             \"Remote/PC connection\" mode on this network, or pass --address HOST[:PORT].",
-            window.as_secs()
+        (None, _) => Err(of_kind(
+            Kind::Unreachable,
+            format!(
+                "No camera answered on the network within {} s. Turn on the camera's Wi-Fi or \
+                 \"Remote/PC connection\" mode on this network, or pass --address HOST[:PORT].",
+                window.as_secs()
+            ),
         )),
         (Some(first), Some(second)) => {
             let listed = [first, second]
@@ -223,10 +228,10 @@ pub fn choose(cameras: Vec<DiscoveredCamera>, window: Duration) -> Result<Discov
                 .map(|camera| format!("  {} at {}", camera.name, camera.socket_addr()))
                 .collect::<Vec<_>>()
                 .join("\n");
-            Err(eyre!(
+            Err(usage(format!(
                 "{count} cameras answered on the network; pass --address with the one to \
                  import from:\n{listed}"
-            ))
+            )))
         }
     }
 }

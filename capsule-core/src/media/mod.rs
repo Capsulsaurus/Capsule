@@ -20,7 +20,7 @@
 //!   every encode.
 //!
 //! Every path above is reached through the re-exports below, and the doc links name them by
-//! their full `crate::media::…` path deliberately. A bare ``[`StillFormat`]`` here does **not**
+//! their full `crate::media::…` path deliberately. A bare ``[`StillFormat`](crate::media::StillFormat)`` here does **not**
 //! resolve under the `doc-check-rust` gate (`cargo doc --no-deps`, `-D warnings`) even though
 //! the type is re-exported a few lines down — while it *does* resolve when the same command is
 //! given `--document-private-items`, which is why the failure only appeared in CI. Rather than
@@ -46,9 +46,9 @@
 //! (visualcommons/rawshift#78). An ARW or DNG variant upstream has no decoder for — Sony's
 //! lossy compressed ARW — defers the same way. **Encode** writes the AVIF variant through
 //! gamut's pure-Rust AV1 encoder in every build. The opt-in `media-linked-codecs` feature, which
-//! the CLI enables and the mobile FFI does not, adds the **lossy** JXL master (libjxl) and the
-//! preview tier; without it only the thumbnail is encoded, as AVIF alone, and the JXL master is
-//! a recorded deferral.
+//! the CLI enables and the mobile FFI does not, adds the **lossy** JXL master (libjxl) and
+//! previews at source resolution; without it both tiers are AVIF alone, the preview is held to
+//! 3072 px, and the JXL master is a recorded deferral.
 //!
 //! **Embedded previews** ([`extract_embedded_preview`](crate::media::extract_embedded_preview))
 //! are read from every RAW family the build decodes through `RawFile::thumbnail`, under the same
@@ -67,6 +67,7 @@ mod decode;
 mod derivative;
 mod detect;
 mod error;
+mod rendition;
 mod resize;
 mod tiff_bounds;
 
@@ -76,16 +77,17 @@ mod tiff_bounds;
 #[cfg(feature = "native")]
 pub use self::decode::guarded;
 pub use self::decode::{
-    DecodedImage, Decoder, EmbeddedPreview, MediaMetadata, RawshiftDecoder,
-    decode_embedded_preview, decode_guarded, extract_embedded_preview,
+    DecodedFrame, DecodedImage, Decoder, EmbeddedPreview, MediaMetadata, RawshiftDecoder,
+    decode_embedded_preview, decode_frame, decode_guarded, extract_embedded_preview,
 };
 pub use self::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative, GeneratorStanding,
     STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, generate_still_derivatives,
-    still_generator, still_standing,
+    provisional_thumbnail, still_generator, still_standing,
 };
 pub use self::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
 pub use self::error::{FormatOp, MediaError};
+pub use self::rendition::{RenditionFormat, RenditionSize, render_still};
 pub use self::resize::{capped_dimensions, downscale_rgba8};
 // `DerivativeFormat` and `verify_derivative_format` are deliberately *not* re-exported here: they are
 // owned by the unconditional `crate::derivative_format`, because the crates that receive a

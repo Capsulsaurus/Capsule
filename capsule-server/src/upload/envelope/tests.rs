@@ -60,6 +60,7 @@ fn signer(envelope: &ManifestEnvelope) -> DeviceInForce {
     let device = created_by_device(envelope).expect("the envelope names a device");
     let key = HybridSigningKey::from_seed64(&[1; 64]);
     let directory = DirectoryCore {
+        recovery: None,
         user_id: Uuid::from_u128(1),
         directory_version: 1,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),

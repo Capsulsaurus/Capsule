@@ -33,6 +33,13 @@ impl Drop for Scratch {
     }
 }
 
+/// What an inbox holds under an address, in memory.
+fn bytes_of(contents: io::Result<Option<Contents>>) -> Option<Vec<u8>> {
+    contents
+        .expect("reads")
+        .map(|contents| contents.read_up_to(1024).expect("reads").into())
+}
+
 fn state() -> (Scratch, PeerState) {
     let dir = Scratch::new();
     let state = PeerState::new(dir.path().join("peer"));
@@ -51,16 +58,20 @@ fn the_inbox_holds_each_hand_off_under_its_address_until_removed() {
     );
     let a = "aa".repeat(32);
     let b = "bb".repeat(32);
-    inbox.persist(&b, b"second").expect("persists");
-    inbox.persist(&a, b"first").expect("persists");
+    inbox
+        .persist(&b, &b"second".to_vec().into())
+        .expect("persists");
+    inbox
+        .persist(&a, &b"first".to_vec().into())
+        .expect("persists");
     assert_eq!(
         inbox.addresses().expect("lists"),
         vec![a.clone(), b.clone()]
     );
-    assert_eq!(inbox.load(&a).expect("reads"), Some(b"first".to_vec()));
+    assert_eq!(bytes_of(inbox.load(&a)), Some(b"first".to_vec()));
     inbox.remove(&a).expect("removes");
     inbox.remove(&a).expect("removing twice is not an error");
-    assert_eq!(inbox.load(&a).expect("reads"), None);
+    assert_eq!(bytes_of(inbox.load(&a)), None);
     assert_eq!(inbox.addresses().expect("lists"), vec![b]);
 }
 
@@ -69,7 +80,10 @@ fn the_inbox_refuses_anything_but_a_content_address_as_a_name() {
     let (_dir, state) = state();
     let inbox = state.inbox();
     for name in ["", "../escape", "a/b", "not hex"] {
-        assert!(inbox.persist(name, b"x").is_err(), "{name:?}");
+        assert!(
+            inbox.persist(name, &b"x".to_vec().into()).is_err(),
+            "{name:?}"
+        );
         assert!(inbox.load(name).is_err(), "{name:?}");
     }
 }
@@ -689,7 +703,7 @@ fn holding_one() -> (Scratch, PeerState, String) {
     let address = "ab".repeat(32);
     state
         .inbox()
-        .persist(&address, b"a held hand-off")
+        .persist(&address, &b"a held hand-off".to_vec().into())
         .expect("persists");
     (dir, state, address)
 }
@@ -719,7 +733,7 @@ fn a_permanently_refused_held_hand_off_is_quarantined_and_reported_once() {
             "no later `peer accept` retries it: {error:?}"
         );
         assert_eq!(
-            inbox.load_quarantined(&address).expect("reads"),
+            bytes_of(inbox.load_quarantined(&address)),
             Some(b"a held hand-off".to_vec()),
             "the bytes are kept: {error:?}"
         );
@@ -768,7 +782,7 @@ fn the_quarantine_survives_a_reopen_and_only_discard_deletes_it() {
     let held = "cd".repeat(32);
     state
         .inbox()
-        .persist(&held, b"still held")
+        .persist(&held, &b"still held".to_vec().into())
         .expect("persists");
     for name in [held.as_str(), "../../etc/passwd", ""] {
         assert!(
@@ -789,10 +803,7 @@ fn the_quarantine_survives_a_reopen_and_only_discard_deletes_it() {
         })
     );
     assert!(quarantined(&reopened.inbox()).expect("lists").is_empty());
-    assert_eq!(
-        reopened.inbox().load_quarantined(&address).expect("reads"),
-        None
-    );
+    assert_eq!(bytes_of(reopened.inbox().load_quarantined(&address)), None);
     assert!(matches!(
         discard(&reopened, &address),
         Err(PeerError::NotQuarantined(_))
@@ -1248,6 +1259,7 @@ fn listed_at(
         derivative_manifests: Vec::new(),
         original_held: true,
         purged: false,
+        retention_secs: None,
         changed_at: changed_at.to_owned(),
     }
 }
@@ -1281,61 +1293,43 @@ async fn a_released_stretch_the_server_could_not_take_is_kept_for_the_next_run()
     let pending = released(&ws, deleted, sealed);
     assert_eq!(pending.len(), 2, "the delete and the restore");
     let (remote, session) = unreachable_server();
-    let now = jiff::Timestamp::now();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Err("unreachable"),
-        now,
-        pending.clone(),
-    )
-    .await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
     assert_eq!(kept, pending, "both are kept, in order");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "one line for the asset");
 
     let unlisted = remote::held::ServerChains::default();
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&unlisted), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&unlisted), pending.clone()).await;
     assert_eq!(kept, pending);
     assert_eq!(views[0].outcome, "held", "the feed does not list it yet");
 
     let at_create =
         remote::held::ServerChains::from_feed(&[listed(&ws, &deleted, 0, "2026-10-01T00:00:00Z")]);
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&at_create), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "the server could not be reached");
     assert_eq!(views[0].outcome, "failed");
 }
 
 /// **The delegation path never sends a restore too late.** The ledger released a delete and the
-/// restore that undoes it, and the server's clock is past the delete's window: sent, the server
+/// restore that undoes it, and the delete asks for no window: sent, the server
 /// would apply the delete, refuse the restore and purge an asset restored in time. Nothing is
 /// sent (the server here answers nothing, so a send would fail), the line says `withheld`, and
 /// the outbox drops the stretch.
 #[tokio::test]
-async fn a_released_restore_of_a_delete_past_its_window_is_withheld() {
+async fn a_released_restore_of_a_delete_with_no_window_is_withheld() {
     let scratch = Scratch::new();
     let (mut ws, asset, _) = two_assets(&scratch);
     let sealed = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
-    ws.soft_delete(&asset, 1).expect("deletes");
-    ws.restore(&asset).expect("restores in time");
+    ws.soft_delete(&asset, 0).expect("deletes");
+    ws.restore_judged(&asset).expect("restores");
     let pending = released(&ws, asset, sealed);
     let chains =
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 0, "2999-01-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty(), "withheld for good");
     assert_eq!(views.len(), 1);
@@ -1364,15 +1358,7 @@ async fn a_released_stretch_the_server_already_holds_is_not_sent_again() {
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 1, "2026-10-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty());
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
@@ -1398,7 +1384,6 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
     let pending = released(&ws, asset, sealed);
     assert_eq!(pending.len(), 2, "the delete and the re-issue");
     let (remote, session) = unreachable_server();
-    let now = jiff::Timestamp::now();
 
     let at_tombstone_head = remote::held::ServerChains::from_feed(&[listed_at(
         album_id,
@@ -1411,7 +1396,6 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
         &session,
         &ws,
         Ok(&at_tombstone_head),
-        now,
         pending.clone(),
     )
     .await;
@@ -1425,8 +1409,7 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
         &tombstone[0],
         "2026-10-01T00:00:00Z",
     )]);
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Ok(&at_create), now, pending.clone()).await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "not level: sent, unreachable, kept whole");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "{views:?}");
@@ -1476,15 +1459,7 @@ async fn a_stretch_refused_for_good_is_dropped_and_one_with_no_chain_is_kept() {
             .await;
     let (remote, session) = remote::tests::remote_at(&origin);
 
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Ok(&chains),
-        jiff::Timestamp::now(),
-        pending,
-    )
-    .await;
+    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
 
     assert_eq!(
         kept, chainless,
@@ -1542,15 +1517,8 @@ async fn a_chainless_entry_is_kept_even_when_the_feed_is_unreadable() {
         op: b"op".to_vec(),
     }];
     let (remote, session) = remote::tests::remote_at("http://127.0.0.1:9");
-    let (kept, views) = send_deletes(
-        &remote,
-        &session,
-        &ws,
-        Err("unreachable"),
-        jiff::Timestamp::now(),
-        pending.clone(),
-    )
-    .await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
     assert_eq!(kept, pending);
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].outcome, "failed");
@@ -1642,9 +1610,140 @@ fn a_refused_flush_is_written_again_once() {
         }
     };
 
-    write_durably_flushing(&path, b"bundle", refusing(2)).expect_err("the disk refuses twice");
+    write_durably_flushing(&path, |file| file.write_all(b"bundle"), refusing(2))
+        .expect_err("the disk refuses twice");
     assert_eq!(fs::read_dir(&dir.0).expect("it lists").count(), 0);
 
-    write_durably_flushing(&path, b"bundle", refusing(1)).expect("the second write lands");
+    write_durably_flushing(&path, |file| file.write_all(b"bundle"), refusing(1))
+        .expect("the second write lands");
     assert_eq!(fs::read(&path).expect("it reads"), b"bundle");
+}
+
+/// Records the waits instead of making them.
+#[derive(Clone, Default)]
+struct Waits(std::sync::Arc<std::sync::Mutex<Vec<Duration>>>);
+
+impl Waits {
+    fn taken(&self) -> Vec<Duration> {
+        self.0.lock().expect("the waits").clone()
+    }
+}
+
+impl Sleeper for Waits {
+    async fn sleep(&self, wait: Duration) {
+        self.0.lock().expect("the waits").push(wait);
+    }
+}
+
+fn severed() -> PeeringError {
+    PeeringError::Io("the channel was severed".into())
+}
+
+/// A dial that fails like a sever and then succeeds: two attempts, each after the wait the shared
+/// engine draws for the bulk-transfer class.
+#[tokio::test]
+async fn a_redial_waits_as_the_bulk_transfer_class_says() {
+    let mut retries = RetryEngine::deterministic(RetryClass::BulkTransfer, 0.25);
+    let waits = Waits::default();
+    let mut attempts = 0;
+    let dialed = redial(&mut retries, &waits, (), severed(), || {
+        attempts += 1;
+        let result = if attempts == 1 {
+            Err(PeeringError::Io("the delegate is not accepting yet".into()))
+        } else {
+            Ok(attempts)
+        };
+        async move { result }
+    })
+    .await;
+    assert_eq!(dialed.expect("the second dial connects"), 2);
+    assert_eq!(retries.attempts(), 2, "each attempt is counted");
+    let first = RetryClass::BulkTransfer.policy().base_delay;
+    assert_eq!(
+        waits.taken(),
+        [first.mul_f64(0.25), (first * 2).mul_f64(0.25)],
+        "the class's ceiling doubles, and the wait is a draw under it"
+    );
+}
+
+/// Two devices severed by one fault do not dial in step.
+#[tokio::test]
+async fn redials_of_two_devices_are_spread() {
+    let mut drawn = Vec::new();
+    for seed in [3, 12_345] {
+        let mut retries = RetryEngine::seeded(RetryClass::BulkTransfer, seed);
+        let waits = Waits::default();
+        let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || async {
+            Err(severed())
+        })
+        .await;
+        assert!(dialed.is_err());
+        drawn.push(waits.taken());
+    }
+    assert_ne!(drawn[0], drawn[1]);
+}
+
+/// Sets its flag when dropped, standing in for the severed channel.
+struct DropFlag(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.set(true);
+    }
+}
+
+/// The severed channel is closed before the first re-dial is attempted, not after it.
+#[tokio::test]
+async fn a_redial_closes_the_severed_channel_before_dialing() {
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut retries = RetryClass::BulkTransfer.engine();
+    let mut closed_at_dial = Vec::new();
+    let channel = DropFlag(closed.clone());
+    let dialed = redial(&mut retries, &Waits::default(), channel, severed(), || {
+        closed_at_dial.push(closed.get());
+        async { Ok::<_, PeeringError>(()) }
+    })
+    .await;
+    assert!(dialed.is_ok());
+    assert_eq!(closed_at_dial, [true], "dialed once, after the close");
+}
+
+/// Every attempt times out: the redial gives up once it has spent the whole budget, and a later
+/// sever of the same session finds nothing left.
+#[tokio::test]
+async fn a_session_is_redialed_max_redials_times_in_all() {
+    let mut retries = RetryClass::BulkTransfer.engine();
+    let waits = Waits::default();
+    let mut attempts = 0;
+    let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || {
+        attempts += 1;
+        async { Err(PeeringError::Timeout("connecting to the peer")) }
+    })
+    .await;
+    assert!(matches!(dialed, Err(PeeringError::Timeout(_))));
+    assert_eq!(attempts, MAX_REDIALS);
+    assert_eq!(waits.taken().len(), MAX_REDIALS as usize);
+
+    let dialed: Result<(), _> = redial(&mut retries, &waits, (), severed(), || async {
+        panic!("the budget is spent")
+    })
+    .await;
+    assert!(
+        matches!(dialed, Err(PeeringError::Io(_))),
+        "the sever itself"
+    );
+}
+
+/// A refusal that is not a sever (the peer is off the LAN) is returned without retrying.
+#[tokio::test]
+async fn a_redial_does_not_retry_a_refusal() {
+    let mut retries = RetryClass::BulkTransfer.engine();
+    let mut attempts = 0;
+    let dialed: Result<(), _> = redial(&mut retries, &Waits::default(), (), severed(), || {
+        attempts += 1;
+        async { Err(PeeringError::NotLan(IpAddr::from([8, 8, 8, 8]))) }
+    })
+    .await;
+    assert!(matches!(dialed, Err(PeeringError::NotLan(_))));
+    assert_eq!(attempts, 1);
 }

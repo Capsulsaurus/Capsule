@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use capsule_library::import::UploadTier;
 use tracing::instrument;
 
+pub mod admission;
 pub(crate) mod ceiling;
 pub mod h3;
 pub mod negotiation;
@@ -151,18 +152,6 @@ impl ConnectionClass {
         }
     }
 
-    /// Whether a reconciliation of the given size may run now (sync criteria:
-    /// small vs. large). Small (a handful of assets / metadata deltas) and large
-    /// (bulk originals) both require a non-metered link; `force_sync` is the
-    /// two-week-staleness "force sync now" consent that overrides it. The extra
-    /// deferral of a large reconciliation (idle/on-power scheduling) is the
-    /// scheduler's concern, layered above this connection gate.
-    #[must_use]
-    pub fn permits_reconciliation(self, class: ReconciliationClass, force_sync: bool) -> bool {
-        let _ = class;
-        self.is_usable() && (self.is_non_metered() || force_sync)
-    }
-
     /// The cache-eviction **byte budget** for this class, from a base budget.
     ///
     /// The budget is the ceiling of cache bytes the client retains before the
@@ -208,17 +197,6 @@ impl ConnectionClass {
 /// completes between the mid-transfer resets that define an adverse path;
 /// client-tunable policy, not protocol surface.
 pub const ADVERSE_RANGE_WINDOW: u64 = 256 * 1024;
-
-/// The size class of a pending reconciliation (sync criteria). Scales with the
-/// total upload + download transfer amount.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReconciliationClass {
-    /// A handful of new assets, or metadata-only deltas.
-    Small,
-    /// Bulk uploads, or original-tier downloads (also a storage-constrained
-    /// streaming import).
-    Large,
-}
 
 /// An observed transfer outcome, fed to the [`AdverseDetector`]. A reset, stall,
 /// or black-hole counts toward `adverse`; a clean completion counts toward
@@ -1386,7 +1364,9 @@ pub(crate) fn backend(http: reqwest::Client) -> Arc<dyn crate::rest::HttpBackend
     let transport = h3::route::RoutedBackend::new(http);
     #[cfg(not(feature = "http3"))]
     let transport = crate::rest::ReqwestBackend::new(http);
-    Arc::new(ceiling::Ceiling::over(Arc::new(transport)))
+    Arc::new(admission::Gate::over(Arc::new(ceiling::Ceiling::over(
+        Arc::new(transport),
+    ))))
 }
 
 /// A copy of a request crossing the generated client's transport seam, to send again: method,

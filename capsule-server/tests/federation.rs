@@ -42,6 +42,9 @@ const PEER: &str = "other.test";
 /// Bob, the member the owner shares with, as the owner lists him on the roster.
 const BOB: &str = "01937b7c-0000-7000-8000-0000000000b0";
 
+/// Another member, who is not blocked.
+const CAROL: &str = "01937b7c-0000-7000-8000-0000000000c0";
+
 /// A second member, for the cases that need a roster to change without Bob leaving it.
 const OTHER_MEMBER: &str = "01937b7c-0000-7000-8000-0000000000c0";
 
@@ -82,6 +85,7 @@ async fn publish_into(fixture: &Fixture, asset: &str, into: &AlbumId) -> u64 {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: into.clone(),
@@ -400,6 +404,7 @@ async fn trash(fixture: &Fixture, asset: &AssetId) {
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&owner()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -1674,6 +1679,67 @@ async fn e2e_case_4_the_owner_mints_the_peer_pulls_and_a_roster_change_cuts_the_
     refused.assert_status(StatusCode::FORBIDDEN);
     let refused: Value = refused.json();
     assert_eq!(refused["code"], "error.federation.capability_revoked");
+}
+
+/// The block is a membership refusal the moment it is recorded, with no roster published: the blocked
+/// account's own session and the grant its server holds both stop, and lifting it restores the
+/// session and not the grant.
+#[tokio::test]
+async fn a_block_shuts_the_account_out_of_the_album_and_cuts_its_grant() {
+    let dsk = support::identity_key();
+    let (fixture, bearer) = anchored(&dsk).await;
+    let members = [(BOB, MemberRole::Reader), (CAROL, MemberRole::Reader)];
+    publish_roster(&fixture, &bearer, &dsk, 1, &members)
+        .await
+        .assert_status(StatusCode::OK);
+    publish_into(&fixture, "blocked", &album()).await;
+    let minted: Value = mint(&fixture, &bearer, mint_body("read"))
+        .await
+        .assert_status(StatusCode::CREATED)
+        .json();
+    let jti = minted["jti"].as_str().expect("a jti").to_owned();
+    let capability = format!("Bearer {}", minted["token"].as_str().expect("a token"));
+    let bob = fixture.other_bearer(BOB).await;
+    let reads = async |credential: &str| page(&fixture, credential, &album_query()).await.status();
+    assert_eq!(reads(&bob).await, StatusCode::OK);
+    assert_eq!(reads(&capability).await, StatusCode::OK);
+
+    let block = format!("/v1/moderation/blocks/{BOB}");
+    let blocked: Value = fixture
+        .client
+        .put(&block)
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(blocked["user_id"], BOB);
+    assert_ne!(reads(&bob).await, StatusCode::OK);
+    assert_eq!(reads(&capability).await, StatusCode::FORBIDDEN);
+    assert!(published(&fixture).await.contains(&jti));
+
+    // Leaving him out, and then adding him again, is refused while the block stands.
+    publish_roster(&fixture, &bearer, &dsk, 2, &members[1..])
+        .await
+        .assert_status(StatusCode::OK);
+    let refused = publish_roster(&fixture, &bearer, &dsk, 3, &members).await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    let refused: Value = refused.json();
+    assert_eq!(refused["code"], "error.moderation.member_blocked");
+    assert_eq!(refused["user_id"], BOB);
+
+    fixture
+        .client
+        .delete(&block)
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    publish_roster(&fixture, &bearer, &dsk, 3, &members)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(reads(&bob).await, StatusCode::OK);
+    assert_eq!(reads(&capability).await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

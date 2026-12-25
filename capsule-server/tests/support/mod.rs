@@ -61,8 +61,8 @@ use capsule_server::blob::{
 };
 use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
-    DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
-    PublishedDirectory,
+    DeviceDirectoryContext, DeviceDirectoryStore, EndOutcome, InMemoryDeviceDirectory,
+    PublishOutcome, PublishedDirectory, Succession,
 };
 use capsule_server::discovery::revocation::{
     PublishedRevocations, RevocationList, RevokeFuture, RevokedToken,
@@ -74,8 +74,8 @@ use capsule_server::drop::{
 };
 use capsule_server::enrollment::EnrollmentContext;
 use capsule_server::escrow::{
-    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, EscrowStore, InMemoryEscrow,
-    Replaced,
+    AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowStore, InMemoryEscrow, RootRecord,
+    RootSlot, RootStored,
 };
 use capsule_server::federation::pull::JobKey;
 use capsule_server::federation::{
@@ -97,12 +97,12 @@ use capsule_server::ledger::{
     OwnerLedger,
 };
 use capsule_server::membership::{
-    InMemoryMembership, Listing, MemberRole, Membership, MembershipContext, MembershipStore,
-    RosterOutcome, RosterRecord,
+    Block, BlockOutcome, InMemoryMembership, Listing, MemberRole, Membership, MembershipContext,
+    MembershipStore, RosterOutcome, RosterRecord,
 };
 use capsule_server::moderation::{
     FederatedReport, InMemoryModeration, ModerationContext, ModerationEvent, ModerationStore,
-    Standing,
+    RecordedAction, Standing,
 };
 use capsule_server::quota::{
     ChargeOutcome, ExpiredReservation, InMemoryQuota, PulledDrift, QuotaContext, QuotaLimits,
@@ -125,11 +125,13 @@ use capsule_server::store::{
 };
 
 pub(crate) mod idp;
+pub(crate) mod owner_keys;
 use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
     AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority,
 };
+use capsule_server::upload::hand_off::{HandOffRecord, HandOffStore, InMemoryHandOffs, Registered};
 use capsule_server::upload::{
     ChunkPace, ChunkReadPace, DeviceInForce, UploadContext, UploadPolicy, WriteRole,
 };
@@ -211,6 +213,7 @@ pub(crate) fn signed_directory_by(ik: &HybridSigningKey, version: u64) -> Vec<u8
         directory_version: version,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),
         devices: Vec::new(),
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);
@@ -238,6 +241,43 @@ pub(crate) fn identity_header(ik: &HybridSigningKey) -> String {
 /// receipt binds to the origin that signed it and a test asserting the two agree has to be
 /// asserting about one fact rather than two matching literals.
 pub(crate) const SERVER_ORIGIN: &str = "capsule.test";
+
+/// The identity key [`registration`] registers an account with.
+pub(crate) fn registration_key() -> HybridSigningKey {
+    HybridSigningKey::from_seed_bytes(&[5; 32], &[6; 32])
+}
+
+/// A registration body for `email`, proven by [`registration_key`] for this fixture's server.
+pub(crate) fn registration(email: &str, password: &str) -> serde_json::Value {
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        email.trim(),
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "email": email,
+        "password": password,
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
+
+/// The body that moves account `from` to the id `to`, signed by [`registration_key`].
+pub(crate) fn account_id_change(from: uuid::Uuid, to: uuid::Uuid) -> serde_json::Value {
+    let proof = capsule_core::crypto::account_id::AccountIdProof::sign(
+        &registration_key(),
+        SERVER_ORIGIN,
+        from,
+        to,
+    );
+    let encode = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::json!({
+        "account_id": to.to_string(),
+        "identity_key": encode(proof.identity_key.to_bytes()),
+        "identity_proof": encode(proof.signature.to_bytes()),
+    })
+}
 
 /// The account [`Fixture::working`] seeds.
 pub(crate) const EMAIL: &str = "somebody@example.test";
@@ -788,6 +828,7 @@ pub(crate) struct InMemoryAccounts {
     /// `(issuer, subject)` → the account a federated sign-in resolved to.
     federated: Mutex<BTreeMap<(String, String), UserId>>,
     unavailable: AtomicBool,
+    password_writes_unavailable: AtomicBool,
     forget_after_authentication: AtomicBool,
 }
 
@@ -796,6 +837,7 @@ struct Account {
     user_id: UserId,
     password: String,
     display_name: Option<String>,
+    identity_key: Option<Vec<u8>>,
     created_at: Timestamp,
 }
 
@@ -813,9 +855,16 @@ impl InMemoryAccounts {
                 user_id: user_id.clone(),
                 password: password.to_owned(),
                 display_name: None,
+                identity_key: None,
                 created_at: Timestamp::UNIX_EPOCH,
             },
         );
+    }
+
+    /// Make every password write fail, or stop, while a password is still checked.
+    pub(crate) fn set_password_writes_unavailable(&self, unavailable: bool) {
+        self.password_writes_unavailable
+            .store(unavailable, Ordering::SeqCst);
     }
 
     /// Arm the one interleaving a password change cannot rule out: the account is deleted
@@ -1057,6 +1106,7 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> capsule_server::auth::DirectoryFuture<'a, capsule_server::auth::Registration> {
         Box::pin(async move {
@@ -1077,12 +1127,70 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                     user_id: user.clone(),
                     password: password.to_owned(),
                     display_name: None,
+                    identity_key: Some(identity_key.to_vec()),
                     created_at: at,
                 },
             );
             Ok(capsule_server::auth::Registration::Created(user.clone()))
         })
     }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .values()
+                .find(|held| held.user_id == *user)
+                .and_then(|held| held.identity_key.clone()))
+        })
+    }
+}
+
+impl capsule_server::auth::RenameAccount for InMemoryAccounts {
+    fn rename(
+        &self,
+        from: &UserId,
+        to: &UserId,
+        identity_key: &[u8],
+    ) -> capsule_server::auth::AdoptOutcome {
+        use capsule_server::auth::AdoptOutcome;
+        let mut accounts = self.accounts();
+        if accounts.values().any(|held| held.user_id == *to) {
+            return AdoptOutcome::IdUsed;
+        }
+        let Some(account) = accounts.values_mut().find(|held| held.user_id == *from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        if account
+            .identity_key
+            .as_deref()
+            .is_some_and(|key| key != identity_key)
+        {
+            return AdoptOutcome::AnotherKey;
+        }
+        account.user_id = to.clone();
+        account.identity_key = Some(identity_key.to_vec());
+        AdoptOutcome::Adopted
+    }
+}
+
+/// The adapter that moves an account between ids, over a fixture's own stores.
+fn account_ids(
+    accounts: &Arc<InMemoryAccounts>,
+    sessions: &Arc<SwitchableSessions>,
+    totp: &Arc<InMemoryTotp>,
+    directories: &Arc<SwitchableDirectories>,
+    escrows: &Arc<SwitchableEscrow>,
+) -> Arc<capsule_server::auth::InMemoryAccountIds> {
+    Arc::new(capsule_server::auth::InMemoryAccountIds::new(
+        capsule_server::auth::InMemoryAccountStores {
+            accounts: accounts.clone(),
+            sessions: sessions.clone(),
+            totp: totp.clone(),
+            directories: directories.clone(),
+            escrows: escrows.clone(),
+        },
+    ))
 }
 
 impl AccountProfiles for InMemoryAccounts {
@@ -1138,7 +1246,9 @@ impl PasswordChange for InMemoryAccounts {
         _at: Timestamp,
     ) -> DirectoryFuture<'a, PasswordChanged> {
         Box::pin(async move {
-            if self.unavailable.load(Ordering::SeqCst) {
+            if self.unavailable.load(Ordering::SeqCst)
+                || self.password_writes_unavailable.load(Ordering::SeqCst)
+            {
                 return Err(DirectoryError::Unavailable {
                     detail: REFUSAL.to_owned(),
                 });
@@ -1926,11 +2036,28 @@ impl capsule_server::moderation::StandingFacts for SwitchableModeration {
 }
 
 impl ModerationStore for SwitchableModeration {
-    fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
+    fn apply<'a>(
+        &'a self,
+        event: ModerationEvent,
+        standing: Option<Standing>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, ()> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.apply(event, standing)
+        self.inner.apply(event, standing, signer)
+    }
+
+    fn apply_hold<'a>(
+        &'a self,
+        event: ModerationEvent,
+        hold: Option<ServingHold>,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> StoreFuture<'a, HoldOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.apply_hold(event, hold, signer)
     }
 
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing> {
@@ -1940,7 +2067,7 @@ impl ModerationStore for SwitchableModeration {
         self.inner.standing(user)
     }
 
-    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {
+    fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<RecordedAction>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
@@ -2295,32 +2422,28 @@ impl SwitchableEscrow {
 }
 
 impl EscrowStore for SwitchableEscrow {
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
+    fn store_root(
+        &self,
+        record: RootRecord,
+        after: Option<u64>,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.store(record)
+        self.inner.store_root(record, after, now, effective_at)
     }
 
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.fetch(user)
-    }
-
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.store_identity(record)
-    }
-
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        if self.is_down() {
-            return Box::pin(async { Self::refuse() });
-        }
-        self.inner.fetch_identity(user)
+        self.inner.fetch_root(user, now)
     }
 
     fn store_album_keys(&self, record: AlbumKeyRecord) -> StoreFuture<'_, AlbumKeysStored> {
@@ -3304,6 +3427,10 @@ impl BlobStore for SwallowingBlobs {
         self.inner.recheck(address, at)
     }
 
+    fn examine<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Recheck> {
+        self.inner.examine(address)
+    }
+
     fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
         self.inner.discard_quarantined(address)
     }
@@ -3334,6 +3461,8 @@ pub(crate) struct TestAuthority {
     devices: Mutex<BTreeMap<(String, Uuid), Option<String>>>,
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
+    /// Accounts their owner ended: no device in force, and the last directory still known.
+    ended: Mutex<std::collections::BTreeSet<String>>,
     unavailable: AtomicBool,
     /// Forget a device as soon as the next lookup of it has answered.
     forget_after_lookup: AtomicBool,
@@ -3444,7 +3573,22 @@ impl TestAuthority {
         );
     }
 
-    /// `user`'s directory in force, or `None` when no case gave them a device.
+    /// End `user`'s account, as its revocation certificate does.
+    pub(crate) fn end_account(&self, user: &UserId) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user.as_str().to_owned());
+    }
+
+    fn has_ended(&self, user: &UserId) -> bool {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(user.as_str())
+    }
+
+    /// `user`'s last directory, or `None` when no case gave them a device.
     fn directory(&self, user: &UserId) -> Option<capsule_core::crypto::keys::DeviceDirectory> {
         use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
 
@@ -3483,6 +3627,7 @@ impl TestAuthority {
             directory_version: 1,
             updated_at: "2026-01-01T00:00:00Z".to_owned(),
             devices,
+            recovery: None,
             unknown: Default::default(),
         };
         let signature = SIGNATURE.get_or_init(|| {
@@ -3528,10 +3673,10 @@ impl AuthorityFacts for TestAuthority {
         if self.is_down() {
             return SwitchableIndex::refuse();
         }
-        let device = DeviceInForce::judge(
-            self.directory(&authority.uploader).as_ref(),
-            authority.device,
-        );
+        let directory = self
+            .directory(&authority.uploader)
+            .filter(|_| authority.owners_delete || !self.has_ended(&authority.uploader));
+        let device = DeviceInForce::judge(directory.as_ref(), authority.device);
         let albums = self.albums();
         let shares = self.shares();
         let album = authority.album.as_str().to_owned();
@@ -3550,6 +3695,72 @@ impl AuthorityFacts for TestAuthority {
             Ok(())
         });
         Ok(())
+    }
+}
+
+/// Hand-offs over the shipped adapter, for an account that can be told it has too many.
+#[derive(Debug, Default)]
+pub(crate) struct CappedHandOffs {
+    inner: InMemoryHandOffs,
+    full: AtomicBool,
+    contended: AtomicBool,
+}
+
+impl CappedHandOffs {
+    /// Lose every replacement to another writer, or stop.
+    pub(crate) fn set_contended(&self, contended: bool) {
+        self.contended.store(contended, Ordering::SeqCst);
+    }
+
+    /// Refuse every new registration as one too many, or stop.
+    pub(crate) fn set_full(&self, full: bool) {
+        self.full.store(full, Ordering::SeqCst);
+    }
+}
+
+impl HandOffStore for CappedHandOffs {
+    fn register(
+        &self,
+        record: HandOffRecord,
+        limit: u64,
+        now: Timestamp,
+    ) -> StoreFuture<'_, Registered> {
+        let limit = if self.full.load(Ordering::SeqCst) {
+            0
+        } else {
+            limit
+        };
+        self.inner.register(record, limit, now)
+    }
+
+    fn find<'a>(
+        &'a self,
+        user: &'a UserId,
+        id: Uuid,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<HandOffRecord>> {
+        self.inner.find(user, id, now)
+    }
+
+    fn replace<'a>(
+        &'a self,
+        from: &'a HandOffRecord,
+        to: &'a HandOffRecord,
+    ) -> StoreFuture<'a, bool> {
+        if self.contended.load(Ordering::SeqCst) {
+            return Box::pin(async { Ok(false) });
+        }
+        self.inner.replace(from, to)
+    }
+
+    fn member_held<'a>(
+        &'a self,
+        user: &'a UserId,
+        asset: &'a AssetId,
+        member: &'a ContentAddress,
+        at: Timestamp,
+    ) -> StoreFuture<'a, u64> {
+        self.inner.member_held(user, asset, member, at)
     }
 }
 
@@ -3579,6 +3790,7 @@ impl WriteAuthority for TestAuthority {
             };
             let owner_id = OwnerId::new(owner);
             Ok(AlbumWriteAccess::Writable {
+                retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
                 protocol_pin: pin,
                 quiescing_under: self.quiescing_under(&owner_id, album),
                 owner_id,
@@ -3609,7 +3821,25 @@ impl WriteAuthority for TestAuthority {
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            Ok(self.directory(user))
+            Ok(self.directory(user).filter(|_| !self.has_ended(user)))
+        })
+    }
+
+    fn last_directory<'a>(
+        &'a self,
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<capsule_core::crypto::keys::DeviceDirectory>> {
+        Box::pin(async move {
+            if self.is_down() {
+                return Err(AuthorityError::unavailable(REFUSAL));
+            }
+            let directory = self.directory(user);
+            if self.forget_after_lookup.swap(false, Ordering::SeqCst)
+                && let Some(entry) = directory.iter().flat_map(|held| &held.core.devices).next()
+            {
+                self.revoke_device(user, entry.device_id);
+            }
+            Ok(directory)
         })
     }
 }
@@ -3836,6 +4066,8 @@ pub(crate) fn signed_provenance_by(
         key_mode,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: hash("metadata_blob_hash"),
         metadata_key_commitment: hash("metadata_blob_hash").map(|_| Hash32([0; 32])),
         created_by_user: uuid("created_by_user"),
@@ -4277,6 +4509,32 @@ impl MembershipStore for SwitchableMembership {
         }
         self.inner.listings(user)
     }
+
+    fn set_block<'a>(
+        &'a self,
+        blocker: &'a UserId,
+        blocked: &'a UserId,
+        since: Timestamp,
+    ) -> StoreFuture<'a, BlockOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_block(blocker, blocked, since)
+    }
+
+    fn lift_block<'a>(&'a self, blocker: &'a UserId, blocked: &'a UserId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.lift_block(blocker, blocked)
+    }
+
+    fn blocks_of<'a>(&'a self, blocker: &'a UserId) -> StoreFuture<'a, Vec<Block>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.blocks_of(blocker)
+    }
 }
 
 /// An album store that can be made to fail on demand.
@@ -4348,6 +4606,20 @@ impl AlbumStore for SwitchableAlbums {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.end_upgrade(album, owner, intent_id, now)
+    }
+
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.default_of(owner)
+    }
+
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_default(owner, album)
     }
 }
 
@@ -4506,11 +4778,27 @@ impl SwitchableDirectories {
 }
 
 impl DeviceDirectoryStore for SwitchableDirectories {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.publish(record)
+        self.inner.publish(record, after)
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.revoke(user, identity_key, certificate)
     }
 
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>> {
@@ -4995,6 +5283,8 @@ pub(crate) struct Fixture {
     pub(crate) blobs: Arc<SwallowingBlobs>,
     /// The album and device facts invariants 6 and 7 were decided against.
     pub(crate) authority: Arc<TestAuthority>,
+    /// The upload hand-offs of its accounts.
+    pub(crate) hand_offs: Arc<CappedHandOffs>,
     /// The durable asset index the feed reads from.
     pub(crate) index: Arc<SwitchableIndex>,
     /// The crash seam wrapped around it, disarmed unless a case arms it (E2E case 11).
@@ -5244,6 +5534,7 @@ impl Fixture {
         let activity_context = ActivityContext::new(activity.clone(), clock.clone());
         let readiness = Arc::new(SwitchableReadiness::default());
 
+        let hand_offs = Arc::new(CappedHandOffs::default());
         let upload = UploadContext::new(
             uploads.clone(),
             claimed.clone(),
@@ -5253,7 +5544,8 @@ impl Fixture {
             dropstore.clone(),
             clock.clone(),
             UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
-        );
+        )
+        .with_hand_offs(hand_offs.clone());
         // One index behind both modules, which is what makes "upload it, then read it back off
         // the feed" a test of the server rather than of two disconnected doubles.
         let app = App::new(Modules {
@@ -5261,6 +5553,7 @@ impl Fixture {
                 sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(&accounts, &sessions, &totp, &directories, &escrows),
                 profiles: accounts.clone(),
                 passwords: accounts.clone(),
                 challenges: challenges.clone(),
@@ -5396,6 +5689,7 @@ impl Fixture {
             oidc_authorizations,
             oidc_devices,
             chunk_pace,
+            hand_offs,
             activity,
             readiness,
             activity_context,
@@ -5464,11 +5758,19 @@ impl Fixture {
             clock.clone(),
             UploadPolicy::default(),
         );
+        let sessions = Arc::new(SwitchableSessions::new(clock.clone()));
         let app = App::new(Modules {
             auth: AuthContext::new(AuthCollaborators {
-                sessions: Arc::new(SwitchableSessions::new(clock.clone())),
+                sessions: sessions.clone(),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
+                account_ids: account_ids(
+                    &accounts,
+                    &sessions,
+                    &Arc::new(InMemoryTotp::new()),
+                    &Arc::new(SwitchableDirectories::new()),
+                    &Arc::new(SwitchableEscrow::new()),
+                ),
                 profiles: accounts.clone(),
                 passwords: accounts,
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
@@ -6204,6 +6506,8 @@ pub(crate) fn signed_create_by(
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(hash_bytes(metadata)),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: created_by,
@@ -6350,6 +6654,7 @@ fn signed_directory_with_entry(
             revoked_at,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(ik);

@@ -690,6 +690,7 @@ async fn a_create_below_the_albums_epoch_is_refused_at_finalization() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: sibling.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -754,10 +755,8 @@ async fn a_create_below_the_albums_epoch_is_refused_at_finalization() {
 
 #[tokio::test]
 async fn identical_bytes_become_one_object() {
-    // The same ciphertext legitimately belongs to assets in two albums — one thumbnail shared
-    // between a copy in each. Neither is the other's duplicate (a `409` is the client's *merge*
-    // trigger, and across albums there is nothing to merge), so both uploads proceed and the
-    // blob store is what deduplicates them onto one address.
+    // Neither asset is published, so neither can lend the other its original: both uploads
+    // proceed, and the blob store is what deduplicates them onto one address.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
     fixture
@@ -1043,6 +1042,123 @@ async fn a_second_asset_refused_as_a_duplicate_adopts_the_blob() {
         1,
         "adoption stores nothing"
     );
+}
+
+/// Publish the default asset, a photo of the seeded album: its original, its metadata and the
+/// manifest over them. Returns the original's bytes.
+async fn publish_photo(fixture: &Fixture, bearer: &str) -> Vec<u8> {
+    let original = support::described("original", 1, &payload(b'o', 8192));
+    let metadata = support::described("metadata", 1, &payload(b'm', 4096));
+    let mut manifest = create_request(&fixture.clock, b"a create manifest", "provenance");
+    manifest["manifest_envelope"]["original_blob_hash"] = checksum(&original).into();
+    manifest["manifest_envelope"]["metadata_blob_hash"] = checksum(&metadata).into();
+    let record = support::sign_provenance_body(&mut manifest);
+    let members = [
+        (
+            create_request(&fixture.clock, &original, "original"),
+            &original,
+        ),
+        (
+            create_request(&fixture.clock, &metadata, "metadata"),
+            &metadata,
+        ),
+        (manifest, &record),
+    ];
+    for (body, bytes) in members {
+        let id = fixture.open_session_with(&body, bearer).await;
+        let sent = fixture.chunk(&id, 0, bytes, bearer).send().await;
+        sent.assert_status(StatusCode::NO_CONTENT);
+        let ended = fixture.uploads.terminal_for_test(&id).await;
+        assert_eq!(ended.status.as_str(), "completed");
+    }
+    original
+}
+
+/// `body` as a create of [`ADOPTER`] in the second album.
+fn in_second_album(mut body: serde_json::Value) -> serde_json::Value {
+    body["album_id"] = second_album().as_str().into();
+    body["manifest_envelope"]["album_id"] = second_album().as_str().into();
+    body["manifest_envelope"]["file_id"] = ADOPTER.into();
+    body
+}
+
+async fn create(
+    fixture: &Fixture,
+    bearer: &str,
+    body: &serde_json::Value,
+) -> kynos::test::TestResponse {
+    let request = fixture.client.post("/v1/upload");
+    let request = request.header("authorization", bearer);
+    request.json(body).send().await
+}
+
+/// A photo in a second album is a second asset over the original the server holds: no byte of it
+/// is sent, it is charged once, and either asset can be purged without the other's bytes.
+#[tokio::test]
+async fn a_photo_in_a_second_album_takes_the_original_the_server_holds() {
+    use capsule_server::blob::ContentAddress;
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::quota::QuotaStore as _;
+    use capsule_server::store::{AssetId, BlobRole};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let second = second_album();
+    let authority = &fixture.authority;
+    authority.allow_album(&owner(), &second, PROTOCOL_VERSION);
+    let original = publish_photo(&fixture, &bearer).await;
+    let address = ContentAddress::parse(&checksum(&original)).unwrap();
+    let used = fixture.quotas.usage(&user()).await.unwrap().used;
+
+    let entry = in_second_album(create_request(&fixture.clock, &original, "original"));
+    let answer = create(&fixture, &bearer, &entry).await;
+    answer.assert_status(StatusCode::CONFLICT);
+    let problem: serde_json::Value = answer.json();
+    assert_eq!(code(&problem), "error.upload.duplicate_blob");
+
+    let row = fixture.index.read(&AssetId::new(ADOPTER)).await.unwrap();
+    let row = row.expect("the entry has a row of its own");
+    assert_eq!(row.album_id, second);
+    assert_eq!(row.address_for(BlobRole::Original), Some(&address));
+    assert_eq!(fixture.index.reference_count(&address).await.unwrap(), 2);
+    assert_eq!(fixture.quotas.usage(&user()).await.unwrap().used, used);
+
+    // Only the original is one: a blob sealed for one album has no place in the other.
+    let metadata = support::described("metadata", 1, &payload(b'm', 4096));
+    let other = in_second_album(create_request(&fixture.clock, &metadata, "metadata"));
+    let answer = create(&fixture, &bearer, &other).await;
+    answer.assert_status(StatusCode::CREATED);
+}
+
+/// The original of an album the caller cannot write to is not theirs to take: they are told what
+/// anybody who holds the bytes is told, and send them.
+#[tokio::test]
+async fn an_original_of_an_album_the_uploader_cannot_write_is_not_taken() {
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::membership::MemberRole;
+    use capsule_server::store::{AssetId, UserId};
+
+    for role in [None, Some(MemberRole::Reader), Some(MemberRole::Writer)] {
+        let (fixture, bob) = with_bob(role).await;
+        let second = second_album();
+        let authority = &fixture.authority;
+        authority.allow_album(&owner(), &second, PROTOCOL_VERSION);
+        authority.share(&second, &UserId::new(BOB), MemberRole::Writer);
+        let bearer = fixture.bearer().await;
+        let original = publish_photo(&fixture, &bearer).await;
+
+        let entry = in_second_album(bobs_request(&fixture, &original));
+        let answer = create(&fixture, &bob, &entry).await;
+        let row = fixture.index.read(&AssetId::new(ADOPTER)).await.unwrap();
+        let taken = row.is_some_and(|row| !row.blobs.is_empty());
+        if role == Some(MemberRole::Writer) {
+            answer.assert_status(StatusCode::CONFLICT);
+            assert!(taken);
+        } else {
+            answer.assert_status(StatusCode::CREATED);
+            assert!(!taken, "{role:?}");
+        }
+    }
 }
 
 #[tokio::test]

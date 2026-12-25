@@ -2,9 +2,8 @@
 source: capsule-cli/tests/json_contract.rs
 expression: cache_fetch(&scratch)
 ---
-status: 1
+status: 5
 --- stdout ---
 
 --- stderr ---
-Error: 
-   0: cache fetch failed: Not authenticated. Run 'capsule auth login' first.
+{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"cache fetch failed: Not authenticated. Run 'capsule auth login' first."},"schema":1}

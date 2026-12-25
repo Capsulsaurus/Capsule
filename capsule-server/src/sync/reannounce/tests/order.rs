@@ -26,9 +26,8 @@ async fn take(server: &Server, asset: &Asset, record: &[u8]) -> FeedPosition {
         metadata: None,
         original: None,
         releases: None,
-        retention_until: core
-            .retention_until
-            .map(|until| until.parse().expect("an instant")),
+        retention_until: asked_until(&core, at()),
+        terms: alices_terms(),
         at: at(),
     };
     let outcome = server.index.apply_op(op).await.expect("decided");
@@ -49,6 +48,7 @@ async fn answer(server: &Server, asset: &Asset, record: &[u8], position: FeedPos
         manifest_hash: Some(hash_bytes(record)),
         sync_seq: Some(position.owner),
         album_seq: Some(position.album),
+        terms: (signed == Action::Delete).then(alices_terms),
     };
     let owner = OwnerId::new(alice().to_string());
     let ledger = &server.ledger;

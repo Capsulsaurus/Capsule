@@ -26,7 +26,9 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use super::bundle_blobs;
-use crate::recovery::{RecoveryClient, RecoveryError};
+use crate::net::admission::{RequestClass, as_class};
+use crate::recovery::{EscrowedAlbumKeys, RecoveryClient, RecoveryError};
+use crate::staged::HeldBlobs;
 use crate::verify::{AssetQuery, StorageVerifyClient, VerifyError};
 
 /// The album key escrows a device has to store before it pushes, sealed, and the albums it
@@ -49,14 +51,23 @@ impl SealedEscrows {
     /// Any [`LifecycleError`] of sealing an album's keys.
     pub fn plan(
         workspace: &Workspace,
-        held: &BTreeMap<Uuid, Vec<u8>>,
+        held: &BTreeMap<Uuid, EscrowedAlbumKeys>,
     ) -> Result<Self, LifecycleError> {
-        let plan = workspace.plan_album_key_escrows(held)?;
+        let sealed = held
+            .iter()
+            .map(|(album_id, escrowed)| (*album_id, escrowed.blob.clone()))
+            .collect();
+        let plan = workspace.plan_album_key_escrows(&sealed)?;
         Ok(Self {
             to_store: plan
                 .to_store
                 .into_iter()
-                .map(|album_id| Ok((album_id, workspace.album_key_escrow(&album_id)?)))
+                .map(|album_id| {
+                    let at = held.get(&album_id).map_or(0, |held| held.generation);
+                    let next = workspace.next_album_generation(&album_id, at)?;
+                    let escrow = workspace.sign_album_key_escrow(&album_id, next)?;
+                    Ok((album_id, escrow))
+                })
                 .collect::<Result<_, LifecycleError>>()?,
             current: plan.current,
             uncovered: plan.uncovered,
@@ -77,7 +88,8 @@ pub struct AlbumKeyEscrows {
 
 /// Bring the server's album key escrows (#741) level with this device: list what the account
 /// holds (`GET /v1/auth/escrow/albums`), have `seal` plan and seal what is missing
-/// ([`SealedEscrows::plan`]), and store it (`PUT /v1/auth/escrow/albums/{album_id}`). An escrow
+/// ([`SealedEscrows::plan`]), and store it (`PUT /v1/auth/escrow/albums/{album_id}`). When another
+/// device stored first, what it stored is read and planned against again. An escrow
 /// is never shrunk: one that holds epochs this device lacks is left alone, and one that
 /// disagrees with it is left alone and the album reported uncovered.
 ///
@@ -92,44 +104,72 @@ pub struct AlbumKeyEscrows {
 #[instrument(skip_all)]
 pub async fn escrow_album_keys<E: From<RecoveryError>>(
     recovery: &RecoveryClient,
-    seal: impl FnOnce(&BTreeMap<Uuid, Vec<u8>>) -> Result<SealedEscrows, E>,
+    mut seal: impl FnMut(&BTreeMap<Uuid, EscrowedAlbumKeys>) -> Result<SealedEscrows, E>,
 ) -> Result<AlbumKeyEscrows, E> {
-    let held: BTreeMap<Uuid, Vec<u8>> = recovery
-        .list_album_keys()
-        .await?
-        .into_iter()
-        .map(|escrowed| (escrowed.album_id, escrowed.blob))
-        .collect();
-    let sealed = seal(&held)?;
-    let mut outcome = AlbumKeyEscrows {
-        stored: 0,
-        uncovered: sealed.uncovered.into_iter().collect(),
-    };
+    let mut stored = 0;
+    for attempt in 1.. {
+        let held: BTreeMap<Uuid, EscrowedAlbumKeys> = recovery
+            .list_album_keys()
+            .await?
+            .into_iter()
+            .map(|escrowed| (escrowed.album_id, escrowed))
+            .collect();
+        let sealed = seal(&held)?;
+        match store_sealed(recovery, sealed, &mut stored).await {
+            Ok(outcome) => {
+                tracing::info!(
+                    escrowed = held.len(),
+                    stored = outcome.stored,
+                    uncovered = outcome.uncovered.len(),
+                    "album keys: the server's album key escrows are brought level"
+                );
+                return Ok(outcome);
+            }
+            Err(error @ RecoveryError::GenerationConflict { .. }) if attempt < STORE_ATTEMPTS => {
+                tracing::info!(%error, attempt, "album keys: another device stored first; reading again");
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    unreachable!("the last attempt returns")
+}
+
+/// How often [`escrow_album_keys`] reads and plans again before it reports that other devices
+/// keep storing first.
+const STORE_ATTEMPTS: u32 = 3;
+
+/// Store every escrow of `sealed`, adding to `stored`.
+async fn store_sealed(
+    recovery: &RecoveryClient,
+    sealed: SealedEscrows,
+    stored: &mut usize,
+) -> Result<AlbumKeyEscrows, RecoveryError> {
+    let mut uncovered: HashSet<Uuid> = sealed.uncovered.into_iter().collect();
     for (album_id, blob) in &sealed.to_store {
         match recovery.store_album_keys(*album_id, blob).await {
-            Ok(stored) => {
-                outcome.stored += 1;
+            Ok(answer) => {
+                *stored += 1;
                 tracing::info!(
                     %album_id,
-                    replaced = stored.replaced,
+                    replaced = answer.replaced,
                     "album keys: the album's key escrow is current on the server"
                 );
             }
             Err(error @ RecoveryError::AlbumKeysFull { .. }) => {
                 tracing::warn!(%album_id, %error, "album keys: the account's escrows are full");
-                outcome.uncovered.insert(*album_id);
+                uncovered.insert(*album_id);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         }
     }
-    tracing::info!(
-        escrowed = held.len(),
-        stored = outcome.stored,
+    tracing::debug!(
         current = sealed.current,
-        uncovered = outcome.uncovered.len(),
-        "album keys: the server's album key escrows are brought level"
+        "album keys: the others were covered already"
     );
-    Ok(outcome)
+    Ok(AlbumKeyEscrows {
+        stored: *stored,
+        uncovered,
+    })
 }
 
 /// Why a server's attestation keys could not be used.
@@ -215,9 +255,9 @@ pub async fn pinned_attestation_keys(
 pub async fn held_blobs(
     verify: &StorageVerifyClient,
     bundles: &[UploadBundle],
-) -> Result<HashSet<String>, VerifyError> {
+) -> Result<HeldBlobs, VerifyError> {
     if bundles.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(HeldBlobs::default());
     }
     let queries: Vec<AssetQuery> = bundles
         .iter()
@@ -229,17 +269,14 @@ pub async fn held_blobs(
                 .collect(),
         })
         .collect();
-    let held: HashSet<String> = verify
-        .verify(&queries, false)
-        .await?
-        .iter()
-        .flat_map(|verdict| &verdict.blobs)
-        .filter(|blob| blob.safely_stored())
-        .map(|blob| blob.hash.to_hex())
-        .collect();
+    let mut held = HeldBlobs::default();
+    for verdict in as_class(RequestClass::Index, verify.verify(&queries, false)).await? {
+        let stored = verdict.blobs.iter().filter(|blob| blob.safely_stored());
+        held.insert(verdict.asset_id, stored.map(|blob| blob.hash.to_hex()));
+    }
     tracing::info!(
         asked = queries.iter().map(|q| q.blob_hashes.len()).sum::<usize>(),
-        held = held.len(),
+        held = held.everything().len(),
         "push: server truth read off the storage verdicts"
     );
     Ok(held)

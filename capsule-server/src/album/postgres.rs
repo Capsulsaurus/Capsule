@@ -2,7 +2,8 @@
 //!
 //! # One table, two kinds of critical section
 //!
-//! `albums` holds one row per provisioned album. **Provisioning** is decided by the primary key:
+//! `albums` holds one row per provisioned album, and `owner_default_albums` the one each owner's
+//! imports go to, once they chose one. Its foreign key keeps that album. **Provisioning** is decided by the primary key:
 //! `INSERT … ON CONFLICT DO NOTHING` either binds the id or writes nothing, and a conflict is
 //! answered from the row that won. That row cannot vanish between the two statements — nothing
 //! deletes an album — so the read after a conflict is reading a settled fact rather than racing.
@@ -37,7 +38,8 @@ const PORT: Port = Port {
 };
 
 /// The columns every read decodes, in one place so the two `SELECT`s cannot drift.
-const COLUMNS: &str = "owner_id, protocol_version, created_at, upgrade_intent, upgrade_received_at";
+const COLUMNS: &str =
+    "owner_id, protocol_version, retention_secs, created_at, upgrade_intent, upgrade_received_at";
 
 /// The durable album store.
 #[derive(Debug, Clone)]
@@ -79,6 +81,7 @@ fn decode(album: &AlbumId, row: &QueryResult) -> Result<AlbumRecord, StoreError>
     let failed = PORT.failing("reading an album");
     let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
     let protocol_version: String = row.try_get("", "protocol_version").map_err(&failed)?;
+    let retention_secs: i64 = row.try_get("", "retention_secs").map_err(&failed)?;
     let created_at: i64 = row.try_get("", "created_at").map_err(&failed)?;
     let intent: Option<Vec<u8>> = row.try_get("", "upgrade_intent").map_err(&failed)?;
     let received_at: Option<i64> = row.try_get("", "upgrade_received_at").map_err(&failed)?;
@@ -102,6 +105,8 @@ fn decode(album: &AlbumId, row: &QueryResult) -> Result<AlbumRecord, StoreError>
         album_id: album.clone(),
         owner_id: OwnerId::new(owner_id),
         protocol_version,
+        retention_secs: u64::try_from(retention_secs)
+            .map_err(|_| PORT.undecodable(format!("{retention_secs} is not a retention window")))?,
         created_at: instant(created_at)?,
         upgrade,
     })
@@ -206,8 +211,8 @@ impl AlbumStore for PostgresAlbums {
                     DbBackend::Postgres,
                     "INSERT INTO albums \
                        (album_id, owner_id, protocol_version, created_at, upgrade_intent, \
-                        upgrade_received_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6) \
+                        upgrade_received_at, retention_secs) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7) \
                      ON CONFLICT (album_id) DO NOTHING",
                     [
                         Value::from(record.album_id.as_str().to_owned()),
@@ -216,6 +221,7 @@ impl AlbumStore for PostgresAlbums {
                         Value::from(to_micros(record.created_at)),
                         Value::from(intent),
                         Value::from(received_at),
+                        Value::from(i64::try_from(record.retention_secs).unwrap_or(i64::MAX)),
                     ],
                 ))
                 .await
@@ -334,6 +340,47 @@ impl AlbumStore for PostgresAlbums {
                 tracing::info!(%album, intent = %intent_id, "an album left upgrade quiescence");
             }
             Ok(UpgradeOutcome::Cleared(Box::new(record)))
+        })
+    }
+
+    fn default_of<'a>(&'a self, owner: &'a OwnerId) -> StoreFuture<'a, Option<AlbumId>> {
+        Box::pin(async move {
+            let failed = PORT.failing("reading an owner's default album");
+            let row = self
+                .connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT album_id FROM owner_default_albums WHERE owner_id = $1",
+                    [Value::from(owner.as_str().to_owned())],
+                ))
+                .await
+                .map_err(&failed)?;
+            let album: Option<String> = row
+                .map(|row| row.try_get("", "album_id"))
+                .transpose()
+                .map_err(&failed)?;
+            Ok(album.map(AlbumId::new))
+        })
+    }
+
+    fn set_default<'a>(&'a self, owner: &'a OwnerId, album: &'a AlbumId) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            // Read and written by one statement, so the album is the owner's as it is written.
+            let written = self
+                .connection
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO owner_default_albums (owner_id, album_id) \
+                     SELECT owner_id, album_id FROM albums WHERE album_id = $2 AND owner_id = $1 \
+                     ON CONFLICT (owner_id) DO UPDATE SET album_id = EXCLUDED.album_id",
+                    [
+                        Value::from(owner.as_str().to_owned()),
+                        Value::from(album.as_str().to_owned()),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("pointing an owner at a default album"))?;
+            Ok(written.rows_affected() == 1)
         })
     }
 }

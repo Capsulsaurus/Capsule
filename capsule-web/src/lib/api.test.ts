@@ -26,7 +26,6 @@ import {
     profileLabel,
     profileSubtitle,
     refreshAccessToken,
-    register,
     updateProfile,
     verifyTotpLogin,
 } from './api';
@@ -113,7 +112,6 @@ describe('one HTTP stack', () => {
         const credentials = { email: 'a@example.test', password: 'pw' };
         await refreshAccessToken();
         await login(credentials);
-        await register(credentials);
         await verifyTotpLogin('mfa-token', '123456');
         await completeOidcLogin({
             state: 's',
@@ -123,7 +121,6 @@ describe('one HTTP stack', () => {
         expect(sent.map(({ method, url }) => `${method} ${url}`)).toEqual([
             'POST /v1/auth/refresh',
             'POST /v1/auth/login',
-            'POST /v1/auth/register',
             'POST /v1/auth/login/verify-totp',
             'POST /v1/auth/oidc/callback',
         ]);

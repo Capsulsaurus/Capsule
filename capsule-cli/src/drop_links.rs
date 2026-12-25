@@ -17,7 +17,7 @@ use tracing::instrument;
 use crate::i18n::error_message;
 use crate::remote::{self, RemoteConfig, RemoteError};
 use crate::session::SessionStore;
-use crate::share::{self, ShareCommandError, normalize_expiry};
+use crate::share::{self, ShareCommandError, normalize_expiry, without_fragment};
 
 /// What `capsule drop link create` provisioned.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -71,7 +71,8 @@ pub enum DropLinkCommandError {
     /// `--expires-at` is malformed or past.
     #[error(transparent)]
     Expiry(ShareCommandError),
-    /// The revoke argument is not 32 lowercase hex characters.
+    /// The revoke argument is not 32 lowercase hex characters. It is kept without what follows a
+    /// `#`: a whole link typed here has its secret there.
     #[error("{0:?} is not an upload link's opaque id")]
     InvalidOpaqueId(String),
     /// The library could not mint the link.
@@ -168,14 +169,14 @@ pub async fn list(
 ///
 /// [`DropLinkCommandError::InvalidOpaqueId`] before any request, else what the session or the
 /// server answered.
-#[instrument(skip(store))]
+#[instrument(skip_all)]
 pub async fn revoke(
     remote: &RemoteConfig,
     store: &SessionStore,
     opaque_id: &str,
 ) -> Result<String, DropLinkCommandError> {
     let link = UploadLinkId::from_hex(opaque_id.trim())
-        .ok_or_else(|| DropLinkCommandError::InvalidOpaqueId(opaque_id.to_owned()))?;
+        .ok_or_else(|| DropLinkCommandError::InvalidOpaqueId(without_fragment(opaque_id)))?;
     with_client(remote, store, async |client| client.revoke(link).await).await?;
     Ok(link.to_hex())
 }

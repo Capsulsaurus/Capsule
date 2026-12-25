@@ -16,7 +16,7 @@ use super::{
     ChainReport, LedgerEntry, LedgerEvent, LedgerHead, LedgerScan, verify_chain, verify_links,
 };
 use crate::attestation::PublishedKey;
-use crate::index::OpAction;
+use crate::index::{DeleteTerms, OpAction};
 use crate::store::OwnerId;
 
 /// How a custody entry was resolved.
@@ -59,6 +59,8 @@ pub struct Custody {
     pub upload_user_id: String,
     /// The server's clock at the commit.
     pub received_at: String,
+    /// Whether a client re-announced the record rather than uploaded the blob.
+    pub reannounced: bool,
     /// What resolved it.
     pub resolution: Resolution,
     /// The position of the entry that resolved it.
@@ -167,6 +169,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                 manifest_sha256,
                 upload_user_id,
                 received_at,
+                reannounced,
                 ..
             } => {
                 open.entry(upload_id.as_str()).or_default().push(out.len());
@@ -180,6 +183,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
                     manifest_sha256: *manifest_sha256,
                     upload_user_id: upload_user_id.clone(),
                     received_at: received_at.clone(),
+                    reannounced: *reannounced,
                     resolution: Resolution::Unresolved,
                     resolved_at: None,
                 });
@@ -234,6 +238,8 @@ pub struct Lifecycle {
     pub album_seq: Option<u64>,
     /// The ledger position of the entry that recorded them.
     pub answered_at: Option<u64>,
+    /// What a `delete`'s retention window was judged with.
+    pub terms: Option<DeleteTerms>,
     /// The server's clock when the first entry was written: when the op was accepted.
     pub recorded_at: String,
     /// For a retention purge ([`PURGE`]), whether a [`PURGED`] entry confirmed the index applied
@@ -257,6 +263,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
             manifest_hash,
             sync_seq,
             album_seq,
+            terms,
         } = &entry.core.event
         else {
             continue;
@@ -291,6 +298,7 @@ pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<
             sync_seq: *sync_seq,
             album_seq: *album_seq,
             answered_at: sync_seq.map(|_| entry.core.seq),
+            terms: terms.clone(),
             recorded_at: entry.core.recorded_at.clone(),
             confirmed: false,
         });

@@ -5,6 +5,242 @@
   "schema": 1,
   "subcommands": [
     {
+      "about": "Make albums and put photos in them",
+      "name": "album",
+      "subcommands": [
+        {
+          "about": "Put photos in another album as well as the one they are in",
+          "args": [
+            {
+              "help": "The album to put them in",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "The photo to put in it (repeatable)",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Put photos in another album as well as the one they are in\n\nThe library and the server keep one original. The photo's caption, labels and rating start the same in the new album and are edited there on their own, and people who see one of the albums are not told of the other. `capsule push` sends the change.",
+          "name": "add"
+        },
+        {
+          "about": "Make an album",
+          "args": [
+            {
+              "help": "Its name",
+              "id": "name",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "help": "How many days the album keeps deleted photos, unless a delete says otherwise. At least 30, which is the default. It cannot be changed later",
+              "id": "keep_deleted_days",
+              "long": "keep-deleted-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "create"
+        },
+        {
+          "about": "Show the album that new photos go to, or choose one",
+          "args": [
+            {
+              "help": "The album to send new photos to from now on",
+              "id": "set",
+              "long": "set",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show the album that new photos go to, or choose one\n\nThe choice is kept on your server and followed by every device after its next sync, so choosing needs you to be signed in. It gives nobody access to anything.",
+          "name": "default"
+        },
+        {
+          "about": "Move photos to another album",
+          "args": [
+            {
+              "help": "The album to move them to",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "The photo to move (repeatable)",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Move photos to another album\n\nThe photo gets a place in the new album and then leaves the one it was in, and the stack it was in there. The people in the old album are told that it left, and not where to. Nothing is uploaded again. Run it again if it was interrupted.",
+          "name": "move"
+        }
+      ]
+    },
+    {
       "about": "Authentication commands",
       "name": "auth",
       "subcommands": [
@@ -36,6 +272,52 @@
           "name": "activity"
         },
         {
+          "about": "End your account for good, when you cannot take it back from somebody who has its keys",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "End your account for good, when you cannot take it back from somebody who has its keys\n\nFor when a device was taken and you no longer have the recovery secret. With the secret, use 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing new from the account afterwards. You can still read, export and delete what it holds. Nothing takes this back.",
+          "name": "end-account"
+        },
+        {
           "about": "Set up recovery for a library: bind it to the signed-in account and store its recovery backup under a new recovery secret",
           "args": [
             {
@@ -60,9 +342,36 @@
               "takes_value": false
             },
             {
-              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working",
+              "help": "Replace the account's existing recovery backup; the previous recovery secret stops working seven days later, or at once with --current-secret",
               "id": "replace",
               "long": "replace",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --replace, prompt for the current recovery secret, so that the new one takes effect at once",
+              "id": "current_secret",
+              "long": "current-secret",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the current recovery secret from the next line of stdin instead of prompting",
+              "id": "current_secret_stdin",
+              "long": "current-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON line per step on stdout: first `secret`, with the new `recovery_secret`, which is never shown again. Save it, then write it back as the next line of stdin. The last line is `stored`. Without a terminal the secret is read back from stdin with or without this",
+              "id": "json",
+              "long": "json",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -117,6 +426,15 @@
               "help": "With --oidc, sign in from another device: print an address and a code instead of using a browser here",
               "id": "device",
               "long": "device",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the authenticator code from the next line of stdin instead of prompting, when the account asks for one",
+              "id": "code_stdin",
+              "long": "code-stdin",
               "positional": false,
               "repeatable": false,
               "required": false,
@@ -208,6 +526,18 @@
               ]
             },
             {
+              "help": "Recover from this recovery kit, or its printed part typed into a file, with no server",
+              "id": "kit",
+              "long": "kit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
               "help": "Read the recovery secret from the first line of stdin instead of prompting",
               "id": "recovery_secret_stdin",
               "long": "recovery-secret-stdin",
@@ -224,13 +554,156 @@
               "repeatable": false,
               "required": false,
               "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: this device's new id",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "recover"
         },
         {
-          "about": "Create a Capsule account and sign in",
+          "about": "Show how the account's recovery backup stands, or stop a change to it",
           "args": [
+            {
+              "help": "Path to the Capsule library, to compare the backup with the one it last saw",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Stop the change that waits, and keep the current recovery secret",
+              "id": "cancel",
+              "long": "cancel",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Check that you still have the recovery secret, on this device and without sending it",
+              "id": "check",
+              "long": "check",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Store the backup again from this library's copy, on a server that lost it",
+              "id": "restore",
+              "long": "restore",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --cancel or --check, read the recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: the backup in force, how it differs from the one this library last saw, and the seconds until a change takes effect",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show how the account's recovery backup stands, or stop a change to it\n\nA new recovery secret stored without the current one waits seven days. Every sync says so, and --cancel stops it with the current secret.",
+          "name": "recovery"
+        },
+        {
+          "about": "Write a recovery kit: your account's recovery backup, for you to keep",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Where to write the kit; the file must not exist",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout, with the part to print",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Write a recovery kit: your account's recovery backup, for you to keep\n\nThe kit replaces the server's copy if the server is lost. It opens nothing without the recovery secret, so keep the two apart. The command also prints a short part to put on paper, which brings the account back without its album keys.",
+          "name": "recovery-kit"
+        },
+        {
+          "about": "Create a Capsule account for a library and sign in",
+          "args": [
+            {
+              "help": "Path to the Capsule library the account is for",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
             {
               "help": "Account email (prompted when omitted)",
               "id": "email",
@@ -251,9 +724,83 @@
               "repeatable": false,
               "required": false,
               "takes_value": false
+            },
+            {
+              "help": "Read the library passphrase from the next line of stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; prompts and progress go to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
+          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.",
           "name": "register"
+        },
+        {
+          "about": "Replace the account's keys, after somebody copied or took one of your devices",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from the next line of stdin instead of prompting",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Replace the account's keys, after somebody copied or took one of your devices\n\nEvery other device is removed from the account and signed out, and its copy of the keys opens nothing that is stored from then on. Photos it could already read stay readable to it. Push what your other devices hold first: they come back only with 'capsule auth recover', into a new library. The recovery secret stays the same. A run that stops is finished by running it again.",
+          "name": "rotate-keys"
         },
         {
           "about": "Show authentication status",
@@ -269,6 +816,235 @@
             }
           ],
           "name": "status"
+        },
+        {
+          "about": "Turn two-factor authentication with an authenticator app on or off",
+          "name": "two-factor",
+          "subcommands": [
+            {
+              "about": "Remove the authenticator app. Needs a code from it",
+              "args": [
+                {
+                  "help": "Read the authenticator code from stdin instead of prompting",
+                  "id": "code_stdin",
+                  "long": "code-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print the outcome as one JSON document on stdout",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "disable"
+            },
+            {
+              "about": "Add an authenticator app: every sign-in then asks for a code from it",
+              "args": [
+                {
+                  "help": "Print one JSON line per step on stdout: `enrollment` with the `provisioning_uri`, then `enabled` once the code on the next line of stdin was right",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "long_about": "Add an authenticator app: every sign-in then asks for a code from it\n\nPrints an address for the app, and reads the first code it shows: from a prompt, or without a terminal from the next line of stdin.",
+              "name": "enable"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "about": "Write a library to one encrypted file, check such a file, and restore from it",
+      "name": "backup",
+      "subcommands": [
+        {
+          "about": "Write every photo of a library, with its keys and history, to one file that only your recovery secret opens. Takes the recovery secret in force, and writes nothing when an original is not on this device",
+          "args": [
+            {
+              "help": "The backup file",
+              "id": "file",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from stdin, on the line after the library passphrase when that is read from there too",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "export"
+        },
+        {
+          "about": "Say what restoring a backup file would add to a library, and with --commit add it. A photo the library already holds is never changed",
+          "args": [
+            {
+              "help": "The backup file",
+              "id": "file",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from stdin, on the line after the library passphrase when that is read from there too",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Write the photos. Without this flag nothing is changed",
+              "id": "commit",
+              "long": "commit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "restore"
+        },
+        {
+          "about": "Check that a backup file is whole and that every original in it decrypts. Changes nothing",
+          "args": [
+            {
+              "help": "The backup file",
+              "id": "file",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the recovery secret from stdin, on the line after the library passphrase when that is read from there too",
+              "id": "recovery_secret_stdin",
+              "long": "recovery-secret-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "verify"
         }
       ]
     },
@@ -355,6 +1131,139 @@
               "repeatable": false,
               "required": false,
               "takes_value": false
+            },
+            {
+              "help": "Fetch over a metered or data-saving connection without being asked. Without it a terminal asks, and a run with no terminal fetches nothing and says so",
+              "id": "spend_data",
+              "long": "spend-data",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
+              "id": "path_cost",
+              "long": "path-cost",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Bulk transfer is acceptable",
+                  "name": "unmetered"
+                },
+                {
+                  "help": "A byte-counted link: the preview and original tiers wait",
+                  "name": "metered"
+                },
+                {
+                  "help": "The OS data saver is on: the preview and original tiers wait",
+                  "name": "constrained"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "The interface the path runs over",
+              "id": "path_interface",
+              "long": "path-interface",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Ethernet or another wired link",
+                  "name": "wired"
+                },
+                {
+                  "help": "Wi-Fi",
+                  "name": "wifi"
+                },
+                {
+                  "help": "A cellular radio",
+                  "name": "cellular"
+                },
+                {
+                  "help": "Anything else, or unknown",
+                  "name": "other"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "INTERFACE"
+              ]
+            },
+            {
+              "help": "The power source; `low-power` holds the preview and original tiers back",
+              "id": "power",
+              "long": "power",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "On external power",
+                  "name": "external"
+                },
+                {
+                  "help": "On battery",
+                  "name": "battery"
+                },
+                {
+                  "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+                  "name": "low-power"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "POWER"
+              ]
+            },
+            {
+              "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+              "id": "thermal",
+              "long": "thermal",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No thermal pressure",
+                  "name": "nominal"
+                },
+                {
+                  "help": "Slightly elevated",
+                  "name": "fair"
+                },
+                {
+                  "help": "High: the bulk tiers wait, on one session",
+                  "name": "serious"
+                },
+                {
+                  "help": "Critical: nothing is sent",
+                  "name": "critical"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "STATE"
+              ]
+            },
+            {
+              "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+              "id": "background_deadline",
+              "long": "background-deadline",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
             }
           ],
           "name": "fetch"
@@ -500,6 +1409,119 @@
       ]
     },
     {
+      "about": "Make sure that the people you share with are who they seem to be",
+      "name": "contact",
+      "subcommands": [
+        {
+          "about": "Show the safety number you and another person have in common, and whether you compared it",
+          "args": [
+            {
+              "help": "The other account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show the safety number you and another person have in common, and whether you compared it\n\nWorks for people you share an album with.",
+          "name": "show"
+        },
+        {
+          "about": "Confirm another person's key with the safety number they read to you",
+          "args": [
+            {
+              "help": "The other account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "The safety number the other person sees, in quotes or without spaces",
+              "id": "number",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "NUMBER"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Confirm another person's key with the safety number they read to you\n\nCompare in person or on a call, never through the server you both use. From then on this library refuses any other key of theirs until you compare again.",
+          "name": "verify"
+        }
+      ]
+    },
+    {
       "about": "Review a local library: flag assets, filter by flag, sweep rejects to trash",
       "args": [
         {
@@ -595,10 +1617,7 @@
           "takes_value": false
         },
         {
-          "default_values": [
-            "30"
-          ],
-          "help": "Retention window, in days, the sweep's soft delete stamps",
+          "help": "Retention window, in days, the sweep's soft delete stamps. Without it, each album's own: 30 days, or what the album was made with",
           "id": "retain_days",
           "long": "retain-days",
           "positional": false,
@@ -608,6 +1627,15 @@
           "value_names": [
             "DAYS"
           ]
+        },
+        {
+          "help": "Print the run as one JSON document on stdout: how many flags were written, the assets under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "cull"
@@ -638,9 +1666,349 @@
           "value_names": [
             "PATH"
           ]
+        },
+        {
+          "help": "Print the outcome as one JSON document on stdout; the steps go to stderr",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "demo"
+    },
+    {
+      "about": "Add, list and remove the devices of this account",
+      "name": "device",
+      "subcommands": [
+        {
+          "about": "Add another device to this account, from one that has the library",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Add another device to this account, from one that has the library\n\nShows a code to enter on the other device with 'capsule device join'. Then both devices show a safety code: compare them before you confirm. The new device gets the account's keys and can do all that this one can.",
+          "name": "add"
+        },
+        {
+          "about": "Make this machine a device of the signed-in account, with the code another device shows",
+          "args": [
+            {
+              "help": "The code 'capsule device add' shows, long or eight digits",
+              "id": "code",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "CODE"
+              ]
+            },
+            {
+              "help": "Where to create the library: a path that does not exist, or an empty directory",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the new library's passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print each step as one JSON document per line, and read the safety code the other device shows from the next line of stdin",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "join"
+        },
+        {
+          "about": "List the account's devices, removed ones included",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the devices as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Remove a device from the account",
+          "args": [
+            {
+              "help": "The device's id, from 'capsule device list'",
+              "id": "device_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DEVICE_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; needs `--yes`",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Remove a device from the account\n\nFrom then on the server refuses what it uploads. For a device you still have, or that is broken. It does not lock out somebody who took or copied the device: for that, run 'capsule auth rotate-keys'.",
+          "name": "remove"
+        }
+      ]
+    },
+    {
+      "about": "Print what the client is doing, for developers: the path it sees, what waits on it and why, each server's protocol window, and what was transferred. Sends nothing",
+      "args": [
+        {
+          "help": "Read the server's public record first, so its protocol window is shown",
+          "id": "ask_server",
+          "long": "ask-server",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
+          "id": "path_cost",
+          "long": "path-cost",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "Bulk transfer is acceptable",
+              "name": "unmetered"
+            },
+            {
+              "help": "A byte-counted link: the preview and original tiers wait",
+              "name": "metered"
+            },
+            {
+              "help": "The OS data saver is on: the preview and original tiers wait",
+              "name": "constrained"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "COST"
+          ]
+        },
+        {
+          "help": "The interface the path runs over",
+          "id": "path_interface",
+          "long": "path-interface",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "Ethernet or another wired link",
+              "name": "wired"
+            },
+            {
+              "help": "Wi-Fi",
+              "name": "wifi"
+            },
+            {
+              "help": "A cellular radio",
+              "name": "cellular"
+            },
+            {
+              "help": "Anything else, or unknown",
+              "name": "other"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "INTERFACE"
+          ]
+        },
+        {
+          "help": "The power source; `low-power` holds the preview and original tiers back",
+          "id": "power",
+          "long": "power",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "On external power",
+              "name": "external"
+            },
+            {
+              "help": "On battery",
+              "name": "battery"
+            },
+            {
+              "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+              "name": "low-power"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "POWER"
+          ]
+        },
+        {
+          "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+          "id": "thermal",
+          "long": "thermal",
+          "positional": false,
+          "possible_values": [
+            {
+              "help": "No thermal pressure",
+              "name": "nominal"
+            },
+            {
+              "help": "Slightly elevated",
+              "name": "fair"
+            },
+            {
+              "help": "High: the bulk tiers wait, on one session",
+              "name": "serious"
+            },
+            {
+              "help": "Critical: nothing is sent",
+              "name": "critical"
+            }
+          ],
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "STATE"
+          ]
+        },
+        {
+          "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+          "id": "background_deadline",
+          "long": "background-deadline",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "SECONDS"
+          ]
+        },
+        {
+          "help": "Print the snapshot as one JSON document on stdout",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "name": "diagnostics"
     },
     {
       "about": "Print the address of the documentation for this version of Capsule",
@@ -658,9 +2026,134 @@
       "name": "docs"
     },
     {
+      "about": "Say what is wrong with a library and its account, who has to act on it and what to run. Repairs nothing. Exits 0 when nothing needs anybody, 1 on a finding, 2 when it was called wrongly, and 3 when nothing was found but a check could not run or was cut short",
+      "args": [
+        {
+          "help": "Path to the Capsule library",
+          "id": "library",
+          "long": "library",
+          "positional": false,
+          "repeatable": false,
+          "required": true,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Also hash originals against their signed digests until the budget is spent, and compare capture times with the originals' own",
+          "id": "deep",
+          "long": "deep",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "The most bytes of originals `--deep` hashes (default 1 GiB)",
+          "id": "budget",
+          "long": "budget",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "BYTES"
+          ]
+        },
+        {
+          "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+          "id": "passphrase_stdin",
+          "long": "passphrase-stdin",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the report as one JSON document on stdout: each check with its status and counts, each finding with its code, class, subject, evidence and command, and whether every check completed",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "name": "doctor"
+    },
+    {
       "about": "Take files from people without an account, through upload links",
       "name": "drop",
       "subcommands": [
+        {
+          "about": "Accept files people sent you: each becomes an asset of an album, which every member of the album can open, and is pushed. One cut short is finished by running it again",
+          "args": [
+            {
+              "help": "The files' ids, from 'capsule drop list'",
+              "id": "drops",
+              "positional": true,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DROP_ID"
+              ]
+            },
+            {
+              "help": "Accept everything that waits",
+              "id": "all",
+              "long": "all",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library to add them to",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "The album they go into. Without it, the one `capsule album default` shows",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: under `drops`, the asset each file became, whether it reached the server, and why one failed",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "adopt"
+        },
         {
           "about": "Issue, list and revoke the links people upload through",
           "name": "link",
@@ -818,6 +2311,239 @@
               "name": "revoke"
             }
           ]
+        },
+        {
+          "about": "List the files people sent you that wait for you to accept them, oldest first",
+          "args": [
+            {
+              "help": "Path to the Capsule library whose keys open them",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: the files under `drops`, each with its id, its name, its type and size as its sender stated them, and whether it opens",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Delete files people sent you without accepting them. They are gone for good",
+          "args": [
+            {
+              "help": "The files' ids, from 'capsule drop list'",
+              "id": "drops",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DROP_ID"
+              ]
+            },
+            {
+              "help": "Delete them without asking",
+              "id": "yes",
+              "long": "yes",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: under `drops`, whether each was deleted",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "reject"
+        },
+        {
+          "about": "Send files through an upload link somebody gave you. They are encrypted on this device, and neither an account nor a library is needed",
+          "args": [
+            {
+              "help": "The whole link, with what follows the #",
+              "id": "url",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "help": "The files to send",
+              "id": "files",
+              "positional": true,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            },
+            {
+              "help": "Read the link's passphrase from stdin instead of prompting",
+              "id": "link_passphrase_stdin",
+              "long": "link-passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print one JSON document on stdout: the link's id and, under `files`, whether each was sent",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "send"
+        }
+      ]
+    },
+    {
+      "about": "Find photos that are stored more than once, and keep one of each",
+      "name": "duplicates",
+      "subcommands": [
+        {
+          "about": "List the photos that are stored more than once",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List the photos that are stored more than once\n\nOnly copies of the same file are listed, never photos that look alike.",
+          "name": "list"
+        },
+        {
+          "about": "Keep one copy of a photo and put the others in the trash",
+          "args": [
+            {
+              "help": "The copy to keep",
+              "id": "keep",
+              "long": "keep",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "The copy to remove (repeatable). Without it, all the others are",
+              "id": "remove",
+              "long": "remove",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "How many days the removed copies can be restored. Without it, as many as each album keeps deleted photos",
+              "id": "retain_days",
+              "long": "retain-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Keep one copy of a photo and put the others in the trash\n\nThe copy you keep takes the labels of the others, their highest rating and their earliest date, and a caption or place if it has none. It is put in every album the others were in, so the people in one of those albums see what was written in another.",
+          "name": "merge"
         }
       ]
     },
@@ -825,6 +2551,74 @@
       "about": "Correct an asset's capture time or location; the original's value is always kept",
       "name": "edit",
       "subcommands": [
+        {
+          "about": "Replace an asset's caption",
+          "args": [
+            {
+              "help": "The caption",
+              "id": "text",
+              "positional": true,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "The asset: its id, or a prefix of at least 8 hex characters of its content hash",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET"
+              ]
+            },
+            {
+              "help": "Take the caption away",
+              "id": "clear",
+              "long": "clear",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "caption"
+        },
         {
           "about": "Correct an asset's capture time; the original's capture time is kept beside it",
           "args": [
@@ -979,6 +2773,1052 @@
             }
           ],
           "name": "location"
+        },
+        {
+          "about": "Give an asset 0 to 5 stars",
+          "args": [
+            {
+              "help": "How many stars; 0 for none",
+              "id": "stars",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "STARS"
+              ]
+            },
+            {
+              "help": "The asset: its id, or a prefix of at least 8 hex characters of its content hash",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "rating"
+        }
+      ]
+    },
+    {
+      "about": "Leave with your photos: write them and their metadata as ordinary files or archives",
+      "name": "export",
+      "subcommands": [
+        {
+          "about": "Give up an export that was cut off. The files it finished stay",
+          "args": [
+            {
+              "help": "The job, as `capsule export list` prints it",
+              "id": "job",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "JOB_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "cancel"
+        },
+        {
+          "about": "List the exports that were cut off",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "list"
+        },
+        {
+          "about": "Go on with an export that was cut off",
+          "args": [
+            {
+              "help": "The job, as `capsule export list` prints it",
+              "id": "job",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "JOB_ID"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
+              "help": "Fetch nothing: an original that is not on this device is left out and reported",
+              "id": "no_fetch",
+              "long": "no-fetch",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Fetch over a metered or data-saving connection without being asked",
+              "id": "spend_data",
+              "long": "spend-data",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
+              "id": "path_cost",
+              "long": "path-cost",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Bulk transfer is acceptable",
+                  "name": "unmetered"
+                },
+                {
+                  "help": "A byte-counted link: the preview and original tiers wait",
+                  "name": "metered"
+                },
+                {
+                  "help": "The OS data saver is on: the preview and original tiers wait",
+                  "name": "constrained"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "The interface the path runs over",
+              "id": "path_interface",
+              "long": "path-interface",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Ethernet or another wired link",
+                  "name": "wired"
+                },
+                {
+                  "help": "Wi-Fi",
+                  "name": "wifi"
+                },
+                {
+                  "help": "A cellular radio",
+                  "name": "cellular"
+                },
+                {
+                  "help": "Anything else, or unknown",
+                  "name": "other"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "INTERFACE"
+              ]
+            },
+            {
+              "help": "The power source; `low-power` holds the preview and original tiers back",
+              "id": "power",
+              "long": "power",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "On external power",
+                  "name": "external"
+                },
+                {
+                  "help": "On battery",
+                  "name": "battery"
+                },
+                {
+                  "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+                  "name": "low-power"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "POWER"
+              ]
+            },
+            {
+              "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+              "id": "thermal",
+              "long": "thermal",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No thermal pressure",
+                  "name": "nominal"
+                },
+                {
+                  "help": "Slightly elevated",
+                  "name": "fair"
+                },
+                {
+                  "help": "High: the bulk tiers wait, on one session",
+                  "name": "serious"
+                },
+                {
+                  "help": "Critical: nothing is sent",
+                  "name": "critical"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "STATE"
+              ]
+            },
+            {
+              "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+              "id": "background_deadline",
+              "long": "background-deadline",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            }
+          ],
+          "name": "resume"
+        },
+        {
+          "about": "Write photos and their metadata as ordinary files. A run that is cut off can be resumed",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "The folder the export is written to, which is made when it is missing. A file that is in it is not written over. On a drive without hard links, as some exFAT ones, do not add files while the export runs",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DIR"
+              ]
+            },
+            {
+              "default_values": [
+                "share"
+              ],
+              "help": "What the options below start from",
+              "id": "preset",
+              "long": "preset",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "For somebody else: no imported file name, no labelled region, and a place to about a kilometre",
+                  "name": "share"
+                },
+                {
+                  "help": "For yourself: everything, with both kinds of sidecar, in one folder per album",
+                  "name": "archive"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PRESET"
+              ]
+            },
+            {
+              "help": "Export this asset (repeatable). The whole library when nothing is chosen",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Export the assets of this album (repeatable)",
+              "id": "album",
+              "long": "album",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ALBUM_ID"
+              ]
+            },
+            {
+              "help": "Export what this search finds",
+              "id": "search",
+              "long": "search",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "Export what was taken from this day on, as the clock there showed it",
+              "id": "from",
+              "long": "from",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DATE"
+              ]
+            },
+            {
+              "help": "Export what was taken up to and on this day",
+              "id": "to",
+              "long": "to",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DATE"
+              ]
+            },
+            {
+              "help": "Hidden photos too. Photos in the trash are never exported",
+              "id": "include_hidden",
+              "long": "include-hidden",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Use the time and the place as imported, without your corrections",
+              "id": "as_imported",
+              "long": "as-imported",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What photos are written as. Videos always leave as the original",
+              "id": "kind",
+              "long": "as",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The imported file, byte for byte, with everything the camera wrote into it",
+                  "name": "original"
+                },
+                {
+                  "help": "A JPEG that carries nothing but its colour profile",
+                  "name": "jpeg"
+                },
+                {
+                  "help": "The same as a PNG",
+                  "name": "png"
+                },
+                {
+                  "help": "The same as JPEG XL",
+                  "name": "jxl"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "KIND"
+              ]
+            },
+            {
+              "help": "The quality of a JPEG or JPEG XL [default: high]",
+              "id": "quality",
+              "long": "quality",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Small files",
+                  "name": "low"
+                },
+                {
+                  "help": "Good enough for a screen",
+                  "name": "medium"
+                },
+                {
+                  "help": "Hard to tell from the original",
+                  "name": "high"
+                },
+                {
+                  "help": "As good as the format gets",
+                  "name": "maximum"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "QUALITY"
+              ]
+            },
+            {
+              "help": "Make photos at most this long on the longer edge, in pixels",
+              "id": "long_edge",
+              "long": "long-edge",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Make photos at most this wide",
+              "id": "width",
+              "long": "width",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Make photos at most this high",
+              "id": "height",
+              "long": "height",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PIXELS"
+              ]
+            },
+            {
+              "help": "Leave out the clip of a Live Photo",
+              "id": "still_only",
+              "long": "still-only",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Export one photo of each stack, the one that stands for it",
+              "id": "primary_only",
+              "long": "primary-only",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "How files are named [default: original]",
+              "id": "names",
+              "long": "names",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The imported name, or the time the photo was taken where that name may not leave",
+                  "name": "original"
+                },
+                {
+                  "help": "The first line of the caption",
+                  "name": "title"
+                },
+                {
+                  "help": "`--prefix` and a number, oldest first",
+                  "name": "sequential"
+                },
+                {
+                  "help": "The asset id",
+                  "name": "id"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SCHEME"
+              ]
+            },
+            {
+              "default_values": [
+                "Photo-"
+              ],
+              "help": "What sequential names start with",
+              "id": "prefix",
+              "long": "prefix",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "Let the imported file names leave, whatever the preset",
+              "id": "keep_file_names",
+              "long": "keep-file-names",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "The folders files are put in",
+              "id": "folders",
+              "long": "folders",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Everything in one folder",
+                  "name": "none"
+                },
+                {
+                  "help": "One per album",
+                  "name": "album"
+                },
+                {
+                  "help": "`2024/06`",
+                  "name": "month"
+                },
+                {
+                  "help": "`2024-06-01`",
+                  "name": "day"
+                },
+                {
+                  "help": "The album, then `2024/06`",
+                  "name": "album-month"
+                },
+                {
+                  "help": "The album, then `2024-06-01`",
+                  "name": "album-day"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FOLDERS"
+              ]
+            },
+            {
+              "help": "The metadata files written beside each photo",
+              "id": "sidecars",
+              "long": "sidecars",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "None",
+                  "name": "none"
+                },
+                {
+                  "help": "XMP, which photo software reads",
+                  "name": "xmp"
+                },
+                {
+                  "help": "JSON",
+                  "name": "json"
+                },
+                {
+                  "help": "Both",
+                  "name": "both"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SIDECARS"
+              ]
+            },
+            {
+              "help": "Leave this out of the sidecars (repeatable)",
+              "id": "without",
+              "long": "without",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The caption",
+                  "name": "caption"
+                },
+                {
+                  "help": "The labels",
+                  "name": "labels"
+                },
+                {
+                  "help": "The rating",
+                  "name": "rating"
+                }
+              ],
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "FIELD"
+              ]
+            },
+            {
+              "help": "Let labelled regions leave, whatever the preset. They are what names a face",
+              "id": "with_regions",
+              "long": "with-regions",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "How much of the place leaves in sidecars. An original keeps what its camera wrote",
+              "id": "location",
+              "long": "location",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No place",
+                  "name": "strip"
+                },
+                {
+                  "help": "The place to about a kilometre",
+                  "name": "coarse"
+                },
+                {
+                  "help": "The place as recorded",
+                  "name": "full"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DETAIL"
+              ]
+            },
+            {
+              "help": "What the files are put in [default: zip, or folder for a single file]",
+              "id": "container",
+              "long": "container",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A folder, which must be empty",
+                  "name": "folder"
+                },
+                {
+                  "help": "ZIP archives",
+                  "name": "zip"
+                },
+                {
+                  "help": "Tar archives",
+                  "name": "tar"
+                },
+                {
+                  "help": "Tar archives compressed with gzip",
+                  "name": "tgz"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "CONTAINER"
+              ]
+            },
+            {
+              "default_values": [
+                "4GB"
+              ],
+              "help": "The most one archive holds, such as `2GB`, or `none`",
+              "id": "split",
+              "long": "split",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SIZE"
+              ]
+            },
+            {
+              "default_values": [
+                "capsule-export"
+              ],
+              "help": "What archives are called, before their number and extension",
+              "id": "archive_name",
+              "long": "archive-name",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "help": "Say what would be written and write nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "default_values": [
+                "plain"
+              ],
+              "help": "How progress is told on stderr",
+              "id": "progress",
+              "long": "progress",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "A sentence every few seconds",
+                  "name": "plain"
+                },
+                {
+                  "help": "One JSON event per line",
+                  "name": "json"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "HOW"
+              ]
+            },
+            {
+              "help": "Fetch nothing: an original that is not on this device is left out and reported",
+              "id": "no_fetch",
+              "long": "no-fetch",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Fetch over a metered or data-saving connection without being asked",
+              "id": "spend_data",
+              "long": "spend-data",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
+              "id": "path_cost",
+              "long": "path-cost",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Bulk transfer is acceptable",
+                  "name": "unmetered"
+                },
+                {
+                  "help": "A byte-counted link: the preview and original tiers wait",
+                  "name": "metered"
+                },
+                {
+                  "help": "The OS data saver is on: the preview and original tiers wait",
+                  "name": "constrained"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "The interface the path runs over",
+              "id": "path_interface",
+              "long": "path-interface",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "Ethernet or another wired link",
+                  "name": "wired"
+                },
+                {
+                  "help": "Wi-Fi",
+                  "name": "wifi"
+                },
+                {
+                  "help": "A cellular radio",
+                  "name": "cellular"
+                },
+                {
+                  "help": "Anything else, or unknown",
+                  "name": "other"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "INTERFACE"
+              ]
+            },
+            {
+              "help": "The power source; `low-power` holds the preview and original tiers back",
+              "id": "power",
+              "long": "power",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "On external power",
+                  "name": "external"
+                },
+                {
+                  "help": "On battery",
+                  "name": "battery"
+                },
+                {
+                  "help": "On battery in low-power mode: the bulk tiers wait, on one session",
+                  "name": "low-power"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "POWER"
+              ]
+            },
+            {
+              "help": "The thermal state; `serious` holds the preview and original tiers back, `critical` sends nothing",
+              "id": "thermal",
+              "long": "thermal",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "No thermal pressure",
+                  "name": "nominal"
+                },
+                {
+                  "help": "Slightly elevated",
+                  "name": "fair"
+                },
+                {
+                  "help": "High: the bulk tiers wait, on one session",
+                  "name": "serious"
+                },
+                {
+                  "help": "Critical: nothing is sent",
+                  "name": "critical"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "STATE"
+              ]
+            },
+            {
+              "help": "Run as a background task the OS ends this many seconds from now; under a minute holds the preview and original tiers back",
+              "id": "background_deadline",
+              "long": "background-deadline",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            }
+          ],
+          "name": "run"
         }
       ]
     },
@@ -1168,7 +4008,7 @@
       "about": "Import files into a local Capsule library",
       "args": [
         {
-          "help": "Source file or directory to import. Repeatable: a split Takeout export extracted into several folders is imported by naming every part in one run, so a media file and a sidecar that landed in different parts are still paired",
+          "help": "Source file or directory to import. Repeatable: a split Takeout export is imported by naming every part, or the folder that holds them, in one run, so a media file and a sidecar that landed in different parts are still paired",
           "id": "paths",
           "positional": true,
           "repeatable": true,
@@ -1185,7 +4025,7 @@
           "positional": false,
           "possible_values": [
             {
-              "help": "A Google Photos export produced by Google Takeout, extracted to disk",
+              "help": "A Google Photos export produced by Google Takeout: its .zip parts as downloaded, or the folders they were extracted to",
               "name": "takeout"
             }
           ],
@@ -1209,7 +4049,19 @@
           ]
         },
         {
-          "help": "Move files: delete each source once the server holds it, which needs `--push`. Without it every source is kept",
+          "help": "The album the files go into. Without it, the one `capsule album default` shows",
+          "id": "album",
+          "long": "album",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "ALBUM_ID"
+          ]
+        },
+        {
+          "help": "Move files: delete each source once the server holds it, which needs `--push` or `--stream`. Without it every source is kept",
           "id": "move",
           "long": "move",
           "positional": false,
@@ -1252,6 +4104,27 @@
           "repeatable": false,
           "required": false,
           "takes_value": false
+        },
+        {
+          "help": "Import one file at a time, upload it, and release its local original once the server confirms it holds the file, so the import never needs room for more than its largest file. Needs a signed-in session. A run that loses its connection pauses; the same command goes on from there",
+          "id": "stream",
+          "long": "stream",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Write every stage of every imported file to this new file, one JSON object per line: the asset, the stage, and microseconds since the run began. No file name is written",
+          "id": "stage_log",
+          "long": "stage-log",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "FILE"
+          ]
         },
         {
           "help": "Print the run as one JSON document on stdout: the totals, including how many originals arrived without derivatives and why, and each file's outcome. Not combined with `--push`; run `capsule push --json` for the push report",
@@ -1532,6 +4405,15 @@
               "value_names": [
                 "PATH"
               ]
+            },
+            {
+              "help": "Print the information as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "info"
@@ -1564,6 +4446,15 @@
               "value_names": [
                 "NAME"
               ]
+            },
+            {
+              "help": "Print the new library as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "init"
@@ -1718,6 +4609,15 @@
               "value_names": [
                 "PATH"
               ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "rebuild"
@@ -1731,6 +4631,15 @@
           "help": "Include assets the server has tombstoned (deleted) as well as live ones",
           "id": "include_deleted",
           "long": "include-deleted",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the assets as one JSON document on stdout, and the entries of the feed that are not settled",
+          "id": "json",
+          "long": "json",
           "positional": false,
           "repeatable": false,
           "required": false,
@@ -1752,9 +4661,541 @@
           "value_names": [
             "PATH"
           ]
+        },
+        {
+          "help": "Print the metadata as one JSON document on stdout",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
         }
       ],
       "name": "match"
+    },
+    {
+      "about": "Change recorded metadata of many assets at once",
+      "name": "metadata",
+      "subcommands": [
+        {
+          "about": "Correct the capture time of many assets as one batch; each original's time is kept beside it",
+          "name": "time",
+          "subcommands": [
+            {
+              "about": "Move every selected asset's time by the same amount, for a camera whose clock was wrong",
+              "args": [
+                {
+                  "help": "How much later, or earlier with a minus: '1h 30m', '-2h', '-1d'",
+                  "id": "by",
+                  "positional": true,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "DURATION"
+                  ]
+                },
+                {
+                  "help": "Correct this asset: its id, or a prefix of at least 8 hex characters of its content hash. Repeat for more",
+                  "id": "asset",
+                  "long": "asset",
+                  "positional": false,
+                  "repeatable": true,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "ASSET"
+                  ]
+                },
+                {
+                  "help": "Correct the assets of this album",
+                  "id": "album",
+                  "long": "album",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "ALBUM_ID"
+                  ]
+                },
+                {
+                  "help": "Correct the assets whose clock showed this time or later (2021-07-04 or 2021-07-04T18:30)",
+                  "id": "from",
+                  "long": "from",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "TIME"
+                  ]
+                },
+                {
+                  "help": "Correct the assets whose clock showed a time before this one",
+                  "id": "to",
+                  "long": "to",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "TIME"
+                  ]
+                },
+                {
+                  "help": "Print each asset's time before and after, and write nothing",
+                  "id": "dry_run",
+                  "long": "dry-run",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Path to the Capsule library",
+                  "id": "library",
+                  "long": "library",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "PATH"
+                  ]
+                },
+                {
+                  "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+                  "id": "passphrase_stdin",
+                  "long": "passphrase-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "shift"
+            },
+            {
+              "about": "Give the assets of a batch their earlier times back, as one more batch. An asset dated anew since is left alone and reported",
+              "args": [
+                {
+                  "help": "The batch, as its run printed it; the latest one that is not undone if left out",
+                  "id": "batch",
+                  "positional": true,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "BATCH_ID"
+                  ]
+                },
+                {
+                  "help": "Print what would change and write nothing",
+                  "id": "dry_run",
+                  "long": "dry-run",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Path to the Capsule library",
+                  "id": "library",
+                  "long": "library",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "PATH"
+                  ]
+                },
+                {
+                  "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+                  "id": "passphrase_stdin",
+                  "long": "passphrase-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "undo"
+            },
+            {
+              "about": "Keep every selected asset's wall-clock time and place it in this time zone, for a camera set to another one. A time recorded in UTC alone keeps its moment and is shown in the zone",
+              "args": [
+                {
+                  "help": "An offset (+09:00) or a time zone (Asia/Tokyo)",
+                  "id": "zone",
+                  "positional": true,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "ZONE"
+                  ]
+                },
+                {
+                  "help": "Correct this asset: its id, or a prefix of at least 8 hex characters of its content hash. Repeat for more",
+                  "id": "asset",
+                  "long": "asset",
+                  "positional": false,
+                  "repeatable": true,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "ASSET"
+                  ]
+                },
+                {
+                  "help": "Correct the assets of this album",
+                  "id": "album",
+                  "long": "album",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "ALBUM_ID"
+                  ]
+                },
+                {
+                  "help": "Correct the assets whose clock showed this time or later (2021-07-04 or 2021-07-04T18:30)",
+                  "id": "from",
+                  "long": "from",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "TIME"
+                  ]
+                },
+                {
+                  "help": "Correct the assets whose clock showed a time before this one",
+                  "id": "to",
+                  "long": "to",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "TIME"
+                  ]
+                },
+                {
+                  "help": "Print each asset's time before and after, and write nothing",
+                  "id": "dry_run",
+                  "long": "dry-run",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Path to the Capsule library",
+                  "id": "library",
+                  "long": "library",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "PATH"
+                  ]
+                },
+                {
+                  "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+                  "id": "passphrase_stdin",
+                  "long": "passphrase-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print what the edit did as one JSON document on stdout: the target and its labels, capture time or location afterwards",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "zone"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "about": "See what the server's operator did to your account",
+      "name": "moderation",
+      "subcommands": [
+        {
+          "about": "Block an account: it can no longer see or add to your albums",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Block an account: it can no longer see or add to your albums\n\nNeither of you can add the other to an album while the block stands. It takes effect on the server at once. What they already downloaded stays with them, and somebody else's album that you are both in is not affected.",
+          "name": "block"
+        },
+        {
+          "about": "List the accounts you block",
+          "args": [
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "blocks"
+        },
+        {
+          "about": "Show what the server's operator did to your account, and check that nothing is missing",
+          "args": [
+            {
+              "help": "Do not ask the server about each photo",
+              "id": "no_photos",
+              "long": "no-photos",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Show what the server's operator did to your account, and check that nothing is missing\n\nEvery entry is signed by the server. This library keeps the ones it has seen, so it can tell when one is changed or left out later. It also reports a photo the server stopped serving without saying why.",
+          "name": "record"
+        },
+        {
+          "about": "Lift a block. The account is in your albums again if it still was when you blocked it",
+          "args": [
+            {
+              "help": "The account's id",
+              "id": "user_id",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "USER_ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "unblock"
+        }
+      ]
+    },
+    {
+      "about": "Show or change what may use a metered or data-saving connection",
+      "name": "network",
+      "subcommands": [
+        {
+          "about": "Show what each kind of request may do on a metered connection and with the data saver on",
+          "args": [
+            {
+              "help": "Print the rules as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "policy"
+        },
+        {
+          "about": "Change what one kind of request may do. Setting the default again undoes a change",
+          "args": [
+            {
+              "help": "The kind of request",
+              "id": "class",
+              "positional": true,
+              "possible_values": [
+                {
+                  "help": "Sign-in, the feed, and every control operation",
+                  "name": "interactive"
+                },
+                {
+                  "help": "The records and thumbnails that publish an asset",
+                  "name": "index"
+                },
+                {
+                  "help": "Thumbnails in view",
+                  "name": "thumbnail"
+                },
+                {
+                  "help": "Previews in view",
+                  "name": "preview"
+                },
+                {
+                  "help": "Originals you ask for",
+                  "name": "original"
+                },
+                {
+                  "help": "What you may look at later",
+                  "name": "prefetch"
+                },
+                {
+                  "help": "Checking many blobs against the server",
+                  "name": "reconciliation"
+                },
+                {
+                  "help": "Sending previews and originals",
+                  "name": "backup"
+                }
+              ],
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "CLASS"
+              ]
+            },
+            {
+              "help": "The kind of connection",
+              "id": "cost",
+              "positional": true,
+              "possible_values": [
+                {
+                  "help": "Counted or billed",
+                  "name": "metered"
+                },
+                {
+                  "help": "The system's data saver is on",
+                  "name": "data-saver"
+                }
+              ],
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "COST"
+              ]
+            },
+            {
+              "help": "What it may do: `deny` keeps background work waiting and refuses the rest",
+              "id": "rule",
+              "positional": true,
+              "possible_values": [
+                {
+                  "help": "Send it",
+                  "name": "allow"
+                },
+                {
+                  "help": "Ask first; the rule for `backup` holds it instead, until `capsule push --spend-data`",
+                  "name": "ask"
+                },
+                {
+                  "help": "Do not send it",
+                  "name": "deny"
+                }
+              ],
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "RULE"
+              ]
+            },
+            {
+              "help": "Print the rules afterwards as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "set"
+        }
+      ]
     },
     {
       "about": "Hand uploads to another device of this account, or upload ones handed to this device",
@@ -1813,6 +5254,15 @@
               "value_names": [
                 "SECONDS"
               ]
+            },
+            {
+              "help": "Do not tell the local network that a Capsule device is listening here. What it is told is a random name, the address and the port",
+              "id": "no_advertise",
+              "long": "no-advertise",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             },
             {
               "help": "Open the tier sessions in ladder order, gating the above-index tiers on the connection class, as `capsule push --staged` does",
@@ -1911,7 +5361,7 @@
               "default_values": [
                 "24"
               ],
-              "help": "Hours to wait for the server to hold the assets before taking the uploads back",
+              "help": "Hours the other device has to start, and then between one sign of progress and the next, before the server closes the hand-off and the upload is this device's again",
               "id": "deadline_hours",
               "long": "deadline-hours",
               "positional": false,
@@ -1989,6 +5439,36 @@
             }
           ],
           "name": "discard"
+        },
+        {
+          "about": "Look for devices that listen for a peer on the local network, and print the addresses `--peer` takes. It dials none of them: any device on the network can answer",
+          "args": [
+            {
+              "default_values": [
+                "3"
+              ],
+              "help": "Seconds to look",
+              "id": "timeout",
+              "long": "timeout",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SECONDS"
+              ]
+            },
+            {
+              "help": "Print the peers as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "discover"
         },
         {
           "about": "Stop retrying a delete made after a hand-off that `capsule peer status` keeps reporting as not applied because the library holds neither the asset nor its tombstone. Local only: the server keeps the asset as it holds it. Refused while the library still holds the asset's chain, since `capsule peer status` can then send the delete",
@@ -2150,6 +5630,15 @@
               "value_names": [
                 "SECONDS"
               ]
+            },
+            {
+              "help": "Do not tell the local network that a Capsule device is listening here. What it is told is a random name, the address and the port",
+              "id": "no_advertise",
+              "long": "no-advertise",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             },
             {
               "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
@@ -2412,7 +5901,16 @@
           "takes_value": false
         },
         {
-          "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait",
+          "help": "Send previews and originals over this connection whatever it costs, this once. Without it they wait on a metered or data-saving connection, unless 'capsule network set backup' allows them. Low power and heat still hold them back",
+          "id": "spend_data",
+          "long": "spend-data",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "What the path costs; on `metered` or `constrained` the push is staged and the preview and original tiers wait, unless the rule for `backup` allows them",
           "id": "path_cost",
           "long": "path-cost",
           "positional": false,
@@ -2735,6 +6233,15 @@
               "value_names": [
                 "COUNT"
               ]
+            },
+            {
+              "help": "Print the run as one JSON document on stdout: each `affected` asset with the recorded and the recovered time, those `corrected`, `unreadable` or `in_trash`, and the other counts",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
             }
           ],
           "name": "capture-time"
@@ -2742,7 +6249,7 @@
       ]
     },
     {
-      "about": "Reset all local CLI data",
+      "about": "Delete the CLI's own directories: its configuration with the session, its data and its cache. Libraries are never touched",
       "args": [
         {
           "help": "Reset configuration",
@@ -2775,6 +6282,24 @@
           "help": "Reset all data",
           "id": "all",
           "long": "all",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Delete without asking, for a script",
+          "id": "yes",
+          "long": "yes",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the run as one JSON document on stdout: each directory with its `path`, its `outcome` (`removed`, `absent`, `kept` or `failed`) and the `error`",
+          "id": "json",
+          "long": "json",
           "positional": false,
           "repeatable": false,
           "required": false,
@@ -2854,6 +6379,342 @@
         }
       ],
       "name": "restore"
+    },
+    {
+      "about": "Search a library by name, caption, place, date and more, on this device alone",
+      "name": "search",
+      "subcommands": [
+        {
+          "about": "Forget the latest searches",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "clear"
+        },
+        {
+          "about": "Print how a query is read and what would run, without running it",
+          "args": [
+            {
+              "help": "The query",
+              "id": "query",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more",
+              "id": "languages",
+              "long": "language",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TAG"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "explain"
+        },
+        {
+          "about": "List the photos a query matches, best first and then newest first, for example `beach -#work after:2024 is:pick`",
+          "args": [
+            {
+              "help": "The query. An empty one matches every photo",
+              "id": "query",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "QUERY"
+              ]
+            },
+            {
+              "help": "The most photos to list; `total` still counts them all",
+              "id": "limit",
+              "long": "limit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "N"
+              ]
+            },
+            {
+              "help": "Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more",
+              "id": "languages",
+              "long": "language",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TAG"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "query"
+        },
+        {
+          "about": "List the latest searches, newest first. They are kept on this device only",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "recent"
+        },
+        {
+          "about": "Suggest the labels, places, albums, cameras and lenses a text may be the start of, typing errors included",
+          "args": [
+            {
+              "help": "The first letters",
+              "id": "text",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            },
+            {
+              "default_values": [
+                "10"
+              ],
+              "help": "The most names to list",
+              "id": "limit",
+              "long": "limit",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "N"
+              ]
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Search inside this view and not in the library",
+              "id": "view",
+              "long": "view",
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": "The hidden photos",
+                  "name": "hidden"
+                },
+                {
+                  "help": "The trash",
+                  "name": "trash"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "VIEW"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "suggest"
+        }
+      ]
     },
     {
       "about": "Show how the server signs people in: its identity provider, and whether it accepts passwords, from its public server-info record",
@@ -3138,7 +6999,321 @@
       "name": "show"
     },
     {
-      "about": "Show current status",
+      "about": "Hide, trash or restore photos, each with everything stacked with it",
+      "name": "stack",
+      "subcommands": [
+        {
+          "about": "Hide photos, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "hide"
+        },
+        {
+          "about": "Take photos out of the trash, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "restore"
+        },
+        {
+          "about": "Move photos to the trash, each with its whole stack",
+          "args": [
+            {
+              "help": "How many days they can be restored. Without it, as many as each album keeps deleted photos",
+              "id": "retain_days",
+              "long": "retain-days",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "DAYS"
+              ]
+            },
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "trash"
+        },
+        {
+          "about": "Show hidden photos again, each with its whole stack",
+          "args": [
+            {
+              "help": "A photo (repeatable). Every other file of its stack is changed with it",
+              "id": "asset",
+              "long": "asset",
+              "positional": false,
+              "repeatable": true,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "ASSET_ID"
+              ]
+            },
+            {
+              "help": "Print what would change, and change nothing",
+              "id": "dry_run",
+              "long": "dry-run",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Go on although more than 200 photos would change",
+              "id": "confirm_many",
+              "long": "confirm-many",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "unhide"
+        }
+      ]
+    },
+    {
+      "about": "Show current status, and what needs your attention: a stale sync, a due check of the recovery secret, storage that is filling up, a quarantine, and files that guests sent. Exits 9 when something does",
+      "args": [
+        {
+          "help": "Path to a Capsule library, to check what only it can tell: the sync, the recovery secret and the quarantine",
+          "id": "library",
+          "long": "library",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Read the library passphrase from stdin instead of prompting",
+          "id": "passphrase_stdin",
+          "long": "passphrase-stdin",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        },
+        {
+          "help": "Print the status as one JSON document on stdout: the session, the directories, the server's answer, the local store, and under `alerts` each condition by its class and the classes that could not be checked",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
       "name": "status"
     },
     {
@@ -3312,10 +7487,7 @@
               ]
             },
             {
-              "default_values": [
-                "30"
-              ],
-              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`",
+              "help": "Retention window, in days, a fresh delete signs. An asset already in the trash (for example by `capsule cull --sweep`) is resent with the window it was deleted with; `--json` reports that window as `retention_until`. Without it, the album's own: 30 days, or what the album was made with",
               "id": "retain_days",
               "long": "retain-days",
               "positional": false,

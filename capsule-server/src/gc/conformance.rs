@@ -412,6 +412,7 @@ pub async fn a_shared_blob_survives_purging_one_holder(
         let reserved = ok(
             index
                 .reserve(PendingAsset {
+                    created_by: crate::store::UserId::new(owner.as_str()),
                     asset_id: asset.clone(),
                     owner_id: owner.clone(),
                     album_id: album.clone(),
@@ -470,6 +471,7 @@ pub async fn a_shared_blob_survives_purging_one_holder(
     let deleted = ok(
         index
             .apply_op(LifecycleOp {
+                terms: crate::index::DeleteTerms::by_owner(&owner),
                 asset_id: first.clone(),
                 owner_id: owner.clone(),
                 album_id: album.clone(),
@@ -627,6 +629,7 @@ impl LinkCase {
         ok(
             self.index
                 .reserve(crate::index::PendingAsset {
+                    created_by: crate::store::UserId::new(OwnerId::new(owner).as_str()),
                     asset_id: id.clone(),
                     owner_id: OwnerId::new(owner),
                     album_id: AlbumId::new(format!("{owner}-album")),
@@ -680,6 +683,7 @@ impl LinkCase {
         let applied = ok(
             self.index
                 .apply_op(crate::index::LifecycleOp {
+                    terms: crate::index::DeleteTerms::by_owner(&row.owner_id),
                     asset_id: id,
                     owner_id: row.owner_id,
                     album_id: row.album_id,

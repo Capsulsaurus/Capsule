@@ -106,6 +106,14 @@ pub enum OrchestratorError {
         /// The task.
         task: TaskKind,
     },
+    /// Another generation's vectors answer than the runner would encode the query for.
+    #[error("the index answers from `{answering}`, and the runner is `{declared}`")]
+    NotTheAnsweringRunner {
+        /// The runner's model and version.
+        declared: String,
+        /// The model and version whose vectors answer.
+        answering: String,
+    },
     /// The runner's declared model is not the registry canonical for the task — its outputs are
     /// refused rather than stored under a canonical tuple they did not produce.
     #[error("runner model `{declared}` is not canonical for task {task:?}")]
@@ -277,9 +285,10 @@ pub fn auto_tag<R: ModelRunner, S: AiTagSink>(
     Ok(assigned)
 }
 
-/// Natural-language search: embed `query` with the semantic-search embedder and return the `k`
-/// nearest assets in `partition`'s **current canonical** version (stale/other-partition vectors are
-/// excluded structurally).
+/// Natural-language search: embed `query` and return the `k` nearest assets of the generation that
+/// [answers](VectorIndex::answering_model) in `partition`. `runner` must be that generation's: after
+/// a release it is the old one until the user has had the library regenerated, and any other is
+/// refused rather than compared across vector spaces.
 pub fn semantic_search<R: ModelRunner, S: AssetSource>(
     ws: &S,
     runner: &R,
@@ -288,11 +297,25 @@ pub fn semantic_search<R: ModelRunner, S: AssetSource>(
     k: usize,
     partition: &str,
 ) -> Result<Vec<KnnHit>, OrchestratorError> {
-    require_canonical_runner(runner, registry, TaskKind::SemanticSearch)?;
+    let task = TaskKind::SemanticSearch;
+    let index = ws.vector_index();
+    let answering = index
+        .answering_model(registry, task, partition)?
+        .ok_or(OrchestratorError::NoCanonical { task })?;
+    let declared = runner.model(task).ok_or(RunnerError::Unsupported(task))?;
+    if declared != answering {
+        tracing::debug!(
+            declared = %declared.1,
+            answering = %answering.1,
+            "semantic search: refusing a runner of another generation than the index answers from"
+        );
+        return Err(OrchestratorError::NotTheAnsweringRunner {
+            declared: format!("{} {}", declared.0, declared.1),
+            answering: format!("{} {}", answering.0, answering.1),
+        });
+    }
     let qv = first_embedding(runner.embed_text(&[query])?)?;
-    Ok(ws
-        .vector_index()
-        .knn(registry, TaskKind::SemanticSearch, &qv, k, partition)?)
+    Ok(index.knn(registry, task, &qv, k, partition)?)
 }
 
 /// Cosine similarity of two equal-length vectors (`0.0` if either is zero or lengths differ). The

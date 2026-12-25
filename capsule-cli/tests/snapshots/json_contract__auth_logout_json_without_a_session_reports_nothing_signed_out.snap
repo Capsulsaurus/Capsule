@@ -5,6 +5,7 @@ expression: "run(&scratch, &[\"auth\", \"logout\", \"--json\"])"
 status: 0
 --- stdout ---
 {
+  "schema": 1,
   "signed_out": false
 }
 --- stderr ---

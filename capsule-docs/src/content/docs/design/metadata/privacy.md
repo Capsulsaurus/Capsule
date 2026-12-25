@@ -25,9 +25,8 @@ The server is not the adversary of this page: it cannot read metadata in any cas
 the whole duty falls on the client that issues the share.
 
 Three limits first. **A shared original is sent as it is.** The strip covers the sidecar and not the file, so a photo
-behind a link still carries the coordinates and the serial number its camera wrote into it. Share links are the one
-export there is: plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)) does not exist. And a
-location that has been coarsened still says roughly where.
+behind a link or in a plaintext export still carries the coordinates and the serial number its camera wrote into it. Only
+an export as another format drops them ([](/design/export/#options)). And a location that has been coarsened still says roughly where.
 
 ## Design
 
@@ -82,7 +81,7 @@ serves only the content addresses its record names.
 E5. A share link carries each covered asset's stripped sidecar inside its sealed record
 ([](/design/share-links/#the-share-metadata-record)).
 
-E6 (planned #1382). A plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
+E6. A plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
 
 E7. A member on another server gets what a member on this one gets: the owner's own sealed blob, with nothing stripped.
 Inviting someone to an album is what gives them its metadata, and the server that holds their account changes nothing
@@ -110,7 +109,7 @@ lon'     = 0                                  if lat' = ±90 or lon_step >= 360
                                               one nearer 0 if |k * lon_step| > 180
 ```
 
-G2 (planned #1502). The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
+G2. The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
 user's region ([](/design/i18n/#language-and-region)).
 
 G3. The snap matches fixed vectors at the equator, 60°, 89.9°, both poles and the antimeridian. It moves no axis more
@@ -134,6 +133,6 @@ Nothing tests that a new sidecar field adds a row here.
 
 ## Gaps
 
-- Edits and crops ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)).
+- Edits and crops ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)).
 - Metadata inside a shared file ([#1776](https://github.com/Capsulsaurus/Capsule/issues/1776)).
 - Precision stated to the user, and exclusion zones ([#991](https://github.com/Capsulsaurus/Capsule/issues/991)).

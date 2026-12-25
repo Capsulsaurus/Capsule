@@ -16,7 +16,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, Wrap};
 use super::keymap::{BINDINGS, Scope, available};
 use super::library::{self, PreviewCanvas};
 use super::state::{Action, AppState, Loadable, Screen, SessionSummary};
-use super::{auth, label_editor, metadata_repair, restore, share, sync, transfer};
+use super::{auth, diagnostics, label_editor, metadata_repair, restore, share, sync, transfer};
 
 /// Draw `state` into `frame`, with previews in text.
 pub fn render(frame: &mut Frame, state: &AppState) {
@@ -43,6 +43,9 @@ pub fn render_with(frame: &mut Frame, state: &AppState, canvas: &mut PreviewCanv
             transfer::view::render(frame, body, state.transfers(), title(Screen::Transfers));
         }
         Screen::Auth => auth::render(frame, body, state.auth(), state.session(), title(screen)),
+        Screen::Diagnostics => {
+            diagnostics::render(frame, body, state.diagnostics(), title(screen));
+        }
         Screen::Sync => sync::render(frame, body, state.sync(), title(screen)),
         Screen::Restore => restore::render(frame, body, state.restore(), title(screen)),
         Screen::Share => share::render(frame, body, state.share(), title(screen)),
@@ -66,6 +69,7 @@ fn title(screen: Screen) -> &'static str {
         Screen::Help => "Key bindings",
         Screen::Transfers => "Transfers",
         Screen::Auth => "Account",
+        Screen::Diagnostics => "Diagnostics",
         Screen::Sync => "Sync",
         Screen::Restore => "Restore",
         Screen::Share => "Share links",

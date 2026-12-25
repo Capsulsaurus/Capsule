@@ -59,6 +59,7 @@ fn directory_of(user: &str, origin_revoked: bool) -> DeviceDirectory {
             entry(ORIGIN, &origin_key(), origin_revoked),
             entry(DELEGATE, &delegate_key(), false),
         ],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&key(0x1D))
@@ -85,6 +86,8 @@ fn core() -> ManifestCore {
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(Hash32([0x22; 32])),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: id(USER),

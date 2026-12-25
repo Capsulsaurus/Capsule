@@ -1021,6 +1021,63 @@ async fn an_inbox_is_the_owners_alone() {
     );
 }
 
+/// The owner reads a waiting drop's bytes, whole or from any offset, and nobody else does: not
+/// another account, not a caller without a credential, and not through the blob route.
+#[tokio::test]
+async fn a_waiting_drops_bytes_are_served_to_its_owner_only() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'c', 4096);
+    deposit(&fixture, &bearer, 1, &bytes).await;
+    let drop_id = inbox(&fixture, &bearer).await["drops"][0]["drop_id"]
+        .as_str()
+        .expect("a drop id")
+        .to_owned();
+    let content = format!("/v1/drops/{drop_id}/content");
+    let stranger = fixture
+        .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
+        .await;
+
+    let whole = fixture
+        .client
+        .get(&content)
+        .header("authorization", &bearer)
+        .send()
+        .await;
+    whole.assert_status(StatusCode::OK);
+    assert_eq!(whole.bytes().as_ref(), bytes.as_slice());
+    let rest = fixture
+        .client
+        .get(&content)
+        .header("authorization", &bearer)
+        .header("range", "bytes=4000-")
+        .send()
+        .await;
+    rest.assert_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(rest.bytes().as_ref(), &bytes[4000..]);
+
+    fixture
+        .client
+        .get(&content)
+        .header("authorization", &stranger)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    fixture
+        .client
+        .get(&content)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    fixture
+        .client
+        .get(&format!("/v1/blob/{}", checksum(&bytes)))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn discarding_removes_a_drop_and_is_only_the_owners() {
     let fixture = Fixture::working();
@@ -1327,6 +1384,7 @@ async fn reserve_adopted(fixture: &Fixture, owner_id: OwnerId) {
     let reserved = fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner_id.as_str()),
             asset_id: AssetId::new(ADOPTED),
             owner_id,
             album_id: album(),
@@ -2672,7 +2730,7 @@ async fn a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread() {
     fixture.uploads.claim_for_test(&upload_id).await;
     let (_, deposits) = support::NoHashing::begin()
         .await
-        .stalls(recover_at_boot(&fixture), other())
+        .stalls(Box::pin(recover_at_boot(&fixture)), other())
         .await;
     assert_eq!(deposits.completed.len(), 1, "{deposits:?}");
     assert_one_drop(&fixture, &bearer, &both).await;

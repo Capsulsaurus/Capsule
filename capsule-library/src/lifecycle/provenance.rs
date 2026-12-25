@@ -22,6 +22,16 @@ use super::{
     AlbumKeys, AssetState, LifecycleError, Result, Workspace, now_rfc3339, original_error,
 };
 
+/// What a `delete` says beside its action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Deletion {
+    /// The signed `retention_until`.
+    pub(super) until: String,
+    /// The link to the entry the photo went to in another album
+    /// ([`ManifestCore::departed`](capsule_core::crypto::provenance::ManifestCore::departed)).
+    pub(super) departed: Option<Uuid>,
+}
+
 impl Workspace {
     /// Build a signed lifecycle manifest for `asset`, sharing the create manifest's content
     /// fields. Used for metadata-update / delete / trash-restore. `metadata_blob` is the fresh
@@ -58,7 +68,7 @@ impl Workspace {
         base: &ManifestCore,
         action: Action,
         prior: Option<Hash32>,
-        retention_until: Option<String>,
+        deletion: Option<Deletion>,
         metadata_blob: Option<&[u8]>,
         checkpoint: Option<Checkpoint>,
     ) -> Result<AssetManifest> {
@@ -70,7 +80,8 @@ impl Workspace {
             amk_version,
             key_epoch: kept.filter(|epoch| *epoch != amk_version),
             prior_provenance_hash: prior,
-            retention_until,
+            departed: deletion.as_ref().and_then(|deletion| deletion.departed),
+            retention_until: deletion.map(|deletion| deletion.until),
             metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
             metadata_key_commitment: metadata_blob.and_then(blob_commitment),
             checkpoint,
@@ -174,16 +185,23 @@ impl Workspace {
         &mut self,
         asset_id: &Uuid,
         action: Action,
-        retention_until: Option<String>,
+        deletion: Option<Deletion>,
         mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
     ) -> Result<()> {
-        let next = self.next_state(asset_id, action, retention_until, mutate_sidecar)?;
+        let next = self.next_state(asset_id, action, deletion, mutate_sidecar)?;
         self.commit_states(vec![next])
     }
 
     /// Write every asset of `next` as one ([`Self::commit_signed_artifacts`]), then hold and
-    /// index them.
+    /// index them. An edit of an asset that a move left behind goes to the entry its photo went
+    /// to in the same write ([`Self::with_heirs`]).
     pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
+        let next = self.with_heirs(next)?;
+        self.write_states(next)
+    }
+
+    /// [`Self::commit_states`] of `next` and nothing else.
+    pub(super) fn write_states(&mut self, next: Vec<AssetState>) -> Result<()> {
         self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
         let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
         self.assets
@@ -203,7 +221,7 @@ impl Workspace {
         &mut self,
         asset_id: &Uuid,
         action: Action,
-        retention_until: Option<String>,
+        deletion: Option<Deletion>,
         mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
     ) -> Result<AssetState> {
         self.ensure_editable(asset_id)?;
@@ -283,7 +301,7 @@ impl Workspace {
             &base,
             action,
             prior,
-            retention_until,
+            deletion,
             binds.then_some(asset.metadata_blob.as_slice()),
             checkpoint,
         )?;

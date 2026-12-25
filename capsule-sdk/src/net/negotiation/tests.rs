@@ -399,6 +399,7 @@ mod route_classes {
                         },
                         rest::types::ProvisionAlbumRequest {
                             album_id: "a".into(),
+                            retention_secs: rest::Nullable::Absent,
                         },
                     )
                     .await

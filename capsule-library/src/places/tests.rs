@@ -1,3 +1,5 @@
+use capsule_core::domain::GpsDatum;
+
 use super::*;
 
 fn languages(tags: &[&str]) -> Languages {
@@ -102,4 +104,51 @@ fn a_name_never_prints_where_it_is() {
         city: None,
     };
     assert_eq!(format!("{name:?}"), "PlaceName(redacted)");
+}
+
+#[test]
+fn the_bundled_pack_finds_no_place_by_name() {
+    let geocoder = OfflineGeocoder::bundled().unwrap();
+    let found = geocoder.find("France", None, &Languages::new(["en"]).unwrap());
+    assert_eq!(found, Ok(None));
+}
+
+/// Needs the world, world-towns and world-water packs, which are too large for the repository:
+/// `CAPSULE_TEST_PLACES=<directory of .pw files>`.
+#[test]
+#[ignore = "needs fetched place-name packs"]
+fn a_fetched_pack_finds_places_by_name() {
+    let directory = std::env::var("CAPSULE_TEST_PLACES").unwrap();
+    let packs = ["world", "world-towns", "world-water"];
+    let geocoder =
+        OfflineGeocoder::open(packs.map(|p| format!("{directory}/{p}-2026.12.pw"))).unwrap();
+    let find = |name: &str, around: Option<(f64, f64)>| {
+        let around =
+            around.map(|(lat, lon)| Wgs84Location::normalize(lat, lon, GpsDatum::Wgs84).unwrap());
+        match geocoder
+            .find(name, around, &Languages::new(["en"]).unwrap())
+            .unwrap()
+        {
+            Some(GpsTerm::Near(disc)) => Some(disc),
+            other => {
+                assert_eq!(other, None);
+                None
+            }
+        }
+    };
+    let contains = |disc: GeoDisc, lat, lon| {
+        disc.contains(Wgs84Location::normalize(lat, lon, GpsDatum::Wgs84).unwrap())
+    };
+    assert!(contains(find("paris", None).unwrap(), 48.8584, 2.2945));
+    let texas = (33.66, -95.55);
+    assert!(contains(
+        find("Paris", Some(texas)).unwrap(),
+        texas.0,
+        texas.1
+    ));
+    assert!(contains(find("Kyoto", None).unwrap(), 35.01, 135.77));
+    assert_eq!(find("Canada", None).unwrap().parts()[2], 500_000.0);
+    assert_eq!(find("Canada", Some((43.65, -79.38))), None);
+    // It answers this with "Rue de France".
+    assert_eq!(find("Nowhere-de-France", None), None);
 }

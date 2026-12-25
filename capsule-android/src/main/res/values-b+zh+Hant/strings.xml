@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule 無法讀取該相簿升級請求。</string>
     <string name="error_album_upgrade_not_found">該相簿不屬於您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此帳號上的管理裝置才能升級相簿。</string>
+    <string name="error_auth_account_id_used">此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。</string>
+    <string name="error_auth_account_in_use">此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。</string>
     <string name="error_auth_at_capacity">目前使用的人太多，請稍後再試。</string>
     <string name="error_auth_credential_stale">請重新登入以確認是您本人，然後再試一次。</string>
     <string name="error_auth_current_password_invalid">這不是您目前的密碼。</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">嘗試次數過多。請稍候再試。</string>
     <string name="error_auth_registration_at_capacity">此伺服器目前處理的註冊請求過多，請稍後再試。</string>
     <string name="error_auth_registration_invalid">無法使用該電子郵件或密碼。密碼至少須有 12 個字元。</string>
+    <string name="error_auth_registration_proof_invalid">此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。</string>
     <string name="error_auth_revoke_proof_invalid">無法確認是您本人，因此未登出任何裝置。</string>
     <string name="error_auth_revoke_proof_required">請使用您的帳號金鑰確認，以登出所有裝置。</string>
     <string name="error_auth_session_expired">您的工作階段已結束，請重新登入。</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule 無法存取該相片檔案，請重試。</string>
     <string name="error_client_unclassified">發生錯誤。</string>
     <string name="error_client_unexpected">Capsule 遇到未預期的問題。</string>
+    <string name="error_directory_account_ended">擁有者已終止此帳戶。它無法再新增任何內容。</string>
     <string name="error_directory_identity_mismatch">此裝置清單是由另一個帳號金鑰簽署的。</string>
     <string name="error_directory_malformed">無法讀取裝置清單。</string>
     <string name="error_directory_not_published">該帳戶尚未發布裝置清單。</string>
+    <string name="error_directory_recovery_mismatch">此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。</string>
     <string name="error_directory_unavailable">Capsule 無法存取裝置清單，請重試。</string>
     <string name="error_directory_unsupported_media_type">無法讀取該裝置清單。</string>
     <string name="error_directory_untrusted_signature">此帳號的裝置清單並非由此裝置信任的帳號金鑰所簽署。</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">新增裝置的嘗試次數過多。請稍候再試。</string>
     <string name="error_enrollment_relay_malformed">無法讀取新增裝置的請求。</string>
     <string name="error_escrow_album_keys_full">此帳號的復原備份已沒有空間容納另一本相簿的金鑰。</string>
+    <string name="error_escrow_generation_conflict">你的復原備份已在另一部裝置上變更。請重新整理後再試一次。</string>
     <string name="error_escrow_identity_not_stored">此帳號的復原備份不包含其身分金鑰，因此無法將此裝置復原為同一個帳號。請在仍能開啟此帳號圖庫的裝置上重新設定復原，然後使用新的復原密鑰進行復原。</string>
     <string name="error_escrow_malformed">無法儲存復原備份。</string>
     <string name="error_escrow_not_stored">此帳號沒有儲存任何復原備份。</string>
+    <string name="error_escrow_proof_invalid">此裝置無法證明它有權變更你的復原備份。</string>
     <string name="error_escrow_unavailable">Capsule 無法存取復原備份，請再試一次。</string>
     <string name="error_federation_album_not_found">找不到該相簿。</string>
     <string name="error_federation_audience_mismatch">此存取授權是針對另一個相簿的。</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">你追蹤的其他伺服器共享相簿已達上限。請移除一個後再新增。</string>
     <string name="error_federation_unavailable">Capsule 無法存取聯邦記錄，請再試一次。</string>
     <string name="error_moderation_account_suspended">您的帳戶已被停用。在恢復之前，您無法上傳或分享。</string>
+    <string name="error_moderation_block_list_full">您封鎖的人數已達到此伺服器允許的上限。請先解除封鎖某個人。</string>
+    <string name="error_moderation_member_blocked">您無法與此人分享，因為你們其中一方封鎖了另一方。</string>
     <string name="error_moderation_report_at_capacity">此伺服器目前處理的檢舉過多，請稍候再試。</string>
     <string name="error_moderation_report_malformed">該檢舉無效。</string>
     <string name="error_moderation_report_rate_limited">來自此來源的檢舉過多。請稍候再試。</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">此檔案超過了伺服器的大小限制。</string>
     <string name="error_upload_finalize_in_progress">此上傳正在完成中。</string>
     <string name="error_upload_forbidden">您無權存取此上傳。</string>
+    <string name="error_upload_handoff_closed">此裝置不再負責上傳此項目。</string>
+    <string name="error_upload_handoff_invalid">無法讀取移交資訊。</string>
+    <string name="error_upload_handoff_not_found">沒有這樣的移交。</string>
     <string name="error_upload_invalid_action">此變更使用了該相簿不允許的操作。</string>
     <string name="error_upload_invalid_hash">上傳宣告的內容雜湊無效。</string>
     <string name="error_upload_invalid_size">上傳宣告的大小無效。</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">垃圾桶中的項目會在 30 天後永久刪除。</string>
     <string name="library_trash_empty">垃圾桶是空的</string>
     <string name="library_trash_empty_button">清空垃圾桶</string>
+    <string name="measure_length_feet">%s 英尺</string>
+    <string name="measure_length_kilometres">%s 公里</string>
+    <string name="measure_length_metres">%s 公尺</string>
+    <string name="measure_length_miles">%s 英里</string>
     <string name="mfa_totp_code_label">驗證碼</string>
     <string name="mfa_totp_confirm">確認</string>
     <string name="mfa_totp_invalid_code">驗證碼無效，請再試一次。</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">原始碼</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">垃圾桶</string>
+    <string name="network_ask_not_now">暫不</string>
+    <string name="network_ask_title_data_saver">在數據節省模式下上傳？</string>
+    <string name="network_ask_title_metered">使用行動數據上傳？</string>
+    <string name="network_ask_upload">上傳</string>
     <string name="no_data_available">沒有可用資料</string>
     <string name="notification_channel_description">需要您留意的圖庫提醒，例如同步進度落後或復原檢查到期。</string>
     <string name="notification_channel_name">圖庫提醒</string>
@@ -2343,6 +2363,9 @@
     </plurals>
     <plurals name="drop_upload_button">
         <item quantity="other">上傳 %d 個檔案</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="other">%1$d 個檔案，約 %2$s。</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="other">有 %d 筆訪客投放正在等待您審閱。</item>

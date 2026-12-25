@@ -14,6 +14,7 @@
 //! | The keyless invariants | [`capsule_core::validation`] | shared with the client's own `verify_asset`; a second implementation would be a second answer |
 //! | The durable asset row, and the sequence its changes mint | [`crate::index::AssetIndex`] | landed already; consumed, not re-declared |
 //! | Album capability, album pin, device floor | [`WriteAuthority`] | the two facts the request cannot carry |
+//! | Which device uploads another's bundle, and until when | [`hand_off::HandOffStore`] | owned here: the one state of an upload that outlives its sessions |
 //! | The tunable half of the contract | [`UploadPolicy`] | protocol window, ceiling, closed content-type enum, drift, chunk-body read deadline |
 //!
 //! # The three things this port refuses to do
@@ -68,6 +69,7 @@ pub mod chunk;
 pub mod driving;
 pub mod envelope;
 pub mod finalize;
+pub mod hand_off;
 mod header;
 pub mod members;
 mod nonce;
@@ -85,6 +87,7 @@ pub use self::authority::{
     WriteRole,
 };
 pub use self::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope};
+use self::hand_off::{HandOffStore, InMemoryHandOffs};
 pub use self::policy::{ChunkPace, ChunkReadPace, UploadPolicy};
 use crate::blob::BlobStore;
 use crate::drop::DropStore;
@@ -107,6 +110,7 @@ pub struct UploadContext {
     drops: Arc<dyn DropStore>,
     clock: Arc<dyn Clock>,
     policy: Arc<UploadPolicy>,
+    hand_offs: Arc<dyn HandOffStore>,
 }
 
 impl UploadContext {
@@ -142,7 +146,20 @@ impl UploadContext {
             drops,
             clock,
             policy: Arc::new(policy),
+            hand_offs: Arc::new(InMemoryHandOffs::default()),
         }
+    }
+
+    /// The same module keeping its hand-offs in `store`, and not in this process.
+    #[must_use]
+    pub fn with_hand_offs(mut self, store: Arc<dyn HandOffStore>) -> Self {
+        self.hand_offs = store;
+        self
+    }
+
+    /// Which device uploads another's bundle ([`hand_off`]).
+    pub fn hand_offs(&self) -> &dyn HandOffStore {
+        self.hand_offs.as_ref()
     }
 
     /// The upload-session store.
@@ -175,6 +192,11 @@ impl UploadContext {
     /// suspension checks session creation applies ([`crate::quota::charge_upload`]).
     pub fn quota(&self) -> &QuotaContext {
         &self.quota
+    }
+
+    /// The blob store, for a response body that outlives the request's borrow of this context.
+    pub fn blob_handle(&self) -> Arc<dyn BlobStore> {
+        Arc::clone(&self.blobs)
     }
 
     /// Where a guest drop's link gets its caps back ([`reservation::refund_drop_logged`]).

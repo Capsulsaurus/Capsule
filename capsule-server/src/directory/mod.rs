@@ -43,15 +43,11 @@
 //! verbatim). The first publish records it; every later publish must present the same key, and
 //! the document must verify under it.
 //!
-//! The alternative this design weighed was recording an IK at **registration**, which is
-//! stronger: it removes the first-publish window in which a stolen session token could pin an
-//! attacker's key. It is not available — registration is not ported, so there is
-//! no account record to put an IK in and no registration contract to change. Trust-on-first-use
-//! needs no new account surface, is self-consistent with the monotonic guard, and can be
-//! *tightened* later by having registration pre-seed the anchor, with no change to this port's
-//! contract: the anchor is already "the key this account's directories verify under", and where
-//! it came from is the registration path's business. Choosing the weaker anchor now therefore
-//! forecloses nothing, while leaving the clause unenforced forecloses revoke-all.
+//! A password account also carries the key it registered with, on its own row
+//! ([`AccountRegistry::registered_key`](crate::auth::AccountRegistry::registered_key)), and the
+//! publish route refuses a first directory under any other. So a stolen session token cannot pin a
+//! key of its own in the window before the first publish. An account an identity provider created
+//! has no such key and is still anchored here on first use.
 //!
 //! **Why leaving it unenforced was not an option.** Revoke-all is anchored by accepting a
 //! candidate IK only if it verifies the account's stored directory. An authenticated caller who
@@ -106,6 +102,33 @@ pub struct PublishedDirectory {
     pub identity_key: Vec<u8>,
     /// When the server accepted it.
     pub published_at: Timestamp,
+    /// The certificate that ended the account, canonical CBOR as it arrived. With one, no device
+    /// the document lists may write any more. [`DeviceDirectoryStore::revoke`] alone sets it.
+    pub revoked: Option<Vec<u8>>,
+}
+
+/// What storing an account's revocation did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndOutcome {
+    /// The account is ended.
+    Revoked,
+    /// It was before, and the first certificate stays.
+    AlreadyRevoked,
+    /// The account has no directory under that identity key. Nothing changed.
+    IdentityMismatch,
+}
+
+/// The directory a new one was judged against.
+///
+/// The caller judges what needs keys: that the account's recovery key signed a new identity key
+/// into the old one's place, and that the document did not drop the recovery key. This names what
+/// it judged, so that a publish which came in between makes the judgement void.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Succession {
+    /// The version in force when the caller judged.
+    pub version: u64,
+    /// The identity key in force then, where the new document is under its successor.
+    pub rotated_from: Option<Vec<u8>>,
 }
 
 /// What a publish did.
@@ -123,6 +146,8 @@ pub enum PublishOutcome {
     /// recover it — but echoing it *here* would turn a refusal into a lookup, and a refusal
     /// that answers a question the caller did not ask is a refusal that will be used for it.
     IdentityMismatch,
+    /// Refused: the account's owner ended it, and nothing brings it back.
+    Revoked,
     /// Refused by invariant 23: the submitted version does not strictly advance.
     ///
     /// Carries the stored version, which is **not** a disclosure — a caller publishing to their
@@ -145,13 +170,78 @@ pub trait DeviceDirectoryStore: std::fmt::Debug + Send + Sync {
     /// check and the account would end up anchored to a key its stored document does not verify
     /// under.
     ///
-    /// The anchor is established by the first publish and immutable after it. The
+    /// The anchor is established by the first publish and moves only by a rotation. The
     /// caller has already verified the document's signature under `record.identity_key`; what
     /// this decides is whether that key is *this account's*.
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome>;
+    ///
+    /// `after` is what the caller judged the document against, `None` for a first one. A store that
+    /// holds another version by now answers [`PublishOutcome::Stale`]. The anchor moves to
+    /// `record.identity_key` only from the key `after` says it was rotated from.
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome>;
+
+    /// End `user`'s account with `certificate`, which the caller verified under `identity_key`.
+    /// One operation with the comparison of that key to the account's, so that a rotation in
+    /// flight is either before it or refused after it.
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome>;
 
     /// The directory currently published for `user`, or `None` if they have never published.
     fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<PublishedDirectory>>;
+}
+
+/// Why `record` may not replace `stored`, or `None` when it may.
+///
+/// The anchor first, so that a document signed under the wrong key is refused for *that* reason
+/// rather than for being stale — an attacker who guessed a high version would otherwise be told
+/// which of the two checks they failed.
+fn refusal(
+    stored: Option<&PublishedDirectory>,
+    record: &PublishedDirectory,
+    after: Option<&Succession>,
+) -> Option<PublishOutcome> {
+    let user = &record.user_id;
+    let Some(stored) = stored else {
+        tracing::info!(%user, "a first device directory establishes this account's identity anchor");
+        return None;
+    };
+    if stored.revoked.is_some() {
+        tracing::warn!(%user, "a device directory publish was refused: the account is ended");
+        return Some(PublishOutcome::Revoked);
+    }
+    let rotated = after.and_then(|after| after.rotated_from.as_ref()) == Some(&stored.identity_key);
+    if stored.identity_key != record.identity_key && !rotated {
+        tracing::warn!(
+            %user,
+            "a device directory publish was refused: it is signed under a key that is not this \
+             account's identity anchor"
+        );
+        return Some(PublishOutcome::IdentityMismatch);
+    }
+    let judged = after.is_some_and(|after| after.version == stored.directory_version);
+    if record.directory_version <= stored.directory_version || !judged {
+        tracing::info!(
+            %user,
+            stored = stored.directory_version,
+            submitted = record.directory_version,
+            judged,
+            "a device directory publish was refused: it does not advance the one in force"
+        );
+        return Some(PublishOutcome::Stale {
+            stored: stored.directory_version,
+        });
+    }
+    if rotated {
+        tracing::warn!(%user, version = record.directory_version, "an account's identity key is replaced");
+    }
+    None
 }
 
 /// A deterministic in-memory adapter.
@@ -188,38 +278,16 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl DeviceDirectoryStore for InMemoryDeviceDirectory {
-    fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
+    fn publish(
+        &self,
+        record: PublishedDirectory,
+        after: Option<Succession>,
+    ) -> StoreFuture<'_, PublishOutcome> {
         Box::pin(async move {
             let mut published = lock(&self.published);
-            if let Some(stored) = published.get(&record.user_id) {
-                // The anchor first, and inside the lock. Checked before the version
-                // so that a document signed under the wrong key is refused for *that* reason
-                // rather than for being stale — an attacker who guessed a high version would
-                // otherwise be told which of the two checks they failed.
-                if stored.identity_key != record.identity_key {
-                    tracing::warn!(
-                        user = %record.user_id,
-                        "a device directory publish was refused: it is signed under a key that \
-                         is not this account's identity anchor"
-                    );
-                    return Ok(PublishOutcome::IdentityMismatch);
-                }
-                if record.directory_version <= stored.directory_version {
-                    tracing::info!(
-                        user = %record.user_id,
-                        stored = stored.directory_version,
-                        submitted = record.directory_version,
-                        "a device directory publish was refused: it does not advance"
-                    );
-                    return Ok(PublishOutcome::Stale {
-                        stored: stored.directory_version,
-                    });
-                }
-            } else {
-                tracing::info!(
-                    user = %record.user_id,
-                    "a first device directory establishes this account's identity anchor"
-                );
+            if let Some(refused) = refusal(published.get(&record.user_id), &record, after.as_ref())
+            {
+                return Ok(refused);
             }
             let accepted = record.directory_version;
             tracing::info!(
@@ -232,6 +300,29 @@ impl DeviceDirectoryStore for InMemoryDeviceDirectory {
             Ok(PublishOutcome::Published {
                 directory_version: accepted,
             })
+        })
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity_key: &'a [u8],
+        certificate: Vec<u8>,
+    ) -> StoreFuture<'a, EndOutcome> {
+        Box::pin(async move {
+            let mut published = lock(&self.published);
+            let Some(held) = published
+                .get_mut(user)
+                .filter(|held| held.identity_key == identity_key)
+            else {
+                return Ok(EndOutcome::IdentityMismatch);
+            };
+            if held.revoked.is_some() {
+                return Ok(EndOutcome::AlreadyRevoked);
+            }
+            held.revoked = Some(certificate);
+            tracing::warn!(%user, "an account was ended by its owner");
+            Ok(EndOutcome::Revoked)
         })
     }
 
@@ -270,8 +361,7 @@ pub enum MalformedDirectory {
     SignatureInvalid,
 }
 
-/// Read `document` as a signed directory, check the master signature, and project the one field
-/// the server keeps.
+/// Read `document` as a signed directory of `user`, and check its master signature.
 ///
 /// The signature check is here rather than in the store because it is a pure function of bytes
 /// and a key — it needs no state, cannot race, and belongs where a malformed document is
@@ -283,11 +373,11 @@ pub enum MalformedDirectory {
 /// Returns [`MalformedDirectory`] when the bytes are not a directory, are implausibly large,
 /// name an account other than `user`, carry an unreadable identity key, or do not verify under
 /// it.
-pub fn project_version(
+pub fn read_directory(
     document: &[u8],
     user: &UserId,
     identity_key: &[u8],
-) -> Result<u64, MalformedDirectory> {
+) -> Result<capsule_core::crypto::keys::DeviceDirectory, MalformedDirectory> {
     if document.len() > MAX_DIRECTORY_BYTES {
         return Err(MalformedDirectory::TooLarge {
             size: document.len(),
@@ -312,7 +402,7 @@ pub fn project_version(
         return Err(MalformedDirectory::SignatureInvalid);
     }
 
-    Ok(directory.core.directory_version)
+    Ok(directory)
 }
 
 /// The device-directory module's collaborators, as one injectable value.
@@ -341,6 +431,7 @@ impl DeviceDirectoryContext {
 
 pub mod conformance;
 pub mod postgres;
+pub mod succession;
 
 pub use postgres::PostgresDeviceDirectory;
 

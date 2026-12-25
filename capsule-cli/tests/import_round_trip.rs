@@ -607,6 +607,77 @@ fn import_move_push_without_a_session_fails_and_keeps_the_source() {
     );
 }
 
+/// `--stage-log` writes every stage of every file, timed and without a name, and never over a
+/// file that exists.
+#[test]
+fn a_stage_log_times_each_stage_and_names_no_file() {
+    let fx = fixture();
+    let log = fx.home.join("stages.jsonl");
+    let import = || {
+        spawn(
+            &fx.home,
+            &[
+                "import",
+                path(&fx.source),
+                "--library",
+                path(&fx.library),
+                "--passphrase-stdin",
+                "--stage-log",
+                path(&log),
+            ],
+            true,
+        )
+    };
+    assert!(import().status.success());
+    let text = std::fs::read_to_string(&log).expect("the log");
+    let events: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one object per line"))
+        .collect();
+    assert_eq!(events.first().expect("events")["stage"], "queued");
+    assert_eq!(events.last().expect("events")["stage"], "done");
+    assert!(events.iter().all(|e| e["at_us"].is_u64()));
+    assert!(!text.contains("photo"), "no file name: {text}");
+
+    let again = import();
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("Creating the stage log"));
+    assert_eq!(std::fs::read_to_string(&log).expect("the log"), text);
+}
+
+/// `--stream` needs the server before it admits a file: with no session the command fails, says
+/// why, and imports nothing. `--json` leaves stdout empty, and the flags that contradict it are
+/// refused as usage errors.
+#[test]
+fn a_streaming_import_without_a_session_imports_nothing() {
+    let fx = fixture();
+    let import = |extra: &[&str]| {
+        let mut args = vec![
+            "import",
+            path(&fx.source),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--stream",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        spawn(&fx.home, &args, true)
+    };
+    let out = import(&[]);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty(), "stdout belongs to the document");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Not authenticated"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("it opens");
+    assert!(ws.asset_ids().is_empty(), "nothing was imported");
+
+    assert_eq!(import(&["--staged"]).status.code(), Some(2));
+}
+
 #[test]
 fn capsule_list_reports_the_sync_feed_not_the_library() {
     let fx = fixture();

@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">O Capsule não conseguiu ler essa solicitação de atualização do álbum.</string>
     <string name="error_album_upgrade_not_found">Esse álbum não é seu ou não existe.</string>
     <string name="error_album_upgrade_proposer">Somente um dispositivo administrador desta conta pode atualizar um álbum.</string>
+    <string name="error_auth_account_id_used">Este servidor já usou o ID de conta dessa biblioteca, então não pode adotá-lo. Sua biblioteca não mudou.</string>
+    <string name="error_auth_account_in_use">Esta conta já está em uso, então não pode assumir o ID da sua biblioteca. Crie uma nova conta para esta biblioteca.</string>
     <string name="error_auth_at_capacity">Muitas pessoas estão usando isso agora. Tente novamente em instantes.</string>
     <string name="error_auth_credential_stale">Confirme que é você entrando novamente e tente outra vez.</string>
     <string name="error_auth_current_password_invalid">Essa não é a sua senha atual.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Muitas tentativas. Aguarde e tente novamente.</string>
     <string name="error_auth_registration_at_capacity">Este servidor está lidando com muitos cadastros no momento. Tente novamente em breve.</string>
     <string name="error_auth_registration_invalid">Esse e-mail ou senha não pode ser usado. As senhas precisam ter pelo menos 12 caracteres.</string>
+    <string name="error_auth_registration_proof_invalid">Este dispositivo não conseguiu provar que tem a chave da nova conta. Verifique o endereço do servidor e tente novamente.</string>
     <string name="error_auth_revoke_proof_invalid">Não foi possível confirmar que é você. Nenhuma sessão foi encerrada.</string>
     <string name="error_auth_revoke_proof_required">Confirme com a chave da sua conta para sair de todos os dispositivos.</string>
     <string name="error_auth_session_expired">Sua sessão terminou. Entre novamente.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">O Capsule não conseguiu acessar esse arquivo de foto. Tente novamente.</string>
     <string name="error_client_unclassified">Algo deu errado.</string>
     <string name="error_client_unexpected">O Capsule encontrou um problema inesperado.</string>
+    <string name="error_directory_account_ended">O proprietário encerrou esta conta. Ela não pode adicionar nada novo.</string>
     <string name="error_directory_identity_mismatch">Esta lista de dispositivos está assinada pela chave de outra conta.</string>
     <string name="error_directory_malformed">Não foi possível ler a lista de dispositivos.</string>
     <string name="error_directory_not_published">Esta conta ainda não publicou uma lista de dispositivos.</string>
+    <string name="error_directory_recovery_mismatch">Este dispositivo não tem a chave de recuperação atual da sua conta. Sincronize-o e tente novamente.</string>
     <string name="error_directory_unavailable">O Capsule não conseguiu acessar a lista de dispositivos. Tente novamente.</string>
     <string name="error_directory_unsupported_media_type">Não foi possível ler essa lista de dispositivos.</string>
     <string name="error_directory_untrusted_signature">A lista de dispositivos desta conta não está assinada pela chave da conta em que este dispositivo confia.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Muitas tentativas de adicionar dispositivo. Aguarde e tente novamente.</string>
     <string name="error_enrollment_relay_malformed">Não foi possível ler a solicitação de adição de dispositivo.</string>
     <string name="error_escrow_album_keys_full">O backup de recuperação desta conta não tem espaço para as chaves de mais um álbum.</string>
+    <string name="error_escrow_generation_conflict">Seu backup de recuperação foi alterado em outro dispositivo. Atualize e tente novamente.</string>
     <string name="error_escrow_identity_not_stored">O backup de recuperação desta conta não inclui a chave de identidade dela, então este dispositivo não pode ser recuperado como a mesma conta. Configure a recuperação novamente em um dispositivo onde a biblioteca desta conta ainda abre e depois recupere com o novo segredo de recuperação.</string>
     <string name="error_escrow_malformed">Não foi possível salvar o backup de recuperação.</string>
     <string name="error_escrow_not_stored">Nenhum backup de recuperação está salvo para esta conta.</string>
+    <string name="error_escrow_proof_invalid">Este dispositivo não conseguiu provar que pode alterar seu backup de recuperação.</string>
     <string name="error_escrow_unavailable">O Capsule não conseguiu acessar o backup de recuperação. Tente novamente.</string>
     <string name="error_federation_album_not_found">Não foi possível encontrar esse álbum.</string>
     <string name="error_federation_audience_mismatch">Esta concessão de acesso é para outro álbum.</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Você atingiu o limite de álbuns compartilhados de outros servidores que pode seguir. Remova um para adicionar outro.</string>
     <string name="error_federation_unavailable">O Capsule não conseguiu acessar os registros de federação. Tente novamente.</string>
     <string name="error_moderation_account_suspended">Sua conta está suspensa. Você não pode enviar nem compartilhar até que ela seja restabelecida.</string>
+    <string name="error_moderation_block_list_full">Você já bloqueou o máximo de pessoas que este servidor permite. Desbloqueie alguém primeiro.</string>
+    <string name="error_moderation_member_blocked">Você não pode compartilhar com esta pessoa porque um de vocês bloqueou o outro.</string>
     <string name="error_moderation_report_at_capacity">Este servidor está lidando com muitas denúncias no momento. Aguarde e tente novamente.</string>
     <string name="error_moderation_report_malformed">Essa denúncia não é válida.</string>
     <string name="error_moderation_report_rate_limited">Muitas denúncias desta fonte. Aguarde e tente novamente.</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">Este arquivo excede o limite de tamanho do servidor.</string>
     <string name="error_upload_finalize_in_progress">Este envio já está sendo finalizado.</string>
     <string name="error_upload_forbidden">Você não tem acesso a este envio.</string>
+    <string name="error_upload_handoff_closed">Este dispositivo não é mais o que envia este item.</string>
+    <string name="error_upload_handoff_invalid">Não foi possível ler a transferência.</string>
+    <string name="error_upload_handoff_not_found">Essa transferência não existe.</string>
     <string name="error_upload_invalid_action">Esta alteração usa uma ação que o álbum não permite.</string>
     <string name="error_upload_invalid_hash">O hash de conteúdo declarado para o envio é inválido.</string>
     <string name="error_upload_invalid_size">O tamanho declarado para o envio é inválido.</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">Os itens na lixeira serão excluídos permanentemente após 30 dias.</string>
     <string name="library_trash_empty">A lixeira está vazia</string>
     <string name="library_trash_empty_button">Esvaziar Lixeira</string>
+    <string name="measure_length_feet">%s pés</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Código de Verificação</string>
     <string name="mfa_totp_confirm">Confirmar</string>
     <string name="mfa_totp_invalid_code">Código inválido. Tente novamente.</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">Código-fonte</string>
     <string name="nav_storage_usage">15 GB usados de 2 TB</string>
     <string name="nav_trash">Lixeira</string>
+    <string name="network_ask_not_now">Agora não</string>
+    <string name="network_ask_title_data_saver">Enviar com a economia de dados ativada?</string>
+    <string name="network_ask_title_metered">Enviar usando dados móveis?</string>
+    <string name="network_ask_upload">Enviar</string>
     <string name="no_data_available">Nenhum dado disponível</string>
     <string name="notification_channel_description">Lembretes sobre sua biblioteca que precisam da sua atenção, como uma sincronização atrasada ou uma verificação de recuperação pendente.</string>
     <string name="notification_channel_name">Alertas da biblioteca</string>
@@ -2379,6 +2399,11 @@
         <item quantity="one">Enviar %d arquivo</item>
         <item quantity="many">Enviar %d de arquivos</item>
         <item quantity="other">Enviar %d arquivos</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d arquivo, cerca de %2$s.</item>
+        <item quantity="many">%1$d de arquivos, cerca de %2$s.</item>
+        <item quantity="other">%1$d arquivos, cerca de %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d envio de convidado está aguardando sua revisão.</item>

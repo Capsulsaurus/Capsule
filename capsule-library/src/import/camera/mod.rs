@@ -360,7 +360,10 @@ impl SourceAdapter for CameraAdapter {
             })
             .collect();
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
-        Ok(ExtractedImport { entries })
+        Ok(ExtractedImport {
+            entries,
+            notes: Vec::new(),
+        })
     }
 }
 

@@ -276,6 +276,15 @@ impl DatabaseDriver {
         }
     }
 
+    /// The ids of every asset whose original has the plaintext digest `hash`, in hex.
+    pub fn ids_by_hash(&self, hash: &str) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT uuid FROM assets WHERE hash_sha256 = ?1")?;
+        let rows = stmt.query_map([hash], |row| row.get(0))?;
+        rows.collect()
+    }
+
     pub fn find_by_hash(&self, hash: &str) -> Result<Option<AssetRow>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT uuid, asset_type, capture_timestamp, capture_utc, capture_tz_source,
@@ -529,7 +538,7 @@ impl DatabaseDriver {
         Ok(changed > 0)
     }
 
-    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its location,
+    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its location, its search rows,
     /// its upload source guard, its cached representations and its stack memberships — in one transaction, so no index row names
     /// it afterwards. A stack whose primary or cover it was passes that role to its first
     /// remaining member (by sequence, then id), and a stack it leaves empty is removed. An
@@ -548,6 +557,9 @@ impl DatabaseDriver {
         let conn = &self.conn;
         conn.execute("DELETE FROM asset_tags WHERE uuid = ?1", params![uuid])?;
         self.unplace_asset(uuid)?;
+        if let Ok(asset) = uuid.parse() {
+            self.remove_search(&asset)?;
+        }
         // A purged asset's bundle is abandoned: its source guard goes with it.
         conn.execute(
             "DELETE FROM upload_guards WHERE asset_id = ?1",

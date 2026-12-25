@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "此伺服器已使用過該圖庫的帳戶 ID，因此無法採用。你的圖庫未變更。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "此帳戶已在使用中，無法接管你圖庫的 ID。請為此圖庫建立新帳戶。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "目前使用的人太多，請稍後再試。",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "此裝置無法證明它持有新帳戶的金鑰。請檢查伺服器位址，然後再試一次。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "無法確認是您本人，因此未登出任何裝置。",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "擁有者已終止此帳戶。它無法再新增任何內容。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "此裝置清單是由另一個帳號金鑰簽署的。",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "該帳戶尚未發布裝置清單。",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "此裝置沒有你帳戶目前的復原金鑰。請同步後再試一次。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule 無法存取裝置清單，請重試。",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "你的復原備份已在另一部裝置上變更。請重新整理後再試一次。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "此帳號的復原備份不包含其身分金鑰，因此無法將此裝置復原為同一個帳號。請在仍能開啟此帳號圖庫的裝置上重新設定復原，然後使用新的復原密鑰進行復原。",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "此帳號沒有儲存任何復原備份。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "此裝置無法證明它有權變更你的復原備份。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule 無法存取復原備份，請再試一次。",
@@ -10213,6 +10248,16 @@
     "message": "您的帳戶已被停用。在恢復之前，您無法上傳或分享。",
     "origin": "machine",
     "source": "54d9310c671c2b06"
+  },
+  "error.moderation.block_list_full": {
+    "message": "您封鎖的人數已達到此伺服器允許的上限。請先解除封鎖某個人。",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "您無法與此人分享，因為你們其中一方封鎖了另一方。",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
   },
   "error.moderation.report_at_capacity": {
     "message": "此伺服器目前處理的檢舉過多，請稍候再試。",
@@ -10524,6 +10569,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "此裝置不再負責上傳此項目。",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "無法讀取移交資訊。",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "沒有這樣的移交。",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "此變更使用了該相簿不允許的操作。",
     "origin": "machine",
@@ -10784,6 +10844,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} 英尺",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} 公里",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} 公尺",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} 英里",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "驗證碼",
     "origin": "machine",
@@ -10928,6 +11008,31 @@
     "message": "垃圾桶",
     "origin": "machine",
     "source": "c560122ac4706dcb"
+  },
+  "network.ask.not_now": {
+    "message": "暫不",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "在數據節省模式下上傳？",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "使用行動數據上傳？",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "上傳",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, other {# 個檔案，約 {size}。}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
   },
   "no_data_available": {
     "message": "沒有可用資料",

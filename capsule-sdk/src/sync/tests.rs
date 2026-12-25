@@ -29,6 +29,7 @@ fn entry(album_id: &[u8], sync_seq: u64, protocol: &str) -> FeedEntry {
         derivative_manifests: Vec::new(),
         original_held: true,
         purged: false,
+        retention_secs: None,
         changed_at: "1970-01-01T00:00:00Z".to_string(),
     }
 }
@@ -729,23 +730,44 @@ fn an_unbound_or_malformed_chain_names_no_sources() {
     }
 }
 
-/// A delete's window is closed from its signed `retention_until` on, and open strictly before
-/// it; a record that is not a delete has no window at any instant.
+/// A delete is over when the server receives it only when it asks for no time: a window that is
+/// days long is open however late it arrives. A record that is not a delete has no window.
 #[test]
-fn a_delete_window_closes_at_its_retention_until() {
+fn a_delete_is_over_on_receipt_only_when_it_asks_for_no_time() {
     let (_lib, chain) = real_chain();
-    let until: jiff::Timestamp = core_of(&chain[3])
-        .retention_until
-        .expect("a delete signs its window")
-        .parse()
-        .unwrap();
-    let second = jiff::SignedDuration::from_secs(1);
-    assert!(!retention_closed(&chain[3], until - second).unwrap());
-    assert!(retention_closed(&chain[3], until).unwrap());
-    assert!(retention_closed(&chain[3], until + second).unwrap());
-    for record in &chain[..3] {
-        assert!(!retention_closed(record, until + second).unwrap());
+    let received = "2999-01-01T00:00:00Z".parse().unwrap();
+    for record in &chain {
+        assert!(!retention_closed(record, received).unwrap());
     }
+    let mut purge = capsule_core::crypto::provenance::ProvenanceRecord::decode(&chain[3]).unwrap();
+    let core = &mut purge.manifest.core;
+    core.retention_until = Some(core.timestamp.clone());
+    let purge = capsule_core::cbor::to_canonical_vec(&purge).unwrap();
+    assert!(retention_closed(&purge, received).unwrap());
+}
+
+/// The deadline is counted from the server's receipt, and a tombstone with no length, or one whose
+/// receipt cannot be read, has none.
+#[test]
+fn a_trash_deadline_is_the_receipt_and_the_length() {
+    let deleted = FeedEntry {
+        kind: ChangeKind::Deleted,
+        changed_at: "2026-10-01T00:00:00Z".to_owned(),
+        retention_secs: Some(90),
+        ..entry(&album(31), 1, "2026-05-31")
+    };
+    let until = "2026-10-01T00:01:30Z".parse().unwrap();
+    assert_eq!(deleted.trash_deadline(), Some(until));
+    let endless = FeedEntry {
+        retention_secs: None,
+        ..deleted.clone()
+    };
+    assert_eq!(endless.trash_deadline(), None);
+    let unread = FeedEntry {
+        changed_at: "soon".to_owned(),
+        ..deleted
+    };
+    assert_eq!(unread.trash_deadline(), None);
 }
 
 /// A head that is not a record is named as the head, as the history walk names it.

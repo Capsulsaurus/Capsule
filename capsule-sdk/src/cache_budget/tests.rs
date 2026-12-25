@@ -54,31 +54,21 @@ fn in_memory_source_reports_what_was_set() {
     }
 }
 
+/// The cache reads the snapshot transfers plan from, not a source of its own.
 #[test]
-fn desktop_source_defaults_to_unmetered() {
-    assert_eq!(
-        DesktopConnectionClass::new().current(),
-        ConnectionClass::Unmetered
-    );
-    assert_eq!(
-        DesktopConnectionClass::with_probe(Box::new(|| None)).current(),
-        ConnectionClass::Unmetered
-    );
-}
-
-#[test]
-fn desktop_source_classifies_what_its_probe_reads() {
-    let metered = DesktopConnectionClass::with_probe(Box::new(|| {
-        Some(PathSignals {
-            has_path: true,
-            is_expensive: true,
-            not_metered_capability: false,
-            is_constrained: false,
-        })
-    }));
-    assert_eq!(metered.current(), ConnectionClass::Metered);
-    let offline = DesktopConnectionClass::with_probe(Box::new(|| Some(PathSignals::offline())));
-    assert_eq!(offline.current(), ConnectionClass::Offline);
+fn the_budget_follows_the_one_path_snapshot() {
+    use crate::net::path::{PathCost, PathSample};
+    let path = std::sync::Arc::new(PathMonitor::new(
+        PathSample::unreported(),
+        crate::upload::queue::LaneWindows::default(),
+    ));
+    let mut budget = CacheBudget::new(std::sync::Arc::clone(&path), 10);
+    assert_eq!(budget.current_plan().0.class, ConnectionClass::Metered);
+    path.observe(PathSample {
+        cost: PathCost::Unmetered,
+        ..PathSample::desktop()
+    });
+    assert_eq!(budget.current_plan().0.class, ConnectionClass::Unmetered);
 }
 
 #[test]

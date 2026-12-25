@@ -30,7 +30,7 @@ pub(crate) mod takeout;
 
 use std::path::{Path, PathBuf};
 
-use capsule_core::import::scan::{ImportCandidate, ScanResult};
+use capsule_core::import::scan::{ImportCandidate, ScanNote, ScanResult};
 use thiserror::Error;
 
 use crate::exif::ResolvedCapture;
@@ -49,7 +49,7 @@ pub enum ImportProvider {
 }
 
 /// Errors surfaced while walking an export. Malformed *per-file* exporter metadata is tolerated
-/// (the entry degrades to no exporter record); these errors are reserved for failures that abort
+/// (the entry degrades to no exporter record, and [`ExtractedImport::notes`] names the file); these errors are reserved for failures that abort
 /// the whole extraction (no parts supplied, an unreadable root).
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -63,6 +63,27 @@ pub enum AdapterError {
         root: String,
         /// The underlying error text.
         reason: String,
+    },
+    /// An archive of the export could not be read. The export is refused whole, because a
+    /// missing part takes the metadata of files in the others with it.
+    #[error("{archive} cannot be read as a ZIP archive: {reason}")]
+    Archive {
+        /// The archive.
+        archive: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The numbers of the export's archives leave one out.
+    #[error(
+        "part {part} of {export} is missing. Put it beside the others, because it may hold the \
+         captions, times and places of their photos; if it is lost, extract the parts you have \
+         and import that folder"
+    )]
+    MissingPart {
+        /// The export, as its archives name it.
+        export: String,
+        /// The number of the missing one.
+        part: String,
     },
 }
 
@@ -153,6 +174,9 @@ pub struct ExtractedImport {
     /// Entries, ordered deterministically (sorted by primary path) so a given export yields the
     /// same [`ScanResult`] on every run.
     pub entries: Vec<SourceEntry>,
+    /// The exporter's files that are neither media nor metadata an entry carries: a sidecar that
+    /// pairs with nothing, or that could not be parsed. Sorted by path.
+    pub notes: Vec<(PathBuf, ScanNote)>,
 }
 
 impl ExtractedImport {
@@ -161,6 +185,7 @@ impl ExtractedImport {
     pub fn to_scan_result(&self) -> ScanResult {
         ScanResult {
             candidates: self.entries.iter().map(|e| e.candidate.clone()).collect(),
+            notes: self.notes.clone(),
         }
     }
 

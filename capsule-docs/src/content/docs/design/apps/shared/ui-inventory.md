@@ -57,7 +57,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 <!-- inventory:start -->
 
-190 rows: 35 built, 96 partial, 59 planned.
+192 rows: 35 built, 99 partial, 58 planned.
 
 ### Library and timeline
 
@@ -132,34 +132,36 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 ### Albums
 
-| Element                 | Id                   | Kind  | Backed by                            | Purpose                                              | Platforms | Milestone | Status  |
-| ----------------------- | -------------------- | ----- | ------------------------------------ | ---------------------------------------------------- | --------- | --------- | ------- |
-| Albums hub              | `album-list`         | page  | `capsule-sdk::ffi::workspace`        | List albums by recency with covers                   | `FFFFSS`  | mvp       | partial |
-| Album page              | `album-detail`       | page  | `capsule-core-ffi::catalog`          | Show one album                                       | `FFFFSS`  | mvp       | partial |
-| Create and rename album | `album-create`       | flow  | `capsule-sdk::ffi::workspace`        | Create or rename a container album                   | `FFFF--`  | macos     | partial |
-| Move to album           | `album-move`         | flow  | planned                              | Move an asset between containers as a signed action  | `FFFF--`  | v1        | planned |
-| Album members           | `album-members`      | page  | `capsule-library::lifecycle::album`  | List members and roles; leave                        | `FFFF--`  | v1        | partial |
-| Album policy            | `album-policy`       | page  | planned                              | Show retention, roles, protocol pin; rotate keys     | `FFFF--`  | v1        | partial |
-| Smart-album builder     | `smart-album-editor` | flow  | `capsule-core::sidecar::smart_album` | Compose a predicate and show its assets              | `SFFF--`  | v1        | partial |
-| Album comments          | `album-comments`     | panel | planned                              | Read and write comments; list other members' changes | `SFFF--`  | later     | planned |
+| Element                 | Id                   | Kind  | Backed by                             | Purpose                                              | Platforms | Milestone | Status  |
+| ----------------------- | -------------------- | ----- | ------------------------------------- | ---------------------------------------------------- | --------- | --------- | ------- |
+| Albums hub              | `album-list`         | page  | `capsule-sdk::ffi::workspace`         | List albums by recency with covers                   | `FFFFSS`  | mvp       | partial |
+| Album page              | `album-detail`       | page  | `capsule-core-ffi::catalog`           | Show one album                                       | `FFFFSS`  | mvp       | partial |
+| Create and rename album | `album-create`       | flow  | `capsule-sdk::ffi::workspace`         | Create or rename a container album                   | `FFFF--`  | macos     | partial |
+| Albums of a photo       | `asset-albums`       | panel | `capsule-library::lifecycle::entries` | Show every album a photo is in; put it in another    | `FFFF--`  | v1        | partial |
+| Move to album           | `album-move`         | flow  | `capsule-library::lifecycle::entries` | Move a photo between albums with a signed departure  | `FFFF--`  | v1        | partial |
+| Album members           | `album-members`      | page  | `capsule-library::lifecycle::album`   | List members and roles; leave                        | `FFFF--`  | v1        | partial |
+| Album policy            | `album-policy`       | page  | planned                               | Show retention, roles, protocol pin; rotate keys     | `FFFF--`  | v1        | partial |
+| Smart-album builder     | `smart-album-editor` | flow  | `capsule-core::sidecar::smart_album`  | Compose a predicate and show its assets              | `SFFF--`  | v1        | partial |
+| Album comments          | `album-comments`     | panel | planned                               | Read and write comments; list other members' changes | `SFFF--`  | later     | planned |
 
 ### Organization
 
-| Element                      | Id              | Kind   | Backed by                              | Purpose                                                     | Platforms | Milestone | Status  |
-| ---------------------------- | --------------- | ------ | -------------------------------------- | ----------------------------------------------------------- | --------- | --------- | ------- |
-| Favourite and rating         | `favourite`     | widget | planned                                | Set 0 to 5 stars and list the top rated                     | `FFFF--`  | macos     | partial |
-| Hide and hidden view         | `hidden-view`   | page   | `capsule-library::library::auth_gate`  | Hide, unhide and show hidden assets behind fresh local auth | `SFFF--`  | macos     | partial |
-| Recently deleted and restore | `trash-view`    | page   | `capsule-sdk::ffi::workspace`          | Show trash and its deadlines behind local auth; restore     | `FFFF--`  | mvp       | partial |
-| Move to trash                | `trash-move`    | button | `capsule-sdk::ffi::workspace`          | Sign a delete carrying its retention window                 | `FFFF--`  | mvp       | built   |
-| Delete permanently           | `trash-purge`   | flow   | `capsule-sdk::ffi::workspace`          | Confirm, purge and deliver                                  | `SFFF--`  | macos     | built   |
-| Stack and unstack            | `stack-create`  | flow   | `capsule-library::lifecycle::organize` | Group assets by hand                                        | `FFFF--`  | macos     | partial |
-| Labels index                 | `labels-index`  | page   | planned                                | List labels with counts; rename and merge                   | `FFFF--`  | macos     | planned |
-| Bulk metadata editor         | `bulk-metadata` | flow   | planned                                | Preview, then shift, copy or edit fields on many assets     | `FFFF--`  | v1        | planned |
-| Culling pass                 | `cull-pass`     | page   | `capsule-sdk::ffi::culling`            | Flag and filter assets and stacks from the keyboard         | `FFFF--`  | mvp       | built   |
-| Reject sweep                 | `cull-sweep`    | flow   | `capsule-sdk::ffi::culling`            | Preview and trash every reject                              | `FFFF--`  | mvp       | built   |
-| Duplicate review             | `duplicates`    | page   | planned                                | Review near-duplicates and choose what stays                | `SFFF--`  | v1        | planned |
-| Undo and redo                | `undo`          | button | planned                                | Reverse the last local edit as a new signed edit            | `SFFF--`  | macos     | planned |
-| Keyboard shortcut list       | `keyboard-map`  | panel  | `capsule-cli::tui::keymap`             | Show every binding on this screen                           | `FFFF--`  | mvp       | built   |
+| Element                      | Id                | Kind   | Backed by                                | Purpose                                                     | Platforms | Milestone | Status  |
+| ---------------------------- | ----------------- | ------ | ---------------------------------------- | ----------------------------------------------------------- | --------- | --------- | ------- |
+| Favourite and rating         | `favourite`       | widget | planned                                  | Set 0 to 5 stars and list the top rated                     | `FFFF--`  | macos     | partial |
+| Hide and hidden view         | `hidden-view`     | page   | `capsule-library::library::auth_gate`    | Hide, unhide and show hidden assets behind fresh local auth | `SFFF--`  | macos     | partial |
+| Recently deleted and restore | `trash-view`      | page   | `capsule-sdk::ffi::workspace`            | Show trash and its deadlines behind local auth; restore     | `FFFF--`  | mvp       | partial |
+| Move to trash                | `trash-move`      | button | `capsule-sdk::ffi::workspace`            | Sign a delete carrying its retention window                 | `FFFF--`  | mvp       | built   |
+| Delete permanently           | `trash-purge`     | flow   | `capsule-sdk::ffi::workspace`            | Confirm, purge and deliver                                  | `SFFF--`  | macos     | built   |
+| Stack and unstack            | `stack-create`    | flow   | `capsule-library::lifecycle::organize`   | Group assets by hand                                        | `FFFF--`  | macos     | partial |
+| Labels index                 | `labels-index`    | page   | planned                                  | List labels with counts; rename and merge                   | `FFFF--`  | macos     | planned |
+| Bulk metadata editor         | `bulk-metadata`   | flow   | planned                                  | Preview, then shift, copy or edit fields on many assets     | `FFFF--`  | v1        | planned |
+| Culling pass                 | `cull-pass`       | page   | `capsule-sdk::ffi::culling`              | Flag and filter assets and stacks from the keyboard         | `FFFF--`  | mvp       | built   |
+| Reject sweep                 | `cull-sweep`      | flow   | `capsule-sdk::ffi::culling`              | Preview and trash every reject                              | `FFFF--`  | mvp       | built   |
+| Duplicate review             | `duplicates`      | page   | planned                                  | Review near-duplicates and choose what stays                | `SFFF--`  | v1        | planned |
+| Copies of one file           | `file-duplicates` | page   | `capsule-library::lifecycle::duplicates` | Keep one copy of a photo, in every album it was in          | `FFFF--`  | v1        | partial |
+| Undo and redo                | `undo`            | button | planned                                  | Reverse the last local edit as a new signed edit            | `SFFF--`  | macos     | planned |
+| Keyboard shortcut list       | `keyboard-map`    | panel  | `capsule-cli::tui::keymap`               | Show every binding on this screen                           | `FFFF--`  | mvp       | built   |
 
 ### Search
 
@@ -332,7 +334,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | Appearance                        | `settings-appearance`    | page   | planned                                  | Choose theme                                         | `SFFFF-`  | macos     | partial |
 | Notifications and local alerts    | `settings-notifications` | page   | `capsule-core::notify`                   | Choose alert classes; show and pre-arm deadlines     | `SFFF--`  | v1        | partial |
 | Maintenance                       | `maintenance`            | page   | planned                                  | Run or schedule library tasks                        | `SFFF--`  | v1        | partial |
-| Developer live metrics            | `live-metrics`           | page   | planned                                  | Show the snapshot and share a local text report      | `FFFF--`  | macos     | partial |
+| Developer live metrics            | `live-metrics`           | page   | `capsule-sdk::diagnostics`               | Show the snapshot and share a local text report      | `FFFF--`  | macos     | partial |
 | About                             | `about`                  | page   | `capsule-core::client_build`             | Show build, schema, protocol, suite and licences     | `FFFFFF`  | mvp       | partial |
 | Deep links                        | `deep-links`             | flow   | planned                                  | Open a valid capsule route                           | `-FFF--`  | macos     | partial |
 | Menu and command map              | `menu-bar`               | widget | planned                                  | Expose every command by menu and keyboard            | `SFS---`  | macos     | partial |

@@ -107,6 +107,7 @@ fn directory(revoked: bool) -> DeviceDirectory {
             revoked_at: revoked.then(|| "2026-06-30T00:00:00Z".into()),
             unknown: BTreeMap::default(),
         }],
+        recovery: None,
         unknown: BTreeMap::default(),
     }
     .sign(&key(9))

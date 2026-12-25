@@ -37,12 +37,17 @@ mod album;
 mod authors;
 mod backup;
 mod commit;
+mod default_album;
 mod derivatives;
 mod drops;
+mod duplicates;
 mod enrollment;
+mod entries;
 mod groups;
 mod import;
+mod info;
 mod integrity;
+mod key_rotation;
 mod locate;
 mod metadata;
 mod mls_group;
@@ -50,14 +55,20 @@ mod newer;
 mod newer_epochs;
 mod open;
 mod organize;
+mod own_directory;
 mod places;
 mod provenance;
 mod rebase;
+mod recovery_copy;
 mod reseal;
+mod root_escrow;
 mod rotation;
+mod search;
 mod sharing;
+mod streamed;
 mod superseded;
 mod sync_apply;
+pub mod time_batch;
 mod unanchored;
 mod upload;
 
@@ -68,14 +79,15 @@ use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
+use capsule_core::crypto::account_id::AccountIdProof;
 use capsule_core::crypto::authority::Authority;
-use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
     Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{ProvenanceChain, trashed_by};
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
@@ -91,23 +103,34 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::authors::AuthorRefusal;
+pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
+pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
-    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
+    EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
+    enrollment_safety_code,
 };
+pub use self::entries::{AddedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
+pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
+pub use self::key_rotation::RootKeys;
 pub use self::locate::LocationQuery;
+pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{
-    FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
+    BULK_CAP, BulkChange, BulkVerb, DEFAULT_RETENTION_DAYS, FETCH_STAGING_DIR, FeedDrain,
+    PurgeOutcome, TrashEntry, fetch_staging_name,
 };
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::root_escrow::{EscrowChange, SeenEscrow};
 pub use self::rotation::{ROTATION_INTERVAL, Rotations};
+pub use self::search::{
+    MatchClass, NameHit, Places, SearchHit, SearchResults, SearchScope, Suggestions,
+};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
@@ -115,12 +138,13 @@ pub use self::sync_apply::{
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{
     DerivativeBlob, OPAQUE_CONTENT_TYPE, OriginalChanged, OriginalCiphertext, UploadBundle,
-    WIRE_ORIGINAL_CONTENT_TYPES, wire_content_type,
+    WIRE_ORIGINAL_CONTENT_TYPES, guess_content_type, wire_content_type,
 };
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
 use crate::exif::ResolvedCapture;
+use crate::import::StageObserver;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -160,6 +184,15 @@ pub enum LifecycleError {
         /// How many there are.
         creates: usize,
     },
+    /// A change to several photos at once touches more than it may without the number being
+    /// confirmed. Nothing was written.
+    #[error("{changes} photos would change, more than {cap}")]
+    BulkOverCap {
+        /// How many would change.
+        changes: usize,
+        /// How many may, unconfirmed.
+        cap: usize,
+    },
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.
@@ -168,12 +201,34 @@ pub enum LifecycleError {
     /// An export needs every original, and these are not on this device. Nothing was written.
     #[error("nothing was exported: {} original(s) are not on this device: {}", .0.len(), id_list(.0))]
     OriginalsNotHere(Vec<Uuid>),
+    /// The secret does not open this account's recovery backup. Nothing was written.
+    #[error("that recovery secret does not open this account's recovery backup")]
+    WrongRecoverySecret,
+    /// This device keeps no copy of the account's recovery backup to prove a secret against.
+    #[error("this device holds no recovery backup to check the secret against")]
+    NoRecoveryCopy,
     /// A place could not be named.
     #[error(transparent)]
     Place(crate::places::PlaceError),
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
+    /// An album was to keep deleted photos for a time no album may. No album was made.
+    #[error("an album keeps deleted photos for 30 to 36500 days, not {0}")]
+    AlbumRetention(u32),
+    /// What was to be removed as a duplicate is none of the photo to keep: another file, or an
+    /// entry over the same stored original. Nothing was written.
+    #[error("asset {asset_id} is not a duplicate of {of}")]
+    NotADuplicate {
+        /// The asset that was to be removed.
+        asset_id: Uuid,
+        /// The asset that was to be kept.
+        of: Uuid,
+    },
+    /// The asset is in the trash, and what was asked for takes one that is not. Nothing was
+    /// written.
+    #[error("asset {0} is in the trash")]
+    InTrash(Uuid),
     /// A peer copy named an asset this workspace purged: its tombstone refuses every copy, so
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]
@@ -273,6 +328,27 @@ pub enum LifecycleError {
     /// contradict its own history.
     #[error("account id cannot be rebound: {0}")]
     AccountRebind(String),
+    /// The server offered an older directory of this account than one this library already took, or
+    /// another one of the same version.
+    #[error(
+        "the server's list of the account's devices is version {offered}, and this library has \
+         seen version {seen}"
+    )]
+    DirectoryRolledBack {
+        /// The newest version this library took from the server.
+        seen: u64,
+        /// The version refused.
+        offered: u64,
+    },
+    /// The safety number the person compared is not the one of the key at hand.
+    #[error("the safety number is another one")]
+    SafetyNumberDiffers,
+    /// This library's own device cannot be removed from the account here.
+    #[error("a device cannot remove itself")]
+    OwnDevice,
+    /// The account's keys are being replaced, and that is not finished.
+    #[error("the replacement of the account's keys is not finished")]
+    KeysUnfinished,
     /// [`cross_sign_device`](Workspace::cross_sign_device) was refused: the device or its
     /// signing key is already in the directory, the entry arrived revoked, or the directory
     /// version cannot advance. The directory is left unchanged.
@@ -289,6 +365,9 @@ pub enum LifecycleError {
     /// A caption is longer than a sidecar stores. Nothing is appended.
     #[error("the caption is {0} bytes; the limit is {max}", max = MAX_CAPTION_BYTES)]
     CaptionTooLong(usize),
+    /// A rating is above the star scale. Nothing is appended.
+    #[error("a rating of {0} stars is above {MAX_RATING}")]
+    InvalidRating(u8),
     /// A region shape broke the normalized-coordinate contract.
     #[error(transparent)]
     InvalidRegion(#[from] RegionError),
@@ -301,6 +380,17 @@ pub enum LifecycleError {
         /// The refused longitude.
         lon: f64,
     },
+    /// A batch of time corrections met a capture time that is not one, or would move one past the
+    /// calendar's ends. Nothing is appended.
+    #[error("the capture time of asset {asset_id} cannot be corrected that way")]
+    CaptureTimeOutOfRange {
+        /// The asset.
+        asset_id: Uuid,
+    },
+    /// An asset of a planned batch of time corrections is no longer dated as planned, or is in it
+    /// twice. Nothing is appended.
+    #[error("the capture time of asset {0} changed since the batch was planned")]
+    StaleTimeBatch(Uuid),
     /// A stack or album label document could not be decoded, sealed or opened.
     #[error(transparent)]
     Document(#[from] DocError),
@@ -317,6 +407,10 @@ pub enum LifecycleError {
         /// Why it was refused.
         reason: AuthorRefusal,
     },
+    /// The recovery backup the server has in force is not signed by a key this device knows as
+    /// the account's. Its recovery key is not taken into the directory.
+    #[error("the recovery backup on the server is not this account's: {0}")]
+    UntrustedEscrow(String),
     /// Something is expected from an account whose devices this device has never seen
     /// ([`trust_author`](Workspace::trust_author)).
     #[error("this device does not know the devices of account {0}")]
@@ -565,12 +659,6 @@ pub struct SignedImport {
 pub struct StreamedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
-    /// The declared blob content-addresses the release gate re-checks: the original ciphertext
-    /// and the sealed metadata blob (the always-present required blobs).
-    pub blob_hashes: Vec<Hash32>,
-    /// The local library original's path — released (its file deleted and owned-original
-    /// representation row dropped) only on a `durable` verdict.
-    pub local_original: PathBuf,
     /// The external Move-mode source path, if any — deleted only on a `durable` verdict.
     pub move_source: Option<PathBuf>,
 }
@@ -672,6 +760,8 @@ pub struct Workspace {
     /// Those of [`newer_files`](Self::newer_files) whose chain this build could not take in, each
     /// with the album it states. Their creates are missing where this library's are counted.
     newer_unread: BTreeMap<Uuid, Option<Uuid>>,
+    /// Who is told what each import is doing ([`observe_import`](Self::observe_import)).
+    stages: Option<Arc<dyn StageObserver>>,
 }
 
 fn now_rfc3339() -> String {
@@ -734,6 +824,25 @@ impl Workspace {
         self.account.user_ik.verifying_key()
     }
 
+    /// The proof that registers `address` at the server that publishes itself as `server_id` and
+    /// anchors the account to this library's identity key.
+    ///
+    /// The key is on disk by now, since a library writes its account file before it opens. So a
+    /// registration whose answer is lost leaves an account this library can still finish setting
+    /// up.
+    pub fn registration_proof(&self, server_id: &str, address: &str) -> RegistrationProof {
+        tracing::info!(server_id, "signing a registration with the identity key");
+        RegistrationProof::sign(&self.account.user_ik, server_id, address)
+    }
+
+    /// The proof that asks the server that publishes itself as `server_id` to give account
+    /// `from` this library's own id.
+    pub fn account_id_proof(&self, server_id: &str, from: Uuid) -> AccountIdProof {
+        let to = self.account.user_id;
+        tracing::info!(server_id, %from, %to, "signing a change of account id with the identity key");
+        AccountIdProof::sign(&self.account.user_ik, server_id, from, to)
+    }
+
     /// This device's stable id — the `created_by_device` every manifest this workspace
     /// authors carries, and the [`DeviceEntry`](capsule_core::crypto::keys::DeviceEntry)
     /// key under which its signing key is published in the device directory.
@@ -793,9 +902,10 @@ impl Workspace {
         &self.directory
     }
 
-    /// The account's default album id (derived from the master key).
+    /// The account's default album id, derived once from its first master key and kept with its
+    /// identity.
     pub fn default_album_id(&self) -> Uuid {
-        self.account.master.derive_default_album_id()
+        self.account.default_album
     }
 
     /// The library root directory this workspace writes through. The streaming executor probes
@@ -903,9 +1013,13 @@ impl Workspace {
         missing
     }
 
-    /// All managed asset ids.
+    /// All managed asset ids, sorted. An id is a UUIDv7 minted at import, so this is the order
+    /// the assets were imported in, which is the order the import plan chose (pipeline O2), and
+    /// a push over it uploads them in that order.
     pub fn asset_ids(&self) -> Vec<Uuid> {
-        self.assets.keys().copied().collect()
+        let mut ids: Vec<Uuid> = self.assets.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// The on-disk path of a managed asset's plaintext original, or `None` for an unknown id.

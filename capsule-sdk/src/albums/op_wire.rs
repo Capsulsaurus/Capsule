@@ -9,11 +9,12 @@
 //! Deletion State Machine), so a stretch is sent only once the server's feed lists the asset,
 //! and until then it is **held** ([`HoldReason::NotIndexed`]).
 //!
-//! One stretch is never sent: a `trash-restore` that undoes a held `delete` whose window has
-//! closed. The server judges a restore by when it arrives, so it would apply the delete, refuse
-//! the restore and purge an asset the user restored in time. The pair is withheld instead
-//! ([`HoldReason::RestoreTooLate`]): the server keeps the asset live at the head it holds, and
-//! the library keeps every record. The chain is hash-linked, so nothing after the pair can be
+//! A held `delete` has no window running: the server starts it when the delete arrives. So a restore
+//! made after it goes in the same stretch, and is in time however long both were held. One stretch
+//! is never sent: a `trash-restore` that undoes a held `delete` which asks for no time at all. The
+//! server would apply the delete, refuse the restore and purge the asset. The pair is withheld
+//! instead ([`HoldReason::RestoreTooLate`]): the server keeps the asset live at the head it holds,
+//! and the library keeps every record. The chain is hash-linked, so nothing after the pair can be
 //! sent either.
 //!
 //! One copy, so the CLI and the FFI lane send the same envelope and the same stretch for the
@@ -103,7 +104,7 @@ pub enum HoldReason {
     /// The server's feed does not list the asset: its create is not indexed there, so no
     /// lifecycle record of it may be sent yet. Sent by the first delivery that finds it indexed.
     NotIndexed,
-    /// A restore undoes a delete the server has not seen, and that delete's window has closed:
+    /// A restore undoes a delete the server has not seen, and that delete asks for no window:
     /// sent, the server would apply the delete and refuse the restore. Withheld for good; the
     /// server keeps the asset live at the head it holds.
     RestoreTooLate,
@@ -112,7 +113,7 @@ pub enum HoldReason {
 /// What a delivery does with one asset's chain ([`plan_delivery`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldDelivery<'a> {
-    /// Nothing is sent, for this reason; `retention_until` is the closed window (RFC 3339) of a
+    /// Nothing is sent, for this reason; `retention_until` is the signed window (RFC 3339) of a
     /// [`HoldReason::RestoreTooLate`].
     Held {
         /// Why nothing is sent.
@@ -126,18 +127,16 @@ pub enum HeldDelivery<'a> {
 
 /// Decide what of `records` (an asset's chain, oldest first) goes to the server, given what its
 /// feed lists for the asset (`server`: `None` when it does not list it, otherwise the hash of
-/// the head it holds, `None` for an entry that carries no record) and the judging clock
-/// ([`judging_clock`]).
+/// the head it holds, `None` for an entry that carries no record).
 ///
 /// - Not listed: held ([`HoldReason::NotIndexed`]).
 /// - Listed: the [`stretch_after`] the server's head, unless a `trash-restore` in it undoes a
-///   `delete` of the same stretch whose `retention_until` is at or before `judge`, which holds
-///   it ([`HoldReason::RestoreTooLate`]).
+///   `delete` of the same stretch that asks for no window, which holds it
+///   ([`HoldReason::RestoreTooLate`]).
 #[must_use]
 pub fn plan_delivery(
     records: &[ProvenanceRecord],
     server: Option<Option<Hash32>>,
-    judge: jiff::Timestamp,
 ) -> HeldDelivery<'_> {
     let Some(server_head) = server else {
         return HeldDelivery::Held {
@@ -146,7 +145,7 @@ pub fn plan_delivery(
         };
     };
     let stretch = stretch_after(records, server_head);
-    if let Some(until) = restore_too_late(stretch, judge) {
+    if let Some(until) = restore_too_late(stretch) {
         return HeldDelivery::Held {
             reason: HoldReason::RestoreTooLate,
             retention_until: Some(until),
@@ -155,36 +154,19 @@ pub fn plan_delivery(
     HeldDelivery::Send(stretch)
 }
 
-/// The clock a held stretch is judged by: this device's (`now`), floored by the latest
-/// `changed_at` a feed drain saw on the server's clock, so a restore is withheld whenever either
-/// clock says the server would refuse it. Only [`plan_delivery`] uses it: a retention sweep
-/// judges expiry by the server's `changed_at` alone, since a device clock running ahead would
-/// purge early.
-#[must_use]
-pub fn judging_clock(
-    now: jiff::Timestamp,
-    latest_changed_at: Option<jiff::Timestamp>,
-) -> jiff::Timestamp {
-    latest_changed_at.map_or(now, |seen| now.max(seen))
-}
-
-/// The closed window of a `delete` in `stretch` that a later `trash-restore` of the same
-/// stretch undoes, when there is one.
-fn restore_too_late(stretch: &[ProvenanceRecord], judge: jiff::Timestamp) -> Option<String> {
+/// The window of a `delete` in `stretch` that asks for no time and that a later `trash-restore` of
+/// the same stretch undoes, when there is one.
+fn restore_too_late(stretch: &[ProvenanceRecord]) -> Option<String> {
     let mut undone: Option<&ProvenanceRecord> = None;
     for record in stretch {
         match record.manifest.core.action {
             Action::Delete => undone = Some(record),
             Action::TrashRestore => {
                 let closed = undone
-                    .and_then(|delete| delete.manifest.core.retention_until.clone())
-                    .filter(|until| {
-                        until
-                            .parse::<jiff::Timestamp>()
-                            .is_ok_and(|until| judge >= until)
-                    });
-                if closed.is_some() {
-                    return closed;
+                    .map(|delete| &delete.manifest.core)
+                    .filter(|core| core.retention_window().is_some_and(|asked| asked.is_zero()));
+                if let Some(core) = closed {
+                    return core.retention_until.clone();
                 }
                 undone = None;
             }

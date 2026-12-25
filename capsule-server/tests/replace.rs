@@ -430,6 +430,7 @@ async fn repoint(fixture: &Fixture, prior: &str, manifest: &[u8], original: &[u8
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&row.owner_id),
             asset_id: asset(),
             owner_id: row.owner_id.clone(),
             album_id: row.album_id.clone(),

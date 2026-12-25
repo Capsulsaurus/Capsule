@@ -57,6 +57,8 @@ pub struct EnrollmentCodeResponse {
     /// redemption is single-use and expires, and channel integrity rests on the safety-code
     /// check rather than on this value.
     pub text_fallback: String,
+    /// The channel that redeeming the code opens. It answers `404` until then.
+    pub channel_id: String,
     /// How long both spellings can be redeemed, in seconds from this answer.
     pub expires_in: u64,
 }
@@ -341,10 +343,12 @@ pub async fn issue_enrollment_code(
     // asking is cheap and the alternative is a silently overwritten pending enrollment.
     let (code, text_fallback) = mint(&enrollment).await?;
 
+    let channel_id = ChannelId::new(Uuid::new_v4().to_string());
     enrollment
         .enrollments()
         .issue(PendingEnrollment {
             user_id: user.clone(),
+            channel_id: channel_id.clone(),
             code: code.clone(),
             text_fallback: text_fallback.clone(),
             issued_at: now,
@@ -359,6 +363,7 @@ pub async fn issue_enrollment_code(
     Ok(Json(EnrollmentCodeResponse {
         code: code.as_str().to_owned(),
         text_fallback: text_fallback.as_str().to_owned(),
+        channel_id: channel_id.as_str().to_owned(),
         expires_in: enrollment.enrollments().ttl().as_secs().unsigned_abs(),
     }))
 }
@@ -447,7 +452,7 @@ pub async fn redeem_enrollment_code(
     };
 
     let now = enrollment.clock().now();
-    let channel_id = ChannelId::new(Uuid::new_v4().to_string());
+    let channel_id = pending.channel_id.clone();
     enrollment
         .channels()
         .open(

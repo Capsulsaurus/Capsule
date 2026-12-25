@@ -1,9 +1,9 @@
 use clap::{CommandFactory as _, Parser as _};
 
 use super::{
-    Cli, CollectionReport, Command, Mode, ModerationCommand, PeerAction, PurgeReport, QuotaAction,
-    RebuildReport, ScrubReport, mode, render_block, render_collection, render_peer, render_pin,
-    render_purge, render_rebuild, render_reports, render_scrub, render_size_repair,
+    Cli, CollectionReport, Command, Mode, PeerAction, PurgeReport, QuotaAction, RebuildReport,
+    ScrubReport, mode, render_block, render_collection, render_peer, render_pin, render_purge,
+    render_rebuild, render_reports, render_scrub, render_size_repair,
 };
 use crate::federation::conformance::peer_key;
 use crate::federation::{BlockOutcome, Blocked, PeerId, PeerRecord, PinOutcome};
@@ -11,12 +11,17 @@ use crate::federation::{BlockOutcome, Blocked, PeerId, PeerRecord, PinOutcome};
 #[test]
 fn the_peer_and_moderation_acts_are_maintenance_commands_that_carry_their_backend() {
     let backend = ["--memory", "--blob-root", "/var/lib/capsule/blobs"];
-    let argvs: [&[&str]; 5] = [
+    let argvs: [&[&str]; 10] = [
         &["peer", "pin", "other.test", "AAAA"],
         &["peer", "block", "other.test", "--note", "spam"],
         &["peer", "unblock", "other.test"],
         &["peer", "show", "other.test"],
         &["moderation", "reports"],
+        &["moderation", "holders", "00"],
+        &["moderation", "suspend", "--user", "ada", "--reason", "spam"],
+        &["moderation", "reinstate", "--email", "ada@example.test"],
+        &["moderation", "hold", "asset-1", "--legal", "--apply"],
+        &["moderation", "release", "asset-1"],
     ];
     for argv in argvs {
         let cli = Cli::parse_from(
@@ -38,9 +43,7 @@ fn the_peer_and_moderation_acts_are_maintenance_commands_that_carry_their_backen
         );
         match cli.command {
             Command::Peer { action } => assert_eq!(action.peer(), "other.test", "{argv:?}"),
-            Command::Moderation {
-                action: ModerationCommand::Reports { .. },
-            } => {}
+            Command::Moderation { .. } => {}
             other => panic!("{argv:?} parsed as {other:?}"),
         }
     }
@@ -592,6 +595,8 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         chain_fault: Some(ChainFault::BadSignature { seq: 5 }),
         restored: vec![AssetId::new("asset-restored")],
         agreed: vec![AssetId::new("asset-agreed")],
+        held: vec![AssetId::new("asset-held")],
+        hold_lost: vec![AssetId::new("asset-served")],
         differs: vec![RowDifference {
             asset: AssetId::new("asset-differs"),
             facts: vec!["album_id"],
@@ -658,6 +663,9 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         "would restore (1)",
         "asset-restored",
         "asset-differs: album_id",
+        "still held by the moderation record (1)\n      asset-held",
+        "served, but the moderation record still holds them",
+        "asset-served",
         "unprovable sequence (1)",
         "dangling (1)",
         "device signature not vouched for, not restored (1)",
@@ -700,6 +708,8 @@ fn a_rebuild_report_names_the_way_out_of_a_caught_rewrite() {
         chain_fault: Some(fault),
         restored: Vec::new(),
         agreed: Vec::new(),
+        held: Vec::new(),
+        hold_lost: Vec::new(),
         differs: Vec::new(),
         unprovable: Vec::new(),
         incomplete: Vec::new(),

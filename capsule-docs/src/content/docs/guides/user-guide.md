@@ -21,15 +21,22 @@ CLI reference ([](/reference/cli/)) lists them all.
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
    `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
    `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
-3. Sign in: `capsule auth register` or `capsule auth login`. For single sign-on, `capsule auth
+3. Create your account with `capsule auth register --library ./photos`, or sign in to one you have
+   with `capsule auth login`. An account belongs to the library it is registered for: the key that
+   proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
-4. Set up recovery **before importing anything**: `capsule auth escrow --library ./photos`, in a
-   terminal. This step also ties the library to your account, so `capsule push` needs it. A library
-   that already holds photos is refused, and can then never be pushed: you would import again into a
-   new one ([#1720](https://github.com/Capsulsaurus/Capsule/issues/1720)). Store the printed recovery secret offline. Without it
+4. Set up recovery: `capsule auth escrow --library ./photos`. It shows a secret once and asks you
+   to type it back. This step also ties the library to your account where step 3 has not, so `capsule push`
+   needs it. A library that already holds photos can be tied to an account that nothing uses yet, so
+   register one for it in step 3. Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
+5. If you like, `capsule auth two-factor enable` adds an authenticator app: every password sign-in
+   then asks for a code from it, and so does single sign-on. `capsule auth two-factor disable` takes
+   it away again, with a code.
+
+To run any of this from a script, see [](/reference/cli/#in-a-script).
 
 ## Import and back up
 
@@ -42,6 +49,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   carries on. The command exits non-zero if any asset failed, and `--json` lists each asset's
   outcome.
 - `capsule import --push` does both in one step.
+- `capsule import --stream` is for an import that does not fit on this machine. It imports one file,
+  uploads it, and deletes the library's local copy once the server confirms it holds the file. You
+  must be signed in first. If the connection drops, the run stops; run the same command again.
+  Your source files stay unless you add `--move`. `capsule cache fetch` brings an original back.
 - **Keep your originals until custody is verified.** An asset is safely stored only once the
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only
@@ -49,31 +60,85 @@ CLI reference ([](/reference/cli/)) lists them all.
   later `import --move --push` over the same files releases them.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
+- `capsule export run --library ./photos --out ./leaving` writes photos as ordinary files in a ZIP, for
+  somebody else: named by date, with no metadata files beside them. **The photos themselves still hold what
+  the camera wrote, the place included**; `--as jpeg` writes copies without it. `--preset archive` is for
+  taking your own library elsewhere: the imported names, a folder per album, and the metadata as XMP and
+  JSON. Choose photos with `--asset`, `--album`, `--search` or `--from` and `--to`, and look first
+  with `--dry-run`. A run that was cut off goes on with `capsule export resume`. It is not a backup:
+  Capsule cannot restore from it.
 - `capsule library check --content` re-reads every photo in the library and reports files that were
   damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
   record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
-  all of them, photos in the trash included. A backup needs every original in the library, so run it
-  first.
+  all of them, photos in the trash included. A computer cannot tell what its connection costs, so say so with
+  `--path-cost metered`, or `--path-cost constrained` to save data. It then asks first, or refuses in a script
+  without `--spend-data`. `capsule push` keeps previews and originals back there, and sends them with
+  `--spend-data`. `capsule network policy` shows what may be sent on such a connection, and
+  `capsule network set` changes it.
+- `capsule backup export --library ./photos backup.tar` writes the whole library to one encrypted file.
+  It opens with your recovery secret and nothing else, so set recovery up first. It needs every original
+  on this device: it names the ones that are not, and writes nothing until you fetch them.
+- `capsule backup verify --library ./photos backup.tar` reads the file through and tells you whether every
+  original in it opens.
+- `capsule backup restore --library ./photos backup.tar` says what the file would add, and with `--commit`
+  adds it. It never changes a photo you already have. On a new machine run `capsule auth recover` first.
 
 ## Organize
 
+- `capsule album create "Norway" --library ./photos` makes an album and prints its id.
+  `capsule import --album <id>` puts files straight into it, and
+  `capsule library list --library ./photos --view albums` lists the albums you have.
+- `capsule edit caption "Low tide" --asset <id> --library ./photos` sets a caption, `--clear` in place
+  of the text takes it away, and `capsule edit rating 4 --asset <id>` gives 0 to 5 stars.
+- **Albums** can share photos: `capsule album add --album <id> --asset <id>` puts one in a second album.
+  The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
+  per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
+  of the album it was in. If the other album already has that photo from elsewhere, its caption, labels and rating
+  there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
+- `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
+  30 days. It cannot be changed later.
+- `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
+  keeps one in every album the copies were in. The others go to the trash. It names each copy whose caption, place or
+  regions were not taken because the kept photo says something else: write down what you still want of it before the
+  trash is emptied.
+- `capsule moderation record` shows what the server's operator did to your account, such as a suspension or a photo
+  they stopped serving, and why if they said. Your library keeps each signed entry, so the command also tells you
+  when an entry is later missing or changed, and when a photo is not served and no entry says why.
+- `capsule stack hide --asset <id>` hides a photo and every file stacked with it, such as the RAW of a JPEG or the
+  rest of a burst. `unhide`, `trash` and `restore` do the same for a whole stack. `--dry-run` lists the files first,
+  and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it.
+- `capsule moderation block <user-id>` shuts somebody out of the albums you own, at once, and keeps either of you from
+  adding the other to one. `unblock` lifts it, and `blocks` lists whom you block. What they already downloaded stays
+  with them, and an album somebody else owns is theirs to change.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
-  labels, location, capture time, camera, exposure and original file name.
+  labels, location, capture time, camera, exposure and original file name. A field you have not set reads
+  `(not set)`, and one the file never recorded `(not recorded)`. Heights and distances follow the region of your
+  terminal (`LC_MEASUREMENT` or `LANG`); `--json` is always metric.
 - `capsule places names --library ./photos` names the places your photos were taken, on this machine
   and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
   language, for both commands. The built-in data knows countries and their regions. For cities,
   `capsule places fetch` downloads more data after asking, and `--region CA` adds a country in full
   detail. It asks public mirrors for those files, which tells them this machine's address and the
   countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
+- `capsule search query "beach -#work after:2023 is:pick" --library ./photos` finds photos by what they are
+  labelled, their caption, place, album, camera, date and rating. It runs on this machine and sends nothing.
+  `in:`, `near:`, `camera:`, `rating:>=4` and `has:location` narrow it, `OR` joins alternatives, and
+  `capsule search explain` prints how a query was read. A misspelt word finds the closest name and says so.
+  Hidden photos and the trash are searched only with `--view hidden` or `--view trash`. The last 20
+  searches are kept in the library's local catalog, which is not encrypted, until `capsule search clear`.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
   time zone, which earlier versions dated by the import. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
+- `capsule metadata time shift -2h --from 2021-07-04 --to 2021-07-18` corrects a whole trip whose camera clock
+  was wrong, and `capsule metadata time zone Asia/Tokyo` one whose time zone was. Choose the photos by
+  `--asset`, `--album` or the dates on the photos, and look first with `--dry-run`. `capsule metadata time undo`
+  gives them their earlier times back.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance
 history. An edit made on one device against an older version than the server holds is refused, and stays on
@@ -90,11 +155,15 @@ walk are in the library; once they are gone, so is that context.
   library on this machine and ask no server.
 - `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
 - `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
-  retention window (`--retain-days`) before they are purged.
+  retention window before they are purged: `--retain-days`, or without it as long as their album
+  keeps deleted photos.
 - `capsule trash delete --asset <id>` moves an asset to the trash on the server as well as in the
   library. An asset already in the trash, for example after `capsule cull --sweep`, keeps the
   retention window it was trashed with: `--retain-days` applies only to a fresh delete, and
   `--json` reports the window sent as `retention_until`.
+- The window starts when the server receives the delete, so a photo deleted offline still has all of
+  it. In an album someone shared with you, another member's photo stays recoverable for at least as
+  long as the album keeps deleted photos, whatever `--retain-days` says.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.
@@ -126,8 +195,24 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   Copy the URL when it is printed: it cannot be shown again.
 - `capsule drop link list` lists your links and what each has taken, and
   `capsule drop link revoke <id>` closes one.
-- No client can open what arrives yet
-  ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+- `capsule drop list --library ./photos` lists what arrived. The sender chose the name and the
+  type, so read them as a stranger's words.
+- `capsule drop adopt --library ./photos <id>` adds a file to your library and pushes it. `--all`
+  takes everything, and `--album <id>` puts it in an album, where every member can open it. If it
+  is cut short, run it again.
+- `capsule drop reject <id>` deletes a file for good.
+- `capsule drop send <url> <file>...` sends files through a link somebody gave you, without a
+  browser or an account.
+
+## Check who you share with
+
+The server tells you which key belongs to whom. To make sure it does not lie, compare the safety number:
+
+- `capsule contact show <user id> --library ./photos` shows the number that you and the other person have in
+  common. They see the same one when they run it with your id. It works for people you share an album with.
+- Have them read it to you, in person or on a call, and run
+  `capsule contact verify <user id> "<number>" --library ./photos`. From then on this library refuses any
+  other key of theirs until you compare again. Do it on each of your devices.
 
 ## Sync another machine
 
@@ -137,4 +222,30 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
 - `capsule sync forget <asset>` drops an entry that waits and that nothing can verify, such as one
   that claims to be from a version of Capsule that does not exist. What verified stays. Update
   Capsule and sync first: an entry from a real newer version is worth keeping.
-- `capsule auth recover` brings the account onto a new machine from the recovery secret.
+- `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
+  the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
+  compare them on the two screens before you confirm. Then `capsule sync` fills the new library.
+- `capsule device list` shows your devices, and `capsule device remove <id>` removes one you gave away or that broke.
+  It does not lock out somebody who took or copied a device: see `capsule auth rotate-keys` below.
+- `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.
+- `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
+  Without it the new secret works after 7 days, and the old one can stop it until then.
+- `capsule auth recovery-kit --library ./photos --out FILE` writes a copy of your recovery backup for you to
+  keep, and prints a short part to put on paper. Either brings your account back without the server, with
+  your recovery secret: `capsule auth recover --library ./new --kit FILE`. The paper does not hold your album
+  keys. Keep the kit and the secret in two places. Write a new kit when `capsule auth recovery` says so.
+- `capsule auth recovery --library ./photos --check` asks for your recovery secret and tells you whether it
+  still works. It does not send it anywhere. `capsule sync` says when it is time.
+- `capsule auth recovery` shows how recovery stands and whether a change is waiting.
+- `capsule auth recovery --library ./photos --restore` gives a server that lost your recovery backup, or the
+  whole account, what this library has a copy of. If the account itself is gone, register again first with the
+  same library.
+- `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
+  copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
+  they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives
+  every album new keys, and make new upload links in the place of old ones.
+- `capsule auth end-account --library ./photos` is for when a device was stolen and you no longer have your
+  recovery secret. Nothing can be added to the account afterwards, by anybody, and nothing takes that back.
+  You can still read, export and delete what it holds, but a photo you changed and did not push before
+  cannot be deleted. Register a new account, and tell the people you share
+  with its id yourself.

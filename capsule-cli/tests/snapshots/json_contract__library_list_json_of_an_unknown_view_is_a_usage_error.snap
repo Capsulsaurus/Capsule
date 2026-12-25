@@ -6,9 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: invalid value 'faces' for '--view <VIEW>'
-  [possible values: timeline, albums, stacks]
-
-  tip: a similar value exists: 'stacks'
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: invalid value 'faces' for '--view <VIEW>'\n  [possible values: timeline, albums, stacks]\n\n  tip: a similar value exists: 'stacks'\n\nFor more information, try '--help'."},"schema":1}

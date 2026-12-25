@@ -49,6 +49,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use capsule_core::crypto::escrow_write::RootEscrow;
 use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::{LifecycleError, UploadBundle};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -58,15 +59,16 @@ use crate::client::absent_unless;
 use crate::directory::{DirectoryClient, DirectoryError};
 use crate::events::TransferEvents;
 use crate::fetch::{FetchError, HttpBlobSource, RangedFetcher};
+use crate::net::admission::{Admission, AdmissionPolicy, RequestClass, as_class};
 use crate::net::path::{GenerationPool, PathMonitor, PathSample};
 use crate::push::custody::{self, SealedEscrows, ServerKeysError};
 use crate::push::{
     self, AssetPushReport, LaneBundle, LanePush, PUSH_BATCH_BUNDLES, PUSH_BYTE_BUDGET, PushError,
     PushedBlob, push_lanes,
 };
-use crate::recovery::{EscrowStored, RecoveryClient, RecoveryError};
+use crate::recovery::{EscrowStanding, EscrowStored, RecoveryClient, RecoveryError};
 use crate::rest::Nullable;
-use crate::staged::{TierSessionOutcome, run_under_path};
+use crate::staged::{HeldBlobs, TierSessionOutcome, run_under_path};
 use crate::sync::position::{Pulled, SyncPosition};
 use crate::sync::reannounce::{ReannounceOutcome, listed_heads, reannounce_behind};
 use crate::sync::{BlobManifest, BlobRef, ChangeKind, FeedEntry, SyncConsumer, SyncError};
@@ -101,11 +103,23 @@ pub use culling::{FfiCullFlag, FfiStackCullState, FfiStackMember};
 /// real-time transfer view polls. Separated because it is the one surface that is a stream
 /// rather than a call.
 mod events;
+mod import_events;
 
+/// What may spend the user's data: the policy, the questions and the waiting work.
+mod admission;
+mod info;
+
+pub use admission::{
+    FfiAdmissionRow, FfiAdmissionRule, FfiApprovalAnswer, FfiApprovalRequired,
+    FfiApprovalSubscription, FfiCostClass, FfiHeldReason, FfiOriginalFetch, FfiRequestClass,
+    FfiWaitingWork,
+};
 pub use events::{
     FfiRetryReason, FfiStampedTransferEvent, FfiTransferEvent, FfiTransferFeedItem,
     FfiTransferSubscription,
 };
+pub use import_events::{FfiImportFeedItem, FfiImportStage, FfiImportSubscription};
+pub use info::{FfiLength, FfiLengthUnit, length_in_region};
 
 /// The local-alert surface: the shared `capsule_core::notify` predicate, flattened.
 /// Separated from both blocks above because it touches neither a transport nor a workspace —
@@ -116,6 +130,11 @@ pub use notify::{
     FfiAlert, FfiAlertClass, FfiAlertSeverity, FfiClassDeadline, FfiNotifyInput, FfiQuotaAdvisory,
     evaluate_alerts, next_alert_deadline, pre_arm_deadlines,
 };
+
+/// The developer page: what a session is doing, as lines and as a text report.
+mod diagnostics;
+
+pub use diagnostics::{FfiDiagnosticsRow, FfiDiagnosticsSnapshot};
 
 /// The path snapshot an app's OS listeners report, flattened, and what a finished push tells
 /// the adverse detector. Separated because it is the session's one input that is device state
@@ -597,6 +616,8 @@ impl From<FfiUploadRequest> for CreateUploadRequest {
             album_id: absent_unless(req.album_id),
             owner_id: absent_unless(req.owner_id),
             intent_id: absent_unless(req.intent_id),
+            // The apps have no peering: they upload only what is their own.
+            hand_off_id: Nullable::Absent,
         }
     }
 }
@@ -865,8 +886,8 @@ pub fn synced_history_sources(
 }
 
 /// **Whether a tombstone's retention window had closed** at `changed_at` (RFC 3339, a feed
-/// entry's own): `manifest_cbor` is a `delete` record and `changed_at` is at or after the
-/// `retention_until` signed into it.
+/// entry's own): `manifest_cbor` is a `delete` record that asks for no time after the server
+/// received it. The server counts the window from then, not from the date in the record.
 ///
 /// A device that first sees an asset at an album page's tombstone reads this before it calls
 /// [`FfiSession::fetch_provenance_history`]: once the window has closed the server refuses the
@@ -919,6 +940,11 @@ pub struct FfiFeedEntry {
     pub original_held: bool,
     /// When the change happened, RFC 3339, on the server's clock.
     pub changed_at: String,
+    /// For a delete in the trash, how long after `changed_at` the server still takes a restore, in
+    /// seconds: the window counted from when it received the delete. The deadline a retention sweep
+    /// reads ([`FfiFeedDrain::deadlines`]). `None` for one that never closes.
+    #[uniffi(default = None)]
+    pub retention_secs: Option<u64>,
 }
 
 impl From<FeedEntry> for FfiFeedEntry {
@@ -933,6 +959,7 @@ impl From<FeedEntry> for FfiFeedEntry {
             metadata_blob: entry.metadata_blob,
             blobs: entry.blobs.into(),
             original_held: entry.original_held,
+            retention_secs: entry.retention_secs,
             changed_at: entry.changed_at,
         }
     }
@@ -982,6 +1009,39 @@ pub struct FfiEscrowStored {
     /// Whether this displaced an earlier escrow: `false` is a first enrollment (recovery set
     /// up), `true` a replacement (the previous recovery secret has stopped working).
     pub replaced: bool,
+    /// The generation stored.
+    pub generation: u64,
+    /// The seconds until it takes effect, when it does not at once. The earlier secret works
+    /// until then, and the person who has it can stop the change.
+    pub effective_in: Option<u64>,
+}
+
+/// How the account's escrow stands: what a device compares with what it last saw, and a change
+/// that waits.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiEscrowStanding {
+    /// The generation in force.
+    pub generation: u64,
+    /// The hash of the escrow in force, lowercase hex.
+    pub digest: String,
+    /// When the server accepted it, RFC 3339.
+    pub stored_at: String,
+    /// Which key authorized it: `recovery`, `identity` or `none`.
+    pub signed_by: String,
+    /// The seconds until a waiting change takes effect, when there is one. Show it to the person.
+    pub change_effective_in: Option<u64>,
+}
+
+impl From<EscrowStanding> for FfiEscrowStanding {
+    fn from(standing: EscrowStanding) -> Self {
+        Self {
+            generation: standing.current.seen.generation,
+            digest: standing.current.seen.digest,
+            stored_at: standing.current.stored_at.to_string(),
+            signed_by: standing.current.signed_by,
+            change_effective_in: standing.pending.map(|(_, seconds)| seconds),
+        }
+    }
 }
 
 impl From<EscrowStored> for FfiEscrowStored {
@@ -989,6 +1049,8 @@ impl From<EscrowStored> for FfiEscrowStored {
         Self {
             stored_at: stored.stored_at.to_string(),
             replaced: stored.replaced,
+            generation: stored.generation,
+            effective_in: stored.effective_in,
         }
     }
 }
@@ -1126,26 +1188,35 @@ impl FfiCapsuleClient {
 
     /// Create an account and return an authenticated session handle (the server
     /// issues tokens on registration).
-    /// An address and a password, and nothing else: the server takes nothing else.
-    /// A display name is a fact about a person, and the profile surface that would hold one is
+    ///
+    /// `workspace` is the library the account is for: its identity key signs the registration and
+    /// becomes the account's anchor. A display name is a fact about a person, and the profile surface that would hold one is
     /// owed rather than assumed.
     pub async fn register(
         &self,
         email: String,
         password: String,
+        workspace: Arc<FfiWorkspace>,
     ) -> Result<Arc<FfiSession>, FfiError> {
-        let session = self.auth.register(&email, &password).await?;
+        let server_id = self.auth.sign_in_options().await?.server_id;
+        let proof = workspace.with(|ws| Ok(ws.registration_proof(&server_id, &email)))?;
+        let session = self.auth.register(&email, &password, &proof).await?;
         Ok(self.session_handle(session))
     }
 }
 
 impl FfiCapsuleClient {
     fn session_handle(&self, session: Session) -> Arc<FfiSession> {
+        let path = Arc::new(PathMonitor::new(
+            PathSample::unreported(),
+            LaneWindows::default(),
+        ));
         Arc::new(FfiSession {
             session,
             upload_base_url: self.upload_base_url.clone(),
             events: TransferEvents::default_channel(),
-            path: PathMonitor::new(PathSample::desktop(), LaneWindows::default()),
+            admission: Admission::new(Arc::clone(&path), AdmissionPolicy::default()),
+            path,
             pool: GenerationPool::sdk(&self.upload_base_url),
         })
     }
@@ -1164,9 +1235,11 @@ pub struct FfiSession {
     /// built while nobody is subscribed.
     events: TransferEvents,
     /// The path the app last reported and the link behaviour seen on it: every push and fetch
-    /// plans from it. Until the app reports one, the desktop default — reachable, unmetered,
-    /// foreground.
-    path: PathMonitor,
+    /// plans from it. Until the app reports one, a reachable path that costs money.
+    path: Arc<PathMonitor>,
+    /// Which of this session's requests may spend the user's data on that path. Every verb runs
+    /// under it.
+    admission: Arc<Admission>,
     /// The HTTP client uploads ride, rebuilt on each new path generation so no pooled
     /// connection outlives its path.
     pool: GenerationPool,
@@ -1188,7 +1261,8 @@ impl FfiSession {
 
     /// Report the path as the app's OS listeners see it now, and return its path generation.
     ///
-    /// Call it whenever a listener fires. The generation advances only when reachability, the
+    /// Call it once before the first transfer and whenever a listener fires. Until then the
+    /// session plans as metered: it pushes the index tier and holds previews and originals. The generation advances only when reachability, the
     /// interface or the cost changes; it then drops this session's pooled connections, forgets
     /// the resets and stalls seen on the old path, and cancels — within one scheduling tick —
     /// any push work the new path forbids, which re-plans and resumes. Power, thermal and
@@ -1196,6 +1270,13 @@ impl FfiSession {
     pub fn set_path(&self, snapshot: FfiPathSnapshot) -> u64 {
         let update = self.path.observe(snapshot.into());
         update.plan().generation.0
+    }
+
+    /// What this session is doing now, for the app's developer page: the path and what admission
+    /// holds on it, each server's window, and the tallies of the transfers. Reads memory only and
+    /// sends nothing. Call it while the page is open.
+    pub fn diagnostics_snapshot(&self) -> FfiDiagnosticsSnapshot {
+        crate::diagnostics::snapshot(&self.admission, self.events.tally()).into()
     }
 
     /// Subscribe to the step-by-step progress of every upload, push and fetch this session
@@ -1229,7 +1310,17 @@ impl FfiSession {
         data: Vec<u8>,
     ) -> Result<FfiUploadOutcome, FfiError> {
         let request: CreateUploadRequest = request.into();
-        let outcome = self.upload_client().upload(&request, &data).await?;
+        let class = match request.blob_role {
+            BlobRole::Original | BlobRole::Derivative => RequestClass::Backup,
+            _ => RequestClass::Index,
+        };
+        let outcome = self
+            .admission
+            .run(as_class(
+                class,
+                self.upload_client().upload(&request, &data),
+            ))
+            .await?;
         Ok(outcome.into())
     }
 
@@ -1239,7 +1330,13 @@ impl FfiSession {
         &self,
         session_id: String,
     ) -> Result<Option<FfiUploadStatus>, FfiError> {
-        let info = self.upload_client().head(&session_id).await?;
+        let info = self
+            .admission
+            .run(as_class(
+                RequestClass::Interactive,
+                self.upload_client().head(&session_id),
+            ))
+            .await?;
         Ok(info.map(FfiUploadStatus::from))
     }
 
@@ -1332,6 +1429,9 @@ impl FfiSession {
     ///
     /// `blob_base_url` is the root the blob route hangs off (`{blob_base_url}/blob/{hash}`),
     /// the server's `/v1` root.
+    ///
+    /// It is for what is on screen and is never held for what the path costs. An original the
+    /// user asked for is [`fetch_original_to_path`](Self::fetch_original_to_path).
     pub async fn fetch_blob_to_path(
         &self,
         blob_base_url: String,
@@ -1339,19 +1439,12 @@ impl FfiSession {
         size: u64,
         path: String,
     ) -> Result<(), FfiError> {
-        check_content_address(&hash)?;
-        let path = PathBuf::from(path);
-        tracing::info!(%hash, size, path = %path.display(), "ffi: fetching a blob to disk");
-        let source = HttpBlobSource::new(self.path_session(), blob_base_url);
-        // A fetch is a request the user is waiting on: the path sizes its range windows (bounded
-        // under `adverse`) but never holds it back.
-        let class = self.path.plan().class;
-        RangedFetcher::new(class)
-            .with_events(self.events.clone())
-            .fetch_to_file(&source, &hash, size, &path)
+        self.admission
+            .run(as_class(
+                RequestClass::Interactive,
+                Box::pin(self.fetch_blob(blob_base_url, hash, size, path)),
+            ))
             .await
-            .inspect_err(|error| tracing::warn!(%hash, %error, "ffi: blob fetch failed"))?;
-        Ok(())
     }
 
     /// **Fetch the metadata blob** at content address `hash`, which a sync feed entry names by
@@ -1379,8 +1472,12 @@ impl FfiSession {
         tracing::info!(%hash, "ffi: fetching a metadata blob of unlisted size");
         let source = HttpBlobSource::new(self.path_session(), blob_base_url);
         let fetcher = RangedFetcher::new(self.path.plan().class).with_events(self.events.clone());
-        let fetched = fetcher
-            .fetch_unsized(&source, &hash, MAX_METADATA_BLOB_BYTES)
+        let fetched = self
+            .admission
+            .run(as_class(
+                RequestClass::Index,
+                Box::pin(fetcher.fetch_unsized(&source, &hash, MAX_METADATA_BLOB_BYTES)),
+            ))
             .await;
         match &fetched {
             Ok(bytes) => tracing::debug!(%hash, bytes = bytes.len(), "ffi: metadata blob fetched"),
@@ -1421,7 +1518,15 @@ impl FfiSession {
     ) -> Result<Vec<Vec<u8>>, FfiError> {
         let source = HttpBlobSource::new(self.path_session(), blob_base_url);
         let fetcher = RangedFetcher::new(self.path.plan().class).with_events(self.events.clone());
-        crate::sync::fetch_history(&fetcher, &source, &manifest_cbor)
+        self.admission
+            .run(as_class(
+                RequestClass::Index,
+                Box::pin(crate::sync::fetch_history(
+                    &fetcher,
+                    &source,
+                    &manifest_cbor,
+                )),
+            ))
             .await
             .map_err(FfiError::from)
     }
@@ -1447,7 +1552,10 @@ impl FfiSession {
                 detail: error.to_string(),
             })?;
         let consumer = SyncConsumer::with_session(&api_base_url, self.session.clone())?;
-        let Pulled { page, resync } = position.pull(&consumer, page_size).await?;
+        let Pulled { page, resync } = self
+            .admission
+            .run(position.pull(&consumer, page_size))
+            .await?;
         Ok(FfiSyncPage {
             entries: page.entries.into_iter().map(FfiFeedEntry::from).collect(),
             next_state: position.encode(),
@@ -1469,9 +1577,15 @@ impl FfiSession {
     ) -> Result<FfiReannounceReport, FfiError> {
         let held = workspace.held_manifests()?;
         let consumer = SyncConsumer::with_session(&api_base_url, self.session.clone())?;
-        let listed = listed_heads(&consumer, REANNOUNCE_PAGE_SIZE).await?;
+        let answers = self
+            .admission
+            .run(async {
+                let listed = listed_heads(&consumer, REANNOUNCE_PAGE_SIZE).await?;
+                reannounce_behind(&consumer, &held, &listed).await
+            })
+            .await?;
         let mut report = FfiReannounceReport::default();
-        for (_, answer) in reannounce_behind(&consumer, &held, &listed).await? {
+        for (_, answer) in answers {
             report.reannounced += 1;
             *match answer.outcome {
                 ReannounceOutcome::Restored { .. } => &mut report.restored,
@@ -1505,13 +1619,11 @@ impl FfiSession {
         api_base_url: String,
         blob: Vec<u8>,
     ) -> Result<FfiEscrowStored, FfiError> {
-        let blob =
-            capsule_core::cbor::from_slice(&blob).map_err(|e| FfiError::InvalidArgument {
-                detail: format!("escrow blob is not a canonical WrappedSecret: {e}"),
-            })?;
-        let stored = RecoveryClient::new(self.session.clone(), &api_base_url)?
-            .store_escrow(&blob)
-            .await?;
+        let blob = RootEscrow::from_bytes(&blob).map_err(|e| FfiError::InvalidArgument {
+            detail: format!("escrow blob is not a signed escrow: {e}"),
+        })?;
+        let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
+        let stored = self.admission.run(client.store_escrow(&blob)).await?;
         Ok(stored.into())
     }
 
@@ -1523,14 +1635,21 @@ impl FfiSession {
     /// code that separates "set up a recovery key" from "we could not read the one you have".
     /// A refused credential is [`FfiError::Auth`].
     pub async fn escrow_get(&self, api_base_url: String) -> Result<Vec<u8>, FfiError> {
-        let cache = RecoveryClient::new(self.session.clone(), &api_base_url)?
-            .fetch_escrow()
-            .await?;
-        capsule_core::cbor::to_canonical_vec(cache.blob()).map_err(|e| FfiError::Escrow {
-            // A local encode failure is ours, not the server's: no catalog code applies.
-            code: None,
-            detail: format!("encoding the fetched escrow blob failed: {e}"),
-        })
+        let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
+        let cache = self.admission.run(client.fetch_escrow()).await?;
+        Ok(cache.escrow().to_bytes())
+    }
+
+    /// How this account's escrow stands (`GET /v1/auth/escrow/status`), or nothing when none is
+    /// stored. A device asks on every sync, and tells the person of a change it did not make and
+    /// of one that waits.
+    pub async fn escrow_standing(
+        &self,
+        api_base_url: String,
+    ) -> Result<Option<FfiEscrowStanding>, FfiError> {
+        let client = RecoveryClient::new(self.session.clone(), &api_base_url)?;
+        let standing = self.admission.run(client.standing()).await?;
+        Ok(standing.map(Into::into))
     }
 
     /// Publish this device's **signed device directory**, returning the `directory_version` the
@@ -1558,8 +1677,10 @@ impl FfiSession {
             .map_err(|e| FfiError::InvalidArgument {
                 detail: format!("user_ik is not a hybrid verifying key: {e}"),
             })?;
-        let version = DirectoryClient::new(self.session.clone(), &api_base_url)
-            .publish(&directory, &identity_key)
+        let client = DirectoryClient::new(self.session.clone(), &api_base_url);
+        let version = self
+            .admission
+            .run(client.publish(&directory, &identity_key))
             .await?;
         Ok(version)
     }
@@ -1580,9 +1701,8 @@ impl FfiSession {
             .map_err(|e| FfiError::InvalidArgument {
                 detail: format!("pinned_user_ik is not a hybrid verifying key: {e}"),
             })?;
-        let directory = DirectoryClient::new(self.session.clone(), &api_base_url)
-            .fetch(user_id, &pinned)
-            .await?;
+        let client = DirectoryClient::new(self.session.clone(), &api_base_url);
+        let directory = self.admission.run(client.fetch(user_id, &pinned)).await?;
         capsule_core::cbor::to_canonical_vec(&directory).map_err(|e| FfiError::Directory {
             code: None,
             detail: format!("re-encoding the verified directory failed: {e}"),
@@ -1597,6 +1717,28 @@ impl FfiSession {
 }
 
 impl FfiSession {
+    /// Fetch a blob to disk, as the class the caller runs it under.
+    async fn fetch_blob(
+        &self,
+        blob_base_url: String,
+        hash: String,
+        size: u64,
+        path: String,
+    ) -> Result<(), FfiError> {
+        check_content_address(&hash)?;
+        let path = PathBuf::from(path);
+        tracing::info!(%hash, size, path = %path.display(), "ffi: fetching a blob to disk");
+        let source = HttpBlobSource::new(self.path_session(), blob_base_url);
+        // The path sizes the range windows (bounded under `adverse`).
+        let class = self.path.plan().class;
+        RangedFetcher::new(class)
+            .with_events(self.events.clone())
+            .fetch_to_file(&source, &hash, size, &path)
+            .await
+            .inspect_err(|error| tracing::warn!(%hash, %error, "ffi: blob fetch failed"))?;
+        Ok(())
+    }
+
     /// The session, sending through the current path generation's pooled connections.
     fn path_session(&self) -> Session {
         let generation = self.path.snapshot().generation;
@@ -1704,6 +1846,20 @@ impl FfiSession {
         workspace: &FfiWorkspace,
         asset_ids: &[String],
     ) -> Vec<Result<AssetPushReport, FfiError>> {
+        // Each blob names its own class; the rest of a push is the records that publish it.
+        self.admission
+            .run(as_class(
+                RequestClass::Index,
+                Box::pin(self.push_batch_admitted(workspace, asset_ids)),
+            ))
+            .await
+    }
+
+    async fn push_batch_admitted(
+        &self,
+        workspace: &FfiWorkspace,
+        asset_ids: &[String],
+    ) -> Vec<Result<AssetPushReport, FfiError>> {
         if asset_ids.is_empty() {
             return Vec::new();
         }
@@ -1804,7 +1960,7 @@ impl FfiSession {
                     Err(error) => outcomes[at] = Some(Err(error)),
                 }
             }
-            let retried = self.push_bundles(&admitted, &HashSet::new()).await;
+            let retried = self.push_bundles(&admitted, &HeldBlobs::default()).await;
             for ((bundle, at), pushed) in admitted.iter().zip(admitted_at).zip(retried) {
                 outcomes[at] = Some(self.settle(workspace, &server, bundle, pushed).await);
             }
@@ -1825,7 +1981,11 @@ impl FfiSession {
         let recovery = RecoveryClient::new(session.clone(), &crate::fetch::api_root(v1_root))?;
         let escrows = custody::escrow_album_keys(&recovery, |held| {
             workspace.with(|ws| {
-                ws.take_newer_epochs(held)?;
+                let blobs = held
+                    .iter()
+                    .map(|(album_id, escrowed)| (*album_id, escrowed.blob.clone()))
+                    .collect();
+                ws.take_newer_epochs(&blobs)?;
                 Ok(SealedEscrows::plan(ws, held)?)
             })
         })
@@ -1892,7 +2052,7 @@ impl FfiSession {
     async fn push_bundles(
         &self,
         bundles: &[UploadBundle],
-        held: &HashSet<String>,
+        held: &HeldBlobs,
     ) -> Vec<Result<AssetPushReport, PushError>> {
         if bundles.is_empty() {
             return Vec::new();
@@ -1908,7 +2068,7 @@ impl FfiSession {
         // Full ordering where the path allows it; the plan stages the push where it holds bulk
         // back, and a path change that closes a running tier cancels and re-plans the push.
         let started_on = self.path.snapshot().generation;
-        let pushed = run_under_path(&self.path, UploadPolicy::Full, false, |scheduler| {
+        let pushed = run_under_path(&self.admission, UploadPolicy::Full, |scheduler| {
             let client = self.upload_client();
             async move {
                 let lanes = [LanePush {
@@ -1916,7 +2076,10 @@ impl FfiSession {
                     client: &client,
                     bundles: bundles
                         .iter()
-                        .map(|bundle| LaneBundle { bundle, held })
+                        .map(|bundle| LaneBundle {
+                            bundle,
+                            held: held.of(&bundle.asset_id),
+                        })
                         .collect(),
                     // The server publishes no live-session cap; its advice narrows W instead.
                     session_cap: None,

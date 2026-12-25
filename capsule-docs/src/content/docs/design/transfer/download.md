@@ -70,7 +70,7 @@ B4. Share-link and drop paths serve from their own capabilities and never use me
 
 :::rules[Trashed blobs]{complete}
 
-R1. Until the `retention_until` its signed `delete` fixed, a trashed asset's blobs serve as the live asset's did, superseded records included, so a device that first sees the asset at its `delete` can adopt and restore it ([](/design/organization/#retention-window)).
+R1. Until its `delete`'s deadline (:rule[design/organization/deletion#T1]), a trashed asset's blobs serve as the live asset's did, superseded records included, so a device that first sees the asset at its `delete` can adopt and restore it ([](/design/organization/#retention-window)).
 
 R2. The window that serves the blobs is the window that admits the restore, judged on the server's clock. A delete that signed no `retention_until` never closes its window, as it never becomes purgeable.
 
@@ -121,7 +121,7 @@ V1. Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on
 
 V2. Each response body goes into its destination as it arrives, so no window is held whole and a dropped connection costs only what had not been received.
 
-V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. A delegated hand-off is the exception (:rule[design/peering-delegation#B4]).
+V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. So is a delegated hand-off (:rule[design/peering-delegation#B4]).
 
 V4. A file download is written to a partial beside its destination, flushed per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. A full disk keeps what was flushed; a refused flush starts the download over (:rule[design/transfer#F5]).
 
@@ -135,7 +135,7 @@ V8. Bytes that do not hash to their address are discarded and fetched once more 
 
 V9. A blob that will not open is classified into one of the six states of [](/design/cryptography/encryption/#reading-a-blob), each with its own action. A fetch never reports one undifferentiated failure.
 
-V10 (planned #1429). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
+V10 (planned #1813). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
 
 V11. Plaintext lands under its final name only after the whole blob verified.
 

@@ -78,14 +78,14 @@ Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails
 | [](/reference/api/shares/)     | Issuing and revoking a share link, and the unauthenticated surface that serves one.                     | [](/design/share-links/)                                                                              |
 | [](/reference/api/drops/)      | Guest upload links, the unauthenticated drop surface, and the owner-side inbox and adoption.            | [](/design/web-upload/)                                                                               |
 | [](/reference/api/quota/)      | What the account has used, and what it is allowed.                                                      | [](/design/quota/)                                                                                    |
-| [](/reference/api/moderation/) | The account's own moderation record — every action taken against it, in order.                          | [](/design/moderation/)                                                                               |
+| [](/reference/api/moderation/) | The account's own moderation record, in order, and the accounts it blocks.                              | [](/design/moderation/)                                                                               |
 | [](/reference/api/federation/) | Server-to-server: refreshing a capability a peer holds, and receiving a moderation report from one.     | [](/design/federation/), [](/design/federation/pull/)                                                 |
 
 <!-- map:end -->
 
 ## Validation
 
-`conformance.rs::every_declared_response_is_exercised`, `conformance.rs::the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen`, `conformance.rs::the_protocol_window_rides_every_response_on_the_wire`, `conformance.rs::the_bearer_scheme_is_one_component_and_every_secured_operation_names_it`, `conformance.rs::no_album_schema_carries_a_plaintext_title` and `conformance.rs::the_document_declares_openapi_32`. `mise run openapi-check-kynos` fails when the document and the server disagree.
+`conformance.rs::every_declared_response_is_exercised`, `conformance.rs::the_handshake_is_declared_on_every_operation_but_the_exempt_sixteen`, `conformance.rs::the_protocol_window_rides_every_response_on_the_wire`, `conformance.rs::the_bearer_scheme_is_one_component_and_every_secured_operation_names_it`, `conformance.rs::no_album_schema_carries_a_plaintext_title` and `conformance.rs::the_document_declares_openapi_32`. `mise run openapi-check-kynos` fails when the document and the server disagree.
 
 `client/wire/tests.rs::only_the_transport_names_the_http_library` fails when an SDK module builds a request itself.
 

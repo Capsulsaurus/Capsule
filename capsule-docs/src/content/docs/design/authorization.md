@@ -26,7 +26,7 @@ The server stores the data and is not trusted to decide what may change. A hosti
 
 - The server holds no keys and cannot verify a manifest's signatures. It checks the caller, the claimed device and the structure. Whether a record is authentic is decided by each client in `verify_asset`.
 - The server's roster controls who may move bytes. It is not confidentiality, which comes from keys.
-- Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. Until :rule[D4] is built, a writer can shorten another member's retention.
+- Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. A writer cannot shorten another member's retention (:rule[D4]).
 
 ## Design
 
@@ -103,11 +103,11 @@ W7. Operations from a federated peer pass the same checks as local ones. A peer'
 
 D1. A delete moves the asset to trash. The blob is purged only after the retention window.
 
-D2. The retention window is signed into the delete manifest, so a server can neither shorten nor extend it ([](/design/organization/)).
+D2. The retention window is signed into the delete manifest and runs from the server's receipt of it, so no server setting shortens it. The one thing that lengthens it is :rule[D4] ([](/design/organization/deletion/#retention)).
 
 D3. A restore inside the window is itself a signed, audited manifest. The server refuses one that arrives after it.
 
-D4 (planned #1578). Only the creating account or the owner shortens a window. A delete of another account's asset carries at least the album's default retention. A shorter one is valid only under a device of the creator or the owner, and both clients and the server refuse any other.
+D4. Only the creating account or the album's owner gets a window shorter than the album's. The server counts a delete by any other account as asking for at least the album's window, never less, and a second delete by one of them never moves a window that is running. The delete itself is accepted, so a member with an older app or another setting still trashes the photo. The server takes the deleter from the authenticated request and the creator from the upload. A name it only read in a stored record decides nothing: a delete that somebody else re-announces is by nobody, and a lost asset restored that way has no creator on record unless its `create` names the owner. One case is left: when a row is lost and a member with write access uploads the photo anew under its id, that member is its creator and may shorten the window. It takes a lost row and an authenticated upload, and the owner's own device restoring the row first prevents it.
 
 :::
 
@@ -163,7 +163,9 @@ F1. Issuing an enrollment code requires a fresh credential. Otherwise a stolen s
 
 F2. Beginning TOTP enrolment requires one. Otherwise a thief binds an authenticator and locks the owner out.
 
-F3. Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
+F3. Storing or replacing the escrow requires one, beside the signature that authorizes it (:rule[design/backup-recovery#E4]). The first escrow needs only a device's keys, so a fresh credential keeps a thief who has the device alone from making it.
+
+F6. Changing an account's id requires one (:rule[design/authentication#N1]). Otherwise a thief gives a new account an id of the thief's choice.
 
 F4. A refresh carries the credential instant forward and never resets it. Re-authentication resets it, by password or through a provider (:rule[design/oidc#O15]), and so does changing the password, which proves the current one. A provider sign-in is as fresh as the provider says it is (:rule[design/oidc#O14]).
 

@@ -17,9 +17,8 @@
 //! The `413` contract: Kynos's body-size backstop answers with a problem body, the server codes
 //! it `error.request.too_large`, and the SDK relays that code.
 
-use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_e2e::push::ensure_album;
-use capsule_e2e::{Device, PASSWORD, Server};
+use capsule_e2e::{Device, FAST_KDF, PASSWORD, Server};
 use capsule_sdk::auth::{AuthClient, AuthError};
 use capsule_sdk::net::negotiation::UpgradeReason;
 use capsule_sdk::recovery::{RecoveryClient, RecoveryError};
@@ -82,10 +81,15 @@ async fn e2e_case_9_a_stale_write_is_refused_with_the_servers_window() {
 async fn e2e_case_9_a_server_outside_this_builds_window_refuses_writes_with_426() {
     let server = Server::boot_with_window("2000-01-01", "2000-01-01").await;
 
+    let proof = capsule_core::crypto::registration::RegistrationProof::sign(
+        &capsule_core::crypto::keys::HybridSigningKey::generate(),
+        "localhost",
+        "nobody@e2e.capsule.test",
+    );
     // The first write any client makes — registration — through the SDK's own auth client.
     let Err(refused) = AuthClient::new(&server.auth_base())
         .expect("the auth base parses")
-        .register("nobody@e2e.capsule.test", PASSWORD)
+        .register("nobody@e2e.capsule.test", PASSWORD, &proof)
         .await
     else {
         panic!("a write from outside the window is refused");
@@ -180,14 +184,11 @@ async fn a_body_past_the_transport_limit_reaches_the_sdk_as_a_coded_413() {
     // 33 MiB: past the 1 MiB `MAX_BOUNDED_BODY_BYTES` cap the escrow route's group mounts
     // (and past the 32 MiB backstop besides). Fast Argon2id parameters, because
     // nothing here derives — the bytes never reach the escrow route's own checks.
-    let oversized = WrappedSecret {
-        mem_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-        salt: [0; 32],
-        nonce: [0; 12],
-        ciphertext: vec![0; 33 * 1024 * 1024],
-    };
+    let mut oversized = device
+        .workspace
+        .sign_root_escrow(b"a secret", FAST_KDF, 1, None)
+        .expect("the escrow signs");
+    oversized.blobs.wrapped_master = vec![0; 33 * 1024 * 1024];
     let refused = recovery
         .store_escrow(&oversized)
         .await
@@ -208,7 +209,7 @@ async fn a_body_past_the_transport_limit_reaches_the_sdk_as_a_coded_413() {
             device.session.clone(),
             server.albums_base(),
         ));
-    ensure_album(&albums, device.workspace.default_album_id())
+    ensure_album(&albums, device.workspace.default_album_id(), 0)
         .await
         .expect("the session survives the refusal");
 }

@@ -43,6 +43,7 @@ pub(super) fn sidecar() -> SidecarV1 {
         regions: Regions::new(),
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
@@ -197,10 +198,10 @@ fn a_removed_label_does_not_match() {
 }
 
 #[test]
-fn matching_is_exact_and_case_sensitive() {
+fn matching_ignores_case_and_accents_but_takes_the_whole_label() {
     let mut s = sidecar();
     s.tags_user.add("Paris".into(), add(1));
-    assert!(!ctx(&s).tags_user_contains("paris"));
+    assert!(ctx(&s).tags_user_contains("PÁRIS"));
     assert!(!ctx(&s).tags_user_contains("Par"));
 }
 

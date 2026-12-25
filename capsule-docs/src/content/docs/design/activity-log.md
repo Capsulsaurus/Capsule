@@ -57,11 +57,11 @@ The kinds and what each is written for are in the code. The subject of an event 
 
 ::source{file="capsule-server/src/activity/mod.rs" symbol="ActivityKind"}
 
-Not recorded, and this list is complete: a sign-in against an address with no account, a refused re-authentication or password change, the account's own and its members' downloads on this server, a first escrow and the identity and album-key slots beside it, and token refresh.
+Not recorded, and this list is complete: a sign-in against an address with no account, a refused re-authentication or password change, the account's own and its members' downloads on this server, a first escrow and the album-key slots beside it, and token refresh.
 
 :::rules[Account events]{complete}
 
-E1. Every fetch of the master-key escrow or the sealed identity is recorded, with which one and the fetching session, and never the bytes.
+E1. Every fetch of the escrow is recorded, with the fetching session, and never the bytes. So is a new recovery secret that starts to wait, and one that is cancelled.
 
 E2. A sign-in refused by the address delay is recorded as throttled, against the account at that address if there is one.
 
@@ -120,7 +120,7 @@ S4. No blob request makes a store write of its own or waits on one.
 
 ## Validation
 
-`activity.rs::an_account_reads_only_its_own_log`, `activity.rs::an_unknown_address_records_nothing`, `escrow.rs::every_fetch_of_the_recovery_blobs_is_in_the_owners_log`, `activity.rs::a_refused_sign_in_is_answered_the_same_when_the_log_is_down`, `activity.rs::a_refused_sign_in_is_answered_without_waiting_for_its_write`, `share.rs::serving_a_links_blobs_leaves_one_event_per_window_naming_the_link_only` and `federation.rs::a_peers_fetches_land_in_the_owners_log_once_per_window_naming_the_peer_only`. Both stores pass one suite, `capsule-server/src/activity/conformance.rs`.
+`activity.rs::an_account_reads_only_its_own_log`, `activity.rs::an_unknown_address_records_nothing`, `escrow.rs::a_stored_escrow_comes_back_byte_for_byte`, `activity.rs::a_refused_sign_in_is_answered_the_same_when_the_log_is_down`, `activity.rs::a_refused_sign_in_is_answered_without_waiting_for_its_write`, `share.rs::serving_a_links_blobs_leaves_one_event_per_window_naming_the_link_only` and `federation.rs::a_peers_fetches_land_in_the_owners_log_once_per_window_naming_the_peer_only`. Both stores pass one suite, `capsule-server/src/activity/conformance.rs`.
 
 `activity.rs::a_throttled_sign_in_is_recorded_against_the_account_at_the_address` covers :rule[E2].
 

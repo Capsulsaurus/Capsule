@@ -1,7 +1,6 @@
 ---
 title: Version Registry
 description: Every version scheme in the repository, where its value is declared, its bump rule and what a reader does with a newer one
-maturity: tentative
 audit: none
 governs:
   - xtask/src/version_registry.rs
@@ -16,6 +15,7 @@ governs:
   - capsule-sdk/src/peering/channel.rs
   - capsule-library/src/db/schema.rs
   - capsule-cli/src/db/migrate.rs
+  - capsule-cli/src/output.rs
   - capsule-core/src/crypto/authority/openmls_authority/mod.rs
   - capsule-core/src/crypto/keys/albumstore.rs
   - capsule-core/src/crypto/keys/sealed_secret.rs
@@ -43,8 +43,7 @@ what the version means.
 
 ## Risk
 
-A version that nothing compares protects nothing: the custody receipt and the library config each carry one that no
-reader checks. A version bumped in one place and not in another splits the system in two. And a table of values kept by
+A version that nothing compares protects nothing: the library config carries one that no reader checks. A version bumped in one place and not in another splits the system in two. And a table of values kept by
 hand goes stale: this page once listed values that the code had already left behind. So it names where each value is
 declared and holds no number of its own. A name with a dotted underline opens the declaration as it is in the code.
 
@@ -79,7 +78,7 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----- |
 | API path                     | `/v1` in the route attributes                                                                                                                           | A change the protocol window cannot span        | R     |
 | OpenAPI dialect              | :source[SPEC_VERSION]{file="capsule-server/src/lib.rs"}                                                                                                 | Toolchain decision                              | G     |
-| OpenAPI `info.version`       | the framework's default                                                                                                                                 | :rule[V1]                                       | —     |
+| OpenAPI `info.version`       | the protocol date                                                                                                                                       | With it, :rule[V1]                              | —     |
 | Protocol date                | :source[PROTOCOL_VERSION]{file="capsule-core/src/crypto/primitives.rs"}                                                                                 | Any semantic change, or a new closed-enum value | W     |
 | Server window                | :source[DEFAULT_PROTOCOL_MIN]{file="capsule-server/src/upload/policy.rs"} and :source[DEFAULT_PROTOCOL_MAX]{file="capsule-server/src/upload/policy.rs"} | Deprecation policy                              | W     |
 | Minimum client build         | :source[DEFAULT_MIN_CLIENT_BUILD]{file="capsule-server/src/upload/policy.rs"}                                                                           | Deprecation policy                              | W     |
@@ -111,12 +110,14 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | Album and stack documents  | :source[ALBUM_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/album_doc.rs"}, :source[STACK_DOC_SCHEMA_V1]{file="capsule-core/src/sidecar/stack_doc.rs"}                                                 | Non-additive change                         | Q     |
 | LQIP                       | :source[LQIP_FORMAT_V1]{file="capsule-core/src/lqip/mod.rs"}                                                                                                                                           | Any encoding change                         | F     |
 | Share metadata             | :source[SHARE_METADATA_VERSION]{file="capsule-core/src/sharing/record.rs"}                                                                                                                             | Non-additive change                         | R     |
-| Custody receipt            | :source[RECEIPT_VERSION]{file="capsule-server/src/attestation/mod.rs"}                                                                                                                                 | Non-additive change                         | —     |
+| Custody receipt            | :source[RECEIPT_VERSION]{file="capsule-core/src/crypto/receipts.rs"}; :source[RECEIPT_VERSION_V1]{file="capsule-core/src/crypto/receipts.rs"} is still read                                            | Non-additive change                         | R     |
 | Storage attestation        | :source[STORAGE_ATTESTATION_VERSION]{file="capsule-core/src/crypto/storage_attestation.rs"}                                                                                                            | Non-additive change                         | R     |
+| Moderation entry           | :source[MODERATION_ENTRY_VERSION]{file="capsule-core/src/crypto/moderation_record.rs"}                                                                                                                 | Non-additive change                         | R     |
 | Attestation-key succession | :source[ATTESTATION_SUCCESSION_VERSION]{file="capsule-core/src/crypto/attestation_keys.rs"}                                                                                                            | Signed fields change                        | R     |
 | Owner ledger               | :source[LEDGER_VERSION]{file="capsule-server/src/ledger/mod.rs"}; :source[LEDGER_VERSION_V1]{file="capsule-server/src/ledger/mod.rs"} is read only                                                     | New kind or field                           | R     |
 | Directory copy             | :source[DIRECTORY_COPY_VERSION]{file="capsule-server/src/ledger/directory.rs"}                                                                                                                         | Encoding change                             | R     |
 | Backup artifact            | :source[ARTIFACT_FORMAT_VERSION]{file="capsule-core/src/backup/mod.rs"}                                                                                                                                | Required entry or crypto change             | R     |
+| Recovery kit               | :source[RECOVERY_KIT_FORMAT]{file="capsule-core/src/backup/kit.rs"}                                                                                                                                    | File or printed layout change               | R     |
 | Device cohort              | :source[DEVICE_COHORT_V1]{file="capsule-core/src/cohort.rs"}, and on Linux :source[MACHINE_ID_PREHASH_V1]{file="capsule-sdk/src/cohort/mod.rs"}                                                        | Input change                                | —     |
 | Import scope               | :source[IMPORT_SCOPE_V1]{file="capsule-core/src/import/scope.rs"}                                                                                                                                      | Input change                                | —     |
 
@@ -134,22 +135,23 @@ today: each refuses a blob of another kind.
 
 <!-- table:storage:start -->
 
-| Scheme                | Declared as                                                                                                                                                               | Bump rule                                       | Class                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------- |
-| Library layout        | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"}, which a backup and a peer's artifact state too                                      | Incompatible layout                             | R, for an older value too |
-| Library config        | a literal in the file                                                                                                                                                     | None stated                                     | —                         |
-| Catalog               | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"} | One appended step                               | R                         |
-| CLI database          | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                       | One appended step                               | R                         |
-| Album store           | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                           | Encoding change                                 | R                         |
-| Sealed secret         | :source[SEALED_SECRET_VERSION]{file="capsule-core/src/crypto/keys/sealed_secret.rs"}                                                                                      | Encoding change                                 | R                         |
-| Device signer record  | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                     | Encoding change                                 | R                         |
-| Attestation key pins  | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                 | Encoding change                                 | R                         |
-| Sync position         | :source[POSITION_VERSION]{file="capsule-sdk/src/sync/position.rs"}, kept by an app; another version starts the feed over                                                  | Encoding change                                 | F                         |
-| Rewrite commit record | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                   | Encoding change                                 | R                         |
-| Quarantine note       | :source[NOTE_VERSION]{file="capsule-library/src/lifecycle/integrity.rs"}                                                                                                  | Encoding change                                 | R                         |
-| MLS group state       | :source[GROUP_STATE_VERSION]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}                                                                           | Encoding change, OpenMLS's own storage included | R                         |
-| Server migrations     | the migrations themselves                                                                                                                                                 | Append only, checksummed                        | R                         |
-| Sealed TOTP secret    | :source[SEAL_V1]{file="capsule-server/src/auth/account_key.rs"}, a prefix of the stored text                                                                              | Encoding change                                 | R                         |
+| Scheme                  | Declared as                                                                                                                                                               | Bump rule                                       | Class                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| Library layout          | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"}, which a backup and a peer's artifact state too                                      | Incompatible layout                             | R, for an older value too |
+| Library config          | a literal in the file                                                                                                                                                     | None stated                                     | —                         |
+| Catalog                 | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"} | One appended step                               | R                         |
+| CLI database            | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                       | One appended step                               | R                         |
+| Album store             | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                           | Encoding change                                 | R                         |
+| Sealed secret           | :source[SEALED_SECRET_VERSION]{file="capsule-core/src/crypto/keys/sealed_secret.rs"}                                                                                      | Encoding change                                 | R                         |
+| Device signer record    | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                     | Encoding change                                 | R                         |
+| Attestation key pins    | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                 | Encoding change                                 | R                         |
+| Kept moderation entries | :source[FILE_VERSION]{file="capsule-library/src/library/moderation_evidence.rs"}                                                                                          | Encoding change                                 | R                         |
+| Sync position           | :source[POSITION_VERSION]{file="capsule-sdk/src/sync/position.rs"}, kept by an app; another version starts the feed over                                                  | Encoding change                                 | F                         |
+| Rewrite commit record   | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                   | Encoding change                                 | R                         |
+| Quarantine note         | :source[NOTE_VERSION]{file="capsule-library/src/lifecycle/integrity.rs"}                                                                                                  | Encoding change                                 | R                         |
+| MLS group state         | :source[GROUP_STATE_VERSION]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}                                                                           | Encoding change, OpenMLS's own storage included | R                         |
+| Server migrations       | the migrations themselves                                                                                                                                                 | Append only, checksummed                        | R                         |
+| Sealed TOTP secret      | :source[SEAL_V1]{file="capsule-server/src/auth/account_key.rs"}, a prefix of the stored text                                                                              | Encoding change                                 | R                         |
 
 <!-- table:storage:end -->
 
@@ -157,22 +159,23 @@ today: each refuses a blob of another kind.
 
 <!-- table:tooling:start -->
 
-| Scheme                  | Declared as                                                                                                           | Bump rule                                | Class |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----- |
-| Workspace               | `Cargo.toml`                                                                                                          | Semver at release                        | —     |
-| Web and docs packages   | their `package.json`                                                                                                  | With the workspace                       | —     |
-| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json`                     | Rename or removal in the document format | G     |
-| CLI `--json`            | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))                                            | Undefined                                | —     |
-| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`                          | Reader would misread                     | G     |
-| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                                      | None stated                              | —     |
-| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`                           | Reader would misread                     | G     |
-| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                                          | Reader would misread                     | G     |
-| Model version           | the ML registry, per task                                                                                             | New weights or pipeline                  | F     |
-| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                                                | Record format change                     | R     |
-| Derivative generator    | :source[STILL_GENERATOR_VERSION]{file="capsule-core/src/media/derivative.rs"}, with a number for each row of settings | Output change                            | F     |
-| Android `versionCode`   | `gradle.properties`                                                                                                   | Every upload, strictly up                | —     |
-| Apple build number      | `capsule-swift/Project.swift`                                                                                         | Every upload, strictly up                | —     |
-| Docs versions           | `capsule-docs/public/versions.json`                                                                                   | One per minor release                    | F     |
+| Scheme                  | Declared as                                                                                                           | Bump rule                                          | Class |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----- |
+| Workspace               | `Cargo.toml`                                                                                                          | Semver at release                                  | —     |
+| Web and docs packages   | their `package.json`                                                                                                  | With the workspace                                 | —     |
+| CLI tree                | :source[COMMAND_TREE_SCHEMA]{file="capsule-cli/src/cli/mod.rs"} in `capsule-cli/cli-surface.json`                     | Rename or removal in the document format           | G     |
+| CLI `--json`            | :source[SCHEMA]{file="capsule-cli/src/output.rs"} (CLI), one number for every command                                 | A member removed, renamed or given another meaning | —     |
+| Server doctor `--json`  | :source[SCHEMA]{file="capsule-server/src/cli/doctor.rs"} (server doctor)                                              | A member removed, renamed or given another meaning | —     |
+| FFI surface             | :source[SCHEMA]{file="xtask/src/bindings_surface.rs"} in `capsule-sdk/bindings-surface.json`                          | Reader would misread                               | G     |
+| wasm surface            | `capsule-wasm/wasm-surface.d.ts`                                                                                      | None stated                                        | —     |
+| Sidecar schema document | :source[FORMAT]{file="xtask/src/metadata_schema.rs"} in `capsule-core/metadata-schema.json`                           | Reader would misread                               | G     |
+| Benchmark results       | :source[SCHEMA]{file="xtask/src/bench_apps.rs"} (benchmarks)                                                          | Reader would misread                               | G     |
+| Model version           | the ML registry, per task                                                                                             | New weights or pipeline                            | F     |
+| Weight registry         | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))                                                | Record format change                               | R     |
+| Derivative generator    | :source[STILL_GENERATOR_VERSION]{file="capsule-core/src/media/derivative.rs"}, with a number for each row of settings | Output change                                      | F     |
+| Android `versionCode`   | `gradle.properties`                                                                                                   | Every upload, strictly up                          | —     |
+| Apple build number      | `capsule-swift/Project.swift`                                                                                         | Every upload, strictly up                          | —     |
+| Docs versions           | `capsule-docs/public/versions.json`                                                                                   | One per minor release                              | F     |
 
 <!-- table:tooling:end -->
 
@@ -202,13 +205,14 @@ the map's shape changes. Catalog, CLI database and migrations stand alone.
 
 ## Rules
 
-:::rules[Versions]{open="rows for the schemes under Gaps"}
+:::rules[Versions]{complete}
 
-V1 (planned #1609). The OpenAPI document's `info.version` is the protocol date, since the document is the contract.
+V1. The OpenAPI document's `info.version` is the protocol date, since the document is the contract.
 
-V2 (planned #1609). A verifier refuses an unknown receipt version and keeps the bytes.
+V2. A verifier refuses a custody receipt of an unknown version as evidence, once its signature verifies, and whoever holds
+its bytes keeps them.
 
-V3 (planned #1609). Store build numbers come from the release workflow's run number and attempt, so a rebuild never
+V3 (planned #1816). Store build numbers come from the release workflow's run number and attempt, so a rebuild never
 repeats one.
 
 V4. A check fails when a version constant has no row here, when a row names a constant that does not exist, and when the
@@ -260,6 +264,8 @@ A value passes through these stages, and no others:
 - The tables: `xtask/src/version_registry/tests.rs::the_registry_matches_the_code`, `a_constant_without_a_row_is_a_fault` and `a_row_without_its_constant_is_a_fault`.
 - Wire and records: `capsule-e2e/tests/golden_wire.rs::the_current_protocol_version_has_golden_fixtures`.
 - Catalog steps: `capsule-library/src/db/migrate/tests.rs::shipped_steps_are_immutable`, and the same test name in `capsule-cli/src/db/migrate/tests.rs`.
+- The document's date: `capsule-server/src/openapi/tests.rs::the_document_describes_the_shared_contract`.
+- Receipts: `capsule-library/src/library/receipts/tests.rs::a_receipt_of_an_unknown_version_is_no_evidence_and_is_kept`.
 - Peering: `capsule-sdk/src/peering/tests.rs::version_window_negotiates_the_highest_common_version`.
 - Cursor: `capsule-server/src/sync/cursor/tests.rs::a_cursor_of_the_wrong_shape_is_malformed_not_unauthentic`.
 
@@ -268,4 +274,4 @@ No test covers the refusal of another library layout or the library config.
 ## Gaps
 
 - Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), :rule[V2]).
-- `--json` output is unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
+- Store build numbers wait for a workflow that uploads to a store ([#1816](https://github.com/Capsulsaurus/Capsule/issues/1816), :rule[V3]).

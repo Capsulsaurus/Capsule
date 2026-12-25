@@ -547,6 +547,15 @@ async fn drive(
     match run_claimed(context, attestation, upload, record).await {
         Ok((placement, minted)) => {
             complete(context, record).await?;
+            if let Ok(address) = ContentAddress::parse(&record.expected_hash) {
+                super::hand_off::member_held(
+                    context,
+                    &record.upload_user_id,
+                    &record.asset_id,
+                    &address,
+                )
+                .await;
+            }
             tracing::info!(
                 %upload,
                 asset_id = %record.asset_id,
@@ -834,6 +843,7 @@ pub(super) async fn ledger_custody(
         upload_user_id: draft.uploaded_by_user.clone(),
         uploader_device: draft.uploaded_by_device.clone(),
         received_at: draft.received_at.clone(),
+        reannounced: false,
     };
     let entry = attestation
         .append_to_ledger(owner, event, context.clock().now())
@@ -1194,6 +1204,8 @@ async fn apply_replace(
                 original: Some(original),
                 releases: None,
                 retention_until: None,
+                // A replace ends no window, so the album's is not asked for.
+                terms: crate::index::DeleteTerms::by_owner(&record.owner_id),
                 at: context.clock().now(),
             },
             custody,
@@ -1681,6 +1693,7 @@ async fn revalidate(
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
+        owners_delete: false,
     };
     Ok((envelope, authority))
 }

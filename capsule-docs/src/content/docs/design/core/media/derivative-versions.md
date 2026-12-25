@@ -12,7 +12,7 @@ governs:
   - capsule-core/src/ml/regen.rs
 ---
 
-Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. The generator is recorded; no client replaces anything yet.
+Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. The generator is recorded, and the decision before embeddings are regenerated is built. No client replaces a derivative yet.
 
 ## Risk
 
@@ -48,7 +48,7 @@ Thumbnails and previews with an outdated tuple and embeddings of a superseded mo
 
 ### Units and Atomicity
 
-:::rules[Units]{planned="#1429" open="what an album index holds"}
+:::rules[Units]{planned="#1813" open="what an album index holds"}
 
 A1. The unit is the smallest the computation allows: one image, one role and one format; one image's LQIP or embedding; all extracted fields of one image. Each lands whole or not at all.
 
@@ -60,25 +60,25 @@ A3. Only a unit computed over many images may show a partial state. Its state, c
 
 ## Policy
 
-:::rules[Who decides]{planned="#1429" complete}
+:::rules[Who decides]{complete}
 
-P1. Nothing is re-optimised without the user's explicit decision. There is no standing opt-in: an update, a newer generator, a model release or a sync starts no run.
+P1. Nothing is re-optimised without the user's explicit decision. There is no standing opt-in: an update, a newer generator, a model release or a sync starts no run. The embedding loop does nothing without a decision made from a plan the user saw, and no client replaces any other derivative at all.
 
-P2. A decision starts one run and names its outputs, its scope (image, selection, album or library) and its target version. Before it, the user sees how many units change, the bytes to upload and the quota needed.
+P2 (planned #1813). A decision starts one run and names its outputs, its scope (image, selection, album or library) and its target version. Before it, the user sees how many units change, the bytes to upload and the quota needed.
 
-P3. A decision covers exactly that. A later version, a wider scope or another device needs a new one. A run may pause and resume within it, and the user may stop it at any time.
+P3. A decision covers exactly the units, version and device it was made for. A later version or a wider scope needs a new one. It is not stored: a run may pause and resume within it, and after a restart the user is asked again.
 
-P4. A client may say that newer versions exist. It never starts, preselects or repeats a request the user declined for the same version.
+P4 (planned #1813). A client may say that newer versions exist. It never starts, preselects or repeats a request the user declined for the same version.
 
-P5. Repair is not re-optimisation. Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
+P5 (planned #1813). Repair is not re-optimisation. Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
 
 P6. The policy covers derived data that is stored, signed or uploaded. A purely local cache, such as the search index, is rebuilt without asking. A new asset is always generated with the current version.
 
-P7. The CLI counts current, outdated, unknown and missing derivatives per role, and starts a run only with the facts of :rule[P2] shown and confirmed. With `--json` and no explicit yes it refuses.
+P7 (planned #1813). The CLI counts current, outdated, unknown and missing derivatives per role, and starts a run only with the facts of :rule[P2] shown and confirmed. With `--json` and no explicit yes it refuses.
 
 :::
 
-:::rules[Eligibility]{planned="#1429" complete}
+:::rules[Eligibility]{planned="#1813" complete}
 
 E1. A unit failing any rule of this block is skipped and reported by its reason.
 
@@ -96,7 +96,7 @@ E5. The account is below its soft quota limit, and the device is charging on an 
 
 The device the user decided on does the work. It generates, checks that the candidate is no worse, then publishes it as a link of the role's chain. Another device swaps the tier when it has the new blob. One that was offline keeps painting its cache and resolves the new link at its next sync. A share link serves the addresses its record names, and the collector keeps them while it lives.
 
-:::rules[Non-regression]{planned="#1429" open="the perceptual metric and its tolerance, #1395"}
+:::rules[Non-regression]{planned="#1813" open="the perceptual metric and its tolerance, #1395"}
 
 N1. Before signing, the candidate decodes in the sandboxed path to exactly the tier's dimensions and orientation, carries no EXIF, XMP or ICC beyond the tier's contract, and opens after sealing.
 
@@ -106,7 +106,7 @@ N3. A failure keeps the current derivative and records the asset, role, format a
 
 :::
 
-:::rules[Publishing]{planned="#1429" complete}
+:::rules[Publishing]{planned="#1813" complete}
 
 R1. No client re-optimises, and no old blob is released, until the server, which verifies a manifest's signer (:rule[design/cryptography/provenance#D7]), also compares the role's chain head atomically before it accepts a link.
 
@@ -126,12 +126,12 @@ R7. A federated peer receives the replacement as a new manifest, inside its pull
 
 ## Validation
 
-The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`. It starts from staleness alone, which :rule[P1] refuses.
+The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::a_run_does_only_what_was_decided`, `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`.
 
 The tuple: `capsule-core/src/media/tests.rs::each_derivative_is_its_golden`, `a_generator_is_outdated_only_when_this_build_lists_it`, `capsule-core/src/crypto/provenance/manifest/tests.rs::a_derivative_signs_its_generator_and_reads_without_one`.
 
-Not tested, because unbuilt: that nothing starts a run by itself; a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep.
+Not tested, because unbuilt: a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep.
 
 ## Gaps
 
-Metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.
+Metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), runs, repair and album index [#1813](https://github.com/Capsulsaurus/Capsule/issues/1813). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.

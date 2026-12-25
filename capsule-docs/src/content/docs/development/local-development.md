@@ -55,7 +55,7 @@ Frequently used tasks:
 - `test-rust`: nextest over the workspace, then `capsule-sdk --features ffi`.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
 - `test-rust-containers`: see [](#the-container-tiers).
-- `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot.
+- `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot. Then `build-wasm-decode`, the still decoder a worker loads and no page does.
 - `i18n` and `openapi-kynos`.
 - `crypto-vectors`: writes `capsule-core/tests/vectors/vectors.json` with its Python generator. Needs `uv`. Change the
   generator when the design changes, never to match what the Rust code computes.
@@ -134,8 +134,8 @@ filters.
 and **no token-signing key**. Two also need `ATTESTATION_KEY_SEED`. `purge --apply` signs each
 purge into the owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first and refuses to
 apply without it. `gc` verifies those ledgers and collects no blob beside a signed one it cannot check. Without `--memory` they read Postgres (index, marks and, for `scrub`, live
-upload sessions). `gc` and `purge` dry-run unless `--apply`. `scrub` mutates nothing and exits
-non-zero on a non-empty report, including a `--deep` pass that ran out of budget.
+upload sessions). `gc` and `purge` dry-run unless `--apply`. `scrub` exits
+non-zero on a non-empty report. `doctor` runs the cheap checks of all of them and changes nothing.
 
 ### Without running anything
 

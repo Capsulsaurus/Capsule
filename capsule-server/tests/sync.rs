@@ -49,6 +49,7 @@ async fn publish(fixture: &Fixture, asset: &str) -> (AssetId, u64) {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -324,6 +325,7 @@ async fn delete(
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&owner()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -477,6 +479,7 @@ async fn apply(
     let outcome = fixture
         .index
         .apply_op(LifecycleOp {
+            terms: capsule_server::index::DeleteTerms::by_owner(&owner()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -830,6 +833,7 @@ async fn a_missing_provenance_blob_still_yields_an_entry() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: album(),
@@ -1008,6 +1012,7 @@ async fn publish_into(fixture: &Fixture, asset: &str, into: &AlbumId) -> u64 {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: id.clone(),
             owner_id: owner(),
             album_id: into.clone(),

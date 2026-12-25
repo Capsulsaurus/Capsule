@@ -131,6 +131,20 @@ fn golden_rows() -> Vec<Row> {
             range_window: None,
         },
         Row {
+            name: "low power outranks cost as the hold, since no consent lifts it",
+            sample: with(|s| {
+                s.cost = PathCost::Metered;
+                s.power = PowerState::LowPower;
+            }),
+            link: CALM,
+            class: ConnectionClass::Metered,
+            admission: TierAdmission::IndexOnly,
+            hold: Some(Hold::LowPower),
+            sessions: 1,
+            chunk_target: normal,
+            range_window: None,
+        },
+        Row {
             name: "battery alone changes nothing",
             sample: with(|s| s.power = PowerState::Battery),
             link: CALM,
@@ -215,20 +229,6 @@ fn golden_rows() -> Vec<Row> {
             admission: TierAdmission::All,
             hold: None,
             sessions: 4,
-            chunk_target: normal,
-            range_window: None,
-        },
-        Row {
-            name: "cost outranks low power as the hold",
-            sample: with(|s| {
-                s.cost = PathCost::Metered;
-                s.power = PowerState::LowPower;
-            }),
-            link: CALM,
-            class: ConnectionClass::Metered,
-            admission: TierAdmission::IndexOnly,
-            hold: Some(Hold::Cost),
-            sessions: 1,
             chunk_target: normal,
             range_window: None,
         },

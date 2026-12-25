@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"metadata\", \"time\", \"shift\", \"-2h\", \"--library\", \"x\", \"--json\"])"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: the following required arguments were not provided:\n  <--asset <ASSET>|--album <ALBUM_ID>|--from <TIME>|--to <TIME>>\n\nUsage: capsule metadata time shift --library <PATH> --json <--asset <ASSET>|--album <ALBUM_ID>|--from <TIME>|--to <TIME>> <DURATION>\n\nFor more information, try '--help'."},"schema":1}

@@ -203,9 +203,14 @@ fn the_early_data_refusal_is_declared_on_every_write_and_no_read() {
     );
 }
 
-/// The document carries the shared contract as its description.
+/// The document carries the shared contract as its description, and is dated by the protocol it
+/// describes.
 #[test]
 fn the_document_describes_the_shared_contract() {
+    assert_eq!(
+        document().info.version,
+        capsule_core::crypto::primitives::PROTOCOL_VERSION
+    );
     assert_eq!(
         document().info.description.as_deref(),
         Some(CONTRACT.trim_end())
@@ -262,6 +267,7 @@ fn the_contract_lists_every_operation_the_protocol_gate_exempts() {
 const INSTANTS: &[(&str, &str)] = &[
     ("ActivityEventView", "at"),
     ("AssetReceipt", "received_at"),
+    ("BlockResponse", "since"),
     ("CohortView", "first_seen"),
     ("CohortView", "last_seen"),
     ("DeprecationResponse", "announced_at"),
@@ -269,6 +275,9 @@ const INSTANTS: &[(&str, &str)] = &[
     // judges this against a clock.
     ("DeprecationResponse", "cutoff"),
     ("DropPassphraseProof", "sent_at"),
+    // Which key signed the store, not a time.
+    ("EscrowRevision", "signed_by"),
+    ("EscrowRevision", "stored_at"),
     ("EscrowedAlbumKeys", "stored_at"),
     ("FederatedReportRequest", "reported_at"),
     ("FederatedReportResponse", "received_at"),
@@ -294,7 +303,6 @@ const INSTANTS: &[(&str, &str)] = &[
     ("StorageVerdictResponse", "checked_at"),
     ("StoreAlbumKeysResponse", "stored_at"),
     ("StoreEscrowResponse", "stored_at"),
-    ("StoreSealedIdentityResponse", "stored_at"),
     ("SubscriptionView", "failing_since"),
     ("SubscriptionView", "issued_at"),
     ("SubscriptionView", "subscribed_at"),

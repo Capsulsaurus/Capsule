@@ -2,10 +2,9 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch, &[\"sync\", \"--json\"])"
 ---
-status: 1
+status: 5
 --- stdout ---
 
 --- stderr ---
 Syncing from http://127.0.0.1:9…
-Error: 
-   0: Not authenticated. Run 'capsule auth login' first.
+{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"Not authenticated. Run 'capsule auth login' first."},"schema":1}

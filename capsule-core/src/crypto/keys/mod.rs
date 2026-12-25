@@ -22,6 +22,7 @@ pub(crate) mod keystore;
 pub(crate) mod master;
 pub(crate) mod p256;
 pub(crate) mod safety_code;
+mod safety_number;
 pub(crate) mod sealed_secret;
 pub(crate) mod signer;
 pub(crate) mod software;
@@ -57,13 +58,17 @@ pub use kem_p256::MockP256KeyAgreement;
 pub use kem_p256::{
     DEK_P256_CIPHERTEXT_LEN, DEK_P256_PUBLIC_LEN, P256HybridDek, encapsulate_to_p256_public,
 };
-pub use keystore::{Account, AccountFile, DekBinding, DeviceDek, DeviceKeys};
+pub use keystore::{
+    Account, AccountFile, AccountIdentity, AccountKeys, DekBinding, DeviceDek, DeviceKeys,
+    ReplacedKeys,
+};
 pub use master::{MasterKey, SealPurpose};
 pub use p256::P256HybridSigningKey;
 pub use safety_code::{
     KEY_COMMITMENT_LEN, SAFETY_CODE_CHUNK, SAFETY_CODE_DIGITS, commitment_matches, key_commitment,
     safety_code,
 };
+pub use safety_number::{SAFETY_NUMBER_DIGITS, SAFETY_NUMBER_GROUP, safety_number};
 pub use sealed_secret::{
     MAX_SEALED_SECRET_LEN, Recipient, SEALED_SECRET_VERSION, SealedSecret, SealedSecretKind,
 };

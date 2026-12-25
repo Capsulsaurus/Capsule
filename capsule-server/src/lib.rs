@@ -31,7 +31,7 @@
 //! [`enrollment`], [`escrow`], [`federation`], [`gc`], [`health`], [`index`], [`membership`],
 //! [`moderation`],
 //! [`negotiation`], [`quota`],
-//! [`scrub`], [`serve`],
+//! [`scrub`], [`doctor`], [`jobs`], [`serve`],
 //! [`share`], [`store`],
 //! [`sync`], [`upload`],
 //! [`verify`] — is framework-free and testable without a router, which is why the operator
@@ -77,6 +77,7 @@ pub mod config;
 pub mod counter;
 pub mod directory;
 pub mod discovery;
+pub mod doctor;
 pub mod drop;
 pub mod enrollment;
 pub mod escrow;
@@ -85,6 +86,7 @@ pub mod gc;
 pub mod hashing;
 pub mod health;
 pub mod index;
+pub mod jobs;
 pub mod ledger;
 pub mod limits;
 pub mod loss;
@@ -148,7 +150,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // The body-size cap is **not** mounted here. It sits on every group below instead — each
         // group carrying the cap its own operations need — because Kynos refuses two `413`
         // producers on one route, so a router-wide cap would leave no group room for a tighter
-        // one (#478). Every operation is still covered by exactly one, including the fifteen the
+        // one (#478). Every operation is still covered by exactly one, including the sixteen the
         // protocol gate exempts, whose groups hold the cap and, on the writes, [`problem::TooEarly`]
         // ahead of it, and no gate. The cap comes before the gate, so an oversized body is refused
         // before the gate reads anything. Three things sit ahead of the cap: the early-data
@@ -158,7 +160,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // whole with no clock (#717). A body that declares its length is not read by the
         // deadline and meets the cap first. See [`limits`].
         // The protocol gate is two `Group`s, not a router interceptor, for two reasons the type
-        // system makes concrete. First, the design exempts fifteen operations, and a group is how
+        // system makes concrete. First, the design exempts sixteen operations, and a group is how
         // Kynos spells "these and not those": an operation mounted inside declares the handshake
         // parameters and the gate's statuses, one in the cap-only group below does not and still
         // carries the response headers. Second, the design holds a **write** to the window (a
@@ -167,7 +169,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // declaration is its type, a read operation must sit behind a gate whose `Short` has no
         // `426` in it, or the document would promise a status the read never renders. So the
         // non-safe operations sit behind `ProtocolGate` and the `GET`/`HEAD` ones behind
-        // `ProtocolReadGate`. `tests/conformance.rs` pins both sets and the exempt fifteen against
+        // `ProtocolReadGate`. `tests/conformance.rs` pins both sets and the exempt sixteen against
         // the emitted document and walks every operation on the wire, so a route cannot change
         // gate by accident.
         //
@@ -202,13 +204,14 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::auth::reauthenticate,
                     routes::devices::revoke_session,
                     routes::directory::publish_device_directory,
+                    routes::directory::revoke_account,
                     routes::escrow::store_escrow,
-                    routes::escrow::store_sealed_identity,
                     routes::escrow::store_album_keys,
                 ])
                 // What an account changes about itself, its second factor, and the other way
                 // a session is opened: through an external identity provider.
                 .mount(kynos::routes![
+                    routes::account_id::change_account_id,
                     routes::profile::update_profile,
                     routes::profile::change_password,
                     routes::totp::totp_enroll,
@@ -231,10 +234,16 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 // The library's own bounded writes: albums, upgrades, rosters, verification.
                 .mount(kynos::routes![
                     routes::albums::provision_album,
+                    routes::albums::set_default_album,
                     routes::upgrade::begin_album_upgrade,
                     routes::upgrade::abort_album_upgrade,
                     routes::roster::publish_album_roster,
+                    routes::moderation::block_account,
+                    routes::moderation::unblock_account,
                     routes::upload::cancel_upload,
+                    routes::hand_off::register_hand_off,
+                    routes::hand_off::start_hand_off,
+                    routes::hand_off::withdraw_hand_off,
                     routes::storage::verify_storage,
                     routes::reannounce::reannounce_manifests,
                 ])
@@ -340,16 +349,18 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .mount(kynos::routes![
                     routes::directory::fetch_device_directory,
                     routes::escrow::fetch_escrow,
-                    routes::escrow::fetch_sealed_identity,
+                    routes::escrow::escrow_status,
                     routes::profile::get_profile,
                     routes::enroll::drain_enrollment_channel,
                     routes::upgrade::album_upgrade_phase,
                     routes::quota::get_quota,
                     routes::moderation::moderation_record,
+                    routes::albums::get_default_album,
                     routes::upload::head_upload,
                     routes::receipts::get_upload_receipt,
                     routes::blob::get_blob,
                     routes::drop::list_inbox,
+                    routes::drop::get_drop_content,
                     routes::drop::list_upload_links,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
@@ -359,6 +370,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::escrow::list_album_keys,
                     routes::activity::list_activity,
                     routes::blob::get_blob_chunk_hashes,
+                    routes::hand_off::read_hand_off,
+                    routes::moderation::list_blocks,
                 ]),
         )
         // The gated reads whose answers are compressed: the lists and the feed on the allowlist,
@@ -376,10 +389,10 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::assets::get_asset_receipts,
                 ]),
         )
-        // **The fifteen operations the design exempts from the gate**, in a group of their
+        // **The sixteen operations the design exempts from the gate**, in a group of their
         // own so neither gated group above covers them (`api-surfaces.md`, "Negotiation Across
         // Transports"). `GET /v1/version` is the reachability probe a client hits before it
-        // knows the window. The four `/.well-known/capsule/*` records are public discovery,
+        // knows the window. The five `/.well-known/capsule/*` records are public discovery,
         // read before any handshake. The three `/s/{opaque_id}*` share reads must answer an
         // indistinguishable `404` (share-links.md), which a `426` would turn into a probing
         // oracle. The three `/d/{opaque_id}*` guest operations — the two deposits and the drop's
@@ -390,9 +403,9 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // refresh that keeps the read's access token alive would sign an out-of-window client
         // out of the reads it is still allowed, and a `426` on logout would leave open a session
         // its holder asked to close (#527). Opening one (`login`, `register`) stays gated. All
-        // fifteen still carry the response headers, because `Negotiation` is the router's.
+        // sixteen still carry the response headers, because `Negotiation` is the router's.
         //
-        // No negotiation gate: the cap is per-group, and these fifteen are still covered by one
+        // No negotiation gate: the cap is per-group, and these sixteen are still covered by one
         // each. The nine reads, the drop's status probe among them, take the bounded cap alone. The
         // two session-upkeep writes (refresh, logout) and the two drop deposits also carry
         // [`problem::TooEarly`], since a write must not be replayed from TLS early data. The two
@@ -411,6 +424,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::well_known::server_info,
                     routes::well_known::deprecation_announcements,
                     routes::well_known::revoked_jti,
+                    routes::well_known::account_revocation,
                     routes::share::share_metadata,
                     routes::share::share_wrapped_secret,
                     routes::share::share_blob,

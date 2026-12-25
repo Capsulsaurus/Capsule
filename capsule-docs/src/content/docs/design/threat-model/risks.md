@@ -289,17 +289,17 @@ R13. Every reader checks that the sidecar's `provenance_chain_hash` equals the s
 
 ### The network path is never reported
 
-**Medium.** No app calls the SDK's path setter, and a session starts unmetered. Phones upload in bulk over cellular.
+**Medium.** No app calls the SDK's path setter. A session starts metered, so a phone sends no preview or original by itself, on Wi-Fi either. Before that it started unmetered, and phones uploaded in bulk over cellular.
 
 **Why the checks miss it.** Desktop and CLI tests have an honest path. **What would show it:** a smoke test per platform.
 
 :::rules[Mitigation]{complete}
 
-R14 (planned #1379). An unreported path is treated as metered, and each shell feeds the OS listeners.
+R14. An unreported path is treated as metered.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/networking/).
+**Status.** Mitigated for cost; the apps' reports are not built ([#1799](https://github.com/Capsulsaurus/Capsule/issues/1799)). **Owner:** [](/design/networking/).
 
 ### Decompression bombs and hostile sizes
 
@@ -323,7 +323,7 @@ R15. Every decoded body is capped per operation before it is parsed.
 
 :::rules[Mitigation]{complete}
 
-R16 (planned #1381). A file is validated before it is mapped, rebuilt on any failure and never rewritten in place. :rule[T4] fuzzes corrupt files, and an incremental index equals a fresh rebuild.
+R16. The suggestion map is read whole and its checksum verified before use, rebuilt when it is bad and never rewritten in place. Opening a library brings the search index in line with the sidecars, and a test holds an incremental index equal to a fresh rebuild.
 
 :::
 
@@ -337,25 +337,25 @@ R16 (planned #1381). A file is validated before it is mapped, rebuilt on any fai
 
 :::rules[Mitigation]{complete}
 
-R17 (planned #1382). The matrix runs in CI, and every finished part is read back by a different library and checked against its checksums before it is reported finished.
+R17 (planned #1812). The matrix runs in CI, and every finished part is read back by a different library and checked against its checksums before it is reported finished.
 
 :::
 
-**Status.** Not built. **Owner:** [](/design/export/).
+**Status.** Partly: Info-ZIP, 7-Zip and Python read an archive with ZIP64 fields when run by hand. The CI matrix and the read-back are not built ([#1812](https://github.com/Capsulsaurus/Capsule/issues/1812)), and Windows Explorer and macOS Archive Utility are untested. **Owner:** [](/design/export/).
 
 ### Hand-off judged on device clocks
 
-**Low.** The origin judges a hand-off by its own deadline, and the server has no registration. A stalled courier is never refused. Nothing is lost: the origin releases only on its own receipt.
+**Low.** Where the server does not answer, the origin still judges a hand-off by the last deadline it was given, on its own monotonic clock. It may then upload beside a courier that is still at work. Nothing is lost: the origin releases only on its own receipt.
 
 **Why the checks miss it.** Device clocks agree in tests. **What would show it:** a hand-off overdue on the origin.
 
 :::rules[Mitigation]{complete}
 
-R18 (planned #1481). Deadlines are the server's, sent as durations, and :rule[T5] skews the device clocks.
+R18. Deadlines are the server's, judged on its clock and sent as durations ([](/design/peering-delegation/)).
 
 :::
 
-**Status.** Open. **Owner:** [](/design/peering-delegation/#hand-off-registration).
+**Status.** Built: `capsule-e2e/tests/case_15_upload_delegation.rs` refuses a courier that comes back late. **Owner:** [](/design/peering-delegation/#hand-off-registration).
 
 ### `verify_asset` fails open
 

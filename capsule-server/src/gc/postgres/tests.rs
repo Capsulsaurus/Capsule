@@ -66,7 +66,6 @@ mod postgres_conformance {
         ("custody_receipts", "receipt_hash", Some("not a blob")),
         ("device_cohorts", "cohort_hash", Some("not a blob")),
         ("drop_inbox", "address", None),
-        ("escrows", "blob", Some("sealed bytes, not an address")),
         (
             "federated_reports",
             "asset_hash",
@@ -115,16 +114,18 @@ mod postgres_conformance {
             Some("where a walk stopped"),
         ),
         (
-            "sealed_identities",
-            "blob",
-            Some("sealed bytes, not an address"),
-        ),
-        (
             "share_serves",
             "address",
             Some("an asset's blobs, which the asset holds, and the record in shares.metadata"),
         ),
         ("shares", "metadata", None),
+        (
+            "upload_hand_offs",
+            "address",
+            Some(
+                "the digest of a bundle, which is never stored; its members are held by their asset",
+            ),
+        ),
         ("upload_sessions", "blob_role", Some("not an address")),
         ("upload_sessions", "expected_hash", None),
     ];

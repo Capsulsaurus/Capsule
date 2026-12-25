@@ -43,6 +43,7 @@ async fn publish_for(
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(who.as_str()),
             asset_id: id.clone(),
             owner_id: who.clone(),
             album_id: album(),
@@ -136,6 +137,7 @@ async fn an_asset_whose_manifest_never_landed_is_stored_but_not_retrievable() {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),

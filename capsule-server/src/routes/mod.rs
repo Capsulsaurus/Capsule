@@ -38,6 +38,7 @@ macro_rules! limited_on_accounts {
 }
 pub(crate) use limited_on_accounts;
 
+pub mod account_id;
 pub mod activity;
 pub mod albums;
 pub mod assets;
@@ -49,6 +50,7 @@ pub mod drop;
 pub mod enroll;
 pub mod escrow;
 pub mod federation;
+pub mod hand_off;
 pub mod health;
 pub mod hints;
 pub mod moderation;

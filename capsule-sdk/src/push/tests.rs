@@ -1055,6 +1055,16 @@ fn a_derivative_manifest_receipt_is_checked_against_its_wire_role() {
         Err(ReceiptRejection::FieldMismatch("blob_role"))
     );
 
+    let mut newer = good.clone();
+    newer.core.version = "custody-receipt/v3".into();
+    newer.server_sig = key.sign(SignedKind::CustodyReceipt, &newer.core.signing_bytes());
+    assert_eq!(
+        check_receipt(&newer, &pinned, blob, parsed, now()),
+        Err(ReceiptRejection::UnknownVersion(
+            "custody-receipt/v3".into()
+        ))
+    );
+
     let unpinned = receipt_for(&foreign_key(), &bundle, 1, blob, hash);
     assert_eq!(
         check_receipt(&unpinned, &pinned, blob, parsed, now()),

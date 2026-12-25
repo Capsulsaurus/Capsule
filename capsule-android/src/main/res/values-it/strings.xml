@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule non è riuscito a leggere la richiesta di aggiornamento dell\'album.</string>
     <string name="error_album_upgrade_not_found">Questo album non è tuo o non esiste.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo amministratore di questo account può aggiornare un album.</string>
+    <string name="error_auth_account_id_used">Questo server ha già usato l\'ID account di questa libreria, quindi non può adottarlo. La tua libreria è rimasta invariata.</string>
+    <string name="error_auth_account_in_use">Questo account è già in uso, quindi non può prendere l\'ID della tua libreria. Crea un nuovo account per questa libreria.</string>
     <string name="error_auth_at_capacity">Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.</string>
     <string name="error_auth_credential_stale">Conferma la tua identità accedendo di nuovo, poi riprova.</string>
     <string name="error_auth_current_password_invalid">Questa non è la tua password attuale.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Troppi tentativi. Attendi e riprova.</string>
     <string name="error_auth_registration_at_capacity">Al momento questo server sta gestendo troppe registrazioni. Riprova tra poco.</string>
     <string name="error_auth_registration_invalid">Questa e-mail o password non può essere usata. Le password devono contenere almeno 12 caratteri.</string>
+    <string name="error_auth_registration_proof_invalid">Questo dispositivo non è riuscito a dimostrare di avere la chiave del nuovo account. Controlla l\'indirizzo del server e riprova.</string>
     <string name="error_auth_revoke_proof_invalid">Non è stato possibile confermare la tua identità. Nessuna disconnessione effettuata.</string>
     <string name="error_auth_revoke_proof_required">Conferma con la chiave del tuo account per disconnetterti da tutti i dispositivi.</string>
     <string name="error_auth_session_expired">La tua sessione è terminata. Accedi di nuovo.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule non è riuscito a raggiungere quel file foto. Riprova.</string>
     <string name="error_client_unclassified">Si è verificato un problema.</string>
     <string name="error_client_unexpected">Capsule ha riscontrato un problema imprevisto.</string>
+    <string name="error_directory_account_ended">Il proprietario ha chiuso definitivamente questo account. Non può aggiungere nulla di nuovo.</string>
     <string name="error_directory_identity_mismatch">Questo elenco di dispositivi è firmato con la chiave di un altro account.</string>
     <string name="error_directory_malformed">Impossibile leggere l\'elenco dei dispositivi.</string>
     <string name="error_directory_not_published">Questo account non ha ancora pubblicato un elenco di dispositivi.</string>
+    <string name="error_directory_recovery_mismatch">Questo dispositivo non ha la chiave di recupero attuale del tuo account. Sincronizzalo e riprova.</string>
     <string name="error_directory_unavailable">Capsule non è riuscito a raggiungere l\'elenco dei dispositivi. Riprova.</string>
     <string name="error_directory_unsupported_media_type">Non è stato possibile leggere quell\'elenco di dispositivi.</string>
     <string name="error_directory_untrusted_signature">L\'elenco dei dispositivi di questo account non è firmato con la chiave dell\'account considerata attendibile da questo dispositivo.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Troppi tentativi di aggiungere un dispositivo. Attendi e riprova.</string>
     <string name="error_enrollment_relay_malformed">Impossibile leggere la richiesta di aggiunta del dispositivo.</string>
     <string name="error_escrow_album_keys_full">Il backup di ripristino di questo account non ha spazio per le chiavi di un altro album.</string>
+    <string name="error_escrow_generation_conflict">Il backup di recupero è stato modificato su un altro dispositivo. Aggiorna e riprova.</string>
     <string name="error_escrow_identity_not_stored">Il backup di ripristino di questo account non include la sua chiave di identità, quindi questo dispositivo non può essere ripristinato come lo stesso account. Configura di nuovo il ripristino da un dispositivo su cui la libreria di questo account si apre ancora, quindi esegui il ripristino con il nuovo segreto di ripristino.</string>
     <string name="error_escrow_malformed">Impossibile salvare il backup di ripristino.</string>
     <string name="error_escrow_not_stored">Nessun backup di ripristino salvato per questo account.</string>
+    <string name="error_escrow_proof_invalid">Questo dispositivo non è riuscito a dimostrare di poter modificare il backup di recupero.</string>
     <string name="error_escrow_unavailable">Capsule non è riuscito a raggiungere il backup di ripristino. Riprova.</string>
     <string name="error_federation_album_not_found">Impossibile trovare questo album.</string>
     <string name="error_federation_audience_mismatch">Questa autorizzazione di accesso è per un altro album.</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Hai raggiunto il limite di album condivisi da altri server che puoi seguire. Rimuovine uno per aggiungerne un altro.</string>
     <string name="error_federation_unavailable">Capsule non è riuscito a raggiungere i dati di federazione. Riprova.</string>
     <string name="error_moderation_account_suspended">Il tuo account è sospeso. Non puoi caricare né condividere finché non viene ripristinato.</string>
+    <string name="error_moderation_block_list_full">Hai già bloccato il numero massimo di persone consentito da questo server. Sblocca prima qualcuno.</string>
+    <string name="error_moderation_member_blocked">Non puoi condividere con questa persona perché uno di voi ha bloccato l\'altro.</string>
     <string name="error_moderation_report_at_capacity">Al momento questo server sta gestendo troppe segnalazioni. Attendi e riprova.</string>
     <string name="error_moderation_report_malformed">Questa segnalazione non è valida.</string>
     <string name="error_moderation_report_rate_limited">Troppe segnalazioni da questa fonte. Attendi e riprova.</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">Questo file supera il limite di dimensione del server.</string>
     <string name="error_upload_finalize_in_progress">Questo caricamento è già in fase di finalizzazione.</string>
     <string name="error_upload_forbidden">Non hai accesso a questo caricamento.</string>
+    <string name="error_upload_handoff_closed">Questo dispositivo non è più quello che carica questo elemento.</string>
+    <string name="error_upload_handoff_invalid">Impossibile leggere il passaggio.</string>
+    <string name="error_upload_handoff_not_found">Questo passaggio non esiste.</string>
     <string name="error_upload_invalid_action">Questa modifica usa un\'azione che l\'album non consente.</string>
     <string name="error_upload_invalid_hash">L\'hash del contenuto dichiarato per il caricamento non è valido.</string>
     <string name="error_upload_invalid_size">La dimensione dichiarata per il caricamento non è valida.</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">Gli elementi nel cestino verranno eliminati definitivamente dopo 30 giorni.</string>
     <string name="library_trash_empty">Il cestino è vuoto</string>
     <string name="library_trash_empty_button">Svuota cestino</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Codice di verifica</string>
     <string name="mfa_totp_confirm">Conferma</string>
     <string name="mfa_totp_invalid_code">Codice non valido. Riprova.</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">Codice sorgente</string>
     <string name="nav_storage_usage">15 GB utilizzati su 2 TB</string>
     <string name="nav_trash">Cestino</string>
+    <string name="network_ask_not_now">Non ora</string>
+    <string name="network_ask_title_data_saver">Caricare con il risparmio dati attivo?</string>
+    <string name="network_ask_title_metered">Caricare usando i dati mobili?</string>
+    <string name="network_ask_upload">Carica</string>
     <string name="no_data_available">Nessun dato disponibile</string>
     <string name="notification_channel_description">Promemoria sulla tua libreria che richiedono attenzione, come una sincronizzazione rimasta indietro o un controllo di ripristino in scadenza.</string>
     <string name="notification_channel_name">Avvisi della libreria</string>
@@ -2379,6 +2399,11 @@
         <item quantity="one">Carica %d file</item>
         <item quantity="many">Carica %d di file</item>
         <item quantity="other">Carica %d file</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d file, circa %2$s.</item>
+        <item quantity="many">%1$d di file, circa %2$s.</item>
+        <item quantity="other">%1$d file, circa %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d drop ospite è in attesa della tua revisione.</item>

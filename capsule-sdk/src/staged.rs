@@ -36,13 +36,15 @@
 //!
 //! [Download & Sync — Upload Tiering (Staged Uploads)]: https://docs/design/transfer/upload/#upload-tiering-staged-uploads
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use capsule_library::import::{UploadPolicy, UploadTier};
 use tracing::instrument;
+use uuid::Uuid;
 
 use crate::net::ConnectionClass;
-use crate::net::path::{Hold, PathMonitor, TierAdmission, TransferPlan};
+use crate::net::admission::Admission;
+use crate::net::path::{Hold, TierAdmission, TransferPlan};
 use crate::sync::FeedEntry;
 use crate::upload::{CreateUploadRequest, UploadClient, UploadError, UploadOutcome};
 
@@ -131,6 +133,50 @@ pub fn held_from_feed(entry: &FeedEntry) -> HashSet<String> {
     held
 }
 
+/// What a server holds of each asset of a push.
+///
+/// It is kept per asset, since two assets can have one original: a photo that is in several
+/// albums. The server has it for an asset only once that asset's own create named it, so what it
+/// holds for one says nothing of the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldBlobs {
+    by_asset: HashMap<Uuid, HashSet<String>>,
+    nothing: HashSet<String>,
+}
+
+impl HeldBlobs {
+    /// Read off a drain's `entries`, by [`held_from_feed`]. An entry whose asset id is no UUID is
+    /// of no asset a push has.
+    #[must_use]
+    pub fn from_feed(entries: &[FeedEntry]) -> Self {
+        let mut held = Self::default();
+        for entry in entries {
+            let id = std::str::from_utf8(&entry.asset_id);
+            if let Some(asset_id) = id.ok().and_then(|id| Uuid::parse_str(id).ok()) {
+                held.insert(asset_id, held_from_feed(entry));
+            }
+        }
+        held
+    }
+
+    /// The server holds `blobs` of `asset_id` too.
+    pub fn insert(&mut self, asset_id: Uuid, blobs: impl IntoIterator<Item = String>) {
+        self.by_asset.entry(asset_id).or_default().extend(blobs);
+    }
+
+    /// The content addresses held of `asset_id`.
+    #[must_use]
+    pub fn of(&self, asset_id: &Uuid) -> &HashSet<String> {
+        self.by_asset.get(asset_id).unwrap_or(&self.nothing)
+    }
+
+    /// Every content address held of any asset.
+    #[must_use]
+    pub fn everything(&self) -> HashSet<String> {
+        self.by_asset.values().flatten().cloned().collect()
+    }
+}
+
 /// Re-derive the outstanding staged work from server truth: keep only the blobs the
 /// server does **not** already hold, in ladder order.
 ///
@@ -188,7 +234,8 @@ impl StagedScheduler {
 
     /// A scheduler for the policy the user `requested`, under `plan`: a plan that holds bulk
     /// back stages the run ([`TransferPlan::upload_policy`]), and every tier is gated on what
-    /// the plan admits.
+    /// the plan admits. The plan of a push is [`Admission::plan`], which honours the user's
+    /// rules; the path's own plan knows none.
     #[must_use]
     pub fn from_plan(plan: &TransferPlan, requested: UploadPolicy) -> Self {
         Self {
@@ -279,12 +326,12 @@ impl StagedScheduler {
 
 // ─── Running under a changing path ────────────────────────────────────────────
 
-/// Run `attempt` under the scheduler `monitor`'s current plan allows, and re-plan when the
+/// Run `attempt` under the scheduler `admission`'s current plan allows, and re-plan when the
 /// path changes under it.
 ///
-/// `attempt` is handed a [`StagedScheduler`] for `requested` (with `force_sync`) and drives the
-/// work under it — normally one [`push_bundle`](crate::push::push_bundle). Every change of plan
-/// the monitor publishes wakes this run in the same scheduling tick: when the new plan closes a
+/// `attempt` is handed a [`StagedScheduler`] for `requested` under [`Admission::plan`], which
+/// reads the user's rules and a forced sync beside the path, and drives the work under it — normally one [`push_bundle`](crate::push::push_bundle). Every change of plan
+/// the path publishes wakes this run in the same scheduling tick: when the new plan closes a
 /// tier the running scheduler opens, the running attempt is dropped there — cancelling its
 /// in-flight requests — and `attempt` runs again under the new plan. A change that closes
 /// nothing lets the attempt run on. Cancelled work resumes from server truth (create-dedup and
@@ -292,21 +339,21 @@ impl StagedScheduler {
 ///
 /// Each re-run follows a plan that narrowed, so the loop moves only as fast as the path
 /// changes; it never spins on its own.
-#[instrument(skip_all, fields(?requested, force_sync))]
+#[instrument(skip_all, fields(?requested))]
 pub async fn run_under_path<T, F, Fut>(
-    monitor: &PathMonitor,
+    admission: &Admission,
     requested: UploadPolicy,
-    force_sync: bool,
     mut attempt: F,
 ) -> T
 where
     F: FnMut(StagedScheduler) -> Fut,
     Fut: std::future::Future<Output = T>,
 {
-    let mut plans = monitor.subscribe();
+    let mut plans = admission.path().subscribe();
     loop {
-        let plan = *plans.borrow_and_update();
-        let scheduler = StagedScheduler::from_plan(&plan, requested).with_force_sync(force_sync);
+        plans.mark_unchanged();
+        let plan = admission.plan();
+        let scheduler = StagedScheduler::from_plan(&plan, requested);
         tracing::debug!(
             generation = plan.generation.0,
             class = ?plan.class,
@@ -330,13 +377,12 @@ where
                 }
             };
             if changed.is_err() {
-                // The monitor is borrowed for this whole call, so its sender cannot be gone;
+                // The admission is borrowed for this whole call, so its sender cannot be gone;
                 // were it, no plan could change again and the attempt simply runs out.
                 return run.await;
             }
-            let next = *plans.borrow_and_update();
-            let next_scheduler =
-                StagedScheduler::from_plan(&next, requested).with_force_sync(force_sync);
+            let next = admission.plan();
+            let next_scheduler = StagedScheduler::from_plan(&next, requested);
             if scheduler.narrows_to(&next_scheduler) {
                 break next;
             }

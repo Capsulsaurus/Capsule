@@ -521,3 +521,124 @@ fn a_failed_stack_write_keeps_its_members_indexed() {
         "the stack row rolled back with its refused members"
     );
 }
+
+/// Import everything under `src` into `ws`.
+fn import_all(ws: &mut Workspace, src: &Path) -> ImportExecutionSummary {
+    let config = ImportConfig::default();
+    let plan_result = plan(&scan(&[src.to_path_buf()]).unwrap(), ws.db(), &config).unwrap();
+    execute(
+        &plan_result,
+        ws,
+        &config,
+        noop_event,
+        &CancellationToken::new(),
+    )
+    .unwrap()
+}
+
+/// **A new file is never skipped because the file beside it is known** (pipeline P3), whichever
+/// of the pair the library holds, and the pair still becomes the stack a single import makes.
+#[test]
+fn a_new_file_beside_a_held_one_is_imported_and_stacked_with_it() {
+    for (first, second) in [
+        ("img_0001.jpg", "img_0001.ARW"),
+        ("img_0001.ARW", "img_0001.jpg"),
+    ] {
+        let src = TempDir::new().unwrap();
+        let lib_dir = TempDir::new().unwrap();
+        let mut ws = signed_workspace(lib_dir.path());
+
+        fs::write(src.path().join(first), first.as_bytes()).unwrap();
+        assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+        let held = ws.asset_ids()[0];
+
+        fs::write(src.path().join(second), second.as_bytes()).unwrap();
+        let summary = import_all(&mut ws, src.path());
+        assert_eq!(summary.imported_count(), 1, "{second} is new");
+        assert_eq!(summary.duplicate_count(), 1, "{first} is held");
+        assert!(summary.outcomes.iter().any(|(path, outcome)| {
+            path.ends_with(first)
+                && matches!(outcome, ImportOutcome::DuplicateSkipped { existing_uuid }
+                    if *existing_uuid == held.to_string())
+        }));
+
+        // One stack of two whose visible member is the JPEG, as one import would have made it.
+        assert_eq!(ws.asset_ids().len(), 2);
+        let visible = ws.db().query_timeline(0, 10).unwrap();
+        assert_eq!(visible.len(), 1, "{second} joined the stack");
+        let jpeg = capsule_core::crypto::hash::hash_bytes(b"img_0001.jpg").to_hex();
+        assert_eq!(visible[0].hash_sha256, jpeg);
+        let stack = visible[0].stack_id.clone().expect("a stack");
+        assert_eq!(ws.db().list_stack_members(&stack).unwrap().len(), 2);
+        for id in ws.asset_ids() {
+            assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+        }
+
+        // A third run finds every member held.
+        let again = import_all(&mut ws, src.path());
+        assert_eq!((again.imported_count(), again.duplicate_count()), (0, 2));
+    }
+}
+
+/// A new member joins the stack the held ones are already in, behind its representative.
+#[test]
+fn a_third_file_joins_the_stack_the_held_pair_is_in() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::write(src.path().join("a.jpg"), b"jpeg").unwrap();
+    fs::write(src.path().join("a.arw"), b"raw").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 2);
+    let before = ws.db().query_timeline(0, 10).unwrap();
+
+    fs::write(src.path().join("a.heic"), b"heic").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+    let after = ws.db().query_timeline(0, 10).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].uuid, before[0].uuid, "the cover did not change");
+    let stack = after[0].stack_id.clone().unwrap();
+    assert_eq!(ws.db().list_stack_members(&stack).unwrap().len(), 3);
+}
+
+/// A member in the trash keeps its place, so that it can take it again, and the next one is
+/// numbered after it.
+#[test]
+fn a_new_file_joins_a_stack_whose_last_member_is_in_the_trash() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::write(src.path().join("a.jpg"), b"jpeg").unwrap();
+    fs::write(src.path().join("a.arw"), b"raw").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 2);
+    let stack = ws.db().query_timeline(0, 10).unwrap()[0]
+        .stack_id
+        .clone()
+        .unwrap();
+    let last = ws.db().list_stack_members(&stack).unwrap().pop().unwrap();
+    let last = Uuid::parse_str(&last.asset_id).unwrap();
+    ws.soft_delete(&last, 30).unwrap();
+
+    fs::write(src.path().join("a.heic"), b"heic").unwrap();
+    fs::write(src.path().join("z.jpg"), b"after it").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 2);
+    ws.restore(&last).unwrap();
+    let members = ws.db().list_stack_members(&stack).unwrap();
+    let orders: std::collections::BTreeSet<_> = members.iter().map(|m| m.sequence_order).collect();
+    assert_eq!((members.len(), orders.len()), (3, 3), "{members:?}");
+}
+
+/// A trashed photo is still a duplicate of itself, but a new file never hides behind it.
+#[test]
+fn a_new_file_never_stacks_behind_a_trashed_one() {
+    let src = TempDir::new().unwrap();
+    let lib_dir = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib_dir.path());
+    fs::write(src.path().join("a.jpg"), b"jpeg").unwrap();
+    import_all(&mut ws, src.path());
+    let jpeg = ws.asset_ids()[0];
+    ws.soft_delete(&jpeg, 30).unwrap();
+
+    fs::write(src.path().join("a.arw"), b"raw").unwrap();
+    assert_eq!(import_all(&mut ws, src.path()).imported_count(), 1);
+    assert_eq!(ws.db().query_timeline(0, 10).unwrap().len(), 1);
+}

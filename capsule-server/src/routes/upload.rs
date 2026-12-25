@@ -73,6 +73,11 @@
 //! specifies and the SDK's merge path already handles — rather than a new `200` reply variant,
 //! which would have been a contract change every client had to learn.
 //!
+//! A photo in several albums is the same case one album wider: each album has an asset of it, all
+//! over one stored original. So the original of a `create` is adopted from another album of the
+//! owner too, when the caller may write to that one as well (organization.md, E3). No other blob
+//! is: each is sealed for its own album.
+//!
 //! # What this port does not have
 //!
 //! **Quota and the custody receipt** are owned by [`crate::upload`], not by this surface. A
@@ -107,6 +112,7 @@ use crate::upload::chunk::{
 };
 use crate::upload::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope};
 use crate::upload::finalize::{self, FinalizeFailure};
+use crate::upload::hand_off::{self, HandOffState};
 use crate::upload::{AlbumWriteAccess, UploadContext};
 
 /// The operations that move an asset's bytes to the server.
@@ -216,6 +222,12 @@ pub struct CreateUploadRequest {
     /// Carried onto the session verbatim and read by nobody in this port; the album-upgrade
     /// ceremony gives it meaning.
     pub intent_id: Option<String>,
+    /// The registered hand-off this blob is uploaded under, when one device of the account
+    /// uploads what another sealed.
+    ///
+    /// Coordination, never authority: it can refuse this create and cannot admit it. One that is
+    /// not underway is `409 error.upload.handoff_closed`.
+    pub hand_off_id: Option<String>,
 }
 
 /// What a client needs to start sending bytes.
@@ -502,6 +514,17 @@ pub enum CreateRejection {
         /// The asset that already holds the blob.
         #[problem(extension)]
         existing_asset: String,
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The hand-off the request names is not underway: it was never started, it was forfeited,
+    /// withdrawn or let go, or it is of another asset. The device that sent this keeps what it
+    /// holds and stops.
+    #[error("the hand-off this upload belongs to is not underway")]
+    #[problem(status = 409, title = "Hand-off closed")]
+    HandOffClosed {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -1091,6 +1114,7 @@ async fn open_session(
         role,
         protocol_pin,
         quiescing_under,
+        ..
     } = upload
         .authority()
         .album_write_access(uploader, &album)
@@ -1204,6 +1228,7 @@ async fn open_session(
         album: album.clone(),
         owner: owner.clone(),
         protocol_pin: protocol_pin.clone(),
+        owners_delete: false,
     };
     // Two actions ride this surface and no others: a write that moves blob bytes is an
     // upload by definition, and `create` and `replace` are the two that do. The dispatch is on
@@ -1222,6 +1247,11 @@ async fn open_session(
         ),
     }
     .map_err(CreateRejection::from_gate)?;
+
+    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
+    if let Some(id) = request.hand_off_id.as_deref() {
+        require_underway(&upload, uploader, id, &asset_id).await?;
+    }
 
     // Idempotent creation. The tuple is `(owner, hash, album)` and the *uploader's* live
     // sessions are where an active one for it can be: only the uploader may append, so
@@ -1313,8 +1343,6 @@ async fn open_session(
         tracing::error!(%error, "a gate-passed hash is not a content address");
         CreateRejection::unavailable()
     })?;
-    // The asset the manifest names — "the same id across the bundle's members".
-    let asset_id = AssetId::new(&request.manifest_envelope.file_id);
     let duplicate = upload
         .index()
         .find_by_address(&owner, &album, &address)
@@ -1323,6 +1351,14 @@ async fn open_session(
             store_unavailable(&error, "look up a duplicate blob");
             CreateRejection::unavailable()
         })?;
+    let duplicate = match duplicate {
+        None if request.manifest_envelope.action == "create"
+            && request.blob_role == WireBlobRole::Original =>
+        {
+            original_of_another_entry(&upload, uploader, &owner, &album, &address, now).await?
+        }
+        found => found,
+    };
     // A row is not the bytes: an address whose blob is lost is not a duplicate, and an ordinary
     // session is what restores it (#1370).
     let duplicate = match duplicate {
@@ -1344,6 +1380,9 @@ async fn open_session(
     let adopting = match duplicate {
         Some(existing) if existing == asset_id || request.manifest_envelope.action != "create" => {
             tracing::info!(%owner, existing_asset = %existing, "an upload was refused: already held");
+            if existing == asset_id {
+                hand_off::member_held(&upload, uploader, &asset_id, &address).await;
+            }
             return Err(CreateRejection::duplicate_blob(&existing));
         }
         other => other,
@@ -1359,6 +1398,7 @@ async fn open_session(
             album_id: album.clone(),
             protocol_version: protocol_pin.clone(),
             crypto_suite_id: request.crypto_suite_id,
+            created_by: UserId::new(uploader.as_str()),
             created_at: now,
         })
         .await
@@ -1377,7 +1417,8 @@ async fn open_session(
         }
     }
 
-    // The owner already holds these bytes under another asset in this album. The client will
+    // The owner already holds these bytes under another asset, in this album or, for the original
+    // of a photo that is in several, in another. The client will
     // resolve the `409` as a merge and never upload them, so the requesting asset must name the
     // blob *now* or the collector counts one holder where two depend on it (#672). The wire
     // answer is the `409` it always was; the reference is the side effect.
@@ -1399,6 +1440,7 @@ async fn open_session(
                 | crate::upload::adopt::Adopted::Declined),
             ) => {
                 tracing::info!(%owner, existing_asset = %existing, %asset_id, adoption = ?outcome, "an upload was refused: already held by another asset");
+                hand_off::member_held(&upload, uploader, &asset_id, &address).await;
                 return Err(CreateRejection::duplicate_blob(&existing));
             }
             // Nothing to adopt: the bytes are gone from the store. An ordinary session puts
@@ -2175,6 +2217,84 @@ async fn require_replaced_members(
     Ok(())
 }
 
+/// Refuse a create that names a hand-off which is not underway.
+async fn require_underway(
+    upload: &UploadContext,
+    uploader: &UserId,
+    id: &str,
+    asset: &AssetId,
+) -> Result<(), CreateRejection> {
+    let record = match Uuid::try_parse(id) {
+        Ok(id) => hand_off::current(upload, uploader, id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "a hand-off could not be judged");
+                CreateRejection::unavailable()
+            })?,
+        Err(_) => None,
+    };
+    // A completed one is a retry whose answer was lost, and deduplication answers it.
+    let underway = record.is_some_and(|record| {
+        record.asset_id == *asset
+            && matches!(
+                record.state,
+                HandOffState::Started | HandOffState::Completed
+            )
+    });
+    if underway {
+        return Ok(());
+    }
+    tracing::info!(%uploader, hand_off = id, %asset, "an upload was refused: its hand-off is not underway");
+    Err(CreateRejection::HandOffClosed {
+        code: error_codes::UPLOAD_HANDOFF_CLOSED.into(),
+    })
+}
+
+/// The asset of another album whose original `address` is, when `uploader` may take it from there:
+/// it is `owner`'s, it is still readable, and the uploader can write to its album now.
+///
+/// An asset that `uploader` may not take it from is answered as none, and the bytes are uploaded
+/// as any others, so the answer says nothing about an album the caller is not a writer of.
+async fn original_of_another_entry(
+    upload: &UploadContext,
+    uploader: &UserId,
+    owner: &OwnerId,
+    album: &AlbumId,
+    address: &ContentAddress,
+    now: jiff::Timestamp,
+) -> Result<Option<AssetId>, CreateRejection> {
+    let held = upload
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "look up an original in the owner's other albums");
+            CreateRejection::unavailable()
+        })?;
+    let others = held.into_iter().filter(|held| {
+        held.role == BlobRole::Original
+            && held.owner_id == *owner
+            && held.album_id != *album
+            && held.hold.is_none()
+            && held.readable_at(now)
+    });
+    for held in others {
+        let access = upload
+            .authority()
+            .album_write_access(uploader, &held.album_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "the write authority could not answer for an album");
+                CreateRejection::unavailable()
+            })?;
+        if matches!(access, AlbumWriteAccess::Writable { owner_id, .. } if owner_id == *owner) {
+            tracing::debug!(from_asset = %held.asset_id, from_album = %held.album_id, "the original is held by another album's entry");
+            return Ok(Some(held.asset_id));
+        }
+    }
+    Ok(None)
+}
+
 /// The uploader's live session for this `(owner, hash, album)` tuple, if one is open.
 fn active_session_for<'a>(
     mut live: impl Iterator<Item = &'a UploadSessionRecord>,
@@ -2308,6 +2428,7 @@ impl CreateRejection {
         | Self::RateLimited { code, .. }
         | Self::StorageFull { code, .. }
         | Self::Unavailable { code, .. }
+        | Self::HandOffClosed { code, .. }
         | Self::ReplaceIncomplete { code, .. }) = self;
         code.as_str()
     }

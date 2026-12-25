@@ -32,6 +32,7 @@ const OTHER: &[(&str, &str)] = &[
     ("capsule-federation-request-v1", "an Ed25519 context"),
     ("capsule-federation-hint-v1", "an Ed25519 context"),
     ("attestation-key-succession/v1", "a record's version field"),
+    ("moderation-entry/v1", "a record's version field"),
     ("asset-manifest/v1", "a record's version field"),
     ("derivative-manifest/v1", "a record's version field"),
     ("storage-attestation/v1", "a record's version field"),
@@ -40,6 +41,14 @@ const OTHER: &[(&str, &str)] = &[
     ("owner-ledger/v1", "a record's version field"),
     ("owner-ledger/v2", "a record's version field"),
     ("sealed-secret/v1", "a record's version field"),
+    (
+        "capsule-export/v1",
+        "the format field of an export's manifest",
+    ),
+    (
+        "capsule-export-sidecar/v1",
+        "the format field of an exported sidecar",
+    ),
     (
         "share-metadata/v2",
         "a record's version field, and the label that seals it",

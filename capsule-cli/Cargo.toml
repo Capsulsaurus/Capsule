@@ -27,7 +27,7 @@ name = "capsule_cli"
 path = "src/lib.rs"
 
 [dependencies]
-# `media-linked-codecs`: the lossy libjxl master and the preview tier (issue #437). The CLI is the
+# `media-linked-codecs`: the lossy libjxl master and a preview at source resolution (issue #437). The CLI is the
 # stabilize-first client that imports real libraries, and it builds only for desktop hosts, so it
 # takes the native-code encoder the mobile FFI deliberately does not. Building it needs cmake and
 # a C++17 compiler.
@@ -57,14 +57,13 @@ ptpip-rs = { path = "../ptpip-rs" }
 # feed) rides `capsule-sdk`, the sanctioned network path — the CLI never
 # hand-rolls a request. The CLI is English-only; `capsule-i18n` only renders
 # the server's stable `error.*` codes through the English catalog.
-capsule-sdk = { path = "../capsule-sdk" }
+capsule-sdk = { path = "../capsule-sdk", features = ["mdns"] }
 capsule-i18n = { path = "../capsule-i18n" }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
 base64 = { workspace = true }
 # `capsule auth recover` reads a minted recovery secret, which is shown as hex (#544).
 hex = { workspace = true }
-capitalize = "0.3.4"
 jiff = { workspace = true }
 clap = { version = "4.6.7", features = ["derive"] }
 color-eyre = "0.6.5"
@@ -95,6 +94,9 @@ image = { version = "0.25", default-features = false }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 sysinfo = "0.40.3"
+# Unnamed files for sealed bytes in transit (`drop_inbox.rs`): the system removes one however the
+# process ends. The tests' scratch directories too.
+tempfile = "3"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true, features = ["release_max_level_debug"] }
@@ -116,11 +118,14 @@ zeroize = { workspace = true }
 # `_ptp._tcp` for a bounded window, behind a seam its tests script. Pure Rust, no async runtime,
 # builds for every client target; MIT OR Apache-2.0. Not `zeroconf` (binds Avahi/Bonjour) or
 # `libmdns` (responder only). No default features: `logging` pulls the `log` facade and `async`
-# the flume async channel, neither of which the blocking browse needs. Peering's live LAN
-# discovery (`capsule-sdk::peering::Discovery`, a mocked seam today) will use this crate too.
+# the flume async channel, neither of which the blocking browse needs. Peer discovery
+# (`capsule-sdk::peering::MdnsDiscovery`) uses this crate too.
 mdns-sd = { version = "0.21.7", default-features = false }
 
 [dev-dependencies]
+# `tests/takeout_import.rs` packs its synthesized export into the ZIP parts Google sends. Already in
+# the graph through capsule-library; see its pin for why.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 # `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
 # shipping build refuses one, and a dev-dependency keeps the feature out of it.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
@@ -128,8 +133,6 @@ capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # authorization URL, submits dex's password form, and follows the redirect to the CLI's loopback
 # listener. The workspace pin, already in the graph through capsule-sdk.
 reqwest = { workspace = true }
-# A scratch library directory that a test removes on drop, as in the other crates' tests.
-tempfile = "3"
 # `test-util` gives the OIDC loopback listener's tests a paused clock, so its ten-second read
 # timeout is exercised without the test waiting ten seconds.
 tokio = { workspace = true, features = ["test-util"] }
@@ -155,5 +158,9 @@ capsule-e2e = { path = "../capsule-e2e" }
 # terminal, so the escrow test hands the spawned binary a pseudo-terminal from `openpty`, not an
 # `expect`-style crate. Already
 # in the graph through tokio and others; unix only, as the PTY calls are.
+# `tests/with_server/main.rs` is the authenticator app: it reads the shared secret from the
+# address `auth two-factor enable` prints and answers with the code an app would show.
+totp-rs = { workspace = true }
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.191"

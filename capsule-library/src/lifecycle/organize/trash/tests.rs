@@ -573,6 +573,11 @@ fn drain_at(ws: &Workspace, changed_at: Timestamp, heads: &[(Uuid, usize)]) -> F
                 (*asset, Some(head))
             })
             .collect(),
+        // The server received each delete as it was signed.
+        deadlines: heads
+            .iter()
+            .filter_map(|(asset, _)| Some((*asset, ws.trash_entry(asset)?.retention_until?)))
+            .collect(),
     }
 }
 
@@ -618,6 +623,27 @@ fn a_retention_sweep_judges_by_the_latest_changed_at_alone() {
         ids_of(&ws.expired_trash_after_drain(Some(&at_until))),
         vec![ids[0]]
     );
+}
+
+/// **The server's deadline decides, not the date the record signs.** It counted the window from its
+/// receipt of a delete that was held for days, or lengthened a member's, and an asset it gave no
+/// deadline for never expires.
+#[test]
+fn a_retention_sweep_waits_for_the_servers_deadline() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, ids) = library(&lib, &src, 1);
+    ws.soft_delete(&ids[0], 1).unwrap();
+    let signed = until_of(&ws, &ids[0]);
+    let received_late = signed + SignedDuration::from_hours(24 * 5);
+    let at = |now, deadline: Option<Timestamp>| {
+        let mut drain = drain_at(&ws, now, &[(ids[0], chain_len(&ws, &ids[0]) - 1)]);
+        drain.deadlines = deadline.map(|at| (ids[0], at)).into_iter().collect();
+        ids_of(&ws.expired_trash_after_drain(Some(&drain)))
+    };
+    let past_signed = signed + SignedDuration::from_hours(1);
+    assert!(at(past_signed, Some(received_late)).is_empty());
+    assert!(at(received_late, None).is_empty());
+    assert_eq!(at(received_late, Some(received_late)), vec![ids[0]]);
 }
 
 /// **A held delete never expires.** The server has no window running for a `delete` it has not
@@ -702,4 +728,43 @@ fn a_purged_asset_keeps_its_whole_chain_across_a_reopen() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert_eq!(ws.purged_chain(&gone), Some(chain.as_slice()));
     assert_eq!(ws.purge_record(&gone), chain.last());
+}
+
+/// A delete that names no window keeps the photo for as long as its album was made to, and one
+/// that names a window has that. No album keeps deleted photos for under 30 days.
+#[test]
+fn a_delete_without_a_window_has_the_albums() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut ws, mut ids) = library(&lib, &src, 2);
+    let refused = ws.create_album_keeping("Short", 29);
+    assert!(matches!(refused, Err(LifecycleError::AlbumRetention(29))));
+    let album = ws.create_album_keeping("Archive", 90).unwrap();
+    assert_eq!(ws.album_retention_secs(&album), 90 * 24 * 60 * 60);
+    for n in 0..2 {
+        let file = src.path().join(format!("photo-{n}.jpg"));
+        ids.push(ws.import_asset(album, &file).unwrap());
+    }
+    ws.rename_album(album, "Kept").unwrap();
+    // An app asks for 30 days every time.
+    assert_eq!(ws.at_least_the_albums(&ids[0], 7), 7);
+    assert_eq!(ws.at_least_the_albums(&ids[2], 30), 90);
+    assert_eq!(ws.at_least_the_albums(&ids[2], 120), 120);
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+
+    for (asset, asked, days) in [
+        (ids[0], None, 30),
+        (ids[1], Some(7), 7),
+        (ids[2], None, 90),
+        (ids[3], Some(7), 7),
+    ] {
+        ws.soft_delete(&asset, asked).unwrap();
+        let entry = ws.trash_entry(&asset).unwrap();
+        let window = entry
+            .retention_until
+            .unwrap()
+            .duration_since(entry.deleted_at);
+        let off = (window - SignedDuration::from_hours(24 * days)).abs();
+        assert!(off < SignedDuration::from_secs(5), "{asked:?}: {window}");
+    }
 }

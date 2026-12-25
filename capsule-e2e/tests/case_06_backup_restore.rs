@@ -12,8 +12,7 @@
 //!   spelled out rather than made cheap.
 //! - The new device opens *as A's account* with `Workspace::create_from_master`: the recovered
 //!   master key, the server's account id, and A's sealed identity key. A stores the sealed
-//!   identity beside the escrow (`PUT /v1/auth/escrow/identity`, #544) and the new session
-//!   fetches it back, so every leg of the bootstrap crosses the wire: nothing but the recovery
+//!   identity in the escrow (#544, #1444) and the new session fetches it back, so every leg of the bootstrap crosses the wire: nothing but the recovery
 //!   secret and the account's credentials is carried from A to the new device.
 //! - The new device joins the account's device directory (#550): its own version-1 directory is
 //!   refused as stale against the one A already published, so it fetches A's through the SDK's
@@ -37,7 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_cli::db::LocalDb;
-use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig, RemoteError};
+use capsule_cli::remote::{self, AssetPushStatus, PushOptions, RemoteConfig, RemoteError, Replace};
 use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope, STAGING_DIR,
 };
@@ -76,7 +75,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
 
     let escrow = a
         .workspace
-        .escrow_master_key(RECOVERY_SECRET, DeviceTier::LowRam)
+        .sign_root_escrow(RECOVERY_SECRET, DeviceTier::LowRam.params(), 1, None)
         .expect("the master key wraps under the recovery secret");
     let recovery_a =
         RecoveryClient::new(a.session.clone(), server.base_url()).expect("the API root parses");
@@ -84,12 +83,6 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
         .store_escrow(&escrow)
         .await
         .expect("the escrow stores");
-    let sealed = a.workspace.sealed_identity();
-    let stored = recovery_a
-        .store_sealed_identity(&sealed)
-        .await
-        .expect("the sealed identity stores beside the escrow");
-    assert!(!stored.replaced, "A's first sealed identity");
 
     // The fresh device: a new session on the account, nothing else.
     let session_b = a.login_again(&server).await;
@@ -97,15 +90,14 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
         RecoveryClient::new(session_b.clone(), server.base_url()).expect("the API root parses");
     let fetched = recovery_b.fetch_escrow().await.expect("the escrow fetches");
     let wire = fetched.blob().clone();
-    assert_eq!(wire, escrow, "the escrow is ciphertext served verbatim");
-    let sealed_wire = recovery_b
-        .fetch_sealed_identity()
-        .await
-        .expect("the sealed identity fetches");
     assert_eq!(
-        sealed_wire, sealed,
-        "the sealed identity is ciphertext served verbatim"
+        fetched.escrow(),
+        &escrow,
+        "the escrow is ciphertext served verbatim"
     );
+    let sealed_wire = fetched
+        .sealed_identity()
+        .expect("the escrow holds the sealed identity");
 
     let master = capsule_core::backup::recover_master_key(&wire, RECOVERY_SECRET)
         .expect("the recovery secret opens the escrow");
@@ -120,7 +112,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
         FAST_KDF,
         MasterKey::from_bytes(*master),
         a.user_id,
-        &sealed_wire,
+        sealed_wire,
     )
     .expect("the recovered master key opens A's sealed identity");
     assert_eq!(b.user_id(), a.user_id, "B is A's account");
@@ -235,7 +227,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
 }
 
 /// **`capsule auth recover`**, the CLI's leg of case 6 (#544): the orchestration the command
-/// runs — profile, escrow fetch, sealed-identity fetch, `recover_master_key`,
+/// runs — profile, escrow fetch, `recover_master_key`,
 /// `create_from_master`, then joining the account's device directory (#625) — over the CLI's
 /// own session store, against the real server.
 ///
@@ -249,7 +241,7 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
     let secret = MintedSecret::generate();
     let escrow = a
         .workspace
-        .escrow_master_key(secret.as_bytes(), DeviceTier::LowRam)
+        .sign_root_escrow(secret.as_bytes(), DeviceTier::LowRam.params(), 1, None)
         .expect("the master key wraps under the minted secret");
 
     // The CLI's state: the session `capsule auth login` persists on the new machine.
@@ -282,14 +274,9 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
         .save(&signed_in.export().await.expect("a live session exports"))
         .expect("the session persists");
 
-    // An escrow without a sealed identity cannot be recovered as the account, and says so with
-    // its own code before any key derivation.
+    // An account with no escrow says so before any key derivation.
     let recovery_a =
         RecoveryClient::new(a.session.clone(), server.base_url()).expect("the API root parses");
-    recovery_a
-        .store_escrow(&escrow)
-        .await
-        .expect("the escrow stores");
     let Err(missing) = remote::auth_recover(
         &remote,
         &store,
@@ -300,25 +287,19 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
     )
     .await
     else {
-        panic!("no sealed identity is stored yet, so recovery cannot succeed");
+        panic!("no escrow is stored yet, so recovery cannot succeed");
     };
     assert!(
-        matches!(
-            missing,
-            RemoteError::Recovery(RecoveryError::IdentityNotStored)
-        ),
+        matches!(missing, RemoteError::Recovery(RecoveryError::NotEnrolled)),
         "got {missing:?}"
     );
-    assert_eq!(
-        missing.error_code(),
-        Some("error.escrow.identity_not_stored")
-    );
+    assert_eq!(missing.error_code(), Some("error.escrow.not_stored"));
     assert!(!library.exists(), "a refused recovery writes nothing");
 
     recovery_a
-        .store_sealed_identity(&a.workspace.sealed_identity())
+        .store_escrow(&escrow)
         .await
-        .expect("the sealed identity stores");
+        .expect("the escrow stores");
 
     // The wrong secret opens nothing, and writes nothing.
     let Err(wrong) = remote::auth_recover(
@@ -374,8 +355,16 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
         .expect("the account's directory fetches and verifies under A's identity key");
     assert_eq!(
         republished.core.directory_version,
-        stored.core.directory_version + 1,
-        "the recovery published at stored + 1"
+        stored.core.directory_version + 2,
+        "the recovery published the device, then the recovery key nothing had named yet"
+    );
+    assert_eq!(
+        republished
+            .core
+            .recovery
+            .as_ref()
+            .map(|recovery| &recovery.anchor),
+        escrow.write.as_ref().map(|write| &write.recovery)
     );
     for device in &stored.core.devices {
         assert_eq!(
@@ -409,15 +398,15 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
     assert_eq!(reopened.device_directory(), &republished);
 }
 
-/// **`capsule auth recover` when the directory join fails** (#625): the account's published
-/// directory is signed under an identity key other than the one the escrowed sealed identity
-/// opens, so the fetched directory does not verify and the new device cannot join it. The
-/// library the recovery created is removed, leaving the path as it was — absent when the
-/// command made it, empty when the user did — so rerunning the command is the retry.
+/// **`capsule auth recover` when the directory join fails** (#625): the account's directory cannot
+/// be reached once the escrow is open. The library the recovery created is removed, leaving the
+/// path as it was — absent when the command made it, empty when the user did — so rerunning the
+/// command is the retry.
 ///
-/// `capsule auth escrow` refuses to create that state (#656): it is shown refusing the foreign
-/// library and writing nothing, and accepting the anchoring one. The state is then stored over
-/// the SDK directly, as an earlier CLI or another client could have left it.
+/// Before that, a library whose identity key is not the account's is refused twice: by
+/// `capsule auth escrow` before a secret is minted (#656), and by the server when its escrow is
+/// sent all the same (#1444). A recovery can therefore not open an identity the account's directory
+/// does not verify under.
 #[tokio::test]
 async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind() {
     let server = Server::boot().await;
@@ -451,7 +440,7 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
         &remote,
         &store,
         &mut other,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         |_| {
             panic!("a library whose key the account's directory is not signed under sees no secret")
@@ -478,60 +467,54 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
         recovery.fetch_escrow().await,
         Err(RecoveryError::NotEnrolled)
     ));
-    assert!(matches!(
-        recovery.fetch_sealed_identity().await,
-        Err(RecoveryError::IdentityNotStored)
-    ));
 
     // The library whose key the directory is signed under passes the same check.
+    let mut shown = String::new();
     remote::auth_escrow(
         &remote,
         &store,
         &mut account.workspace,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
-        |_| true,
+        |secret| {
+            shown = secret.to_hex();
+            true
+        },
     )
     .await
     .expect("the directory verifies under the anchoring library's key");
 
-    // The state the refusal now prevents, stored over the SDK directly: the other library's
-    // escrow and sealed identity, displacing the anchoring library's.
+    // The other library's escrow, sent over the SDK directly: the server refuses it.
     other
         .bind_account_id(account.user_id)
         .expect("a library without assets binds");
-    let secret = MintedSecret::generate();
-    let blob = other
-        .escrow_master_key(secret.as_bytes(), DeviceTier::LowRam)
+    let foreign = other
+        .sign_root_escrow(b"another secret", FAST_KDF, 2, None)
         .expect("the master key wraps");
-    recovery
-        .store_escrow(&blob)
+    let refused = recovery
+        .store_escrow(&foreign)
         .await
-        .expect("the escrow is stored");
-    recovery
-        .store_sealed_identity(&other.sealed_identity())
-        .await
-        .expect("the sealed identity is stored");
-    let shown = secret.to_hex();
+        .expect_err("the account's keys did not sign it");
+    assert!(
+        matches!(refused, RecoveryError::Unproven { .. }),
+        "got {refused:?}"
+    );
+    // The same server, whose directory does not answer.
+    let remote = RemoteConfig {
+        auth_endpoint: format!("{}/nowhere", server.base_url()),
+        ..remote
+    };
 
     // The command makes the root: a failed join removes it.
     let created = home.path().join("recovered");
     let Err(refused) =
         remote::auth_recover(&remote, &store, &created, &shown, PASSPHRASE, FAST_KDF).await
     else {
-        panic!("the account's directory does not verify under the escrowed identity");
+        panic!("the account's directory cannot be reached");
     };
     assert!(
-        matches!(
-            refused,
-            RemoteError::Directory(DirectoryError::UntrustedSignature)
-        ),
+        matches!(refused, RemoteError::Directory(_)),
         "got {refused:?}"
-    );
-    assert_eq!(
-        refused.error_code(),
-        Some("error.directory.untrusted_signature"),
-        "the CLI localizes the failure through its catalog code"
     );
     assert!(
         !created.exists(),
@@ -544,13 +527,10 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
     let Err(refused) =
         remote::auth_recover(&remote, &store, &made, &shown, PASSPHRASE, FAST_KDF).await
     else {
-        panic!("the account's directory still does not verify");
+        panic!("the account's directory still cannot be reached");
     };
     assert!(
-        matches!(
-            refused,
-            RemoteError::Directory(DirectoryError::UntrustedSignature)
-        ),
+        matches!(refused, RemoteError::Directory(_)),
         "got {refused:?}"
     );
     assert!(made.is_dir(), "the user's directory stays");
@@ -582,9 +562,15 @@ async fn e2e_case_6_a_recovery_whose_directory_join_fails_leaves_nothing_behind(
 #[tokio::test]
 async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     let server = Server::boot().await;
-    // An account no library has published a directory for: the CLI library below is its only
-    // one, so its escrow publishes the account's first directory (#920).
-    let (signed_in, account_id) = register_without_a_directory(&server).await;
+    // A fresh CLI library, with its own minted id.
+    let root = tempfile::tempdir().expect("a library root");
+    let mut library =
+        Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF).expect("a CLI library");
+    let minted_id = library.user_id();
+    // Its account, for which nothing has published a directory: the escrow publishes the
+    // account's first (#920).
+    let (signed_in, account_id) = register_without_a_directory(&server, &library).await;
+    assert_ne!(minted_id, account_id);
 
     let home = tempfile::tempdir().expect("a temp CLI home");
     let store = SessionStore::new(home.path().join("session.json"));
@@ -600,7 +586,8 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     let recovery =
         RecoveryClient::new(signed_in.clone(), server.base_url()).expect("the API root parses");
 
-    // A library that already signed an asset under its own id cannot adopt the server's.
+    // The account is anchored to the first library's key, so it does not take the id of another
+    // library, whatever that one holds.
     let used_root = tempfile::tempdir().expect("a library root");
     let mut used = Workspace::create_with_params(used_root.path(), PASSPHRASE, FAST_KDF)
         .expect("a CLI library");
@@ -615,40 +602,31 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         &remote,
         &store,
         &mut used,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
-        |_| panic!("a library with assets is refused before a recovery secret is shown"),
+        |_| panic!("another library is refused before a recovery secret is shown"),
     )
     .await
     else {
-        panic!("a library with assets cannot be bound to the server's id");
+        panic!("an account does not take the id of a library it was not registered for");
     };
     assert!(
         matches!(
-            rebind,
-            RemoteError::Lifecycle(LifecycleError::AccountRebind(_))
+            &rebind,
+            RemoteError::Auth(error)
+                if error.error_code() == Some("error.directory.identity_mismatch")
         ),
         "got {rebind:?}"
     );
     assert_ne!(used.user_id(), account_id);
-    assert!(matches!(
-        recovery.fetch_escrow().await,
-        Err(RecoveryError::NotEnrolled)
-    ));
 
-    // A fresh CLI library: its own minted id, not the server's.
-    let root = tempfile::tempdir().expect("a library root");
-    let mut library =
-        Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF).expect("a CLI library");
-    let minted_id = library.user_id();
-    assert_ne!(minted_id, account_id);
-
-    // The type-back gate failing stores nothing and leaves the library unbound.
+    // The type-back gate failing stores no escrow. The library is bound and listed by then, which
+    // `capsule auth register` does without an escrow too.
     let Err(unconfirmed) = remote::auth_escrow(
         &remote,
         &store,
         &mut library,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         |_| false,
     )
@@ -660,7 +638,7 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         matches!(unconfirmed, RemoteError::RecoverySecretNotConfirmed),
         "got {unconfirmed:?}"
     );
-    assert_eq!(library.user_id(), minted_id, "the library is not rebound");
+    assert_eq!(library.user_id(), account_id, "the library is bound");
     assert!(matches!(
         recovery.fetch_escrow().await,
         Err(RecoveryError::NotEnrolled)
@@ -672,7 +650,7 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         &remote,
         &store,
         &mut library,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         |secret| {
             shown = secret.to_hex();
@@ -684,12 +662,9 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     assert_eq!(setup.user_id, account_id, "the server's id for the account");
     assert!(!setup.replaced, "the account's first escrow");
     assert_eq!(library.user_id(), account_id, "the library is bound");
-    // Sealing is randomized, so the stored bytes are not compared here; the recovery below
-    // opening the account's identity key is what proves they are this library's.
-    recovery
-        .fetch_sealed_identity()
-        .await
-        .expect("the sealed identity is stored beside the escrow");
+    // The escrow holds the sealed identity; the recovery below opening the account's identity key
+    // is what proves it is this library's.
+    assert_eq!(setup.effective_in, None);
     // #920: the account had no directory, so the escrow published the bound library's own, and
     // the server accepts what this device uploads.
     let directory = DirectoryClient::new(signed_in.clone(), &server.auth_base());
@@ -699,6 +674,10 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         .expect("the escrow published the account's first directory");
     assert_eq!(&escrowed, library.device_directory());
     assert!(escrowed.device(&library.device_id()).is_some());
+    assert!(
+        escrowed.core.recovery.is_some(),
+        "it names the recovery key"
+    );
 
     // A second setup without --replace would retire the secret just shown: refused, and the
     // secret is never minted.
@@ -706,7 +685,7 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         &remote,
         &store,
         &mut library,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         |_| panic!("no secret is minted when an escrow is already stored"),
     )
@@ -752,17 +731,74 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
     assert!(published.device(&library.device_id()).is_some());
     drop(recovered);
 
-    // --replace stores a new escrow, and the first secret stops opening it.
-    let replaced = remote::auth_escrow(
+    // --replace alone waits: this library holds the account's keys, as a thief who has the device
+    // would, and the first secret still opens the escrow. Every device is told, and that secret
+    // stops the change.
+    let waits = remote::auth_escrow(
         &remote,
         &store,
         &mut library,
-        true,
+        Replace::AfterWait,
         DeviceTier::LowRam,
         |_| true,
     )
     .await
     .expect("`capsule auth escrow --replace` completes");
+    let seconds = waits.effective_in.expect("it waits");
+    assert!(seconds > 6 * 86_400, "{seconds}");
+    let report = remote::auth_recovery(&remote, &store, Some(&mut library))
+        .await
+        .expect("the standing reads");
+    assert!(report.change_effective_in.is_some(), "{report:?}");
+    let db = LocalDb::open(&home.path().join("sync.sqlite")).expect("a sync store");
+    let synced = remote::sync(&remote, &store, &db, Some(&mut library), 10, false, false)
+        .await
+        .expect("the library syncs");
+    let told = synced.recovery.expect("a sync says how recovery stands");
+    assert!(told.change_effective_in.is_some(), "{told:?}");
+    assert_eq!(told.change, None);
+
+    let wrong = MintedSecret::generate().to_hex();
+    let refused =
+        remote::auth_recovery_cancel(&remote, &store, &mut library, &wrong, DeviceTier::LowRam)
+            .await;
+    assert!(matches!(refused, Err(RemoteError::WrongRecoverySecret)));
+    let stopped =
+        remote::auth_recovery_cancel(&remote, &store, &mut library, &shown, DeviceTier::LowRam)
+            .await
+            .expect("the current secret stops the change");
+    assert_eq!(stopped.change_effective_in, None);
+    let nothing =
+        remote::auth_recovery_cancel(&remote, &store, &mut library, &shown, DeviceTier::LowRam)
+            .await;
+    assert!(matches!(nothing, Err(RemoteError::NoRecoveryChange)));
+
+    // With the current secret the replacement is taken at once, and that secret stops opening it.
+    let replaced = remote::auth_escrow(
+        &remote,
+        &store,
+        &mut library,
+        Replace::AtOnce { current: &shown },
+        DeviceTier::LowRam,
+        |_| true,
+    )
+    .await
+    .expect("`capsule auth escrow --replace --current-secret` completes");
+    assert_eq!(replaced.effective_in, None);
+    let published = directory
+        .fetch(account_id, &library.user_ik_public())
+        .await
+        .expect("the directory names the new recovery key");
+    assert_eq!(
+        published
+            .core
+            .recovery
+            .expect("a recovery key")
+            .changes
+            .len(),
+        2,
+        "each change is signed by the key before it"
+    );
     assert!(replaced.replaced, "the earlier escrow was displaced");
     let Err(stale) = remote::auth_recover(
         &remote,
@@ -823,7 +859,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         &remote,
         &store_a,
         &mut a.workspace,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         |secret| {
             shown = secret.to_hex();
@@ -1109,7 +1145,7 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
         &remote,
         &store_a,
         &mut a.workspace,
-        false,
+        Replace::No,
         DeviceTier::LowRam,
         show,
     )
@@ -1174,7 +1210,8 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
         b.user_id(),
         &b.sealed_identity(),
     )
-    .expect("the identity key");
+    .expect("the identity key")
+    .key;
     let mut core = b.device_directory().core.clone();
     core.directory_version += 1;
     for device in &mut core.devices {
@@ -1237,13 +1274,23 @@ fn import_into(
     asset
 }
 
-/// Register a fresh account and read its server id, publishing no device directory for it —
-/// what `capsule auth register` leaves behind, unlike [`Device::register`].
-async fn register_without_a_directory(server: &Server) -> (Session, Uuid) {
+/// Register a fresh account for `library` and read its server id, publishing no device directory
+/// for it: what a registration cut off before its publish leaves behind, unlike
+/// [`Device::register`].
+async fn register_without_a_directory(server: &Server, library: &Workspace) -> (Session, Uuid) {
     let email = format!("cli-escrow-{}@e2e.capsule.test", Uuid::now_v7().simple());
-    let session = AuthClient::new(&server.auth_base())
-        .expect("the auth base parses")
-        .register(&email, PASSWORD)
+    let auth = AuthClient::new(&server.auth_base()).expect("the auth base parses");
+    let server_id = auth
+        .sign_in_options()
+        .await
+        .expect("server-info answers")
+        .server_id;
+    let session = auth
+        .register(
+            &email,
+            PASSWORD,
+            &library.registration_proof(&server_id, &email),
+        )
         .await
         .expect("a fresh account registers");
     let profile = AuthenticatedClient::new(server.base_url(), session.clone())

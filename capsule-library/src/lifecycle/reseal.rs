@@ -47,11 +47,14 @@ use capsule_core::crypto::provenance::{
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
-use capsule_core::media::StillFormat;
+use capsule_core::media::{GeneratedDerivative, StillFormat};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, existing_derivatives};
+use super::derivatives::{
+    ExistingDerivatives, PreparedStill, StillSource, decode_still, existing_derivatives,
+};
+use super::entries::WrappedCreate;
 use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::exif::ExifExtract;
@@ -70,11 +73,6 @@ pub enum ResealRefusal {
     /// published genesis is append-only history; it is never replaced.
     #[error("the server holds a custody receipt for it, so it was published")]
     Published,
-    /// The original's file key is **wrapped** (an adopted guest drop), not derived from the album
-    /// key. Re-sealing it would need the key re-wrapped as well as the bytes re-encrypted, which
-    /// this path does not do.
-    #[error("its original's file key is wrapped, not derived from the album key")]
-    WrappedFileKey,
     /// The album's current epoch on this device is not newer than the one the asset is sealed
     /// under, so there is no epoch to re-seal at. This does not say why the server refused the
     /// create: the album's epoch may not have moved at all (a revoked device, withdrawn write
@@ -121,7 +119,7 @@ impl Workspace {
     /// The caller is a push that the server refused with an epoch regression; this re-checks
     /// every precondition locally rather than trusting it, and refuses with
     /// [`LifecycleError::ResealRefused`] when the asset is not a lone create, holds a custody
-    /// receipt, has a wrapped file key, or when this device holds no newer epoch. A read-only
+    /// receipt, or when this device holds no newer epoch. A read-only
     /// album is [`LifecycleError::AlbumReadOnly`]. A plaintext on disk that no longer hashes to
     /// the signed sidecar is [`LifecycleError::CiphertextMismatch`].
     ///
@@ -145,16 +143,13 @@ impl Workspace {
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         let album_id = asset.album_id;
 
-        // (1) Only a lone, derived-key create, and only one the server never published.
+        // (1) Only a lone create, and only one the server never published.
         let [genesis] = asset.chain.records() else {
             return Err(refuse(ResealRefusal::NotALoneCreate));
         };
         let old = genesis.manifest.core.clone();
         if old.action != Action::Create || old.prior_provenance_hash.is_some() {
             return Err(refuse(ResealRefusal::NotALoneCreate));
-        }
-        if old.key_mode != KeyMode::Derived {
-            return Err(refuse(ResealRefusal::WrappedFileKey));
         }
         let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
             .map_err(|e| LifecycleError::Cbor(format!("reading the receipt log: {e}")))?;
@@ -187,6 +182,26 @@ impl Workspace {
         let mut spent = asset.chain.spent_originals(AmkVersion(current));
         for (epoch, commitment) in &history {
             spent.add(*epoch, *commitment);
+        }
+
+        // An original sealed under a key that is wrapped for the album is the same bytes at every
+        // epoch: another entry or the server holds them too. Only the wrap is made again.
+        if old.key_mode == KeyMode::Wrapped {
+            let file_key = self.original_file_key(album, &old)?;
+            let media = self.media_path(asset);
+            let (entry, derivatives) = self.seal_wrapped_create(WrappedCreate {
+                asset_id: *asset_id,
+                album_id,
+                original: &old,
+                file_key: &file_key,
+                media: &media,
+                ext: &asset.ext,
+                capture_utc: asset.capture_utc,
+                sidecar: asset.sidecar.clone(),
+                sealed: history,
+                metadata: asset.chain.spent_metadata(AmkVersion(current)),
+            })?;
+            return self.replace_genesis(entry, &derivatives, sealed, &derivative_dir);
         }
 
         // (3) Re-encrypt the original under a fresh prefix, hashing the plaintext as it passes:
@@ -261,7 +276,7 @@ impl Workspace {
         // (5) Regenerate the derivatives at the current epoch, as fresh chains, excluding every
         // earlier sealing. Never fatal over pixels, exactly as at import.
         history.push((old.amk_version, old.key_commitment));
-        let PreparedStill { derivatives, .. } = self.prepare_still_with(
+        let still = decode_still(
             &StillSource {
                 plaintext: held.as_deref().unwrap_or(&head),
                 size,
@@ -269,6 +284,10 @@ impl Workspace {
                 src: &media_path,
                 exif: &ExifExtract::default(),
             },
+            *asset_id,
+        );
+        let PreparedStill { derivatives, .. } = self.prepare_still_with(
+            still,
             *asset_id,
             album_id,
             &amk,
@@ -331,7 +350,21 @@ impl Workspace {
             stack: asset.stack.clone(),
         };
 
-        // (8) Write. The old derivative bundle goes first: once the chain names the new epoch
+        self.replace_genesis(resealed, &derivatives, sealed, &derivative_dir)
+    }
+
+    /// Put `resealed` in the place of the create it was made from.
+    fn replace_genesis(
+        &mut self,
+        resealed: AssetState,
+        derivatives: &[GeneratedDerivative],
+        from_epoch: u32,
+        derivative_dir: &std::path::Path,
+    ) -> Result<ResealOutcome> {
+        let asset_id = resealed.asset_id;
+        let album_id = resealed.album_id;
+        let to_epoch = self.album(&album_id)?.current_epoch;
+        // The old derivative bundle goes first: once the chain names the new epoch
         // no manifest sealed under the old one may remain readable, and a bundle that cannot be
         // removed fails the re-seal before anything else moves. The new derivatives then land
         // (a failure there is logged and costs only a regenerable thumbnail), and the signed
@@ -347,23 +380,23 @@ impl Workspace {
                 )));
             }
         }
-        self.persist_derivatives(&resealed, &derivatives);
+        self.persist_derivatives(&resealed, derivatives);
         self.write_signed_artifacts(&resealed)?;
         self.index_asset_row(&resealed)?;
-        self.assets.insert(*asset_id, resealed);
+        self.assets.insert(asset_id, resealed);
 
         tracing::info!(
             album_id = %album_id,
-            from_epoch = sealed,
-            to_epoch = current,
+            from_epoch,
+            to_epoch,
             derivatives = derivatives.len(),
             "reseal: create re-sealed and self-verified at the album's current epoch"
         );
         Ok(ResealOutcome {
-            asset_id: *asset_id,
+            asset_id,
             album_id,
-            from_epoch: sealed,
-            to_epoch: current,
+            from_epoch,
+            to_epoch,
             derivatives: derivatives.len(),
         })
     }

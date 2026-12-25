@@ -324,6 +324,57 @@ impl FilesystemBlobStore {
         }
     }
 
+    /// Read `address` whole from its device and hash it, moving nothing. With bytes that are not
+    /// the address's, or do not read, comes why, and the file that was read.
+    async fn examined(
+        &self,
+        address: &ContentAddress,
+        at: Timestamp,
+    ) -> Result<(Recheck, Option<(QuarantineReason, std::fs::Metadata)>), BlobError> {
+        let path = blob_path(&self.root, address);
+        // The point is what the disk holds, and a blob written a moment ago is in memory.
+        match crate::page_cache::evict(&path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok((Recheck::Absent, None));
+            }
+            Err(error) => {
+                tracing::warn!(%error, %address, "a blob's cached pages could not be dropped");
+            }
+        }
+        let mut file = match tokio::fs::File::open(&path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok((Recheck::Absent, None));
+            }
+            Err(error) => return Err(backend("open a blob to recheck it", &error)),
+        };
+        let opened = file
+            .metadata()
+            .await
+            .map_err(|error| backend("stat a blob to recheck it", &error))?;
+        let size = opened.len();
+        Ok(match self.digest(&mut file).await {
+            Ok(found) if found == address.as_str() => return Ok((Recheck::Intact { size }, None)),
+            Ok(found) => {
+                let reason = super::corrupt(&found, at);
+                (Recheck::Corrupt { found, size }, Some((reason, opened)))
+            }
+            // The device answered that it cannot read these bytes. Anything else says
+            // something about this process or this moment, not about the blob.
+            Err(error) if error.raw_os_error() == Some(EIO) => {
+                let detail = error.to_string();
+                let reason = QuarantineReason {
+                    code: super::UNREADABLE.to_owned(),
+                    detail: detail.clone(),
+                    at,
+                };
+                (Recheck::Unreadable { detail }, Some((reason, opened)))
+            }
+            Err(error) => return Err(backend("read a blob to recheck it", &error)),
+        })
+    }
+
     /// Move the blob at `address` into quarantine for `reason`. With `only`, move that very file:
     /// one that replaced it is left where it is. `true` if a blob was moved.
     async fn hold(
@@ -988,43 +1039,9 @@ impl BlobStore for FilesystemBlobStore {
         at: Timestamp,
     ) -> BlobFuture<'a, Recheck> {
         Box::pin(async move {
-            let path = blob_path(&self.root, address);
-            // The point is what the disk holds, and a blob written a moment ago is in memory.
-            match crate::page_cache::evict(&path).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Recheck::Absent),
-                Err(error) => {
-                    tracing::warn!(%error, %address, "a blob's cached pages could not be dropped");
-                }
-            }
-            let mut file = match tokio::fs::File::open(&path).await {
-                Ok(file) => file,
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Recheck::Absent),
-                Err(error) => return Err(backend("open a blob to recheck it", &error)),
-            };
-            let opened = file
-                .metadata()
-                .await
-                .map_err(|error| backend("stat a blob to recheck it", &error))?;
-            let size = opened.len();
-            let (verdict, reason) = match self.digest(&mut file).await {
-                Ok(found) if found == address.as_str() => return Ok(Recheck::Intact { size }),
-                Ok(found) => {
-                    let reason = super::corrupt(&found, at);
-                    (Recheck::Corrupt { found, size }, reason)
-                }
-                // The device answered that it cannot read these bytes. Anything else says
-                // something about this process or this moment, not about the blob.
-                Err(error) if error.raw_os_error() == Some(EIO) => {
-                    let detail = error.to_string();
-                    let reason = QuarantineReason {
-                        code: super::UNREADABLE.to_owned(),
-                        detail: detail.clone(),
-                        at,
-                    };
-                    (Recheck::Unreadable { detail }, reason)
-                }
-                Err(error) => return Err(backend("read a blob to recheck it", &error)),
+            let (verdict, fault) = self.examined(address, at).await?;
+            let Some((reason, opened)) = fault else {
+                return Ok(verdict);
             };
             if self.hold(address, reason, Some(&opened)).await? {
                 return Ok(verdict);
@@ -1035,6 +1052,10 @@ impl BlobStore for FilesystemBlobStore {
                 None => Recheck::Absent,
             })
         })
+    }
+
+    fn examine<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Recheck> {
+        Box::pin(async move { Ok(self.examined(address, Timestamp::now()).await?.0) })
     }
 
     fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {

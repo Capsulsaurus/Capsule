@@ -8,6 +8,7 @@ const DEVICE: Uuid = Uuid::from_u128(0xD1);
 fn directory(added_at: &str, revoked_at: Option<&str>) -> DeviceDirectory {
     let key = HybridSigningKey::from_seed64(&[1; 64]);
     DirectoryCore {
+        recovery: None,
         user_id: Uuid::from_u128(7),
         directory_version: 7,
         updated_at: "2026-01-01T00:00:00Z".to_owned(),

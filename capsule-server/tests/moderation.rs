@@ -59,6 +59,7 @@ async fn suspend(fixture: &Fixture, reason: Option<&str>) {
                 reason: reason.map(str::to_owned),
             },
             Some(Standing::Suspended { since }),
+            fixture.attestation_key.as_ref(),
         )
         .await
         .expect("the moderation store applies");
@@ -155,6 +156,7 @@ async fn a_reinstatement_restores_writing_and_keeps_the_history() {
                 reason: Some("appeal granted".to_owned()),
             },
             Some(Standing::Active),
+            fixture.attestation_key.as_ref(),
         )
         .await
         .expect("the moderation store applies");
@@ -170,6 +172,41 @@ async fn a_reinstatement_restores_writing_and_keeps_the_history() {
         "a reinstatement lifts the suspension and does not erase it"
     );
     assert_eq!(events[1]["action"], "reinstated");
+}
+
+/// The record carries each entry in the bytes the server signed, and they verify as one chain under
+/// the key it publishes: what a client keeps as evidence.
+#[tokio::test]
+async fn a_record_is_served_with_its_signed_entries() {
+    use base64::Engine as _;
+    use capsule_core::crypto::moderation_record::{ModerationEntry, RecordOf, check_record};
+    use capsule_server::attestation::ReceiptSigner as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    suspend(&fixture, Some("verified report")).await;
+    suspend(&fixture, None).await;
+
+    let body = record(&fixture, &bearer, StatusCode::OK).await;
+    let entries: Vec<ModerationEntry> = body["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|event| {
+            let entry = event["entry_cbor"].as_str().expect("a signed entry");
+            let bytes = base64::engine::general_purpose::STANDARD.decode(entry);
+            ModerationEntry::from_canonical_cbor(&bytes.expect("base64")).expect("an entry")
+        })
+        .collect();
+    let account = user();
+    let of = RecordOf {
+        account: account.as_str(),
+        server_id: fixture.attestation_key.server_id(),
+        keys: &[fixture.attestation_key.verifying_key()],
+    };
+    assert_eq!(check_record(of, &[], &entries), Ok(()));
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].core.reason.as_deref(), Some("verified report"));
 }
 
 #[tokio::test]
@@ -189,6 +226,7 @@ async fn a_takedown_appears_in_the_owners_record_naming_the_asset() {
                 reason: None,
             },
             None,
+            fixture.attestation_key.as_ref(),
         )
         .await
         .expect("the moderation store applies");
@@ -423,4 +461,46 @@ async fn an_unreachable_moderation_store_issues_no_share_link() {
         .send()
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// The list is the caller's own, and a block answers the same for an account that does not exist.
+#[tokio::test]
+async fn a_block_is_listed_to_its_owner_alone_and_tells_nothing_of_the_account() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let nobody = "01937b7c-0000-7000-8000-0000000000b0";
+    let other = fixture.other_bearer(nobody).await;
+    let send = async |method: &str, path: &str, bearer: &str| {
+        let path = format!("/v1/moderation/blocks{path}");
+        let request = match method {
+            "PUT" => fixture.client.put(&path),
+            "DELETE" => fixture.client.delete(&path),
+            _ => fixture.client.get(&path),
+        };
+        let request = request
+            .header("authorization", bearer)
+            .header("accept", "application/json");
+        request.send().await
+    };
+    let path = format!("/{nobody}");
+    for _ in 0..2 {
+        let blocked = send("PUT", &path, &bearer).await;
+        blocked.assert_status(StatusCode::OK);
+    }
+    let listed: Value = send("GET", "", &bearer).await.json();
+    assert_eq!(listed["blocks"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["blocks"][0]["user_id"], nobody);
+    let theirs: Value = send("GET", "", &other).await.json();
+    assert_eq!(theirs["blocks"], serde_json::json!([]));
+
+    for _ in 0..2 {
+        let lifted = send("DELETE", &path, &bearer).await;
+        lifted.assert_status(StatusCode::NO_CONTENT);
+    }
+    let listed: Value = send("GET", "", &bearer).await.json();
+    assert_eq!(listed["blocks"], serde_json::json!([]));
+    let malformed = send("PUT", "/not-an-id", &bearer).await;
+    malformed.assert_status(StatusCode::BAD_REQUEST);
+    let malformed: Value = malformed.json();
+    assert_eq!(malformed["code"], "error.request.malformed");
 }

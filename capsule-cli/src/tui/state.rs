@@ -30,6 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use super::auth::{AuthAction, AuthEffect, AuthScreen};
+use super::diagnostics::{DiagnosticsAction, DiagnosticsEffect, DiagnosticsScreen};
 use super::form::FormKey;
 use super::import::{ImportAction, ImportEffect, ImportScreen};
 use super::label_editor::{LabelAction, LabelEditor, LabelEffect};
@@ -90,6 +91,8 @@ pub enum Screen {
     Help,
     /// Every upload and fetch in real time, drawn from the transfer event stream.
     Transfers,
+    /// What the client is doing, for a developer ([`super::diagnostics`]).
+    Diagnostics,
     /// Sign in and out ([`super::auth`]).
     Auth,
     /// Sync the server's feed into the local store ([`super::sync`]).
@@ -172,6 +175,8 @@ pub enum Action {
     Form(FormKey),
     /// The answer to the confirmation the screen on top is asking.
     Answer(Answer),
+    /// The developer page.
+    Diagnostics(DiagnosticsAction),
     /// The account screen.
     Auth(AuthAction),
     /// The sync screen.
@@ -201,6 +206,8 @@ pub enum Action {
 pub enum Effect {
     /// Read the session summary; answered by [`Action::SessionLoaded`].
     LoadSession,
+    /// The developer page's work.
+    Diagnostics(DiagnosticsEffect),
     /// The account screen's work.
     Auth(AuthEffect),
     /// The sync screen's work.
@@ -229,6 +236,7 @@ impl Effect {
     pub fn failed(self, reason: String) -> Action {
         match self {
             Self::LoadSession => Action::SessionLoaded(Err(reason)),
+            Self::Diagnostics(effect) => Action::Diagnostics(effect.failed(reason)),
             Self::Auth(effect) => Action::Auth(effect.failed(reason)),
             Self::Sync(effect) => Action::Sync(effect.failed(reason)),
             Self::Restore(effect) => Action::Restore(effect.failed(reason)),
@@ -250,6 +258,7 @@ pub struct AppState {
     session: Loadable<SessionSummary>,
     transfers: TransferBoard,
     running: bool,
+    diagnostics: DiagnosticsScreen,
     auth: AuthScreen,
     sync: SyncScreen,
     restore: RestoreScreen,
@@ -270,6 +279,7 @@ impl AppState {
             session: Loadable::Loading,
             transfers: TransferBoard::default(),
             running: true,
+            diagnostics: DiagnosticsScreen::default(),
             auth: AuthScreen::default(),
             sync: SyncScreen::default(),
             restore: RestoreScreen::default(),
@@ -326,6 +336,12 @@ impl AppState {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.running
+    }
+
+    /// The developer page's state.
+    #[must_use]
+    pub fn diagnostics(&self) -> &DiagnosticsScreen {
+        &self.diagnostics
     }
 
     /// The account screen's state.
@@ -387,7 +403,11 @@ impl AppState {
     #[must_use]
     pub fn is_editing(&self) -> bool {
         match self.screen() {
-            Screen::Home | Screen::Help | Screen::Transfers | Screen::Sync => false,
+            Screen::Home
+            | Screen::Help
+            | Screen::Transfers
+            | Screen::Diagnostics
+            | Screen::Sync => false,
             Screen::Auth => self.auth.is_editing(),
             Screen::Restore => self.restore.is_editing(),
             Screen::Share => self.share.is_editing(),
@@ -409,6 +429,7 @@ impl AppState {
             Screen::Home
             | Screen::Help
             | Screen::Transfers
+            | Screen::Diagnostics
             | Screen::Sync
             | Screen::Restore
             | Screen::Import
@@ -476,7 +497,11 @@ impl AppState {
                 Vec::new()
             }
             Action::Form(key) => match self.screen() {
-                Screen::Home | Screen::Help | Screen::Transfers | Screen::Sync => Vec::new(),
+                Screen::Home
+                | Screen::Help
+                | Screen::Transfers
+                | Screen::Diagnostics
+                | Screen::Sync => Vec::new(),
                 Screen::Auth => self.auth.on_form_key(key),
                 Screen::Restore => self.restore.on_form_key(key),
                 Screen::Share => self.share.on_form_key(key),
@@ -501,6 +526,7 @@ impl AppState {
                 Screen::Home
                 | Screen::Help
                 | Screen::Transfers
+                | Screen::Diagnostics
                 | Screen::Sync
                 | Screen::Restore
                 | Screen::Import
@@ -516,6 +542,7 @@ impl AppState {
             },
             // A screen's outcome lands on its state whichever screen is on top, so leaving a
             // screen while its request runs loses nothing.
+            Action::Diagnostics(action) => self.diagnostics.update(action),
             Action::Auth(action) => self.auth.update(action),
             Action::Sync(action) => self.sync.update(action),
             Action::Restore(action) => self.restore.update(action),

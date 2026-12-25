@@ -6,21 +6,12 @@
 //! and snapshots one rendering of the run: its exit status, its stdout and its stderr. A change
 //! to any of the three is a snapshot diff a reviewer accepts (`cargo insta review`, or
 //! `INSTA_UPDATE=always` on the test run) or refuses; CI never writes one. Scratch paths are
-//! redacted, and stderr stops at color-eyre's `Location:` section, whose line numbers are not
-//! part of the contract.
+//! redacted.
 //!
-//! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `sync forget`, `share create`, `share open`,
-//! `share revoke`,
-//! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
-//! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
-//! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
-//! `camera import`,
-//! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
-//! `server-info` and `docs`; each has its offline cases
-//! here, and every `--json`
-//! subcommand that lands joins this file the same way.
+//! Every command has `--json` (`cli::tests` walks the tree); each has its offline cases here, and
+//! one that lands joins this file the same way.
+//! The commands for recovery, devices, contacts and the end of an account are in
+//! `tests/with_server/main.rs`, because they do nothing without a server.
 //! What needs a live server (a push or restore that reaches its assets) is the end-to-end
 //! suites' to cover.
 //!
@@ -79,6 +70,13 @@
 //!   reason on stderr.
 //! - `auth_login_oidc_device_json_without_a_server_prints_nothing_on_stdout` — the same for
 //!   `--oidc --device --json`.
+//! - `metadata_time_json_previews_writes_and_undoes_a_batch` — `--dry-run` lists before and after
+//!   with a `null` batch, the run names its batch, and `undo` names the batch it undoes: each exit
+//!   0, one JSON document.
+//! - `metadata_time_shift_json_without_a_selection_is_a_usage_error` — the parser's exit status 2.
+//! - `network_set_json_reports_every_rule_and_policy_reads_it_back` — exit 0, one JSON document:
+//!   every class's rule on each kind of connection, the changed one marked as such, and the same
+//!   document from `network policy` afterwards.
 //! - `docs_json_names_this_version` — exit 0, one JSON document: this build's version and the
 //!   address of its documentation.
 //! - `server_info_json_without_a_server_prints_nothing_on_stdout` — the record cannot be read:
@@ -136,6 +134,16 @@
 //!   field (`null` where unset) and the provenance history record by record.
 //! - `show_json_of_an_unknown_asset_prints_nothing_on_stdout` — the selector's refusal:
 //!   non-zero exit, empty stdout, the reason on stderr.
+//! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
+//!   photo's entry; exit 8 with the same document when one could not be put there.
+//! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
+//!   names both members and changes neither, and the run then changes both.
+//! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
+//!   `block`, `unblock` and `blocks` alike. What they do is `e2e_case_26`'s to cover.
+//! - `moderation_record_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, as
+//!   for push. What it reports is `e2e_case_25`'s to cover, over a real server.
+//! - `duplicates_json_lists_the_copies_and_what_keeping_one_did` — exit 0, one JSON document.
 //! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
 //!   languages asked for only, and a second run finds nothing left.
@@ -145,6 +153,15 @@
 //! - `places_fetch_json_of_an_unknown_region_prints_nothing_on_stdout` — refused before any
 //!   request: non-zero exit, empty stdout, the reason on stderr. A fetch that reaches a mirror is
 //!   the SDK's own tests' to cover, over a loopback mirror.
+//! - `search_json_finds_suggests_explains_and_remembers` — every `search` verb on one library,
+//!   the hidden photo in its view alone.
+//! - `export_json_plans_writes_and_exits_by_what_is_left_out` — a dry run writes nothing, a run
+//!   prints its report, and a refused photo makes the exit status 1.
+//! - `export_json_lists_resumes_and_cancels_a_cut_off_run` — the jobs of runs that stopped.
+//! - `export_json_of_an_impossible_option_is_a_usage_error` — the parser's exit status 2.
+//! - `peer discover` finds devices only over a real network, so its document is proved in
+//!   `peer::discover`'s and the SDK's unit tests.
+//! - `peer_discover_json_with_an_unbounded_timeout_is_a_usage_error` — the parser's exit status 2.
 //! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
 //!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
@@ -182,6 +199,20 @@
 //!   failure.
 //! - `federation_unsubscribe_json_without_an_album_is_a_usage_error` — the parser's exit
 //!   status 2.
+//! - `library_init_info_and_rebuild_json_describe_the_library` — exit 0, one JSON document each.
+//! - `list_and_status_json_without_a_session_describe_an_empty_store` — exit 0, one JSON document
+//!   each; `status` with a server that does not answer.
+//! - `doctor_json_exits_by_what_it_found_and_names_no_file` — exit 0 on a sound library, 3 when the
+//!   budget cut the check short or the library is in use, 1 on damage, 2 on a library that is not
+//!   there and on a wrong passphrase.
+//! - `match_json_reports_the_file` — exit 0, one JSON document; a missing file is exit status 2.
+//! - `cull_json_reports_the_flags_and_the_sweep` — exit 0, one JSON document.
+//! - `repair_capture_time_json_reports_an_unaffected_library` — exit 0, one JSON document.
+//! - `demo_json_passes_and_tells_its_steps_on_stderr` — exit 0, one JSON document.
+//! - `escrow_and_recover_json_without_a_session_print_nothing_on_stdout` — exit status 5.
+//! - `reset_*` — a script gives `--yes`; the directories of the scratch home go, the library
+//!   stays, and a directory that cannot be deleted fails the run.
+//! - `version_names_the_source_revision` — `capsule --version`.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -191,7 +222,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::{StackMembership, StackRole};
 use capsule_library::lifecycle::Workspace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const PASSPHRASE: &str = "json-contract-passphrase";
 
@@ -231,8 +262,7 @@ fn path(p: &Path) -> &str {
     p.to_str().expect("scratch paths are UTF-8")
 }
 
-/// `text` without its ANSI SGR sequences: color-eyre tints its report whatever `NO_COLOR` says,
-/// and the tint is not part of the contract.
+/// `text` without its ANSI SGR sequences: a tint is not part of the contract.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -305,17 +335,13 @@ fn run_at(scratch: &Scratch, args: &[&str], endpoint: &str) -> String {
 }
 
 /// A finished run as the snapshot sees it: its exit status, stdout and stderr, scratch paths
-/// redacted and stderr cut at color-eyre's `Location:` section.
+/// redacted.
 fn render(scratch: &Scratch, out: &Output) -> String {
     let redact = |text: &[u8]| {
         strip_ansi(&String::from_utf8_lossy(text)).replace(path(&scratch.0), "[SCRATCH]")
     };
     let stderr = redact(&out.stderr);
-    let stderr = stderr
-        .split("\nLocation:")
-        .next()
-        .unwrap_or_default()
-        .trim_end();
+    let stderr = stderr.trim_end();
     format!(
         "status: {}\n--- stdout ---\n{}\n--- stderr ---\n{stderr}\n",
         out.status
@@ -471,7 +497,7 @@ fn sync_forget_json_drops_the_named_entry() {
     for (seq, record) in [(1, "one"), (2, "two")] {
         conn.execute(
             "INSERT INTO synced_held VALUES (?1, 'YQ==', ?2, 'created', 1, NULL, ?3, 'pending', \
-             'newer_version', 'protocol 2999-01-01', NULL, 1, 0)",
+             'newer_version', 'protocol 2999-01-01', NULL, 1, 0, NULL)",
             rusqlite::params![id, seq, record.as_bytes()],
         )
         .expect("writes");
@@ -898,6 +924,62 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
 }
 
 #[test]
+fn metadata_time_json_previews_writes_and_undoes_a_batch() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let time = |args: &[&str]| {
+        let mut all = vec!["metadata", "time"];
+        all.extend(args);
+        run_json(&scratch, &all)
+    };
+    let preview = time(&["shift", "-2h", "--from", "1970-01-01", "--dry-run"]);
+    assert_eq!(preview["batch_id"], serde_json::Value::Null);
+    assert_eq!(preview["changes"].as_array().map(Vec::len), Some(2));
+
+    let run = time(&["zone", "+09:00", "--from", "1970-01-01"]);
+    assert_eq!(run["operation"], "zone");
+    assert_eq!(
+        run["changes"][0]["before"], preview["changes"][0]["before"],
+        "the preview wrote nothing"
+    );
+    let after = run["changes"][0]["after"].as_str().expect("a time");
+    assert!(after.ends_with("+09:00"), "{after}");
+
+    let undo = time(&["undo"]);
+    assert_eq!(undo["undoes"], run["batch_id"]);
+    assert_eq!(undo["changes"][0]["after"], run["changes"][0]["before"]);
+}
+
+#[test]
+fn metadata_time_shift_json_without_a_selection_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "metadata",
+            "time",
+            "shift",
+            "-2h",
+            "--library",
+            "x",
+            "--json"
+        ]
+    ));
+}
+
+#[test]
+fn network_set_json_reports_every_rule_and_policy_reads_it_back() {
+    let scratch = Scratch::new();
+    let set = run(
+        &scratch,
+        &["network", "set", "original", "metered", "deny", "--json"],
+    );
+    insta::assert_snapshot!(set);
+    let read = run(&scratch, &["network", "policy", "--json"]);
+    assert_eq!(set, read);
+}
+
+#[test]
 fn docs_json_names_this_version() {
     let scratch = Scratch::new();
     let version = env!("CARGO_PKG_VERSION");
@@ -969,7 +1051,9 @@ fn auth_register_on_a_server_refusing_passwords_asks_for_nothing() {
             "register",
             "--email",
             "me@example.test",
-            "--password-stdin"
+            "--password-stdin",
+            "--library",
+            "unused"
         ],
         &server
     ));
@@ -1152,6 +1236,219 @@ fn only_asset(scratch: &Scratch) -> String {
     let ids = ws.asset_ids();
     assert_eq!(ids.len(), 1, "one asset imported");
     ids[0].to_string()
+}
+
+/// A photo put in a second album is told apart from one that was there and one that cannot be,
+/// `show` names the albums, and the timeline lists the photo once.
+#[test]
+fn album_add_json_puts_a_photo_in_a_second_album_once() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let created = run_json(&scratch, &["album", "create", "Family"]);
+    assert_eq!(created["name"], "Family");
+    assert_eq!(created["keep_deleted_days"], 30);
+    let longer = ["album", "create", "Archive", "--keep-deleted-days", "90"];
+    assert_eq!(run_json(&scratch, &longer)["keep_deleted_days"], 90);
+    let album = created["album_id"]
+        .as_str()
+        .expect("an album id")
+        .to_owned();
+    let add = ["album", "add", "--album", &album, "--asset", &asset];
+
+    let added = run_json(&scratch, &add);
+    assert_eq!(added["failed"], 0);
+    assert_eq!(added["assets"][0]["status"], "added");
+    let entry = added["assets"][0]["entry"]
+        .as_str()
+        .expect("an entry")
+        .to_owned();
+    assert_ne!(entry, asset);
+    let again = run_json(&scratch, &add);
+    assert_eq!(again["assets"][0]["status"], "already_there");
+    assert_eq!(again["assets"][0]["entry"], entry.as_str());
+
+    let shown = run_json(&scratch, &["show", &asset]);
+    let sections = shown["info"]["sections"].as_array().expect("sections");
+    let rows = sections
+        .iter()
+        .flat_map(|section| section["rows"].as_array().unwrap());
+    let mut also = rows.filter(|row| row["field"] == "other-albums");
+    assert_eq!(
+        also.next().unwrap()["value"]["texts"],
+        serde_json::json!(["Family"])
+    );
+    let timeline = run_json(&scratch, &["library", "list"]);
+    assert_eq!(timeline["assets"].as_array().unwrap().len(), 1);
+    let albums = run_json(&scratch, &["library", "list", "--view", "albums"]);
+    let albums = albums["albums"].as_array().unwrap();
+    let family = albums.iter().find(|of| of["album_id"] == album.as_str());
+    assert_eq!(family.unwrap()["assets"], serde_json::json!([entry]));
+
+    let unknown = "01937b7c-0000-7000-8000-0000000000c0";
+    let library = scratch.library();
+    let failed = spawn(
+        &scratch,
+        &[
+            "album",
+            "add",
+            "--album",
+            &album,
+            "--asset",
+            unknown,
+            "--library",
+            path(&library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        "off",
+    );
+    assert_eq!(failed.status.code(), Some(8));
+    let report: Value = serde_json::from_slice(&failed.stdout).expect("one document");
+    assert_eq!(report["assets"][0]["kind"], "not_found");
+}
+
+/// A move answers with the photo's new place, and asked for again it changes nothing. Where new
+/// photos go is reported with whether anybody chose it.
+#[test]
+fn album_move_and_default_json_report_where_photos_are_and_go() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let default = run_json(&scratch, &["album", "default"]);
+    assert_eq!(default["chosen"], false);
+    let created = run_json(&scratch, &["album", "create", "Family"]);
+    let album = created["album_id"]
+        .as_str()
+        .expect("an album id")
+        .to_owned();
+    assert_ne!(default["album_id"], album.as_str());
+    let relocate = ["album", "move", "--album", &album, "--asset", &asset];
+    let moved = run_json(&scratch, &relocate);
+    assert_eq!(moved["assets"][0]["status"], "added");
+    assert_eq!(
+        run_json(&scratch, &relocate)["assets"][0]["status"],
+        "already_there"
+    );
+    let timeline = run_json(&scratch, &["library", "list"]);
+    let listed = timeline["assets"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["album_id"], album.as_str());
+}
+
+/// A file imported twice is listed with both its copies, and keeping one leaves it in both albums.
+#[test]
+fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let keep = only_asset(&scratch);
+    let copy = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let family = ws.create_album("Family").expect("an album");
+        let file = scratch.0.join("source/photo-0.jpg");
+        let copy = ws.import_asset(family, &file).expect("import it again");
+        let keep = keep.parse().expect("an id");
+        ws.set_caption(&keep, "Lake").expect("a caption");
+        ws.set_caption(&copy, "Pond").expect("another caption");
+        copy
+    };
+    let listed = run_json(&scratch, &["duplicates", "list"]);
+    assert_eq!(listed["photos"][0]["originals"], 2);
+    assert_eq!(listed["photos"][0]["copies"].as_array().unwrap().len(), 2);
+    let merged = run_json(&scratch, &["duplicates", "merge", "--keep", &keep]);
+    assert_eq!(merged["kept"], keep.as_str());
+    assert_eq!(merged["removed"], serde_json::json!([copy]));
+    assert_eq!(merged["added"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        merged["not_taken"],
+        serde_json::json!([{ "asset_id": copy, "fields": ["caption"] }])
+    );
+    let listed = run_json(&scratch, &["duplicates", "list"]);
+    assert_eq!(listed["photos"], serde_json::json!([]));
+}
+
+#[test]
+fn stack_json_changes_every_member_and_shows_it_first() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let (stack, first) = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let stack = uuid::Uuid::now_v7();
+        let ids = ws.asset_ids();
+        for id in &ids {
+            let membership = StackMembership {
+                stack_id: stack,
+                stack_type: StackType::Burst,
+                role: if *id == ids[0] {
+                    StackRole::Primary
+                } else {
+                    StackRole::Member
+                },
+                member_index: None,
+                unknown: Default::default(),
+            };
+            ws.set_stack_membership(id, Some(membership))
+                .expect("stack the asset");
+        }
+        (stack.to_string(), ids[0].to_string())
+    };
+    let trash = ["stack", "trash", "--asset", &first];
+    let listed = |scratch: &Scratch| {
+        let timeline = run_json(scratch, &["library", "list"]);
+        timeline["assets"].as_array().unwrap().len()
+    };
+
+    let planned = run_json(&scratch, &[&trash[..], &["--dry-run"]].concat());
+    assert_eq!(planned["applied"], false);
+    let changes = planned["assets"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|change| change["stack_id"] == *stack));
+    assert_eq!(changes.iter().filter(|c| c["named"] == true).count(), 1);
+    assert_eq!(listed(&scratch), 1);
+
+    let done = run_json(&scratch, &trash);
+    assert_eq!(done["applied"], true);
+    assert_eq!(done["assets"], planned["assets"]);
+    assert_eq!(listed(&scratch), 0);
+    run_json(&scratch, &["stack", "restore", "--asset", &first]);
+    assert_eq!(listed(&scratch), 1);
+}
+
+#[test]
+fn moderation_block_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    let somebody = "01937b7c-0000-7000-8000-0000000000b0";
+    let commands: [&[&str]; 3] = [
+        &["moderation", "block", somebody, "--json"],
+        &["moderation", "unblock", somebody, "--json"],
+        &["moderation", "blocks", "--json"],
+    ];
+    for command in commands {
+        let out = spawn(&scratch, command, "off");
+        assert!(!out.status.success(), "{command:?}");
+        assert!(out.stdout.is_empty(), "{command:?}");
+        let told = strip_ansi(&String::from_utf8_lossy(&out.stderr));
+        assert!(told.contains("not authenticated"), "{command:?}: {told}");
+    }
+}
+
+#[test]
+fn moderation_record_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "moderation",
+            "record",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
 }
 
 /// `run`, with `asset` and the `region_id` the report names replaced by fixed markers, so a
@@ -1410,7 +1707,9 @@ fn run_json(scratch: &Scratch, args: &[&str]) -> Value {
         "{args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    serde_json::from_slice(&out.stdout).expect("one JSON document on stdout")
+    let document: Value = serde_json::from_slice(&out.stdout).expect("one JSON document on stdout");
+    assert_eq!(document["schema"], 1, "{args:?}: {document}");
+    document
 }
 
 #[test]
@@ -1572,6 +1871,30 @@ const MINTED: &[&str] = &[
     "id",
 ];
 
+/// The info page of `capsule show --json` as `section: field state` lines: its values repeat the
+/// document's own, minted ones included, and their encoding is the core's tests' to cover.
+fn outline_info(document: &mut Value) {
+    let Some(sections) = document.pointer("/info/sections").and_then(Value::as_array) else {
+        return;
+    };
+    let word = |value: &Value| value.as_str().expect("a name").to_owned();
+    let lines: Vec<String> = sections
+        .iter()
+        .flat_map(|section| {
+            let rows = section["rows"].as_array().expect("rows");
+            rows.iter().map(move |row| {
+                format!(
+                    "{}: {} {}",
+                    word(&section["id"]),
+                    word(&row["field"]),
+                    word(&row["state"])
+                )
+            })
+        })
+        .collect();
+    document["info"] = lines.into();
+}
+
 /// `run`, with stdout parsed as one JSON document and its [`MINTED`] values redacted.
 fn run_document(scratch: &Scratch, args: &[&str]) -> String {
     let out = run(scratch, args);
@@ -1582,6 +1905,7 @@ fn run_document(scratch: &Scratch, args: &[&str]) -> String {
         .split_once("\n--- stderr ---")
         .expect("a stderr section");
     let mut document: Value = serde_json::from_str(stdout).expect("one JSON document on stdout");
+    outline_info(&mut document);
     redact_keys(&mut document, MINTED);
     format!(
         "{head}--- stdout ---\n{}\n--- stderr ---{stderr}",
@@ -2027,6 +2351,15 @@ fn camera_import_json_without_an_address_opens_the_library_before_looking() {
 }
 
 #[test]
+fn peer_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
+    let scratch = Scratch::new();
+    let args = ["peer", "discover", "--timeout", "3600", "--json"];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(2));
+    assert!(done.stdout.is_empty());
+}
+
+#[test]
 fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     let scratch = Scratch::new();
     let zero = run(
@@ -2039,4 +2372,614 @@ fn camera_discover_json_with_an_unbounded_timeout_is_a_usage_error() {
     );
     assert!(over.starts_with("status: 2"), "{over}");
     insta::assert_snapshot!(zero);
+}
+
+/// `out`'s one document, without the members a run decides.
+fn document(out: &Output) -> Value {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(document["schema"], 1, "{document}");
+    document
+}
+
+#[test]
+fn library_init_info_and_rebuild_json_describe_the_library() {
+    let scratch = Scratch::new();
+    let library = scratch.library();
+    let at = path(&library);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["library", "init", at, "--name", "Contract", "--json"],
+    ));
+    let info = document(&spawn(&scratch, &["library", "info", at, "--json"], "off"));
+    assert_eq!(info["name"], "Contract");
+    assert_eq!(info["unanchored_sidecars"], 0);
+    assert!(info["last_opened_at"].is_string(), "{info}");
+    insta::assert_snapshot!(run(&scratch, &["library", "rebuild", at, "--json"]));
+}
+
+#[test]
+fn list_and_status_json_without_a_session_describe_an_empty_store() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(&scratch, &["list", "--json"]));
+    let status = document(&spawn(&scratch, &["status", "--json"], "off"));
+    assert_eq!(status["auth"]["signed_in"], false);
+    assert_eq!(status["server"]["connection"], "error");
+    assert_eq!(status["sync"]["local_assets"], 0);
+}
+
+#[test]
+fn match_json_reports_the_file() {
+    let scratch = Scratch::new();
+    let file = scratch.0.join("note.txt");
+    std::fs::write(&file, b"note").expect("write the file");
+    let found = document(&spawn(&scratch, &["match", path(&file), "--json"], "off"));
+    assert_eq!(found["original_filename"], "note.txt");
+    assert_eq!(found["size"], 4);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["match", path(&scratch.0.join("missing")), "--json"],
+    ));
+}
+
+#[test]
+fn cull_json_reports_the_flags_and_the_sweep() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let base = [
+        "cull",
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let before = document(&spawn(&scratch, &base, "off"));
+    let id = before["neutrals"][0]
+        .as_str()
+        .expect("one asset")
+        .to_owned();
+    let swept = [&base[..], &["--reject", &id, "--sweep"]].concat();
+    let after = document(&spawn(&scratch, &swept, "off"));
+    assert_eq!(after["flagged"], 1);
+    assert_eq!(after["rejects"], serde_json::json!([id]));
+    assert_eq!(after["swept"], serde_json::json!([id]));
+}
+
+#[test]
+fn repair_capture_time_json_reports_an_unaffected_library() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "repair",
+            "capture-time",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+#[test]
+fn demo_json_passes_and_tells_its_steps_on_stderr() {
+    let scratch = Scratch::new();
+    let workdir = scratch.0.join("demo");
+    let out = spawn(
+        &scratch,
+        &["demo", "--workdir", path(&workdir), "--json"],
+        "off",
+    );
+    assert_eq!(document(&out)["passed"], true);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("DONE."));
+}
+
+#[test]
+fn escrow_and_recover_json_without_a_session_print_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "auth",
+            "escrow",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+    // The secret takes the one line of stdin, so the passphrase is missing.
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "auth",
+            "recover",
+            "--library",
+            path(&scratch.0.join("recovered")),
+            "--recovery-secret-stdin",
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+/// The scratch home's three directories, each with a file. Only Linux takes them from `XDG_*`.
+#[cfg(target_os = "linux")]
+fn filled_home(scratch: &Scratch) -> Vec<PathBuf> {
+    let dirs = ["config", "data", "cache"].map(|name| scratch.home().join(name).join("capsulecli"));
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).expect("create the directory");
+        std::fs::write(dir.join("file"), b"x").expect("write a file");
+    }
+    dirs.to_vec()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_yes_json_removes_the_directories_and_not_the_library() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let dirs = filled_home(&scratch);
+    insta::assert_snapshot!(run(&scratch, &["reset", "--all", "--yes", "--json"]));
+    assert!(dirs.iter().all(|dir| !dir.exists()), "{dirs:?}");
+    assert!(scratch.library().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_without_a_terminal_or_yes_removes_nothing() {
+    let scratch = Scratch::new();
+    let dirs = filled_home(&scratch);
+    insta::assert_snapshot!(run(&scratch, &["reset", "--all", "--json"]));
+    insta::assert_snapshot!(run(&scratch, &["reset", "--yes", "--json"]));
+    assert!(dirs.iter().all(|dir| dir.exists()), "{dirs:?}");
+}
+
+/// A directory that cannot be deleted is named and fails the run; the others still go.
+#[cfg(target_os = "linux")]
+#[test]
+fn reset_that_cannot_delete_a_directory_fails() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let dirs = filled_home(&scratch);
+    let locked = |mode| {
+        std::fs::set_permissions(&dirs[1], std::fs::Permissions::from_mode(mode))
+            .expect("set the mode");
+    };
+    locked(0o500);
+    // Whoever may write anywhere, as root may, cannot be refused.
+    let refused = std::fs::write(dirs[1].join("probe"), b"").is_err();
+    let out = refused.then(|| spawn(&scratch, &["reset", "--all", "--yes", "--json"], "off"));
+    locked(0o700);
+    let Some(out) = out else { return };
+    assert_eq!(out.status.code(), Some(8));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let outcomes: Vec<_> = report["directories"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|dir| dir["outcome"].clone())
+        .collect();
+    assert_eq!(outcomes, ["removed", "failed", "removed"]);
+}
+
+#[test]
+fn version_names_the_source_revision() {
+    let scratch = Scratch::new();
+    let out = spawn(&scratch, &["--version"], "off");
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    let (version, commit) = text.trim_end().split_once('+').expect("a revision");
+    assert_eq!(version, format!("capsule {}", env!("CARGO_PKG_VERSION")));
+    let commit = commit.trim_end_matches(".dirty");
+    assert!(commit.len() >= 12 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
+}
+
+#[test]
+fn a_caption_and_a_rating_are_set_and_shown() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let edit = |args: &[&str]| run_json(&scratch, &[args, &["--asset", &asset]].concat());
+    let report = edit(&["edit", "caption", "Low tide"]);
+    assert_eq!(report["edit"], "caption");
+    assert_eq!(report["caption"], "Low tide");
+    assert_eq!(report["asset_id"], asset.as_str());
+    let report = edit(&["edit", "rating", "4"]);
+    assert_eq!(
+        (&report["edit"], &report["rating"]),
+        (&"rating".into(), &4.into())
+    );
+    let shown = run_json(&scratch, &["show", &asset]);
+    assert_eq!(shown["caption"], "Low tide", "{shown}");
+    assert_eq!(shown["rating"], 4, "{shown}");
+    let report = edit(&["edit", "caption", "--clear"]);
+    assert_eq!(report["caption"], Value::Null);
+}
+
+/// A new album takes an import, and an import into an album the library does not have does nothing.
+#[test]
+fn an_album_is_created_and_imported_into() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let created = run_json(&scratch, &["album", "create", "Norway"]);
+    assert_eq!(created["name"], "Norway");
+    let album = created["album_id"].as_str().expect("an id");
+
+    let photo = scratch.0.join("fjord.jpg");
+    std::fs::write(&photo, b"\xFF\xD8\xFF a fjord").expect("a photo");
+    let args = |album: &str| -> Vec<String> {
+        [
+            "import",
+            path(&photo),
+            "--album",
+            album,
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    let run = |album: &str| {
+        let args = args(album);
+        spawn(
+            &scratch,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            "off",
+        )
+    };
+    let out = run("0192f1a0-0000-7000-8000-000000000001");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "an unknown album is a usage error"
+    );
+    assert!(run(album).status.success());
+
+    let listed = run_json(&scratch, &["library", "list", "--view", "albums"]);
+    let albums = listed["albums"].as_array().expect("albums");
+    let norway = albums.iter().find(|entry| entry["name"] == "Norway");
+    let norway = norway.expect("the new album is listed").to_string();
+    assert!(norway.contains(album), "{norway}");
+    let photos = run_json(&scratch, &["library", "list"]);
+    assert_eq!(
+        photos["assets"].as_array().map(Vec::len),
+        Some(2),
+        "{photos}"
+    );
+}
+
+/// The developer page as a command: what waits on the given path, and why.
+#[test]
+fn diagnostics_json_names_what_waits() {
+    let scratch = Scratch::new();
+    let args = ["diagnostics", "--json", "--path-cost", "metered"];
+    let shown = document(&spawn(&scratch, &args, "off"));
+    assert_eq!(shown["admission"]["hold"], "cost");
+    assert_eq!(
+        shown["admission"]["waiting"],
+        serde_json::json!(["preview", "original"])
+    );
+    assert_eq!(shown["servers"], serde_json::json!([]), "nobody was asked");
+    assert_eq!(shown["transfers"]["chunks_sent"], 0);
+}
+
+#[test]
+fn search_json_finds_suggests_explains_and_remembers() {
+    let scratch = Scratch::new();
+    library(&scratch, 3);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.tag_add(&ids[0], "Beach").expect("label it");
+        ws.set_caption(&ids[1], "On the beach").expect("caption it");
+        ws.tag_add(&ids[2], "Beach secret").expect("label it");
+        ws.set_hidden(&ids[2], true).expect("hide it");
+        ids
+    };
+    let found = |report: &Value| -> Vec<String> {
+        let assets = report["assets"].as_array().expect("a list").iter();
+        assets
+            .map(|a| a["asset_id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+
+    let report = run_json(&scratch, &["search", "query", " BEACH  is:photo "]);
+    assert_eq!(report["query"], "BEACH is:photo");
+    assert_eq!(found(&report), [ids[0].to_string(), ids[1].to_string()]);
+    assert_eq!(report["assets"][0]["matched"], "exact");
+    assert_eq!(report["assets"][1]["matched"], "caption");
+    assert_eq!(
+        report["names"][0],
+        json!({"kind": "label", "name": "Beach", "assets": 1})
+    );
+    assert_eq!(
+        (&report["total"], &report["more"]),
+        (&json!(2), &json!(false))
+    );
+
+    let hidden = run_json(&scratch, &["search", "query", "is:hidden"]);
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["diagnostics"][0]["kind"], "hidden_elsewhere");
+    let hidden = run_json(&scratch, &["search", "query", "beach", "--view", "hidden"]);
+    assert_eq!(found(&hidden), [ids[2].to_string()]);
+
+    // A leading minus is part of the query and not a flag.
+    let not = run_json(&scratch, &["search", "query", "-#beach", "--limit", "0"]);
+    assert_eq!((&not["total"], &not["assets"]), (&json!(1), &json!([])));
+
+    let suggested = run_json(&scratch, &["search", "suggest", "baech"]);
+    let names = json!([{"kind": "label", "name": "Beach", "assets": 1}]);
+    assert_eq!(
+        (&suggested["names"], &suggested["complete"]),
+        (&names, &json!(true))
+    );
+
+    let explained = run_json(&scratch, &["search", "explain", "@baech rating:>=4"]);
+    assert_eq!(explained["query"], "@baech rating:>=4");
+    assert_eq!(
+        explained["tree"]["and"][1],
+        json!({"atom": {"rating": {"gte": 4}}})
+    );
+    assert_eq!(explained["diagnostics"][0]["suggestion"], "Beach");
+    assert_eq!(
+        explained["predicate"]["all"][1],
+        json!({"term": {"field": "rating", "match": {"gte": 4}}})
+    );
+
+    let recent = run_json(&scratch, &["search", "recent"]);
+    assert_eq!(
+        recent["recent"],
+        json!(["-#beach", "is:hidden", "BEACH is:photo"])
+    );
+    assert_eq!(run_json(&scratch, &["search", "clear"])["cleared"], 3);
+    assert_eq!(
+        run_json(&scratch, &["search", "recent"])["recent"],
+        json!([])
+    );
+}
+
+#[test]
+fn export_json_plans_writes_and_exits_by_what_is_left_out() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let ids = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let ids = ws.asset_ids();
+        ws.set_hidden(&ids[1], true).expect("hide it");
+        ids
+    };
+    let out = scratch.0.join("export");
+    let archive = ["--preset", "archive", "--out", path(&out)];
+
+    let dry = run_json(
+        &scratch,
+        &[&["export", "run", "--dry-run"], &archive[..]].concat(),
+    );
+    assert_eq!(dry["parts"][0]["name"], "capsule-export.zip");
+    assert_eq!(dry["files"], 3);
+    assert_eq!(dry["parts"][0]["entries"][1]["role"], "xmp");
+    assert!(!out.exists(), "a dry run writes nothing");
+
+    let report = run_json(&scratch, &[&["export", "run"], &archive[..]].concat());
+    assert_eq!(
+        (&report["finished"], &report["files"]),
+        (&json!(true), &json!(3))
+    );
+    assert!(out.join("capsule-export.zip").is_file());
+
+    // One file needs no archive.
+    let single = scratch.0.join("single");
+    run_json(&scratch, &["export", "run", "--out", path(&single)]);
+    assert!(single.join("SHA256SUMS").is_file());
+
+    let library = scratch.library();
+    let hidden = ids[1].to_string();
+    let refused = scratch.0.join("refused");
+    let args = [
+        "export",
+        "run",
+        "--asset",
+        &hidden,
+        "--asset",
+        &ids[0].to_string(),
+        "--out",
+        path(&refused),
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let done = spawn(&scratch, &args, "off");
+    assert_eq!(done.status.code(), Some(8), "part of it was left out");
+    let report: Value = serde_json::from_slice(&done.stdout).expect("one JSON document");
+    assert_eq!(
+        report["refused"],
+        json!([{"asset": hidden, "reason": "hidden"}])
+    );
+    assert_eq!(report["files"], 1);
+}
+
+#[test]
+fn export_json_lists_resumes_and_cancels_a_cut_off_run() {
+    use std::ops::ControlFlow;
+
+    use capsule_library::export::{ExportOptions, OriginalsHere, Selection};
+
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let cut_off = |name: &str| {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let languages = capsule_library::places::Languages::new(["en"]).expect("a language");
+        let places = capsule_library::lifecycle::Places {
+            finder: &(),
+            languages: &languages,
+        };
+        let options = ExportOptions::share(Selection::Library);
+        let plan = ws
+            .plan_export(options, scratch.0.join(name), places)
+            .expect("plan it");
+        let report = ws.export(&plan, &mut OriginalsHere, &mut |_| ControlFlow::Break(()));
+        assert!(!report.expect("stop it").finished);
+        plan.id.to_string()
+    };
+    let (first, second) = (cut_off("first"), cut_off("second"));
+    let list = |scratch: &Scratch| run_json(scratch, &["export", "list"])["jobs"].clone();
+    let jobs = list(&scratch);
+    assert_eq!(jobs[0]["id"], first.as_str());
+    assert_eq!(
+        (&jobs[1]["files"], &jobs[1]["finished"]),
+        (&json!(2), &json!(0))
+    );
+    let report = run_json(&scratch, &["export", "resume", &first]);
+    assert_eq!(report["finished"], true);
+    assert!(scratch.0.join("first/capsule-export.zip").is_file());
+    let cancelled = run_json(&scratch, &["export", "cancel", &second]);
+    assert_eq!(cancelled["cancelled"], second.as_str());
+    assert_eq!(list(&scratch), json!([]));
+}
+
+#[test]
+fn export_json_of_an_impossible_option_is_a_usage_error() {
+    let scratch = Scratch::new();
+    for extra in [
+        &["--long-edge", "640"][..],
+        &["--split", "0GB"],
+        &["--search", "a", "--from", "2024-01-01"],
+        &["--as", "heic"],
+    ] {
+        let args = [
+            &["export", "run", "--library", "lib", "--out", "o", "--json"],
+            extra,
+        ]
+        .concat();
+        let done = spawn(&scratch, &args, "off");
+        assert_eq!(done.status.code(), Some(2), "{extra:?}");
+        assert!(done.stdout.is_empty());
+    }
+}
+
+/// `capsule doctor --json` over the scratch library: its exit status and its document.
+fn doctor(scratch: &Scratch, extra: &[&str]) -> (Option<i32>, Value) {
+    let library = scratch.library();
+    let mut args = vec!["doctor", "--library", path(&library)];
+    args.extend(["--passphrase-stdin", "--json"]);
+    args.extend(extra);
+    let out = spawn(scratch, &args, "off");
+    let document: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("a document: {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(document["schema"], 1);
+    (out.status.code(), document)
+}
+
+/// The original of the one asset under `media`.
+fn original_under(media: &Path) -> std::path::PathBuf {
+    let mut directories = vec![media.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).expect("a readable directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "jpg") {
+                return path;
+            }
+        }
+    }
+    panic!("no original under {}", media.display());
+}
+
+#[test]
+fn doctor_json_exits_by_what_it_found_and_names_no_file() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+
+    let (code, report) = doctor(&scratch, &["--deep"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["complete"], true);
+    let status = |report: &Value, name: &str| {
+        let checks = report["checks"].as_array().expect("the checks").clone();
+        let check = checks.into_iter().find(|check| check["name"] == name);
+        check.unwrap_or_else(|| panic!("{name}: {report:#}"))["status"].clone()
+    };
+    assert_eq!(status(&report, "account"), "not_applicable");
+
+    // Nothing was found, and nothing says that the original is sound.
+    let (code, report) = doctor(&scratch, &["--deep", "--budget", "1"]);
+    assert_eq!(code, Some(3), "{report:#}");
+    assert_eq!(report["complete"], false);
+    assert_eq!(status(&report, "library"), "cut_short");
+
+    let original = original_under(&scratch.library().join("media"));
+    std::fs::write(&original, b"rot").expect("damage it");
+    let (code, report) = doctor(&scratch, &[]);
+    assert_eq!(
+        code,
+        Some(0),
+        "the cheap check reads no original: {report:#}"
+    );
+    let (code, report) = doctor(&scratch, &["--deep"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    let found = &report["findings"][0];
+    assert_eq!(found["code"], "original_corrupt");
+    assert_eq!(found["class"], "at_risk");
+    assert_eq!(found["subject"], asset.as_str());
+    assert_eq!(found["command"], "capsule library check --content --repair");
+    assert!(!report.to_string().contains(".jpg"), "{report:#}");
+    assert_eq!(std::fs::read(&original).expect("still there"), b"rot");
+
+    // Neither of these says anything about a library.
+    let nowhere = scratch.0.join("nowhere");
+    for args in [
+        vec!["doctor", "--library", path(&nowhere), "--passphrase-stdin"],
+        vec!["doctor", "--library", path(&nowhere), "--budget", "1"],
+    ] {
+        let out = spawn(&scratch, &args, "off");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+/// A join code and what was searched for stay out of the log, whatever level it was kept at. The
+/// links' secrets are covered against a real server, in `with_server/drops.rs`.
+#[test]
+fn a_trace_of_a_command_names_it_without_its_arguments() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let library = path(&library);
+    let typed = "zanzibar-7QX2";
+    let share = format!("http://127.0.0.1:9/s/{}#{typed}", "0".repeat(32));
+    for (named, args) in [
+        (
+            "device join",
+            vec!["device", "join", typed, "--library", library, "--json"],
+        ),
+        (
+            "search query",
+            vec!["search", "query", typed, "--library", library, "--json"],
+        ),
+        ("share open", vec!["share", "open", &share, "--json"]),
+        ("share revoke", vec!["share", "revoke", &share, "--json"]),
+        (
+            "drop link revoke",
+            vec!["drop", "link", "revoke", &share, "--json"],
+        ),
+    ] {
+        let out = spawn(&scratch, &args, "trace");
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(log.contains(named), "{named} is traced: {log}");
+        assert!(!log.contains(typed), "{named}: {log}");
+    }
 }

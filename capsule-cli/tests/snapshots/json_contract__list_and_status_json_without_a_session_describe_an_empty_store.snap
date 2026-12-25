@@ -1,0 +1,12 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"list\", \"--json\"])"
+---
+status: 0
+--- stdout ---
+{
+  "assets": [],
+  "schema": 1,
+  "unverified": []
+}
+--- stderr ---

@@ -7,6 +7,7 @@ pub(crate) mod key_pins;
 #[allow(clippy::module_inception)]
 pub(crate) mod library;
 pub(crate) mod lock;
+pub(crate) mod moderation_evidence;
 pub(crate) mod open;
 pub(crate) mod paths;
 pub(crate) mod rebuild;
@@ -32,16 +33,20 @@ pub use key_pins::{
     restore_attestation_key_pins, trust_attestation_key,
 };
 pub use library::Library;
+pub use moderation_evidence::{
+    ModerationEvidenceError, keep_moderation_record, load_moderation_evidence,
+    moderation_evidence_path,
+};
 pub use open::open_library;
 pub use paths::{
-    ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path, receipts_path,
-    sidecar_path, thumbnail_path, tmp_path, transcode_h264_path, transcode_live_path, trash_path,
-    uuid_shard,
+    ThumbnailSize, attestations_path, media_dir, media_path, meta_cache_path,
+    provisional_thumbnail_path, receipts_path, sidecar_path, thumbnail_path, tmp_path,
+    transcode_h264_path, transcode_live_path, trash_path, uuid_shard,
 };
 pub use rebuild::rebuild_index;
 pub use receipts::{
     CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, ReceiptRejection, ReceiptStoreError,
-    append_receipt, load_receipts, verify_receipt,
+    append_receipt, authenticate_receipt, load_receipts, verify_receipt,
 };
 pub use space::{available_bytes, largest_asset_fits, streaming_recommended};
 pub use storage_verify::{

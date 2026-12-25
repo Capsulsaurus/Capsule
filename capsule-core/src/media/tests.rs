@@ -34,8 +34,8 @@ use rawshift_image::formats::export::{
 use uuid::Uuid;
 
 use super::decode::{
-    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_guarded,
-    embedded_preview_within, extract_embedded_preview, probe_raw, standard_error,
+    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_frame,
+    decode_guarded, embedded_preview_within, extract_embedded_preview, probe_raw, standard_error,
 };
 #[cfg(feature = "media-linked-codecs")]
 use super::derivative::jxl_distance;
@@ -664,6 +664,80 @@ fn png_alpha_is_flattened_to_opaque() {
         .decode(&png, "png")
         .expect("RGBA PNG decodes");
     assert_eq!(decoded.image.rgba, vec![0, 0, 0, 255], "alpha is dropped");
+}
+
+/// A 2x1 PNG of 16-bit samples, stored.
+fn deep_png(samples: [u16; 6]) -> Vec<u8> {
+    let mut raw = vec![0u8]; // filter 0
+    raw.extend(samples.iter().flat_map(|sample| sample.to_be_bytes()));
+    let mut zlib = vec![0x78, 0x01, 0x01];
+    zlib.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+    zlib.extend_from_slice(&(!(raw.len() as u16)).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut ihdr = [2u32.to_be_bytes(), 1u32.to_be_bytes()].concat();
+    ihdr.extend_from_slice(&[16, 2, 0, 0, 0]);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(png_chunk(b"IHDR", &ihdr));
+    png.extend(png_chunk(b"IDAT", &zlib));
+    png.extend(png_chunk(b"IEND", &[]));
+    png
+}
+
+/// A frame keeps every bit of a 16-bit source, which the 8-bit image drops, and spreads an 8-bit
+/// source over the same range.
+#[test]
+fn a_frame_keeps_the_depth_the_file_holds() {
+    let samples = [0x1234, 0x1235, 0xFFFF, 0, 1, 0x8001];
+    let png = deep_png(samples);
+    let frame = decode_frame(&png, "png").expect("decode");
+    assert_eq!((frame.width, frame.height), (2, 1));
+    assert_eq!(frame.rgb, samples);
+    assert_eq!(frame.source_depth, Some(16));
+    assert!(frame.srgb_assumed);
+    let narrowed = RawshiftDecoder.decode(&png, "png").expect("decode");
+    assert_eq!(
+        narrowed.image.rgba,
+        [0x12, 0x12, 0xFF, 255, 0, 0, 0x80, 255]
+    );
+
+    let eight = gradient(8, 4);
+    let frame = decode_frame(&png_bytes(&eight), "png").expect("decode");
+    let spread: Vec<u16> = eight
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| [px[0], px[1], px[2]].map(|v| u16::from(v) * 257))
+        .collect();
+    assert_eq!(frame.rgb, spread);
+}
+
+/// A RAW frame is a rendering into sRGB, deeper than the 8-bit image of it, and passes the same
+/// gate as any input.
+#[test]
+fn a_raw_frame_is_a_rendering_into_srgb() {
+    let dng = dng_cfa(16, 16, &split_cfa(16, 16, 50_000, 5_000), |_| {});
+    let frame = decode_frame(&dng, "dng").expect("decode");
+    assert!(frame.format.is_raw() && !frame.srgb_assumed);
+    let image = RawshiftDecoder.decode(&dng, "dng").expect("decode").image;
+    let narrowed: Vec<u8> = frame.rgb.iter().map(|v| (v >> 8) as u8).collect();
+    let shown: Vec<u8> = image
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    assert_eq!(narrowed, shown);
+    assert!(
+        frame.rgb.iter().any(|v| v % 257 != 0),
+        "no more than 8 bits"
+    );
+    assert_eq!(
+        decode_frame(b"no picture", "txt"),
+        Err(MediaError::NotAStillImage)
+    );
 }
 
 /// A recognised format with no codec refuses **before** any decoder runs, and says which half
@@ -3804,9 +3878,9 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
     let original = png_bytes(&frame);
     let result = generate(&frame, &original);
 
-    // Only the thumbnail tier caps a long edge, so only it can be satisfied by the original. The
-    // preview tier (generated under `media-linked-codecs`) has no cap and is a lossy re-encode
-    // at source resolution whatever the source's size.
+    // The thumbnail tier caps the long edge in every build. The preview does only in the app
+    // build; with `media-linked-codecs` it is a lossy re-encode at source resolution whatever
+    // the source's size.
     let thumbnails: Vec<_> = result
         .generated
         .iter()
@@ -3843,14 +3917,14 @@ fn a_source_within_the_cap_signs_the_original_sentinel() {
         .filter(|d| d.tier == DerivativeTier::Preview)
         .map(|d| d.format)
         .collect();
-    if DerivativeTier::GENERATED.contains(&DerivativeTier::Preview) {
+    if cfg!(feature = "media-linked-codecs") {
         assert_eq!(
             previews,
             expected_encoded_formats(),
             "no sentinel for the preview"
         );
     } else {
-        assert!(previews.is_empty());
+        assert_eq!(previews, [DerivativeFormat::Original]);
     }
     assert_eq!(DerivativeFormat::Original.extension(), None);
 }
@@ -3927,7 +4001,8 @@ fn manifests_of_one_role_form_an_append_only_chain() {
 /// sequence.
 #[test]
 fn each_tier_starts_its_own_role_chain() {
-    let frame = gradient(512, 384);
+    // Over both caps, so that every build encodes both tiers.
+    let frame = gradient(3200, 64);
     let original = png_bytes(&frame);
     let (device, write_tier) = signers();
     let decoded = RawshiftDecoder.decode(&original, "png").expect("decode");
@@ -3972,7 +4047,7 @@ fn each_tier_starts_its_own_role_chain() {
         );
     }
 
-    // The preview tier keeps the source resolution; only the thumbnail caps a long edge.
+    // The preview keeps the source resolution where the JXL master is linked.
     let previewed = both
         .generated
         .iter()
@@ -3980,7 +4055,12 @@ fn each_tier_starts_its_own_role_chain() {
         .expect("a preview was generated");
     let probe = rawshift_image::formats::probe_standard_image(&previewed.bytes)
         .expect("the preview probes");
-    assert_eq!((probe.size.width, probe.size.height), (512, 384));
+    let expected = if cfg!(feature = "media-linked-codecs") {
+        (3200, 64)
+    } else {
+        (3072, 61)
+    };
+    assert_eq!((probe.size.width, probe.size.height), expected);
 }
 
 /// Two derivatives of one asset get **distinct** nonce prefixes, and therefore distinct keys and
@@ -4081,12 +4161,20 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
     )
     .expect("generation");
     // Every encoded derivative, in every format and tier this build produces — the AVIF variant
-    // and the preview included, not only the first JXL.
-    assert_eq!(
-        result.generated.len(),
-        DerivativeTier::GENERATED.len() * expected_encoded_formats().len()
-    );
-    for derivative in &result.generated {
+    // and the preview included, not only the first JXL. The app build's preview of so small a
+    // source is the sentinel, which has no bytes.
+    let encoded: Vec<_> = result
+        .generated
+        .iter()
+        .filter(|d| d.format != DerivativeFormat::Original)
+        .collect();
+    let expected = if cfg!(feature = "media-linked-codecs") {
+        4
+    } else {
+        1
+    };
+    assert_eq!(encoded.len(), expected);
+    for derivative in encoded {
         let (tier, format) = (derivative.tier, derivative.format);
         let bytes = &derivative.bytes;
         assert!(
@@ -4173,16 +4261,29 @@ fn the_closed_format_set_round_trips_and_admits_nothing_else() {
     assert!(!DerivativeFormat::WebP.is_encodable());
 }
 
-/// The preview tier is generated exactly when the JXL master codec is linked.
+/// Every build makes a preview. The app build, which encodes AVIF alone, holds it to 3072 px, and
+/// takes the original for one that is no larger.
 #[test]
-fn the_generated_tiers_follow_the_linked_codecs() {
-    if cfg!(feature = "media-linked-codecs") {
-        assert_eq!(
-            DerivativeTier::GENERATED,
-            &[DerivativeTier::Thumbnail, DerivativeTier::Preview]
-        );
-    } else {
-        assert_eq!(DerivativeTier::GENERATED, &[DerivativeTier::Thumbnail]);
+fn every_build_makes_a_preview() {
+    for (width, preview) in [(3200u32, 3072u32), (3072, 3072)] {
+        let frame = gradient(width, 64);
+        let result = generate(&frame, &png_bytes(&frame));
+        let previews: Vec<_> = result
+            .generated
+            .iter()
+            .filter(|d| d.tier == DerivativeTier::Preview)
+            .collect();
+        let formats: Vec<_> = previews.iter().map(|d| d.format).collect();
+        if cfg!(feature = "media-linked-codecs") {
+            assert_eq!(formats, [DerivativeFormat::Jxl, DerivativeFormat::Avif]);
+        } else if width > preview {
+            assert_eq!(formats, [DerivativeFormat::Avif]);
+            let probe = rawshift_image::formats::probe_standard_image(&previews[0].bytes)
+                .expect("the preview probes");
+            assert_eq!((probe.size.width, probe.size.height), (3072, 61));
+        } else {
+            assert_eq!(formats, [DerivativeFormat::Original]);
+        }
     }
 }
 
@@ -4596,4 +4697,59 @@ fn a_generator_is_outdated_only_when_this_build_lists_it() {
     assert_eq!(still_standing(&core), None);
     core.role = DerivativeRole::Embedding;
     assert_eq!(still_standing(&core), None);
+}
+
+/// AVIF alone goes to a decoder that is not Rust code, so it alone is kept from a stranger's file.
+#[test]
+fn only_avif_needs_the_platforms_decoder() {
+    assert!(StillFormat::Avif.needs_platform_decoder());
+    for format in SUPPORTED_STILL_FORMATS {
+        assert_eq!(
+            format.needs_platform_decoder(),
+            *format == StillFormat::Avif,
+            "{format}"
+        );
+    }
+}
+
+/// What the app build's preview costs, printed and never asserted: a machine under load is no
+/// judge. The frame is noisy on purpose, so an idle flat one does not flatter the encoder.
+///
+/// ```sh
+/// cargo test --release -p capsule-core --lib -- --ignored --nocapture measures_an_avif_preview
+/// ```
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measures_an_avif_preview() {
+    let mut frame = gradient(6000, 4000);
+    let mut state = 0x9E37_79B9_u32;
+    for sample in &mut frame.rgba {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *sample = sample.saturating_add((state >> 29) as u8);
+    }
+    let decoded = RawshiftDecoder
+        .decode(&jpeg_bytes(&frame, None), "jpg")
+        .expect("the source decodes");
+    for tiers in [
+        &[DerivativeTier::Thumbnail][..],
+        &[DerivativeTier::Thumbnail, DerivativeTier::Preview][..],
+    ] {
+        let device = HybridSigningKey::from_seed64(&[1; 64]);
+        let seal = sealer(Uuid::from_u128(0xBB));
+        let heads = no_prior_heads();
+        let ctx = context(&device, &device, &seal, &heads, Uuid::from_u128(0xBB));
+        let mut times = Vec::new();
+        let mut bytes = 0;
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let made = generate_still_derivatives(&decoded, tiers, &ctx).expect("generates");
+            times.push(started.elapsed());
+            bytes = made.generated.iter().map(|d| d.bytes.len()).sum();
+        }
+        times.sort_unstable();
+        println!(
+            "{tiers:?}: median {:?}, slowest {:?}, {bytes} bytes",
+            times[2], times[4]
+        );
+    }
 }

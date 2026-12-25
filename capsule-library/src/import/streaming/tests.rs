@@ -42,7 +42,7 @@ fn signed_workspace(dir: &Path) -> Workspace {
 /// Always accepts the upload — the connected steady state.
 struct OkUploader;
 impl AssetUploader for OkUploader {
-    fn upload(&self, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
         Ok(())
     }
 }
@@ -54,7 +54,7 @@ struct DisconnectOnNth {
     seen: Cell<u32>,
 }
 impl AssetUploader for DisconnectOnNth {
-    fn upload(&self, _: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, _: &StreamedImport) -> Result<(), UploadHalt> {
         let seen = self.seen.get() + 1;
         self.seen.set(seen);
         if seen == self.n {
@@ -112,6 +112,93 @@ fn write_sources(dir: &Path, n: usize) -> Vec<std::path::PathBuf> {
             p
         })
         .collect()
+}
+
+/// What a run had to keep is released by the next one: an original whose upload paused the window
+/// and one the gate kept are both listed, go only through the gate, and leave the list with it.
+/// An original imported the ordinary way is never on it.
+#[test]
+fn what_a_run_kept_is_released_by_the_next_and_nothing_else_is() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 3);
+    let mut ws = signed_workspace(lib.path());
+    let ordinary = ws.import_asset(ws.default_album_id(), &sources[0]).unwrap();
+    let config = ImportConfig::default();
+    let planned = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let refusing = MockVerifier {
+        durable: false,
+        receipt: true,
+    };
+    let report = execute_streaming(
+        &planned,
+        &mut ws,
+        StreamingOptions {
+            config: &config,
+            source: &SourceMetadataIndex::empty(),
+            uploader: &DisconnectOnNth {
+                n: 2,
+                seen: Cell::new(0),
+            },
+            verifier: &refusing,
+            headroom_margin: 0,
+            cancel: &CancellationToken::new(),
+        },
+        noop_event,
+    )
+    .unwrap();
+    assert_eq!(report.retained_count(), 2);
+    assert!(report.is_halted());
+
+    let left = ws.unreleased_streamed().unwrap();
+    assert_eq!(left.len(), 2);
+    assert!(!left.contains(&ordinary));
+    assert!(
+        !ws.release_streamed_original(&refusing, left[0])
+            .unwrap()
+            .is_release()
+    );
+    assert_eq!(ws.unreleased_streamed().unwrap(), left, "still listed");
+    assert!(ws.has_original(&left[0]));
+
+    let holding = MockVerifier {
+        durable: true,
+        receipt: true,
+    };
+    for id in &left {
+        assert!(
+            ws.release_streamed_original(&holding, *id)
+                .unwrap()
+                .is_release()
+        );
+        assert!(!ws.has_original(id));
+    }
+    assert!(ws.unreleased_streamed().unwrap().is_empty());
+    assert!(ws.has_original(&ordinary));
+}
+
+/// A process killed right after an import committed has listed it already, and one killed before
+/// leaves an entry that names nothing and goes.
+#[test]
+fn an_original_is_listed_before_its_import_commits() {
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 1);
+    let mut ws = signed_workspace(lib.path());
+    let album = ws.default_album_id();
+    let gone = src.path().join("gone.jpg");
+    let mut import = |path: &Path| ws.import_asset_streaming(album, path, false, None, None);
+    assert!(import(&gone).is_err());
+    let imported = import(&sources[0]).unwrap();
+    let list = crate::library::paths::streaming_dir(lib.path());
+    assert_eq!(fs::read_dir(&list).unwrap().count(), 2);
+    assert_eq!(ws.unreleased_streamed().unwrap(), [imported.asset_id]);
+    assert_eq!(fs::read_dir(&list).unwrap().count(), 1);
 }
 
 /// Streaming release gating (smoke): a `durable` verdict + verified receipt releases each
@@ -300,7 +387,7 @@ fn streaming_move_source_released_only_on_durable() {
 /// edited between its import and its release.
 struct EditsSourceDuringUpload;
 impl AssetUploader for EditsSourceDuringUpload {
-    fn upload(&self, imported: &StreamedImport) -> Result<(), UploadHalt> {
+    fn upload(&self, _: &mut Workspace, imported: &StreamedImport) -> Result<(), UploadHalt> {
         if let Some(src) = &imported.move_source {
             fs::write(src, b"edited while uploading").unwrap();
         }
@@ -611,6 +698,7 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
         },
     };
     SourceMetadataIndex::from_extracted(&ExtractedImport {
+        notes: Vec::new(),
         entries: vec![entry],
     })
 }

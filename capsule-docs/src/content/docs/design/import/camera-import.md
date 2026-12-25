@@ -98,7 +98,7 @@ D4. An import given no address takes the one camera found. With none or several 
 
 F1. `discover` lists each camera's name, host, address and port, within a window the user may set up to 60 seconds.
 
-F2. `import` receives into the staging root, reports everything the camera would not hand over, then runs the same import path as `capsule import`.
+F2. `import` receives into the staging root, reports everything the camera would not hand over, then runs the same import path as `capsule import`. When anything stayed on the camera the run ends as a partial one, so a script never takes it for a full copy.
 
 F3. `identity` shows the pairing identity, creating it on first use, and can rename it.
 
@@ -109,6 +109,7 @@ F4. Each has a `--json` form that prints one document. That of `import` holds th
 ## Validation
 
 - Integrity: `capsule-library/src/import/camera/tests.rs::staged_bytes_that_do_not_rehash_to_the_receipt_fail_the_object`, `capsule-library/src/import/camera/tests.rs::a_short_transfer_fails_the_object_and_leaves_nothing_staged`, `capsule-library/src/import/camera/tests.rs::a_partial_prefix_corrupted_since_its_checkpoint_restarts_the_object`.
+- The command: `capsule-cli/tests/camera_import.rs::an_object_the_camera_refuses_makes_the_import_a_partial_one`, `capsule-cli/tests/camera_import.rs::a_camera_that_is_lost_or_absent_is_unreachable`.
 - Identity and loss: `capsule-library/src/import/camera/tests.rs::a_new_object_under_a_staged_name_is_received_beside_the_old_one`, `capsule-library/src/import/camera/tests.rs::a_refused_object_is_a_failure_and_the_run_continues`, `capsule-library/src/import/camera/staging/tests.rs::hostile_names_fall_back_to_the_handle`.
 - Session and discovery: `ptpip-rs/src/session/tests.rs::probe_during_a_transaction_is_answered`, `capsule-cli/src/camera_discovery/tests.rs::an_import_never_guesses_between_cameras`, `capsule-cli/src/camera_pairing/tests.rs::a_corrupt_file_is_an_error_never_a_fresh_identity`.
 - End to end against a scripted camera: `capsule-cli/tests/camera_import.rs::a_camera_is_imported_under_a_stable_identity_and_a_second_run_fetches_nothing`.

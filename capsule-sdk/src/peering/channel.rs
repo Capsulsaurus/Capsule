@@ -72,7 +72,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, HybridSignature, HybridVerifyingKey, Signer,
 };
@@ -94,6 +93,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use super::PeeringError;
+use super::contents::Contents;
 use super::delegation::{DelegationError, HandOffAck};
 use super::delta::{MAX_OFFER_PAGE_BYTES, MAX_OFFER_PAGES, Offer, decode_offer_page};
 use super::session::{DirectoryVersions, HandshakeLimiter, PeerSession, TrustSource};
@@ -1218,11 +1218,16 @@ fn is_address(address: &str) -> bool {
 
 // ── Serving ───────────────────────────────────────────────────────────────────
 
+/// An offered artifact's own file failed.
+fn unreadable(error: std::io::Error) -> PeeringError {
+    PeeringError::Io(format!("read an offered artifact: {error}"))
+}
+
 /// The artifacts one serving session offers, each under the content address this device
 /// computed over its bytes.
 #[derive(Default)]
 pub struct Offering {
-    artifacts: BTreeMap<String, Bytes>,
+    artifacts: BTreeMap<String, Contents>,
     /// Test-only: sever the channel once this many data bytes have been sent.
     #[cfg(test)]
     pub(crate) sever_after: Option<u64>,
@@ -1241,34 +1246,33 @@ impl Offering {
         Self::default()
     }
 
-    /// Offer `bytes`, returning the content address it is served under. The offering shares
-    /// `bytes` rather than copying them: a `Vec<u8>` converts without a copy, and a [`Bytes`]
-    /// the caller keeps is the same allocation.
+    /// Offer an artifact, returning the content address it is served under. The offering shares it
+    /// and never copies it, and one in a file is read as it is served.
     ///
     /// # Errors
     ///
     /// [`PeeringError::Codec`] past [`MAX_LISTING`] artifacts or for an artifact over
-    /// [`MAX_ARTIFACT_LEN`].
-    pub fn offer(&mut self, bytes: impl Into<Bytes>) -> Result<String, PeeringError> {
-        let bytes = bytes.into();
-        if bytes.len() as u64 > MAX_ARTIFACT_LEN {
+    /// [`MAX_ARTIFACT_LEN`], and [`PeeringError::Io`] when it cannot be read.
+    pub fn offer(&mut self, artifact: impl Into<Contents>) -> Result<String, PeeringError> {
+        let artifact = artifact.into();
+        if artifact.len() > MAX_ARTIFACT_LEN {
             return Err(PeeringError::Codec(
                 "an artifact exceeds the offer ceiling".into(),
             ));
         }
-        let address = super::transfer::artifact_address(&bytes);
+        let address = artifact.hash().map_err(unreadable)?.to_hex();
         if !self.artifacts.contains_key(&address) && self.artifacts.len() >= MAX_LISTING {
             return Err(PeeringError::Codec(format!(
                 "an offering lists at most {MAX_LISTING} artifacts"
             )));
         }
-        self.artifacts.insert(address.clone(), bytes);
+        self.artifacts.insert(address.clone(), artifact);
         Ok(address)
     }
 
     /// Test-only: the bytes served under `address`.
     #[cfg(test)]
-    pub(crate) fn served(&self, address: &str) -> Option<&Bytes> {
+    pub(crate) fn served(&self, address: &str) -> Option<&Contents> {
         self.artifacts.get(address)
     }
 
@@ -1285,7 +1289,7 @@ impl Offering {
             .iter()
             .map(|(address, bytes)| Offered {
                 address: address.clone(),
-                len: bytes.len() as u64,
+                len: bytes.len(),
             })
             .collect()
     }
@@ -1299,7 +1303,7 @@ impl Offering {
             .artifacts
             .iter()
             .filter(|(address, _)| !acks.iter().any(|ack| &ack.hand_off == *address))
-            .map(|(_, bytes)| bytes.len() as u64)
+            .map(|(_, bytes)| bytes.len())
             .max()
             .unwrap_or(0);
         io_timeout.saturating_add(Duration::from_millis(
@@ -1414,7 +1418,7 @@ where
                     refuse(channel, "not_offered", "the artifact is not offered").await;
                     continue;
                 };
-                let total = bytes.len() as u64;
+                let total = bytes.len();
                 if start > total {
                     refuse(
                         channel,
@@ -1428,13 +1432,11 @@ where
                     .unwrap_or(MAX_RANGE)
                     .min(MAX_RANGE)
                     .min(total - start);
+                let range = usize::try_from(len)
+                    .map_err(|_| PeeringError::Codec("range exceeds usize".into()))?;
+                let range = bytes.read(start, range).map_err(unreadable)?;
                 channel.send(&Message::RangeReply { len }).await?;
-                let from = usize::try_from(start)
-                    .map_err(|_| PeeringError::Codec("range start exceeds usize".into()))?;
-                let to = from
-                    + usize::try_from(len)
-                        .map_err(|_| PeeringError::Codec("range exceeds usize".into()))?;
-                for frame in bytes[from..to].chunks(MAX_DATA_FRAME) {
+                for frame in range.chunks(MAX_DATA_FRAME) {
                     #[cfg(test)]
                     if let Some(limit) = offering.sever_after
                         && sent_data + frame.len() as u64 > limit

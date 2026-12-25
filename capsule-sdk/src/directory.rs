@@ -35,6 +35,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::account_revocation::AccountRevocation;
 use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_i18n::error_codes;
@@ -69,6 +70,9 @@ pub enum DirectoryError {
     /// the anti-rollback rule). Re-fetch, re-key, and re-publish at a higher version.
     #[error("device directory version does not advance the published one")]
     VersionConflict,
+    /// The account's owner ended it (`410`). It takes no directory any more.
+    #[error("this account was ended by its owner")]
+    AccountEnded,
     /// No directory has been published for the requested user (`404`).
     #[error("no device directory published for this user")]
     NotPublished,
@@ -97,6 +101,7 @@ impl DirectoryError {
         match self {
             Self::Malformed => Some(error_codes::DIRECTORY_MALFORMED),
             Self::IdentityMismatch => Some(error_codes::DIRECTORY_IDENTITY_MISMATCH),
+            Self::AccountEnded => Some(error_codes::DIRECTORY_ACCOUNT_ENDED),
             Self::VersionConflict => Some(error_codes::DIRECTORY_VERSION_CONFLICT),
             Self::UntrustedSignature => Some(error_codes::DIRECTORY_UNTRUSTED_SIGNATURE),
             _ => None,
@@ -169,6 +174,74 @@ impl DirectoryClient {
             "device directory published"
         );
         Ok(wire.directory_version)
+    }
+
+    /// End the signed-in account for good with `certificate`.
+    #[instrument(skip_all)]
+    pub async fn revoke_account(
+        &self,
+        certificate: &AccountRevocation,
+    ) -> Result<(), DirectoryError> {
+        let bytes = capsule_core::cbor::to_canonical_vec(certificate)
+            .map_err(|e| DirectoryError::Codec(e.to_string()))?;
+        let body = rest::types::RevokeAccountRequest {
+            certificate: BASE64.encode(bytes),
+        };
+        let answer = self
+            .caller
+            .call(|client| {
+                let params = rest::RevokeAccountParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                };
+                let body = body.clone();
+                async move { client.revoke_account(params, body).await }
+            })
+            .await;
+        match answer {
+            Ok(_) => {
+                tracing::warn!("the account is ended");
+                Ok(())
+            }
+            Err(Failed::Refused(refusal)) => Err(publish_status_error(refusal.status)),
+            Err(other) => Err(other.into_auth(ENDPOINT).into()),
+        }
+    }
+
+    /// The certificate that ended the account `user_id`, or `None` when the server has none.
+    ///
+    /// Unverified: hand it to
+    /// [`Workspace::note_revocation`](capsule_library::lifecycle::Workspace::note_revocation),
+    /// which holds the key it must be signed under. That the server names none is no proof that
+    /// there is none.
+    #[instrument(skip_all, fields(user_id = %user_id))]
+    pub async fn account_revocation(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<AccountRevocation>, DirectoryError> {
+        let answer = self
+            .caller
+            .call(|client| async move {
+                client
+                    .account_revocation(user_id.hyphenated().to_string())
+                    .await
+            })
+            .await;
+        let wire = match answer {
+            Ok(answer) => answer.into_inner(),
+            Err(Failed::Refused(refusal)) if refusal.status == 404 => return Ok(None),
+            Err(Failed::Refused(refusal)) => {
+                return Err(DirectoryError::Unexpected {
+                    status: refusal.status,
+                });
+            }
+            Err(other) => return Err(other.into_auth(ENDPOINT).into()),
+        };
+        let bytes = BASE64
+            .decode(wire.certificate.trim())
+            .map_err(|e| DirectoryError::Codec(e.to_string()))?;
+        capsule_core::cbor::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| DirectoryError::Codec(e.to_string()))
     }
 
     /// Fetch `user_id`'s signed device directory and **verify it under `pinned_user_ik`** before
@@ -284,6 +357,7 @@ fn publish_status_error(status: u16) -> DirectoryError {
         400 => DirectoryError::Malformed,
         403 => DirectoryError::IdentityMismatch,
         409 => DirectoryError::VersionConflict,
+        410 => DirectoryError::AccountEnded,
         other => DirectoryError::Unexpected { status: other },
     }
 }

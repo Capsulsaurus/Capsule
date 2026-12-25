@@ -68,6 +68,12 @@ pub mod error_codes {
     /// `error.album.upgrade_proposer`
     pub const ALBUM_UPGRADE_PROPOSER: &str = "error.album.upgrade_proposer";
 
+    /// `error.auth.account_id_used`
+    pub const AUTH_ACCOUNT_ID_USED: &str = "error.auth.account_id_used";
+
+    /// `error.auth.account_in_use`
+    pub const AUTH_ACCOUNT_IN_USE: &str = "error.auth.account_in_use";
+
     /// `error.auth.at_capacity`
     pub const AUTH_AT_CAPACITY: &str = "error.auth.at_capacity";
 
@@ -143,6 +149,9 @@ pub mod error_codes {
     /// `error.auth.registration_invalid`
     pub const AUTH_REGISTRATION_INVALID: &str = "error.auth.registration_invalid";
 
+    /// `error.auth.registration_proof_invalid`
+    pub const AUTH_REGISTRATION_PROOF_INVALID: &str = "error.auth.registration_proof_invalid";
+
     /// `error.auth.revoke_proof_invalid`
     pub const AUTH_REVOKE_PROOF_INVALID: &str = "error.auth.revoke_proof_invalid";
 
@@ -197,6 +206,9 @@ pub mod error_codes {
     /// `error.client.unexpected`
     pub const CLIENT_UNEXPECTED: &str = "error.client.unexpected";
 
+    /// `error.directory.account_ended`
+    pub const DIRECTORY_ACCOUNT_ENDED: &str = "error.directory.account_ended";
+
     /// `error.directory.identity_mismatch`
     pub const DIRECTORY_IDENTITY_MISMATCH: &str = "error.directory.identity_mismatch";
 
@@ -205,6 +217,9 @@ pub mod error_codes {
 
     /// `error.directory.not_published`
     pub const DIRECTORY_NOT_PUBLISHED: &str = "error.directory.not_published";
+
+    /// `error.directory.recovery_mismatch`
+    pub const DIRECTORY_RECOVERY_MISMATCH: &str = "error.directory.recovery_mismatch";
 
     /// `error.directory.unavailable`
     pub const DIRECTORY_UNAVAILABLE: &str = "error.directory.unavailable";
@@ -284,6 +299,9 @@ pub mod error_codes {
     /// `error.escrow.album_keys_full`
     pub const ESCROW_ALBUM_KEYS_FULL: &str = "error.escrow.album_keys_full";
 
+    /// `error.escrow.generation_conflict`
+    pub const ESCROW_GENERATION_CONFLICT: &str = "error.escrow.generation_conflict";
+
     /// `error.escrow.identity_not_stored`
     pub const ESCROW_IDENTITY_NOT_STORED: &str = "error.escrow.identity_not_stored";
 
@@ -292,6 +310,9 @@ pub mod error_codes {
 
     /// `error.escrow.not_stored`
     pub const ESCROW_NOT_STORED: &str = "error.escrow.not_stored";
+
+    /// `error.escrow.proof_invalid`
+    pub const ESCROW_PROOF_INVALID: &str = "error.escrow.proof_invalid";
 
     /// `error.escrow.unavailable`
     pub const ESCROW_UNAVAILABLE: &str = "error.escrow.unavailable";
@@ -358,6 +379,12 @@ pub mod error_codes {
 
     /// `error.moderation.account_suspended`
     pub const MODERATION_ACCOUNT_SUSPENDED: &str = "error.moderation.account_suspended";
+
+    /// `error.moderation.block_list_full`
+    pub const MODERATION_BLOCK_LIST_FULL: &str = "error.moderation.block_list_full";
+
+    /// `error.moderation.member_blocked`
+    pub const MODERATION_MEMBER_BLOCKED: &str = "error.moderation.member_blocked";
 
     /// `error.moderation.report_at_capacity`
     pub const MODERATION_REPORT_AT_CAPACITY: &str = "error.moderation.report_at_capacity";
@@ -544,6 +571,15 @@ pub mod error_codes {
 
     /// `error.upload.forbidden`
     pub const UPLOAD_FORBIDDEN: &str = "error.upload.forbidden";
+
+    /// `error.upload.handoff_closed`
+    pub const UPLOAD_HANDOFF_CLOSED: &str = "error.upload.handoff_closed";
+
+    /// `error.upload.handoff_invalid`
+    pub const UPLOAD_HANDOFF_INVALID: &str = "error.upload.handoff_invalid";
+
+    /// `error.upload.handoff_not_found`
+    pub const UPLOAD_HANDOFF_NOT_FOUND: &str = "error.upload.handoff_not_found";
 
     /// `error.upload.invalid_action`
     pub const UPLOAD_INVALID_ACTION: &str = "error.upload.invalid_action";

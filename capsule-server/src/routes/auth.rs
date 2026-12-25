@@ -46,6 +46,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::registration::RegistrationProof;
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use kynos::response::status::NoContent;
@@ -61,6 +62,7 @@ use crate::auth::{
 };
 use crate::client_addr::ClientAddr;
 use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
+use crate::discovery::DiscoveryContext;
 use crate::problem::RetryAfterHeader;
 use crate::store::{
     ChallengeToken, LineageId, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
@@ -86,7 +88,8 @@ const MAX_COHORT_HASH_LEN: usize = 128;
 
 /// The `POST /v1/auth/register` body.
 ///
-/// Deliberately the *smallest* thing that can create an account: an address and a password. No
+/// Deliberately the *smallest* thing that can create an account: an address, a password, and the
+/// identity key the account is anchored to with the proof that the registrant holds it. No
 /// display name, no profile, no invitation code — every one of those would be a field the server
 /// stores about a person, and this server's whole posture is that it stores as little as it can.
 #[derive(Schema, Serialize, Deserialize, Clone)]
@@ -102,6 +105,18 @@ pub struct RegisterRequest {
     /// to the credential verifier. Hashed by the registry adapter and never retained, logged, or
     /// echoed.
     pub password: String,
+
+    /// The public half of the account's user identity key, base64.
+    ///
+    /// It becomes the account's anchor: every device directory the account publishes, and every
+    /// global sign-out, verifies under it.
+    #[schema(max_length = 8192)]
+    pub identity_key: String,
+
+    /// The identity key's signature over `email` and the `server_id` this server publishes in
+    /// `/.well-known/capsule/server-info`, base64. One that does not verify creates nothing.
+    #[schema(max_length = 8192)]
+    pub identity_proof: String,
 }
 
 impl fmt::Debug for RegisterRequest {
@@ -111,7 +126,7 @@ impl fmt::Debug for RegisterRequest {
         f.debug_struct("RegisterRequest")
             .field("email", &self.email)
             .field("password", &"<redacted>")
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -202,6 +217,14 @@ impl RegisterRejection {
         Self::Unavailable {
             retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
+        }
+    }
+
+    /// The identity key could not be read, or did not sign for this address at this server.
+    fn unproven() -> Self {
+        Self::Invalid {
+            detail: "the identity key did not sign for this address at this server".to_owned(),
+            code: error_codes::AUTH_REGISTRATION_PROOF_INVALID.into(),
         }
     }
 
@@ -575,6 +598,16 @@ impl LogoutRejection {
 // Operations
 // ===========================================================================================
 
+/// The identity key and proof a registration carries, if both can be read.
+fn registration_proof(request: &RegisterRequest) -> Option<RegistrationProof> {
+    let decode = |text: &str| BASE64.decode(text).ok();
+    RegistrationProof::from_bytes(
+        &decode(&request.identity_key)?,
+        &decode(&request.identity_proof)?,
+    )
+    .ok()
+}
+
 /// Create an account, and open its first session.
 ///
 /// # Why it signs you in
@@ -616,6 +649,7 @@ pub async fn register_user(
     Inject(auth): Inject<AuthContext>,
     Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(discovery): Inject<DiscoveryContext>,
     client: ClientAddr,
     Json(request): Json<RegisterRequest>,
 ) -> Result<Json<TokenResponse>, RegisterRejection> {
@@ -643,13 +677,29 @@ pub async fn register_user(
         )));
     }
 
+    // Before the hash, which is the expensive step, and before anything is written.
+    let proof = registration_proof(&request).ok_or_else(|| {
+        tracing::info!("a registration was refused: its identity key or proof cannot be read");
+        RegisterRejection::unproven()
+    })?;
+    if !proof.verify(discovery.info().server_id(), email) {
+        tracing::info!("a registration was refused: the identity key did not sign for it");
+        return Err(RegisterRejection::unproven());
+    }
+
     let now = auth.clock().now();
     // Minted here rather than by the adapter: the id is a fact about this server's clock, and
     // two adapters minting their own would be two id schemes.
     let user = crate::auth::new_user_id();
     let user = match auth
         .registry()
-        .create(email, &request.password, &user, now)
+        .create(
+            email,
+            &request.password,
+            &user,
+            &proof.identity_key.to_bytes(),
+            now,
+        )
         .await
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, "the account registry could not create an account");
@@ -1005,7 +1055,7 @@ const REFRESH_RETRY_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_se
 /// sliding window, clipped to the lineage's hard cap. A token that outlived its record would
 /// verify and then fail, and one that died before it would sign out a device the design says is
 /// still signed in.
-fn refresh_lifetime(
+pub(super) fn refresh_lifetime(
     auth: &AuthContext,
     record: &SessionRecord,
     now: jiff::Timestamp,
@@ -1720,7 +1770,7 @@ impl RevokeAllRejection {
 ///
 /// UUIDv7, per the Identifiers rule: a session id is a new id, and its creation time is not a
 /// secret — the record carries `created_at` in the clear beside it.
-fn new_session_id() -> SessionId {
+pub(super) fn new_session_id() -> SessionId {
     SessionId::new(Uuid::now_v7().to_string())
 }
 

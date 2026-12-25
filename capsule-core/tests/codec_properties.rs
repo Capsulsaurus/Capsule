@@ -37,8 +37,8 @@ use capsule_core::lqip::Lqip;
 use capsule_core::media::{Decoder, RawshiftDecoder, StillFormat};
 use capsule_core::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::{
-    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, DocError, Regions, SIDECAR_SCHEMA_V1, STACK_DOC_SCHEMA_V1,
-    SidecarV1, StackDocV1,
+    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, CopiedFrom, DocError, Regions, SIDECAR_SCHEMA_V1,
+    STACK_DOC_SCHEMA_V1, SidecarV1, StackDocV1,
 };
 use ciborium::value::{Integer, Value};
 use proptest::prelude::*;
@@ -65,6 +65,7 @@ fn listed(key: &HybridSigningKey) -> DeviceDirectory {
             revoked_at: None,
             unknown: BTreeMap::new(),
         }],
+        recovery: None,
         unknown: BTreeMap::new(),
     }
     .sign(key)
@@ -242,6 +243,11 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             regions: Regions::new(),
             cull: Lww::new(),
             hidden: Lww::new(),
+            copied_from: (hash[0] % 2 == 0).then(|| CopiedFrom {
+                link: Uuid::from_u128(0x11),
+                taken: [Hash32(hash), Hash32([1; 32])].into(),
+                unknown: Default::default(),
+            }),
             camera_id: None,
             capture_settings: None,
             media_subtype: None,

@@ -13,6 +13,7 @@ use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord
 use capsule_core::sidecar::Fork;
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
 
+use super::provenance::Deletion;
 use super::sync_apply::{Adoption, RemoteAssetFacts, RemoteHead, SyncApplyOutcome, too_deep};
 use super::{LifecycleError, Result, StackPlacement, Workspace, asset_is_deleted};
 
@@ -24,7 +25,7 @@ struct Accepted {
     /// Whether this device had signed any record past the last shared one.
     had_own: bool,
     /// This device's last delete or restore past the last shared record.
-    trashing: Option<(Action, Option<String>)>,
+    trashing: Option<(Action, Option<Deletion>)>,
 }
 
 impl Workspace {
@@ -126,7 +127,13 @@ impl Workspace {
             .rev()
             .map(|r| &r.manifest.core)
             .find(|core| matches!(core.action, Action::Delete | Action::TrashRestore))
-            .map(|core| (core.action, core.retention_until.clone()));
+            .map(|core| {
+                let deletion = core.retention_until.clone().map(|until| Deletion {
+                    until,
+                    departed: core.departed,
+                });
+                (core.action, deletion)
+            });
         Ok(Some(Accepted {
             fork: Fork {
                 shared: held.chain.depth_of(shared - 1).unwrap_or(0),
@@ -181,10 +188,10 @@ impl Workspace {
             self.assets.insert(asset_id, next);
             signed += 1;
         }
-        if let Some((action, retention_until)) = trashing
+        if let Some((action, deletion)) = trashing
             && asset_is_deleted(&self.assets[&asset_id]) != (action == Action::Delete)
         {
-            let next = self.next_state(&asset_id, action, retention_until, |_, _| {})?;
+            let next = self.next_state(&asset_id, action, deletion, |_, _| {})?;
             self.assets.insert(asset_id, next);
             signed += 1;
         }

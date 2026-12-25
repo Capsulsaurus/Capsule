@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule उस एल्बम अपग्रेड अनुरोध को पढ़ नहीं सका।</string>
     <string name="error_album_upgrade_not_found">वह एल्बम आपका नहीं है, या मौजूद नहीं है।</string>
     <string name="error_album_upgrade_proposer">केवल इस खाते का कोई एडमिन डिवाइस ही एल्बम को अपग्रेड कर सकता है।</string>
+    <string name="error_auth_account_id_used">यह सर्वर उस लाइब्रेरी की खाता आईडी पहले ही इस्तेमाल कर चुका है, इसलिए उसे अपना नहीं सकता। आपकी लाइब्रेरी में कोई बदलाव नहीं हुआ।</string>
+    <string name="error_auth_account_in_use">यह खाता पहले से उपयोग में है, इसलिए आपकी लाइब्रेरी की आईडी नहीं ले सकता। इस लाइब्रेरी के लिए नया खाता बनाएँ।</string>
     <string name="error_auth_at_capacity">अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।</string>
     <string name="error_auth_credential_stale">फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।</string>
     <string name="error_auth_current_password_invalid">यह आपका वर्तमान पासवर्ड नहीं है।</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">बहुत अधिक प्रयास। कृपया प्रतीक्षा करें और फिर से प्रयास करें।</string>
     <string name="error_auth_registration_at_capacity">यह सर्वर अभी बहुत अधिक साइन-अप संभाल रहा है। कृपया थोड़ी देर बाद फिर से प्रयास करें।</string>
     <string name="error_auth_registration_invalid">उस ईमेल या पासवर्ड का उपयोग नहीं किया जा सकता। पासवर्ड में कम से कम 12 वर्ण होने चाहिए।</string>
+    <string name="error_auth_registration_proof_invalid">यह डिवाइस साबित नहीं कर सका कि उसके पास नए खाते की कुंजी है। सर्वर का पता जाँचें और फिर से कोशिश करें।</string>
     <string name="error_auth_revoke_proof_invalid">आपकी पहचान की पुष्टि नहीं हुई। किसी को भी लॉग आउट नहीं किया गया।</string>
     <string name="error_auth_revoke_proof_required">सभी डिवाइस से लॉग आउट करने के लिए अपनी खाता कुंजी से पुष्टि करें।</string>
     <string name="error_auth_session_expired">आपका सत्र समाप्त हो गया है। कृपया फिर से साइन इन करें।</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule उस फ़ोटो फ़ाइल तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।</string>
     <string name="error_client_unclassified">कुछ गड़बड़ हो गई।</string>
     <string name="error_client_unexpected">Capsule में एक अनपेक्षित समस्या आ गई।</string>
+    <string name="error_directory_account_ended">मालिक ने यह खाता समाप्त कर दिया है। इसमें अब कुछ नया नहीं जोड़ा जा सकता।</string>
     <string name="error_directory_identity_mismatch">यह डिवाइस सूची किसी दूसरी खाता कुंजी से हस्ताक्षरित है।</string>
     <string name="error_directory_malformed">डिवाइस सूची पढ़ी नहीं जा सकी।</string>
     <string name="error_directory_not_published">इस खाते ने अभी तक डिवाइस सूची प्रकाशित नहीं की है।</string>
+    <string name="error_directory_recovery_mismatch">इस डिवाइस के पास आपके खाते की मौजूदा रिकवरी कुंजी नहीं है। इसे सिंक करें और फिर से कोशिश करें।</string>
     <string name="error_directory_unavailable">Capsule डिवाइस सूची तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।</string>
     <string name="error_directory_unsupported_media_type">वह डिवाइस सूची पढ़ी नहीं जा सकी।</string>
     <string name="error_directory_untrusted_signature">इस खाते की डिवाइस सूची उस खाता कुंजी से हस्ताक्षरित नहीं है जिस पर यह डिवाइस भरोसा करता है।</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">डिवाइस जोड़ने के बहुत अधिक प्रयास। कृपया प्रतीक्षा करें और फिर से प्रयास करें।</string>
     <string name="error_enrollment_relay_malformed">डिवाइस-जोड़ने का अनुरोध पढ़ा नहीं जा सका।</string>
     <string name="error_escrow_album_keys_full">इस खाते के रिकवरी बैकअप में किसी और एल्बम की कुंजियों के लिए जगह नहीं है।</string>
+    <string name="error_escrow_generation_conflict">आपका रिकवरी बैकअप किसी दूसरे डिवाइस पर बदला गया। रीफ़्रेश करें और फिर से कोशिश करें।</string>
     <string name="error_escrow_identity_not_stored">इस खाते के रिकवरी बैकअप में इसकी पहचान कुंजी शामिल नहीं है, इसलिए इस डिवाइस को उसी खाते के रूप में रिकवर नहीं किया जा सकता। किसी ऐसे डिवाइस से रिकवरी फिर से सेट करें जहाँ इस खाते की लाइब्रेरी अब भी खुलती है, फिर नए रिकवरी सीक्रेट से रिकवर करें।</string>
     <string name="error_escrow_malformed">रिकवरी बैकअप सहेजा नहीं जा सका।</string>
     <string name="error_escrow_not_stored">इस खाते के लिए कोई रिकवरी बैकअप सहेजा नहीं गया है।</string>
+    <string name="error_escrow_proof_invalid">यह डिवाइस साबित नहीं कर सका कि वह आपका रिकवरी बैकअप बदल सकता है।</string>
     <string name="error_escrow_unavailable">Capsule रिकवरी बैकअप तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।</string>
     <string name="error_federation_album_not_found">वह एल्बम नहीं मिला।</string>
     <string name="error_federation_audience_mismatch">यह पहुँच अनुमति किसी अन्य एल्बम के लिए है।</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">आप अन्य सर्वरों के जितने साझा एल्बम फ़ॉलो कर सकते हैं, उस सीमा तक पहुँच गए हैं। दूसरा जोड़ने के लिए एक हटाएँ।</string>
     <string name="error_federation_unavailable">Capsule फ़ेडरेशन रिकॉर्ड तक नहीं पहुँच सका। कृपया फिर से प्रयास करें।</string>
     <string name="error_moderation_account_suspended">आपका खाता निलंबित है। बहाल होने तक आप अपलोड या साझा नहीं कर सकते।</string>
+    <string name="error_moderation_block_list_full">यह सर्वर जितने लोगों को ब्लॉक करने देता है, आप उतने पहले ही ब्लॉक कर चुके हैं। पहले किसी को अनब्लॉक करें।</string>
+    <string name="error_moderation_member_blocked">आप इस व्यक्ति के साथ साझा नहीं कर सकते क्योंकि आप में से एक ने दूसरे को ब्लॉक किया है।</string>
     <string name="error_moderation_report_at_capacity">यह सर्वर अभी बहुत अधिक रिपोर्ट संभाल रहा है। कृपया प्रतीक्षा करें और फिर से प्रयास करें।</string>
     <string name="error_moderation_report_malformed">वह रिपोर्ट मान्य नहीं है।</string>
     <string name="error_moderation_report_rate_limited">इस स्रोत से बहुत अधिक रिपोर्ट। कृपया प्रतीक्षा करें और फिर से प्रयास करें।</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">यह फ़ाइल सर्वर की आकार सीमा से अधिक है।</string>
     <string name="error_upload_finalize_in_progress">यह अपलोड पहले से ही अंतिम रूप दिया जा रहा है।</string>
     <string name="error_upload_forbidden">आपके पास इस अपलोड तक पहुँच नहीं है।</string>
+    <string name="error_upload_handoff_closed">यह डिवाइस अब इस आइटम को अपलोड नहीं कर रहा है।</string>
+    <string name="error_upload_handoff_invalid">हैंड-ऑफ़ पढ़ा नहीं जा सका।</string>
+    <string name="error_upload_handoff_not_found">ऐसा कोई हैंड-ऑफ़ नहीं है।</string>
     <string name="error_upload_invalid_action">यह परिवर्तन एक ऐसी क्रिया का उपयोग करता है जिसकी एल्बम अनुमति नहीं देता।</string>
     <string name="error_upload_invalid_hash">अपलोड का घोषित सामग्री हैश अमान्य है।</string>
     <string name="error_upload_invalid_size">अपलोड का घोषित आकार अमान्य है।</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">ट्रैश में मौजूद आइटम 30 दिनों के बाद स्थायी रूप से हटा दिए जाएँगे।</string>
     <string name="library_trash_empty">ट्रैश ख़ाली है</string>
     <string name="library_trash_empty_button">ट्रैश ख़ाली करें</string>
+    <string name="measure_length_feet">%s फ़ीट</string>
+    <string name="measure_length_kilometres">%s किमी</string>
+    <string name="measure_length_metres">%s मी</string>
+    <string name="measure_length_miles">%s मील</string>
     <string name="mfa_totp_code_label">सत्यापन कोड</string>
     <string name="mfa_totp_confirm">पुष्टि करें</string>
     <string name="mfa_totp_invalid_code">अमान्य कोड। कृपया फिर से प्रयास करें।</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">सोर्स कोड</string>
     <string name="nav_storage_usage">2 TB में से 15 GB उपयोग किया गया</string>
     <string name="nav_trash">ट्रैश</string>
+    <string name="network_ask_not_now">अभी नहीं</string>
+    <string name="network_ask_title_data_saver">डेटा सेवर चालू होने पर भी अपलोड करें?</string>
+    <string name="network_ask_title_metered">मोबाइल डेटा से अपलोड करें?</string>
+    <string name="network_ask_upload">अपलोड करें</string>
     <string name="no_data_available">कोई डेटा उपलब्ध नहीं</string>
     <string name="notification_channel_description">आपकी लाइब्रेरी से जुड़े ऐसे रिमाइंडर जिन पर आपका ध्यान चाहिए, जैसे पीछे छूट गया सिंक या बकाया रिकवरी जाँच।</string>
     <string name="notification_channel_name">लाइब्रेरी अलर्ट</string>
@@ -2361,6 +2381,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">%d फ़ाइल अपलोड करें</item>
         <item quantity="other">%d फ़ाइलें अपलोड करें</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d फ़ाइल, लगभग %2$s।</item>
+        <item quantity="other">%1$d फ़ाइलें, लगभग %2$s।</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d गेस्ट ड्रॉप आपकी समीक्षा की प्रतीक्षा कर रहा है।</item>

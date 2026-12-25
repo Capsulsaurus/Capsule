@@ -9,6 +9,7 @@ Capsule · Key bindings · Signed out
 │Ctrl-C     Quit                                                  everywhere   │
 │?          Show the key bindings                                 everywhere   │
 │Esc        Back to the previous screen                           everywhere   │
+│F12        Show what the client is doing                         everywhere   │
 │r          Reload the session status                             Home         │
 │a          Account                                               Home         │
 │s          Sync                                                  Home         │

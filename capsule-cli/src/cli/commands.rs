@@ -23,7 +23,8 @@ pub(crate) enum CullFlagArg {
 /// flag before the adapter exists would be a promise the CLI cannot keep.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImportProviderArg {
-    /// A Google Photos export produced by Google Takeout, extracted to disk.
+    /// A Google Photos export produced by Google Takeout: its .zip parts as downloaded, or
+    /// the folders they were extracted to.
     Takeout,
 }
 
@@ -45,11 +46,41 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: AuthCommands,
     },
+    /// Make albums and put photos in them
+    Album {
+        #[command(subcommand)]
+        command: super::AlbumCommands,
+    },
+    /// Find photos that are stored more than once, and keep one of each
+    Duplicates {
+        #[command(subcommand)]
+        command: super::DuplicatesCommands,
+    },
+    /// Hide, trash or restore photos, each with everything stacked with it
+    Stack {
+        #[command(subcommand)]
+        command: super::StackCommands,
+    },
+    /// See what the server's operator did to your account
+    Moderation {
+        #[command(subcommand)]
+        command: super::ModerationCommands,
+    },
+    /// Make sure that the people you share with are who they seem to be
+    Contact {
+        #[command(subcommand)]
+        command: ContactCommands,
+    },
+    /// Add, list and remove the devices of this account
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommands,
+    },
     /// Import files into a local Capsule library
     Import {
-        /// Source file or directory to import. Repeatable: a split Takeout export extracted
-        /// into several folders is imported by naming every part in one run, so a media file
-        /// and a sidecar that landed in different parts are still paired.
+        /// Source file or directory to import. Repeatable: a split Takeout export is imported by
+        /// naming every part, or the folder that holds them, in one run, so a media file and a
+        /// sidecar that landed in different parts are still paired.
         #[arg(required = true, value_name = "PATH", num_args = 1..)]
         paths: Vec<PathBuf>,
         /// Read the source as an export from this service instead of as a plain directory
@@ -60,7 +91,11 @@ pub(crate) enum Commands {
         /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
-        /// Move files: delete each source once the server holds it, which needs `--push`.
+        /// The album the files go into. Without it, the one `capsule album default` shows
+        #[arg(long, value_name = "ALBUM_ID")]
+        album: Option<Uuid>,
+        /// Move files: delete each source once the server holds it, which needs `--push` or
+        /// `--stream`.
         /// Without it every source is kept.
         #[arg(long)]
         r#move: bool,
@@ -79,6 +114,16 @@ pub(crate) enum Commands {
         /// original tiers on the connection class.
         #[arg(long)]
         staged: bool,
+        /// Import one file at a time, upload it, and release its local original once the server
+        /// confirms it holds the file, so the import never needs room for more than its largest
+        /// file. Needs a signed-in session. A run that loses its connection pauses; the same
+        /// command goes on from there
+        #[arg(long, conflicts_with_all = ["push", "staged"])]
+        stream: bool,
+        /// Write every stage of every imported file to this new file, one JSON object per line:
+        /// the asset, the stage, and microseconds since the run began. No file name is written
+        #[arg(long, value_name = "FILE")]
+        stage_log: Option<PathBuf>,
         /// Print the run as one JSON document on stdout: the totals, including how many
         /// originals arrived without derivatives and why, and each file's outcome. Not combined
         /// with `--push`; run `capsule push --json` for the push report
@@ -121,6 +166,11 @@ pub(crate) enum Commands {
         /// run)
         #[arg(long)]
         json: bool,
+        /// Send previews and originals over this connection whatever it costs, this once. Without
+        /// it they wait on a metered or data-saving connection, unless 'capsule network set
+        /// backup' allows them. Low power and heat still hold them back
+        #[arg(long)]
+        spend_data: bool,
         #[command(flatten)]
         path: PathArgs,
     },
@@ -199,9 +249,14 @@ pub(crate) enum Commands {
         /// retention — swept assets stay restorable until the window elapses.
         #[arg(long)]
         sweep: bool,
-        /// Retention window, in days, the sweep's soft delete stamps
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// Retention window, in days, the sweep's soft delete stamps. Without it, each album's
+        /// own: 30 days, or what the album was made with
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
+        /// Print the run as one JSON document on stdout: how many flags were written, the assets
+        /// under each flag before any sweep (`picks`, `neutrals`, `rejects`), and those `swept`
+        #[arg(long)]
+        json: bool,
     },
     /// Move assets to the trash or restore them from it, in the library and on the server
     Trash {
@@ -239,15 +294,35 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: LibraryCommands,
     },
+    /// Search a library by name, caption, place, date and more, on this device alone
+    Search {
+        #[command(subcommand)]
+        command: SearchCommands,
+    },
+    /// Leave with your photos: write them and their metadata as ordinary files or archives
+    Export {
+        #[command(subcommand)]
+        command: super::ExportCommands,
+    },
     /// Name the places a library's photos were taken, offline
     Places {
         #[command(subcommand)]
         command: PlacesCommands,
     },
+    /// Write a library to one encrypted file, check such a file, and restore from it
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommands,
+    },
     /// Keep a library's cache within the budget the current connection class allows
     Cache {
         #[command(subcommand)]
         command: CacheCommands,
+    },
+    /// Show or change what may use a metered or data-saving connection
+    Network {
+        #[command(subcommand)]
+        command: NetworkCommands,
     },
     /// Repair a local library in place, one signed correction per affected asset
     Repair {
@@ -268,6 +343,11 @@ pub(crate) enum Commands {
     Edit {
         #[command(subcommand)]
         command: EditCommands,
+    },
+    /// Change recorded metadata of many assets at once
+    Metadata {
+        #[command(subcommand)]
+        command: MetadataCommands,
     },
     /// Issue and revoke view-only share links on the server
     Share {
@@ -298,6 +378,9 @@ pub(crate) enum Commands {
         /// A real image/file to import (a small synthetic file is used if omitted)
         #[arg(long, value_name = "PATH")]
         image: Option<PathBuf>,
+        /// Print the outcome as one JSON document on stdout; the steps go to stderr
+        #[arg(long)]
+        json: bool,
     },
     /// Sync local and remote data
     #[command(args_conflicts_with_subcommands = true)]
@@ -325,13 +408,64 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Show current status
-    Status,
+    /// Show current status, and what needs your attention: a stale sync, a due check of the
+    /// recovery secret, storage that is filling up, a quarantine, and files that guests sent.
+    /// Exits 9 when something does
+    Status {
+        /// Path to a Capsule library, to check what only it can tell: the sync, the recovery
+        /// secret and the quarantine
+        #[arg(long, value_name = "PATH")]
+        library: Option<PathBuf>,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long, requires = "library")]
+        passphrase_stdin: bool,
+        /// Print the status as one JSON document on stdout: the session, the directories, the
+        /// server's answer, the local store, and under `alerts` each condition by its class and
+        /// the classes that could not be checked
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say what is wrong with a library and its account, who has to act on it and what to run.
+    /// Repairs nothing. Exits 0 when nothing needs anybody, 1 on a finding, 2 when it was called
+    /// wrongly, and 3 when nothing was found but a check could not run or was cut short
+    Doctor {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Also hash originals against their signed digests until the budget is spent, and compare
+        /// capture times with the originals' own
+        #[arg(long)]
+        deep: bool,
+        /// The most bytes of originals `--deep` hashes (default 1 GiB)
+        #[arg(long, value_name = "BYTES", requires = "deep")]
+        budget: Option<u64>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the report as one JSON document on stdout: each check with its status and counts,
+        /// each finding with its code, class, subject, evidence and command, and whether every
+        /// check completed
+        #[arg(long)]
+        json: bool,
+    },
     /// Show how the server signs people in: its identity provider, and whether it accepts
     /// passwords, from its public server-info record
     ServerInfo {
         /// Print the record as one JSON document on stdout: the server's id, whether it has an
         /// identity provider (`oidc`) and whether it refuses passwords (`password_disabled`)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print what the client is doing, for developers: the path it sees, what waits on it and why,
+    /// each server's protocol window, and what was transferred. Sends nothing
+    Diagnostics {
+        /// Read the server's public record first, so its protocol window is shown
+        #[arg(long)]
+        ask_server: bool,
+        #[command(flatten)]
+        path: PathArgs,
+        /// Print the snapshot as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },
@@ -361,13 +495,21 @@ pub(crate) enum Commands {
         /// Include assets the server has tombstoned (deleted) as well as live ones.
         #[arg(long)]
         include_deleted: bool,
+        /// Print the assets as one JSON document on stdout, and the entries of the feed that are
+        /// not settled
+        #[arg(long)]
+        json: bool,
     },
     /// Match metadata for current file
     Match {
         /// Path to the file to match metadata for
         path: PathBuf,
+        /// Print the metadata as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
-    /// Reset all local CLI data
+    /// Delete the CLI's own directories: its configuration with the session, its data and its cache.
+    /// Libraries are never touched
     Reset {
         /// Reset configuration
         #[arg(long)]
@@ -381,6 +523,13 @@ pub(crate) enum Commands {
         /// Reset all data
         #[arg(long)]
         all: bool,
+        /// Delete without asking, for a script
+        #[arg(long)]
+        yes: bool,
+        /// Print the run as one JSON document on stdout: each directory with its `path`, its
+        /// `outcome` (`removed`, `absent`, `kept` or `failed`) and the `error`
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -397,9 +546,10 @@ pub(crate) enum TrashCommands {
         asset: Vec<Uuid>,
         /// Retention window, in days, a fresh delete signs. An asset already in the trash
         /// (for example by `capsule cull --sweep`) is resent with the window it was deleted
-        /// with; `--json` reports that window as `retention_until`.
-        #[arg(long, value_name = "DAYS", default_value_t = crate::cull::DEFAULT_RETAIN_DAYS)]
-        retain_days: i64,
+        /// with; `--json` reports that window as `retention_until`. Without it, the album's own:
+        /// 30 days, or what the album was made with.
+        #[arg(long, value_name = "DAYS")]
+        retain_days: Option<i64>,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
@@ -521,6 +671,118 @@ pub(crate) enum CameraCommands {
     },
 }
 
+/// The library a search runs in, and how to print the result.
+#[derive(clap::Args, Debug)]
+pub(crate) struct SearchArgs {
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub(crate) library: PathBuf,
+    /// Search inside this view and not in the library
+    #[arg(long, value_name = "VIEW")]
+    pub(crate) view: Option<GatedViewArg>,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub(crate) passphrase_stdin: bool,
+    /// Print the result as one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// A view that is searched only when asked for.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GatedViewArg {
+    /// The hidden photos.
+    Hidden,
+    /// The trash.
+    Trash,
+}
+
+impl From<GatedViewArg> for capsule_library::library::GatedView {
+    fn from(view: GatedViewArg) -> Self {
+        match view {
+            GatedViewArg::Hidden => Self::Hidden,
+            GatedViewArg::Trash => Self::RecentlyDeleted,
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum SearchCommands {
+    /// List the photos a query matches, best first and then newest first, for example
+    /// `beach -#work after:2024 is:pick`
+    Query {
+        /// The query. An empty one matches every photo
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// The most photos to list; `total` still counts them all
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Suggest the labels, places, albums, cameras and lenses a text may be the start of,
+    /// typing errors included
+    Suggest {
+        /// The first letters
+        #[arg(value_name = "TEXT", allow_hyphen_values = true)]
+        text: String,
+        /// The most names to list
+        #[arg(long, value_name = "N", default_value_t = 10)]
+        limit: usize,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// Print how a query is read and what would run, without running it
+    Explain {
+        /// The query
+        #[arg(value_name = "QUERY", allow_hyphen_values = true)]
+        query: String,
+        /// Look a place up by its name in this language, as a BCP-47 tag. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        #[command(flatten)]
+        args: SearchArgs,
+    },
+    /// List the latest searches, newest first. They are kept on this device only
+    Recent {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget the latest searches
+    Clear {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub(crate) enum PlacesCommands {
     /// Look up the name of every place that has none yet, on this device and without a network.
@@ -587,16 +849,25 @@ pub(crate) enum LibraryCommands {
         /// Human-readable library name
         #[arg(long, default_value = "My Library")]
         name: String,
+        /// Print the new library as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Show library information
     Info {
         /// Path to the library
         path: PathBuf,
+        /// Print the information as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Rebuild the SQLite index from sidecar files
     Rebuild {
         /// Path to the library
         path: PathBuf,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
     /// Check every asset's files for damage, and with --repair put back what can be: a damaged
     /// sidecar from its sealed metadata, a damaged original from the server. Damaged files are
@@ -727,6 +998,12 @@ pub(crate) enum CacheCommands {
         /// ended up
         #[arg(long)]
         json: bool,
+        /// Fetch over a metered or data-saving connection without being asked. Without it a
+        /// terminal asks, and a run with no terminal fetches nothing and says so
+        #[arg(long)]
+        spend_data: bool,
+        #[command(flatten)]
+        path: PathArgs,
     },
     /// Show the cache budget for the current connection class, or change the base budget
     /// every class scales from (2 GiB unless set)
@@ -740,6 +1017,47 @@ pub(crate) enum CacheCommands {
         /// Print the plan as one JSON document on stdout
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// What every `capsule backup` command is given.
+#[derive(Args, Debug)]
+pub(crate) struct BackupArgs {
+    /// The backup file
+    #[arg(value_name = "FILE")]
+    pub(crate) file: PathBuf,
+    /// Path to the Capsule library
+    #[arg(long, value_name = "PATH")]
+    pub(crate) library: PathBuf,
+    /// Read the library passphrase from stdin instead of prompting, so the command
+    /// works in scripts and CI where there is no terminal.
+    #[arg(long)]
+    pub(crate) passphrase_stdin: bool,
+    /// Read the recovery secret from stdin, on the line after the library passphrase when that is
+    /// read from there too
+    #[arg(long)]
+    pub(crate) recovery_secret_stdin: bool,
+    /// Print the outcome as one JSON document on stdout
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum BackupCommands {
+    /// Write every photo of a library, with its keys and history, to one file that only your
+    /// recovery secret opens. Takes the recovery secret in force, and writes nothing when an
+    /// original is not on this device
+    Export(BackupArgs),
+    /// Check that a backup file is whole and that every original in it decrypts. Changes nothing
+    Verify(BackupArgs),
+    /// Say what restoring a backup file would add to a library, and with --commit add it. A photo
+    /// the library already holds is never changed
+    Restore {
+        #[command(flatten)]
+        args: BackupArgs,
+        /// Write the photos. Without this flag nothing is changed.
+        #[arg(long)]
+        commit: bool,
     },
 }
 
@@ -763,6 +1081,10 @@ pub(crate) enum RepairCommands {
         /// covers the whole library); only meaningful with --apply
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
+        /// Print the run as one JSON document on stdout: each `affected` asset with the recorded and
+        /// the recovered time, those `corrected`, `unreadable` or `in_trash`, and the other counts
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -814,12 +1136,79 @@ pub(crate) enum ThermalArg {
     Critical,
 }
 
-/// The path snapshot a push plans from. Each flag overrides what the desktop connection source
+/// What `capsule network` shows and changes.
+#[derive(Subcommand, Debug)]
+pub(crate) enum NetworkCommands {
+    /// Show what each kind of request may do on a metered connection and with the data saver on
+    Policy {
+        /// Print the rules as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change what one kind of request may do. Setting the default again undoes a change
+    Set {
+        /// The kind of request
+        #[arg(value_enum, value_name = "CLASS")]
+        class: RequestClassArg,
+        /// The kind of connection
+        #[arg(value_enum, value_name = "COST")]
+        cost: CostArg,
+        /// What it may do: `deny` keeps background work waiting and refuses the rest
+        #[arg(value_enum, value_name = "RULE")]
+        rule: RuleArg,
+        /// Print the rules afterwards as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// A kind of request, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RequestClassArg {
+    /// Sign-in, the feed, and every control operation
+    Interactive,
+    /// The records and thumbnails that publish an asset
+    Index,
+    /// Thumbnails in view
+    Thumbnail,
+    /// Previews in view
+    Preview,
+    /// Originals you ask for
+    Original,
+    /// What you may look at later
+    Prefetch,
+    /// Checking many blobs against the server
+    Reconciliation,
+    /// Sending previews and originals
+    Backup,
+}
+
+/// A kind of connection that costs something, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum CostArg {
+    /// Counted or billed
+    Metered,
+    /// The system's data saver is on
+    DataSaver,
+}
+
+/// A rule, as the CLI spells it.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum RuleArg {
+    /// Send it
+    Allow,
+    /// Ask first; the rule for `backup` holds it instead, until `capsule push --spend-data`
+    Ask,
+    /// Do not send it
+    Deny,
+}
+
+/// The path a transfer plans from. Each flag overrides what the desktop connection source
 /// reports; an omitted flag keeps it.
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub(crate) struct PathArgs {
     /// What the path costs; on `metered` or `constrained` the push is staged and the preview
-    /// and original tiers wait
+    /// and original tiers wait, unless the rule for `backup` allows them
     #[arg(long, value_enum, value_name = "COST")]
     pub(crate) path_cost: Option<PathCostArg>,
     /// The interface the path runs over
@@ -968,6 +1357,72 @@ pub(crate) enum RegionCommands {
 }
 
 #[derive(Subcommand, Debug)]
+pub(crate) enum MetadataCommands {
+    /// Correct the capture time of many assets as one batch; each original's time is kept beside it
+    Time {
+        #[command(subcommand)]
+        command: MetadataTimeCommands,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum MetadataTimeCommands {
+    /// Move every selected asset's time by the same amount, for a camera whose clock was wrong
+    Shift {
+        /// How much later, or earlier with a minus: '1h 30m', '-2h', '-1d'
+        #[arg(value_name = "DURATION", value_parser = crate::metadata_time::parse_shift, allow_hyphen_values = true)]
+        by: jiff::SignedDuration,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Keep every selected asset's wall-clock time and place it in this time zone, for a camera set
+    /// to another one. A time recorded in UTC alone keeps its moment and is shown in the zone
+    Zone {
+        /// An offset (+09:00) or a time zone (Asia/Tokyo)
+        #[arg(value_name = "ZONE", value_parser = crate::metadata_time::parse_zone, allow_hyphen_values = true)]
+        zone: jiff::tz::TimeZone,
+        #[command(flatten)]
+        run: TimeBatchArgs,
+    },
+    /// Give the assets of a batch their earlier times back, as one more batch. An asset dated anew
+    /// since is left alone and reported
+    Undo {
+        /// The batch, as its run printed it; the latest one that is not undone if left out
+        #[arg(value_name = "BATCH_ID")]
+        batch: Option<Uuid>,
+        /// Print what would change and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+}
+
+/// Which assets a batch corrects, and whether it only previews.
+#[derive(Args, Debug)]
+#[command(group = clap::ArgGroup::new("time_selection").required(true).multiple(true).args(["asset", "album", "from", "to"]))]
+pub(crate) struct TimeBatchArgs {
+    /// Correct this asset: its id, or a prefix of at least 8 hex characters of its content hash.
+    /// Repeat for more
+    #[arg(long, value_name = "ASSET", conflicts_with_all = ["album", "from", "to"])]
+    pub(crate) asset: Vec<String>,
+    /// Correct the assets of this album
+    #[arg(long, value_name = "ALBUM_ID")]
+    pub(crate) album: Option<Uuid>,
+    /// Correct the assets whose clock showed this time or later (2021-07-04 or 2021-07-04T18:30)
+    #[arg(long, value_name = "TIME")]
+    pub(crate) from: Option<jiff::civil::DateTime>,
+    /// Correct the assets whose clock showed a time before this one
+    #[arg(long, value_name = "TIME")]
+    pub(crate) to: Option<jiff::civil::DateTime>,
+    /// Print each asset's time before and after, and write nothing
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    #[command(flatten)]
+    pub(crate) library: EditLibraryArgs,
+}
+
+#[derive(Subcommand, Debug)]
 pub(crate) enum EditCommands {
     /// Correct an asset's capture time; the original's capture time is kept beside it
     CaptureTime {
@@ -1017,6 +1472,31 @@ pub(crate) enum EditCommands {
         /// Record that the asset has no location
         #[arg(long, conflicts_with_all = ["lat", "lon"])]
         clear: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+    /// Replace an asset's caption
+    Caption {
+        /// The caption
+        #[arg(value_name = "TEXT", required_unless_present = "clear")]
+        text: Option<String>,
+        /// The asset: its id, or a prefix of at least 8 hex characters of its content hash
+        #[arg(long, value_name = "ASSET")]
+        asset: String,
+        /// Take the caption away
+        #[arg(long, conflicts_with = "text")]
+        clear: bool,
+        #[command(flatten)]
+        library: EditLibraryArgs,
+    },
+    /// Give an asset 0 to 5 stars
+    Rating {
+        /// How many stars; 0 for none
+        #[arg(value_name = "STARS", value_parser = clap::value_parser!(u8).range(0..=5))]
+        stars: u8,
+        /// The asset: its id, or a prefix of at least 8 hex characters of its content hash
+        #[arg(long, value_name = "ASSET")]
+        asset: String,
         #[command(flatten)]
         library: EditLibraryArgs,
     },
@@ -1158,6 +1638,73 @@ pub(crate) enum ShareCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum DropCommands {
+    /// List the files people sent you that wait for you to accept them, oldest first
+    List {
+        /// Path to the Capsule library whose keys open them
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print one JSON document on stdout: the files under `drops`, each with its id, its
+        /// name, its type and size as its sender stated them, and whether it opens
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept files people sent you: each becomes an asset of an album, which every member of the
+    /// album can open, and is pushed. One cut short is finished by running it again
+    Adopt {
+        /// The files' ids, from 'capsule drop list'
+        #[arg(value_name = "DROP_ID", required_unless_present = "all")]
+        drops: Vec<String>,
+        /// Accept everything that waits
+        #[arg(long, conflicts_with = "drops")]
+        all: bool,
+        /// Path to the Capsule library to add them to
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// The album they go into. Without it, the one `capsule album default` shows
+        #[arg(long, value_name = "ALBUM_ID")]
+        album: Option<Uuid>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print one JSON document on stdout: under `drops`, the asset each file became, whether
+        /// it reached the server, and why one failed
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete files people sent you without accepting them. They are gone for good
+    Reject {
+        /// The files' ids, from 'capsule drop list'
+        #[arg(value_name = "DROP_ID", required = true)]
+        drops: Vec<String>,
+        /// Delete them without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print one JSON document on stdout: under `drops`, whether each was deleted
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send files through an upload link somebody gave you. They are encrypted on this device, and
+    /// neither an account nor a library is needed
+    Send {
+        /// The whole link, with what follows the #
+        #[arg(value_name = "URL")]
+        url: String,
+        /// The files to send
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+        /// Read the link's passphrase from stdin instead of prompting
+        #[arg(long)]
+        link_passphrase_stdin: bool,
+        /// Print one JSON document on stdout: the link's id and, under `files`, whether each was
+        /// sent
+        #[arg(long)]
+        json: bool,
+    },
     /// Issue, list and revoke the links people upload through
     Link {
         #[command(subcommand)]
@@ -1223,6 +1770,21 @@ pub(crate) enum DropLinkCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PeerCommands {
+    /// Look for devices that listen for a peer on the local network, and print the addresses
+    /// `--peer` takes. It dials none of them: any device on the network can answer
+    Discover {
+        /// Seconds to look
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = crate::peer::discover::DEFAULT_WINDOW_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=crate::peer::discover::MAX_WINDOW_SECS),
+        )]
+        timeout: u64,
+        /// Print the peers as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Seal assets' uploads for another device of this account to upload later. Each asset is
     /// written to a hand-off file the other device takes with `capsule peer accept`, or with
     /// `--peer` handed over the LAN peering channel to `capsule peer accept --listen`; this
@@ -1252,12 +1814,13 @@ pub(crate) enum PeerCommands {
         /// same channel. Only a local-network address is dialed
         #[arg(long, value_name = "HOST:PORT")]
         peer: Option<String>,
-        /// Hours to wait for the server to hold the assets before taking the uploads back
+        /// Hours the other device has to start, and then between one sign of progress and the
+        /// next, before the server closes the hand-off and the upload is this device's again
         #[arg(
             long,
             value_name = "HOURS",
             default_value_t = 24,
-            value_parser = clap::value_parser!(u64).range(1..)
+            value_parser = clap::value_parser!(u64).range(1..=720)
         )]
         deadline_hours: u64,
         /// Read the library passphrase from stdin instead of prompting, so the command
@@ -1299,6 +1862,10 @@ pub(crate) enum PeerCommands {
             requires = "listen"
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long, requires = "listen")]
+        no_advertise: bool,
         /// Open the tier sessions in ladder order, gating the above-index tiers on the
         /// connection class, as `capsule push --staged` does
         #[arg(long)]
@@ -1427,6 +1994,10 @@ pub(crate) enum PeerCommands {
             value_parser = clap::value_parser!(u64).range(1..)
         )]
         listen_timeout: u64,
+        /// Do not tell the local network that a Capsule device is listening here. What it is told
+        /// is a random name, the address and the port
+        #[arg(long)]
+        no_advertise: bool,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
@@ -1442,8 +2013,14 @@ pub(crate) enum PeerCommands {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AuthCommands {
-    /// Create a Capsule account and sign in
+    /// Create a Capsule account for a library and sign in
+    ///
+    /// The library's identity key signs the registration, and the account belongs to that key
+    /// from then on. Keep the library: until recovery is set up, nothing else holds the key.
     Register {
+        /// Path to the Capsule library the account is for
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
         /// Account email (prompted when omitted)
         #[arg(long)]
         email: Option<String>,
@@ -1451,6 +2028,12 @@ pub(crate) enum AuthCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         password_stdin: bool,
+        /// Read the library passphrase from the next line of stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout; prompts and progress go to stderr
+        #[arg(long)]
+        json: bool,
     },
     /// Login to Capsule
     Login {
@@ -1476,6 +2059,10 @@ pub(crate) enum AuthCommands {
             conflicts_with_all = ["no_browser", "email", "password_stdin"]
         )]
         device: bool,
+        /// Read the authenticator code from the next line of stdin instead of prompting, when the
+        /// account asks for one
+        #[arg(long)]
+        code_stdin: bool,
         /// Print the outcome as one JSON document on stdout; prompts, progress and, with
         /// --oidc, the sign-in address and code go to stderr
         #[arg(long)]
@@ -1491,21 +2078,136 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         passphrase_stdin: bool,
         /// Replace the account's existing recovery backup; the previous recovery secret stops
-        /// working
+        /// working seven days later, or at once with --current-secret
         #[arg(long)]
         replace: bool,
+        /// With --replace, prompt for the current recovery secret, so that the new one takes
+        /// effect at once
+        #[arg(long, requires = "replace")]
+        current_secret: bool,
+        /// Read the current recovery secret from the next line of stdin instead of prompting
+        #[arg(long, requires = "replace", conflicts_with = "current_secret")]
+        current_secret_stdin: bool,
+        /// Print one JSON line per step on stdout: first `secret`, with the new `recovery_secret`,
+        /// which is never shown again. Save it, then write it back as the next line of stdin. The last
+        /// line is `stored`. Without a terminal the secret is read back from stdin with or without this
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show how the account's recovery backup stands, or stop a change to it
+    ///
+    /// A new recovery secret stored without the current one waits seven days. Every sync says so,
+    /// and --cancel stops it with the current secret.
+    Recovery {
+        /// Path to the Capsule library, to compare the backup with the one it last saw
+        #[arg(long, value_name = "PATH")]
+        library: Option<PathBuf>,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long, requires = "library")]
+        passphrase_stdin: bool,
+        /// Stop the change that waits, and keep the current recovery secret
+        #[arg(long, requires = "library")]
+        cancel: bool,
+        /// Check that you still have the recovery secret, on this device and without sending it
+        #[arg(long, requires = "library", conflicts_with = "cancel")]
+        check: bool,
+        /// Store the backup again from this library's copy, on a server that lost it
+        #[arg(long, requires = "library", conflicts_with_all = ["cancel", "check"])]
+        restore: bool,
+        /// With --cancel or --check, read the recovery secret from the next line of stdin instead
+        /// of prompting
+        #[arg(long, requires = "library", conflicts_with = "restore")]
+        recovery_secret_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: the backup in force, how it differs
+        /// from the one this library last saw, and the seconds until a change takes effect
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a recovery kit: your account's recovery backup, for you to keep
+    ///
+    /// The kit replaces the server's copy if the server is lost. It opens nothing without the
+    /// recovery secret, so keep the two apart. The command also prints a short part to put on
+    /// paper, which brings the account back without its album keys.
+    RecoveryKit {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Where to write the kit; the file must not exist
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout, with the part to print
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace the account's keys, after somebody copied or took one of your devices
+    ///
+    /// Every other device is removed from the account and signed out, and its copy of the keys
+    /// opens nothing that is stored from then on. Photos it could already read stay readable to
+    /// it. Push what your other devices hold first: they come back only with 'capsule auth
+    /// recover', into a new library. The recovery secret stays the same. A run that stops is
+    /// finished by running it again.
+    RotateKeys {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Read the recovery secret from the next line of stdin instead of prompting
+        #[arg(long)]
+        recovery_secret_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
+    /// End your account for good, when you cannot take it back from somebody who has its keys
+    ///
+    /// For when a device was taken and you no longer have the recovery secret. With the secret, use
+    /// 'capsule auth rotate-keys' instead. Your server and the people you share with take nothing
+    /// new from the account afterwards. You can still read, export and delete what it holds.
+    /// Nothing takes this back.
+    EndAccount {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
     },
     /// Recover the signed-in account onto this machine from its recovery backup
     Recover {
         /// Directory for the recovered library; it must not hold a library yet
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
+        /// Recover from this recovery kit, or its printed part typed into a file, with no server
+        #[arg(long, value_name = "FILE")]
+        kit: Option<PathBuf>,
         /// Read the recovery secret from the first line of stdin instead of prompting
         #[arg(long)]
         recovery_secret_stdin: bool,
         /// Read the new library passphrase from the next line of stdin instead of prompting
         #[arg(long)]
         passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: this device's new id
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn two-factor authentication with an authenticator app on or off
+    TwoFactor {
+        #[command(subcommand)]
+        command: TwoFactorCommands,
     },
     /// Prove your password again on the current session
     ///
@@ -1547,6 +2249,137 @@ pub(crate) enum AuthCommands {
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
         /// Print the events as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum TwoFactorCommands {
+    /// Add an authenticator app: every sign-in then asks for a code from it
+    ///
+    /// Prints an address for the app, and reads the first code it shows: from a prompt, or
+    /// without a terminal from the next line of stdin.
+    Enable {
+        /// Print one JSON line per step on stdout: `enrollment` with the `provisioning_uri`, then
+        /// `enabled` once the code on the next line of stdin was right
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the authenticator app. Needs a code from it
+    Disable {
+        /// Read the authenticator code from stdin instead of prompting
+        #[arg(long)]
+        code_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum DeviceCommands {
+    /// Add another device to this account, from one that has the library
+    ///
+    /// Shows a code to enter on the other device with 'capsule device join'. Then both devices show
+    /// a safety code: compare them before you confirm. The new device gets the account's keys and
+    /// can do all that this one can.
+    Add {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+    /// List the account's devices, removed ones included
+    List {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the devices as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a device from the account
+    ///
+    /// From then on the server refuses what it uploads. For a device you still have, or that is
+    /// broken. It does not lock out somebody who took or copied the device: for that, run
+    /// 'capsule auth rotate-keys'.
+    Remove {
+        /// The device's id, from 'capsule device list'
+        device_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Go on without asking
+        #[arg(long)]
+        yes: bool,
+        /// Print the outcome as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
+    /// Make this machine a device of the signed-in account, with the code another device shows
+    Join {
+        /// The code 'capsule device add' shows, long or eight digits
+        code: String,
+        /// Where to create the library: a path that does not exist, or an empty directory
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the new library's passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print each step as one JSON document per line, and read the safety code the other
+        /// device shows from the next line of stdin
+        #[arg(long, requires = "passphrase_stdin")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum ContactCommands {
+    /// Show the safety number you and another person have in common, and whether you compared it
+    ///
+    /// Works for people you share an album with.
+    Show {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Confirm another person's key with the safety number they read to you
+    ///
+    /// Compare in person or on a call, never through the server you both use. From then on this
+    /// library refuses any other key of theirs until you compare again.
+    Verify {
+        /// The other account's id
+        user_id: uuid::Uuid,
+        /// The safety number the other person sees, in quotes or without spaces
+        number: String,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

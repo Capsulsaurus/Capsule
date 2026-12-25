@@ -81,7 +81,7 @@ H3. Version 1 fixes the header, the 65,520-byte plaintext chunk and the associat
 
 H4. A STREAM header with a non-zero nonce byte 7 to 11 is malformed.
 
-H5. `key_epoch` is the manifest's `amk_version` for a metadata blob, and for a file with a derived key the epoch that key comes from (:rule[design/cryptography/provenance#M9]). It is `0` for every blob whose key does not come from an AMK. The server already sees `amk_version`, so this discloses nothing new.
+H5. `key_epoch` is the manifest's `amk_version` for a metadata blob, and for a file with a derived key the epoch that key comes from (:rule[design/cryptography/provenance#M9]). It is `0` for every blob whose key does not come from an AMK. An original that was sealed in one album and wrapped for another keeps the epoch of the first, which the signed `sealed_epoch` names. The server already sees `amk_version`, so this discloses nothing new.
 
 H6. No reader accepts a headerless blob.
 
@@ -232,9 +232,9 @@ Why does the prefix appear twice, in the salt and in the nonce? In the salt it m
 
 K1. A derived file key is never stored. It comes from the AMK, the file id and the prefix of that one encryption.
 
-K2. A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` introduces it. A later action that keeps the bytes repeats it unchanged, so the head alone opens the asset and nothing is uploaded again. A `replace` uses a derived key.
+K2. A wrapped file key is for bytes that are already sealed: an adopted drop, whose key the guest chose, and the original of a photo that is put in another album or moved there ([](/design/organization/#several-albums)). The signed manifest carries it with `key_mode = wrapped`. Only a `create` introduces it. A later action that keeps the bytes repeats it unchanged, so the head alone opens the asset and nothing is uploaded again. A `replace` uses a derived key.
 
-K3. The adopter does not rewrite the guest's blob. The manifest names the epoch whose AMK unwraps its key, as it does the epoch a derived key comes from (:rule[design/cryptography/provenance#M9]).
+K3. Nobody rewrites the sealed blob. The manifest names the epoch whose AMK unwraps its key, as it does the epoch a derived key comes from (:rule[design/cryptography/provenance#M9]).
 
 K4. A wrapped key that does not open is a wrong key and not a blob sealed badly.
 

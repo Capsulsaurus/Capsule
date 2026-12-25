@@ -64,16 +64,18 @@ pub mod authority;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
+pub mod retention;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
 
+pub use self::retention::DeleteTerms;
 use crate::attestation::{ReceiptDraft, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::ledger::LedgerHead;
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreFuture};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreFuture, UserId};
 
 /// The future every index operation returns.
 ///
@@ -235,6 +237,8 @@ pub struct PendingAsset {
     pub protocol_version: String,
     /// The crypto suite the bundle was sealed under.
     pub crypto_suite_id: u16,
+    /// The account that makes the asset.
+    pub created_by: UserId,
     /// When the first session of this bundle reserved the row.
     pub created_at: Timestamp,
 }
@@ -252,6 +256,9 @@ pub struct AssetRow {
     pub protocol_version: String,
     /// The crypto suite the bundle was sealed under.
     pub crypto_suite_id: u16,
+    /// The account that made the asset, which decides the retention window of a delete beside
+    /// the album's owner ([`DeleteTerms`]). `None` when nothing recorded it.
+    pub created_by: Option<UserId>,
     /// Where the row is in its life.
     pub state: AssetState,
     /// Every blob finalized against this asset, ordered by role then address.
@@ -322,12 +329,11 @@ pub struct AssetRow {
     /// the feed; what changes is that the serving path and storage verification both refuse to
     /// hand the bytes over or to promise they can be fetched.
     pub hold: Option<ServingHold>,
-    /// The instant the asset's signed `delete` manifest fixed as its retention floor.
+    /// When the asset may be purged: the window its signed `delete` asked for, counted from when
+    /// the server received it ([`retention`]).
     ///
     /// `None` until a delete carries one. The purge worker reads it here rather than from a
-    /// server policy, which is the whole point: the floor is *signed*, so a hostile server
-    /// cannot accelerate a purge by editing a config and a buggy one cannot retain past the
-    /// window the user chose.
+    /// server policy: the window is *signed*, so no configuration shortens it.
     pub retention_until: Option<Timestamp>,
     /// When the row was reserved.
     pub created_at: Timestamp,
@@ -646,7 +652,7 @@ pub struct BlobReference {
     /// a takedown from the *same read* that found the reference — one round trip, and no window
     /// in which a hold applied between the two reads is missed.
     pub hold: Option<ServingHold>,
-    /// The retention floor the asset's signed `delete` fixed ([`AssetRow::retention_until`]),
+    /// The deadline the asset's `delete` left on it ([`AssetRow::retention_until`]),
     /// if it carries one.
     ///
     /// Carried for the reason [`Self::hold`] is: whether a trashed asset's blobs are still
@@ -769,11 +775,14 @@ pub struct LifecycleOp {
     /// The records this write releases, when it is a checkpoint
     /// ([`crate::upload::checkpoint::judge`]).
     pub releases: Option<Released>,
-    /// The retention floor the manifest signed, when it carries one.
+    /// The end of the retention window the manifest asked for, counted from [`Self::at`], when it
+    /// asked for one.
     ///
-    /// Meaningful on a `delete`. A `trash-restore` clears it, because an asset back in the live
-    /// set has no window to run out.
+    /// Meaningful on a `delete`, where [`Self::terms`] may move it later. A `trash-restore` clears
+    /// the deadline, because an asset back in the live set has no window to run out.
     pub retention_until: Option<Timestamp>,
+    /// Who the write is by, and how long the album keeps a deleted asset.
+    pub terms: DeleteTerms,
     /// When the server accepted it.
     pub at: Timestamp,
 }
@@ -834,11 +843,11 @@ pub(crate) fn release(row: &mut AssetRow, op: &LifecycleOp) {
 /// What a retention purge did to one row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PurgeOutcome {
-    /// The row was a tombstone past its signed retention floor; its references are gone.
+    /// The row was a tombstone past its retention deadline; its references are gone.
     Purged(Box<AssetRow>),
     /// The row is no longer a tombstone — a restore landed after it was listed. Nothing changed.
     NotTombstoned,
-    /// The row is a tombstone whose signed retention floor is absent or not yet reached at the
+    /// The row is a tombstone whose retention deadline is absent or not yet reached at the
     /// purge's `now`. Nothing changed.
     Retained,
     /// No row with that id.
@@ -862,12 +871,12 @@ pub fn purge_refusal(row: &AssetRow, now: Timestamp) -> Option<PurgeOutcome> {
     }
 }
 
-/// The signed retention floor a `trash-restore` accepted at `at` comes too late for, or `None`
+/// The retention deadline a `trash-restore` accepted at `at` comes too late for, or `None`
 /// while the asset is still restorable.
 ///
 /// A restore recovers an asset only *within* its retention window (design/organization.md
 /// § Retention Window). The window is closed when [`purge_refusal`] would let a purge at `at`
-/// proceed — a tombstone whose signed floor is present and reached — so no instant admits both a
+/// proceed — a tombstone whose deadline is present and reached — so no instant admits both a
 /// restore and a purge. Absent retention never closes the window, as it never makes a row
 /// purgeable.
 ///
@@ -954,7 +963,7 @@ pub enum OpOutcome {
         /// The album's highest accepted epoch.
         stored: u64,
     },
-    /// A `trash-restore` arrived at or after the tombstone's signed retention floor, or after a
+    /// A `trash-restore` arrived at or after the tombstone's retention deadline, or after a
     /// purge emptied the row ([`restore_refusal`]). Nothing was written and no number was
     /// minted.
     ///
@@ -1012,6 +1021,8 @@ pub struct FeedEntry {
     /// Whether a retention purge has emptied the row ([`is_purged`]), which ends the asset:
     /// the same fact that refuses a late `trash-restore` ([`restore_refusal`]).
     pub purged: bool,
+    /// When the asset may be purged, for one in the trash ([`AssetRow::retention_until`]).
+    pub retention_until: Option<Timestamp>,
     /// When the change happened.
     pub at: Timestamp,
 }
@@ -1080,9 +1091,9 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     ///   what another holds — which content addressing makes a real cross-tenant leak.
     /// - **Album** is the merge contract. A `409 duplicate_blob` is the *client's merge
     ///   trigger*: it means "you already have these bytes here, reconcile the two assets
-    ///   locally". Across two albums there is nothing to merge — the same thumbnail
-    ///   legitimately belongs to assets in both — so the second upload proceeds and the blob
-    ///   store deduplicates it onto the occupied address instead.
+    ///   locally". Across two albums there is nothing to merge: a photo in both has an asset in
+    ///   each. The upload surface looks for its original there itself, through
+    ///   [`Self::find_references`], since that needs write access to the other album.
     fn find_by_address<'a>(
         &'a self,
         owner: &'a OwnerId,
@@ -1624,6 +1635,9 @@ pub(crate) fn entry_for(
                 .address_for(BlobRole::Original)
                 .is_none_or(|address| !lost.contains(address)),
         purged: is_purged(row),
+        retention_until: row
+            .retention_until
+            .filter(|_| row.state == AssetState::Tombstoned),
         at: row.updated_at,
     })
 }

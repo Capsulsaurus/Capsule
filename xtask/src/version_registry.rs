@@ -66,9 +66,9 @@ const WIRE: &[Row] = &[
     },
     Row {
         scheme: "OpenAPI `info.version`",
-        declared: "the framework's default",
+        declared: "the protocol date",
         constants: &[],
-        bump: ":rule[V1]",
+        bump: "With it, :rule[V1]",
         class: "—",
     },
     Row {
@@ -306,10 +306,13 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Custody receipt",
-        declared: "{RECEIPT_VERSION}",
-        constants: &[("RECEIPT_VERSION", "capsule-server/src/attestation/mod.rs")],
+        declared: "{RECEIPT_VERSION}; {RECEIPT_VERSION_V1} is still read",
+        constants: &[
+            ("RECEIPT_VERSION", "capsule-core/src/crypto/receipts.rs"),
+            ("RECEIPT_VERSION_V1", "capsule-core/src/crypto/receipts.rs"),
+        ],
         bump: "Non-additive change",
-        class: "—",
+        class: "R",
     },
     Row {
         scheme: "Storage attestation",
@@ -317,6 +320,16 @@ const FORMATS: &[Row] = &[
         constants: &[(
             "STORAGE_ATTESTATION_VERSION",
             "capsule-core/src/crypto/storage_attestation.rs",
+        )],
+        bump: "Non-additive change",
+        class: "R",
+    },
+    Row {
+        scheme: "Moderation entry",
+        declared: "{MODERATION_ENTRY_VERSION}",
+        constants: &[(
+            "MODERATION_ENTRY_VERSION",
+            "capsule-core/src/crypto/moderation_record.rs",
         )],
         bump: "Non-additive change",
         class: "R",
@@ -356,6 +369,13 @@ const FORMATS: &[Row] = &[
         declared: "{ARTIFACT_FORMAT_VERSION}",
         constants: &[("ARTIFACT_FORMAT_VERSION", "capsule-core/src/backup/mod.rs")],
         bump: "Required entry or crypto change",
+        class: "R",
+    },
+    Row {
+        scheme: "Recovery kit",
+        declared: "{RECOVERY_KIT_FORMAT}",
+        constants: &[("RECOVERY_KIT_FORMAT", "capsule-core/src/backup/kit.rs")],
+        bump: "File or printed layout change",
         class: "R",
     },
     Row {
@@ -451,6 +471,16 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Kept moderation entries",
+        declared: "{FILE_VERSION}",
+        constants: &[(
+            "FILE_VERSION",
+            "capsule-library/src/library/moderation_evidence.rs",
+        )],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
         scheme: "Sync position",
         declared: "{POSITION_VERSION}, kept by an app; another version starts the feed over",
         constants: &[("POSITION_VERSION", "capsule-sdk/src/sync/position.rs")],
@@ -522,9 +552,16 @@ const TOOLING: &[Row] = &[
     },
     Row {
         scheme: "CLI `--json`",
-        declared: "unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385))",
-        constants: &[],
-        bump: "Undefined",
+        declared: "{SCHEMA} (CLI), one number for every command",
+        constants: &[("SCHEMA", "capsule-cli/src/output.rs")],
+        bump: "A member removed, renamed or given another meaning",
+        class: "—",
+    },
+    Row {
+        scheme: "Server doctor `--json`",
+        declared: "{SCHEMA} (server doctor)",
+        constants: &[("SCHEMA", "capsule-server/src/cli/doctor.rs")],
+        bump: "A member removed, renamed or given another meaning",
         class: "—",
     },
     Row {

@@ -457,28 +457,6 @@ export interface RefreshRequest {
 }
 
 /**
- * The `POST /v1/auth/register` body.
- *
- * Deliberately the *smallest* thing that can create an account: an address and a password. No
- * display name, no profile, no invitation code — every one of those would be a field the server
- * stores about a person, and this server's whole posture is that it stores as little as it can.
- */
-export interface RegisterRequest {
-    /**
-     * The address the account is identified by. An address is at most 254 characters (RFC 5321).
-     */
-    readonly email: string;
-    /**
-     * The password that will authenticate this account's **sessions**.
-     *
-     * Never the master key's input: the master key does not derive from it and is never visible
-     * to the credential verifier. Hashed by the registry adapter and never retained, logged, or
-     * echoed.
-     */
-    readonly password: string;
-}
-
-/**
  * A half-finished sign-in.
  *
  * `Debug` is hand-written: the token is a credential, even though it authenticates nothing on
@@ -707,6 +685,12 @@ export interface SyncEntry {
      * server that predates the field sends no key, which reads as `false`.
      */
     readonly purged?: boolean;
+    /**
+     * On a tombstone in the trash, how long after `changed_at` a `trash-restore` is still taken, in
+     * seconds. The window is counted from when the server received the delete, so it is this and
+     * not the record's own `retention_until` a client goes by. Absent for one that never closes.
+     */
+    readonly retention_secs?: number | null;
     /**
      * The entry's position: the owner's sequence number on the owner's own feed, the album's on
      * an album page. Strictly increasing within a page, and therefore within any album the page
@@ -943,10 +927,6 @@ export class CapsuleApi {
      * `POST /v1/auth/refresh`.
      */
     refresh(body: RefreshRequest): Promise<TokenResponse>;
-    /**
-     * `POST /v1/auth/register`.
-     */
-    register(body: RegisterRequest): Promise<TokenResponse>;
     /**
      * `GET /.well-known/capsule/server-info`.
      */
@@ -1192,6 +1172,17 @@ export class WasmSealedDrop {
      */
     plaintextSize(): number;
 }
+
+/**
+ * Every fact an info page shows about the asset whose sidecar is `sidecar_cbor`, as the JSON of
+ * the core's one projection: the same sections and rows, in the same order, as every other
+ * client's. `facts_json` is what the catalog knows beside the sidecar (`albumId`, `albumName`,
+ * `place`, `otherAlbums`, `originalHere`, `inTrash`, `signedRecords`). The caller has verified the sidecar.
+ *
+ * Throws `malformed` for bytes that are no sidecar or facts that do not parse, and `unsupported`
+ * for a sidecar of a newer schema.
+ */
+export function assetInfo(sidecar_cbor: Uint8Array | number[], facts_json: string): string;
 
 /**
  * Render a sidecar `lqip` record to a paintable placeholder, band-limited to the box being

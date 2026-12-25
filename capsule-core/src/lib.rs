@@ -61,6 +61,13 @@ pub mod derivative_format;
 /// [`lqip::sidecar`], because [`sidecar`] itself is.
 pub mod lqip;
 
+// The metadata document, what search compares, and the values both are made of: pure, and what
+// `capsule-wasm` projects an info page with.
+pub mod domain;
+pub mod metadata;
+pub mod search;
+pub mod sidecar;
+
 // ── Native surface (`native`, default) ──────────────────────────────────────
 // Everything below serves the on-device library `capsule-library` builds — it links OpenMLS and
 // the media stack, neither of which the browser sealing path needs. Gated behind the default
@@ -73,8 +80,7 @@ pub mod cohort;
 pub mod constants;
 #[cfg(feature = "native")]
 pub mod culling;
-#[cfg(feature = "native")]
-pub mod domain;
+pub mod doctor;
 // The cross-device add ceremony's wire form: the advertised key bundles, the relayed payloads
 // and the safety code. The Workspace verbs that draw and cross-sign them are `capsule-library`'s.
 // A plain comment for the reason `notify`'s is: an outer doc comment would resolve the module's
@@ -95,8 +101,6 @@ pub mod import;
 #[cfg(feature = "media")]
 pub mod media;
 #[cfg(feature = "native")]
-pub mod metadata;
-#[cfg(feature = "native")]
 pub mod ml;
 // `notify` — alert classes and their trigger predicates: one shared decision
 // function every platform evaluates, so the taxonomy is not reimplemented per client.
@@ -107,8 +111,6 @@ pub mod ml;
 // the declaration site — which would break every short intra-doc link in `notify/mod.rs`.
 #[cfg(feature = "native")]
 pub mod notify;
-#[cfg(feature = "native")]
-pub mod sidecar;
 // Deliberately **not** `native`-gated: these are pure, key-less structural checks over
 // `crypto::{encryption, hash, primitives, provenance}` and nothing else. Gating them behind
 // `native` forced `capsule-server` — a key-free server that touches no SQLite and no MLS — to link

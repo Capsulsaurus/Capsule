@@ -29,6 +29,8 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: binds.then_some(Hash32([1; 32])),
         metadata_key_commitment: binds.then_some(Hash32([2; 32])),
         created_by_user: OWNER,

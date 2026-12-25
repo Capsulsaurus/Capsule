@@ -75,10 +75,12 @@ impl Workspace {
         held: &PersistedAlbum,
         blob: &[u8],
     ) -> std::result::Result<Option<PersistedAlbum>, AlbumStoreError> {
-        if held.escrow_coverage(blob, &self.account.master) != EscrowCoverage::Behind {
+        if self.escrow_coverage(held, blob) != EscrowCoverage::Behind {
             return Ok(None);
         }
-        let mut newer = PersistedAlbum::open_escrow(blob, &self.account.master, held.album_id)?;
+        let mut newer = self
+            .account
+            .open_either(|master| PersistedAlbum::open_escrow(blob, master, held.album_id))?;
         if newer.current_epoch <= held.current_epoch {
             return Ok(None);
         }

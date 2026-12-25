@@ -41,9 +41,9 @@ M3. `metadata_blob_hash` is present on `create`, `replace` and `metadata-update`
 
 M4. `created_by_user` and `created_by_device` name the signer of **this** record. The asset's creator is the signer of its `create`.
 
-M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)). Client and server both refuse a violation.
+M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)), and so is `departed`, which says that the photo was moved to another album and holds the link to its entry there (:rule[design/organization#A4], :rule[design/organization#A8]). Client and server both refuse a violation.
 
-M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` introduces ([](/design/web-upload/#why-adopt-in-place)). A continuation that names the same ciphertext repeats both fields unchanged. A `replace` is never `wrapped`, and a chain that breaks either is refused.
+M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only a `create` introduces, of an adopted drop ([](/design/web-upload/#why-adopt-in-place)) or of a photo another album holds ([](/design/organization/#several-albums)). The second carries `sealed_epoch`, the epoch in the original's header; no other record has it. A continuation that names the same ciphertext repeats both fields unchanged. A `replace` is never `wrapped`, and a chain that breaks either is refused.
 
 M9. An action that keeps the file is signed at the album's current epoch, like any other, and seals its metadata there. `key_epoch` then names the epoch the file key comes from, since the file is not sealed again. It is written only where the two differ, and never by a `create` or a `replace`. A chain in which the epoch of the file key changes while the file stays is refused.
 
@@ -61,7 +61,7 @@ A key that is present and null signs differently from one that is absent. The ru
 
 W1. `prior_provenance_hash` and `retention_until` encode as a present `null` when unset. So do a derivative's `model_id` and `model_version`, and its `prior_provenance_hash`.
 
-W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `metadata_blob_hash`, `upgraded_from` and `checkpoint`, and a derivative's `amk_version`, `protocol_version` and `generator`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
+W2. `key_mode`, `wrapped_file_key`, `key_epoch`, `sealed_epoch`, `departed`, `metadata_blob_hash`, `upgraded_from` and `checkpoint`, and a derivative's `amk_version`, `protocol_version` and `generator`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
 
 W3. A key the reader does not know is kept verbatim, re-emitted canonically beside the known ones, and covered by both signatures. A record that only adds a key verifies on an older reader, and stripping the key breaks it ([](/design/versioning/#system-invariants), 2).
 

@@ -1,11 +1,11 @@
 //! **E2E case 10 — model regen after a model-version bump**.
 //!
 //! Contract: [E2E Test Surface] case 10, whose normative wording is "bump the
-//! canonical model version; assert stale embeddings are excluded from queries; background regen
-//! produces fresh embeddings; queries return correct results afterwards". Its invariants are owned
-//! by [AI/ML — Embedding Provenance]: every stored embedding carries the `(model_id,
-//! model_version)` that produced it; a swap flags the prior version stale and excludes it from
-//! queries; regeneration is a background per-asset **replace**, never a global truncate; and the
+//! canonical model version; assert the old embeddings go on answering; a regeneration the user decided
+//! on produces fresh embeddings; queries return correct results afterwards". Its invariants are owned
+//! by [AI/ML — Generation Cutover]: every stored embedding carries the `(model_id, model_version)`
+//! that produced it; a swap starts no work; the old generation answers until the new one covers every
+//! asset it covers, and goes only then; and the
 //! vector index is **derived state** — rebuilt by re-running inference over the originals, never
 //! restored from a backup.
 //!
@@ -31,13 +31,13 @@
 //! quality. **No model weights are committed to this repository.**
 //!
 //! [E2E Test Surface]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs
-//! [AI/ML — Embedding Provenance]: https://docs/design/ai/#embedding-provenance
+//! [AI/ML — Generation Cutover]: https://docs/design/ai/#generation-cutover
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::ml::{
     AiTagSink, AssetSource, CANONICAL_PARTITION, FixtureRunner, Frame, KnownAnswer, ModelId,
     ModelRunner, ModelVersion, Registry, RunnerEmbedder, TaskKind, auto_tag, embed_and_store,
-    regenerate_stale, resolve_partition, semantic_search,
+    plan_regeneration, regenerate_stale, resolve_partition, semantic_search,
 };
 use capsule_library::lifecycle::Workspace;
 use tempfile::TempDir;
@@ -124,9 +124,9 @@ fn index_all(
 }
 
 /// **E2E case 10.** The whole chain: embeddings exist at model version N carrying their
-/// provenance → the canonical version bumps to N+1 → every affected entry is invalidated and
-/// excluded from queries → background regeneration re-runs the model over the originals →
-/// the index answers correctly at the new version, with the same number of rows it had before.
+/// provenance → the canonical version bumps to N+1 → version N goes on answering → the user decides on
+/// a regeneration, which re-runs the model over the originals → the index answers at the new
+/// version, with the same number of rows it had before.
 #[test]
 fn e2e_case_10_model_regen_after_version_bump() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -172,29 +172,23 @@ fn e2e_case_10_model_regen_after_version_bump() {
         expected,
         "the bump invalidates precisely the entries carrying the superseded version"
     );
-    // …and is excluded from queries until regenerated. The v1 vectors are still physically in the
-    // index — a query at the new version simply cannot reach them (never compared across spaces).
-    assert!(
-        semantic_search(&ws, &runner_v2, &reg_v2, ASSETS[0], 5, &partition)
-            .unwrap()
-            .is_empty(),
-        "stale embeddings are excluded from queries until regenerated"
-    );
+    // …and nothing else happens: version 1 goes on answering for a client that still has its model.
+    let hits = semantic_search(&ws, &runner_v1, &reg_v2, ASSETS[0], 5, &partition).unwrap();
     assert_eq!(
-        ws.db().embedding_count(TASK).unwrap(),
-        3,
-        "excluded, not deleted: old entries go only after new ones persist"
+        (hits.len(), hits[0].asset_id.clone()),
+        (3, beach.to_string())
     );
-    // A client still running the retired model is refused outright rather than served a stale
-    // vector space: the provenance gate sits ahead of the query.
-    assert!(
-        semantic_search(&ws, &runner_v1, &reg_v2, ASSETS[0], 5, &partition).is_err(),
-        "a non-canonical runner may not query the current index"
-    );
+    // The new model cannot query the old vectors: the two spaces are never compared.
+    assert!(semantic_search(&ws, &runner_v2, &reg_v2, ASSETS[0], 5, &partition).is_err());
 
-    // ── Background regeneration: re-run inference over the originals, per asset. ──────────────
+    // ── The user decides: re-run inference over the originals, per asset. ─────────────────────
+    let plan = plan_regeneration(ws.db(), &reg_v2, TASK, &partition)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.count(), 3);
+    let decision = plan.confirm();
     let embedder = RunnerEmbedder::new(&ws, &runner_v2, &partition);
-    let report = regenerate_stale(embedder.index(), &reg_v2, &embedder, TASK, None).unwrap();
+    let report = regenerate_stale(embedder.index(), &reg_v2, &embedder, &decision, None).unwrap();
     assert_eq!(report.regenerated, 3);
     assert!(report.is_complete());
     assert!(
@@ -204,8 +198,7 @@ fn e2e_case_10_model_regen_after_version_bump() {
             .is_empty()
     );
 
-    // Provenance moved with the vectors, and it was a per-asset replace — not an accumulation and
-    // not a truncate-and-rebuild: the row count never changed.
+    // Provenance moved with the vectors, and the old ones went at the cutover.
     for (_, id) in &assets {
         assert_eq!(
             provenance_of(&ws, *id),
@@ -244,7 +237,8 @@ fn e2e_case_10_model_regen_after_version_bump() {
     assert!(hits[0].distance < 1e-4);
     let hits = semantic_search(&ws, &runner_v2, &reg_v2, ASSETS[2], 5, &partition).unwrap();
     assert_eq!(hits[0].asset_id, mountain.to_string());
-    // The retired vector space is not served: a query vector from the old model matches nothing.
+    // The retired vector space is not served: the old model is refused, and its vector matches nothing.
+    assert!(semantic_search(&ws, &runner_v1, &reg_v2, ASSETS[0], 5, &partition).is_err());
     let old_query = runner_v1.embed_text(&[ASSETS[0]]).unwrap().remove(0);
     assert!(
         ws.db()
@@ -256,12 +250,11 @@ fn e2e_case_10_model_regen_after_version_bump() {
     );
 }
 
-/// **E2E case 10, interrupted.** Regeneration is a *background* task, so it must survive being
-/// stopped: it keeps no cursor, re-deriving its work-list from current staleness. Mid-rebuild the
-/// index serves a consistent partial answer — already-regenerated assets are queryable, the rest
-/// stay excluded — which is what "old entries are removed only after new ones persist" buys.
+/// **E2E case 10, interrupted.** A regeneration must survive being stopped: it keeps no cursor, and
+/// re-derives its work-list from current staleness. Midway the old generation still answers for the
+/// whole library.
 #[test]
-fn e2e_case_10_regeneration_is_resumable_and_serves_partial_progress() {
+fn e2e_case_10_regeneration_is_resumable_and_the_old_index_answers_meanwhile() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (ws, assets) = library(&lib, &src);
 
@@ -282,12 +275,15 @@ fn e2e_case_10_regeneration_is_resumable_and_serves_partial_progress() {
         .unwrap();
     assert_eq!(order.len(), 3);
 
-    let mut done: Vec<String> = Vec::new();
+    let plan = plan_regeneration(ws.db(), &reg_v2, TASK, &partition)
+        .unwrap()
+        .unwrap();
+    let decision = plan.confirm();
     for step in 1..=3 {
         // One asset per invocation, then "die": the next call is a cold start.
-        let report = regenerate_stale(embedder.index(), &reg_v2, &embedder, TASK, Some(1)).unwrap();
+        let report =
+            regenerate_stale(embedder.index(), &reg_v2, &embedder, &decision, Some(1)).unwrap();
         assert_eq!((report.regenerated, report.remaining), (1, 3 - step));
-        done.push(order[step - 1].clone());
 
         // The re-derived work-list is exactly the untouched tail — no cursor, no redo, no skip.
         assert_eq!(
@@ -296,32 +292,21 @@ fn e2e_case_10_regeneration_is_resumable_and_serves_partial_progress() {
                 .unwrap(),
             order[step..].to_vec()
         );
-        // And the index answers with exactly the assets rebuilt so far.
-        let mut visible: Vec<String> = semantic_search(
-            &ws,
-            &runner_v2,
-            &reg_v2,
-            "a beach at sunset",
-            10,
-            &partition,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|h| h.asset_id)
-        .collect();
-        visible.sort();
-        let mut expected = done.clone();
-        expected.sort();
-        assert_eq!(
-            visible, expected,
-            "mid-rebuild the index serves the regenerated assets and only those"
-        );
-        // Never more rows than the library has assets: replace, not accumulate.
-        assert_eq!(ws.db().embedding_count(TASK).unwrap(), 3);
+        // And one generation answers, for the whole library.
+        let (answering, other) = if step < 3 {
+            (&runner_v1, &runner_v2)
+        } else {
+            (&runner_v2, &runner_v1)
+        };
+        let hits = semantic_search(&ws, answering, &reg_v2, ASSETS[0], 10, &partition).unwrap();
+        assert_eq!(hits.len(), 3);
+        assert!(semantic_search(&ws, other, &reg_v2, ASSETS[0], 10, &partition).is_err());
+        let rows = if step < 3 { 3 + step } else { 3 };
+        assert_eq!(ws.db().embedding_count(TASK).unwrap(), rows);
     }
 
     // Draining an already-drained partition is a clean no-op — the loop reaches a fixed point.
-    let again = regenerate_stale(embedder.index(), &reg_v2, &embedder, TASK, None).unwrap();
+    let again = regenerate_stale(embedder.index(), &reg_v2, &embedder, &decision, None).unwrap();
     assert_eq!((again.regenerated, again.remaining), (0, 0));
 }
 

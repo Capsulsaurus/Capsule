@@ -928,6 +928,7 @@ async fn publish_asset(fixture: &Fixture) -> String {
     fixture
         .index
         .reserve(PendingAsset {
+            created_by: capsule_server::store::UserId::new(owner().as_str()),
             asset_id: asset.clone(),
             owner_id: owner(),
             album_id: album(),

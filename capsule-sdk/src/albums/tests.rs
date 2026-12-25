@@ -56,6 +56,26 @@ fn client_for(server: &MockServer) -> AlbumClient {
     ))
 }
 
+/// The pointer is read as an album or as none, and set by its canonical id.
+#[tokio::test]
+async fn the_default_album_is_read_and_set() {
+    let (server, seen) = recording(|req| {
+        let body = match req.method.as_str() {
+            "GET" => r#"{"album_id":null}"#.to_owned(),
+            _ => format!(r#"{{"album_id":"{}"}}"#, album()),
+        };
+        MockResponse::new(200, "OK").json_body(body)
+    })
+    .await;
+    let client = client_for(&server);
+    assert_eq!(client.default_album().await.unwrap(), None);
+    client.set_default_album(album()).await.unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|req| req.path == "/v1/albums/default"));
+    let sent = String::from_utf8_lossy(&seen[1].body);
+    assert!(sent.contains(&album().to_string()), "{sent}");
+}
+
 /// Start a mock that records every request it serves and answers with `respond`.
 async fn recording<F>(respond: F) -> (MockServer, Arc<Mutex<Vec<MockRequest>>>)
 where
@@ -76,7 +96,7 @@ where
 /// The canonical success body the server sends.
 fn provisioned(id: Uuid, created: bool) -> MockResponse {
     MockResponse::new(if created { 201 } else { 200 }, "OK").json_body(format!(
-        r#"{{"album_id":"{id}","protocol_version":"2026-07-10","created":{created}}}"#
+        r#"{{"album_id":"{id}","protocol_version":"2026-07-10","created":{created},"retention_secs":2592000}}"#
     ))
 }
 
@@ -87,7 +107,10 @@ fn provisioned(id: Uuid, created: bool) -> MockResponse {
 async fn provision_sends_the_album_id_and_nothing_else() {
     let id = album();
     let (server, seen) = recording(move |_| provisioned(id, true)).await;
-    client_for(&server).provision(id).await.expect("provision");
+    client_for(&server)
+        .provision(id, None)
+        .await
+        .expect("provision");
 
     let requests = seen.lock().expect("recorded requests");
     let body: serde_json::Value =
@@ -107,7 +130,10 @@ async fn provision_sends_the_album_id_and_nothing_else() {
 async fn the_id_is_sent_in_canonical_hyphenated_form() {
     let id = album();
     let (server, seen) = recording(move |_| provisioned(id, true)).await;
-    client_for(&server).provision(id).await.expect("provision");
+    client_for(&server)
+        .provision(id, None)
+        .await
+        .expect("provision");
 
     let requests = seen.lock().expect("recorded requests");
     let body: serde_json::Value = serde_json::from_slice(&requests[0].body).expect("JSON");
@@ -121,7 +147,10 @@ async fn the_id_is_sent_in_canonical_hyphenated_form() {
 async fn a_fresh_album_reports_created() {
     let id = album();
     let (server, _) = recording(move |_| provisioned(id, true)).await;
-    let result = client_for(&server).provision(id).await.expect("provision");
+    let result = client_for(&server)
+        .provision(id, None)
+        .await
+        .expect("provision");
     assert_eq!(
         result,
         ProvisionedAlbum {
@@ -140,8 +169,8 @@ async fn re_provisioning_the_same_id_succeeds() {
     let (server, seen) = recording(move |_| provisioned(id, false)).await;
     let client = client_for(&server);
 
-    let first = client.provision(id).await.expect("first provision");
-    let second = client.provision(id).await.expect("second provision");
+    let first = client.provision(id, None).await.expect("first provision");
+    let second = client.provision(id, None).await.expect("second provision");
     assert_eq!(first, second, "provisioning twice is the same success");
     assert!(!second.created, "the second call wrote nothing");
     assert_eq!(seen.lock().expect("requests").len(), 2);
@@ -162,7 +191,7 @@ async fn an_id_bound_elsewhere_carries_the_distinct_code() {
     .await;
 
     let error = client_for(&server)
-        .provision(album())
+        .provision(album(), None)
         .await
         .expect_err("an album bound elsewhere is refused");
     assert_eq!(error.error_code(), Some(error_codes::ALBUM_NOT_AVAILABLE));
@@ -190,11 +219,11 @@ async fn a_refusal_leaks_nothing_about_existence() {
     let client = client_for(&server);
 
     let taken = client
-        .provision(album())
+        .provision(album(), None)
         .await
         .expect_err("an id held by someone else");
     let never_seen = client
-        .provision(Uuid::now_v7())
+        .provision(Uuid::now_v7(), None)
         .await
         .expect_err("an id nobody holds");
     assert_eq!(
@@ -218,7 +247,7 @@ async fn a_malformed_id_carries_the_invalid_id_code() {
     .await;
 
     let error = client_for(&server)
-        .provision(album())
+        .provision(album(), None)
         .await
         .expect_err("refused");
     assert_eq!(error.error_code(), Some(error_codes::ALBUM_INVALID_ID));
@@ -232,7 +261,7 @@ async fn an_echoed_mismatch_is_malformed() {
     let (server, _) = recording(move |_| provisioned(other, true)).await;
 
     let error = client_for(&server)
-        .provision(album())
+        .provision(album(), None)
         .await
         .expect_err("a mismatched echo is not a provisioned album");
     assert!(matches!(error, AlbumError::Malformed(_)), "got {error:?}");
@@ -242,7 +271,10 @@ async fn an_echoed_mismatch_is_malformed() {
 async fn the_request_is_authorized() {
     let id = album();
     let (server, seen) = recording(move |_| provisioned(id, true)).await;
-    client_for(&server).provision(id).await.expect("provision");
+    client_for(&server)
+        .provision(id, None)
+        .await
+        .expect("provision");
 
     let requests = seen.lock().expect("recorded requests");
     assert_eq!(
@@ -587,7 +619,7 @@ async fn album_writes_under_a_latched_floor_never_leave() {
         .expect("the read is answered");
 
     let client = client_for(&server);
-    let provision = client.provision(album()).await.expect_err("refused");
+    let provision = client.provision(album(), None).await.expect_err("refused");
     assert!(
         matches!(provision, AlbumError::UpgradeRequired(_)),
         "{provision:?}"

@@ -826,7 +826,7 @@ jobs:
         working-directory: capsule-web
         run: bun install --frozen-lockfile
       # `check-web` is not pure bun: `test-web` and `build-web` depend on
-      # `build-wasm` / `build-wasm-kat` / `share-kat` / `drop-kat`, which are cargo (this job's
+      # `build-wasm` / `build-wasm-kat` / `build-wasm-decode` / `share-kat` / `drop-kat`, which are cargo (this job's
       # step list predates them and was never updated).
       # Without an explicit install here, each of those tasks triggers rustup's
       # toolchain-file auto-install itself, and they clobber each other's

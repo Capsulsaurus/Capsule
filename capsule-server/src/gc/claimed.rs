@@ -154,6 +154,10 @@ impl BlobStore for ClaimedBlobs {
         self.inner.recheck(address, at)
     }
 
+    fn examine<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Recheck> {
+        self.inner.examine(address)
+    }
+
     fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
         self.inner.discard_quarantined(address)
     }

@@ -11,7 +11,8 @@
 //! - under any head, every record of its chain and of every write the index ever took is referenced
 //!   while the store has it, and nothing else is.
 //!
-//! `CAPSULE_MODEL_HISTORIES` and `CAPSULE_MODEL_STEPS` make the run longer than the committed one.
+//! `CAPSULE_MODEL_HISTORIES` and `CAPSULE_MODEL_STEPS` make the run longer than the committed one, and
+//! `CAPSULE_MODEL_SEED` runs one of its histories alone.
 
 use capsule_core::crypto::provenance::Checkpoint;
 
@@ -83,10 +84,10 @@ struct Model {
     /// Whether an older index came back from before a purge. The ledger cannot tell until a number
     /// is given out again, and the row stays in the trash either way.
     unpurged: bool,
-    /// Whether a row announced again at an edit of a trashed asset came back live, and whether an
-    /// index came back that had it in the trash. The ledger then says both of the same record.
-    revived: bool,
-    either: bool,
+    /// What the delete of this step is judged with.
+    terms: DeleteTerms,
+    /// How often each record was entered before an answer to it.
+    tries: BTreeMap<Hash32, u32>,
     /// Whether the last purge has no answer in the ledger.
     unconfirmed: bool,
     log: Vec<String>,
@@ -120,8 +121,8 @@ impl Model {
             disturbed: false,
             purged: false,
             unpurged: false,
-            revived: false,
-            either: false,
+            terms: alices_terms(),
+            tries: BTreeMap::new(),
             unconfirmed: false,
             log: vec![format!("seed {seed}")],
         };
@@ -311,11 +312,9 @@ impl Model {
             metadata: core.metadata_blob_hash.filter(|_| moves_metadata).map(blob),
             original: (action == OpAction::Replace).then(|| blob(core.ciphertext_hash)),
             releases,
-            retention_until: core
-                .retention_until
-                .as_ref()
-                .map(|until| until.parse().expect("an instant")),
-            at: at(),
+            retention_until: asked_until(core, self.now()),
+            terms: self.terms.clone(),
+            at: self.now(),
         };
         let outcome = self.server.index.apply_op(op).await.expect("decided");
         self.log.push(format!(
@@ -426,7 +425,7 @@ impl Model {
     async fn ledger(&self, event: LedgerEvent) -> u64 {
         let owner = OwnerId::new(alice().to_string());
         let ledger = &self.server.ledger;
-        let entry = ledger.append(&owner, event, at(), self.server.signer.as_ref());
+        let entry = ledger.append(&owner, event, self.now(), self.server.signer.as_ref());
         entry.await.expect("ledgered").core.seq
     }
 
@@ -437,11 +436,13 @@ impl Model {
             manifest_hash: Some(hash),
             sync_seq: position.map(|position| position.owner),
             album_seq: position.map(|position| position.album),
+            terms: (self.core(hash).action == Action::Delete).then(|| self.terms.clone()),
         }
     }
 
     /// Ledger `hash` before the index is asked: a replace as the uploads it is, each its own.
-    async fn enter(&self, hash: Hash32) {
+    async fn enter(&mut self, hash: Hash32) {
+        *self.tries.entry(hash).or_default() += 1;
         let core = self.core(hash);
         if core.action != Action::Replace {
             self.ledger(self.lifecycle(hash, None)).await;
@@ -462,7 +463,8 @@ impl Model {
                 manifest_sha256: (role == BlobRole::Provenance).then_some(blob),
                 upload_user_id: alice().to_string(),
                 uploader_device: None,
-                received_at: at().to_string(),
+                received_at: self.now().to_string(),
+                reannounced: false,
             })
             .await;
             if role != BlobRole::Provenance {
@@ -552,12 +554,7 @@ impl Model {
             self.server.index.lose(&self.asset.asset_id());
         } else {
             let at = self.rng.pick(self.backups.len());
-            self.log.push(format!("restore backup {at}"));
-            let (restore, purged) = &self.backups[at];
-            restore(&self.server.index);
-            self.either |= self.revived;
-            self.unpurged |= self.purged && !purged;
-            self.purged |= *purged;
+            self.put_back(at);
         }
         self.open.insert(before);
         self.uncertain = true;
@@ -579,16 +576,36 @@ impl Model {
             self.log
                 .push(format!("announce {} -> {answer:?}", short(hash)));
             if matches!(answer, Answer::Restored { .. }) {
-                self.taken.extend(self.chain_of(hash));
+                let chain = self.chain_of(hash);
+                for held in &chain {
+                    *self.tries.entry(*held).or_default() += 1;
+                }
+                self.taken.extend(chain);
                 self.decided(hash);
                 self.purged = false;
                 self.unpurged = false;
-                self.revived |=
-                    self.trashes(hash) && self.live().await.state == AssetState::Visible;
+                let trashed = self.live().await.state == AssetState::Tombstoned;
+                assert_eq!(trashed, self.trashes(hash), "{}", self.log.join("\n"));
                 return;
             }
         }
         panic!("a create is restored: {}", self.log.join("\n"));
+    }
+
+    /// An older index comes back.
+    fn put_back(&mut self, at: usize) {
+        self.disturbed = true;
+        self.log.push(format!("restore backup {at}"));
+        let (restore, purged) = &self.backups[at];
+        restore(&self.server.index);
+        self.unpurged |= self.purged && !purged;
+        self.purged |= *purged;
+    }
+
+    fn back_up(&mut self) {
+        self.log.push(format!("backup {}", self.backups.len()));
+        let backup = Box::new(self.server.index.backup());
+        self.backups.push((backup, self.purged));
     }
 
     /// The retention worker purges, and may stop before it confirms that.
@@ -601,6 +618,7 @@ impl Model {
             manifest_hash: None,
             sync_seq,
             album_seq: None,
+            terms: None,
         };
         let entry = self.ledger(event(PURGE, None)).await;
         if fate == Fate::BeforeIndex {
@@ -623,7 +641,20 @@ impl Model {
         }
     }
 
+    fn now(&self) -> Timestamp {
+        crate::store::Clock::now(self.server.clock.as_ref())
+    }
+
     async fn step(&mut self) {
+        self.server
+            .clock
+            .advance(jiff::SignedDuration::from_mins(1));
+        self.terms = alices_terms();
+        if self.rng.below(3) == 0 {
+            // Another member's delete, whose window is the album's at least.
+            self.terms.by = Some(UserId::new(bob().to_string()));
+            self.terms.album_retention_secs = 45 * 24 * 60 * 60;
+        }
         let fate = match self.rng.below(5) {
             0 => Fate::BeforeIndex,
             1 => Fate::BeforePosition,
@@ -666,9 +697,7 @@ impl Model {
             11 => self.side_by_side().await,
             12 => self.lose().await,
             13 => {
-                self.log.push(format!("backup {}", self.backups.len()));
-                let backup = Box::new(self.server.index.backup());
-                self.backups.push((backup, self.purged));
+                self.back_up();
             }
             14 => self.purge(fate).await,
             // Another asset of the owner moves on.
@@ -770,6 +799,21 @@ impl Model {
             )
         };
         let head = rebuilt.chain_head.expect("a head");
+        // Of a purged row whose head is no longer stored nothing is left to lose, and the ledger may
+        // place an older head or not say that it was purged.
+        let head_stored = match live.chain_head.and_then(|head| address_of(head).ok()) {
+            Some(head) => self.server.blobs.stat(&head).await.expect("stat"),
+            None => None,
+        };
+        let emptied = self.purged && live.references().next().is_none() && head_stored.is_none();
+        if emptied && rebuilt.chain_head != live.chain_head {
+            assert!(
+                rebuilt.state == AssetState::Tombstoned || self.unconfirmed || self.unpurged,
+                "{}",
+                history()
+            );
+            return;
+        }
         if self.uncertain {
             assert!(self.open.contains(&head), "a wrong head: {}", history());
         } else {
@@ -811,30 +855,56 @@ impl Model {
             // either when the purge has no answer, or when an index from before it came back. The
             // asset is then rebuilt live.
             let unsaid = swept && (self.unpurged || self.unconfirmed);
-            let unsaid = unsaid && live.state == AssetState::Tombstoned || self.either;
+            let unsaid = unsaid && live.state == AssetState::Tombstoned;
             if unsaid && rebuilt.state != live.state {
                 return;
             }
             assert_eq!(rebuilt.state, live.state, "{}", history());
-            // The delete may be gone too, and its floor with it. The row still has one.
+            // The delete may be gone too, and its floor with it. The row still has one. Where nothing
+            // says which try of a delete the index took, or which of two writes, the rebuilt row may
+            // be due later than the live one, and never earlier.
             let floor = (rebuilt.retention_until, live.retention_until);
+            let tried_again = |hash: &Hash32| {
+                self.core(*hash).action == Action::Delete && self.tries.get(hash) > Some(&1)
+            };
+            let unsaid = self.uncertain || self.chain_of(head).iter().any(tried_again);
+            // An older index that took a delete again answers as to a retry. The window then runs from
+            // when the server had the delete first.
+            let taken_again = self.disturbed && self.chain_of(head).iter().any(tried_again);
+            let later = floor.0.is_none_or(|floor_0| Some(floor_0) >= floor.1);
             assert!(
-                floor.0 == floor.1 || self.purged && floor.0.is_some(),
+                floor.0 == floor.1
+                    || unsaid && later
+                    || self.purged && floor.0.is_some()
+                    || taken_again,
                 "{}",
                 history()
             );
             // After a purge the record that named the original may be gone from the store.
-            assert!(self.purged || rebuilt.named == live.named, "{}", history());
+            // What metadata a lost record named went with it.
+            let unnamed = self.disturbed
+                && swept
+                && rebuilt.named.as_ref().map(|it| &it.original)
+                    == live.named.as_ref().map(|it| &it.original);
+            assert!(
+                self.purged || unnamed || rebuilt.named == live.named,
+                "{}",
+                history()
+            );
             if self.unpurged && (swept || live.state == AssetState::Tombstoned) {
                 return;
             }
-            let (kept, needed) = (roles(&rebuilt), roles(&live));
+            let (kept, mut needed) = (roles(&rebuilt), roles(&live));
+            needed.retain(|(role, _)| !unnamed || *role != BlobRole::Metadata);
             assert!(
                 kept == needed || (self.purged || self.disturbed) && kept.is_superset(&needed),
                 "{}",
                 history()
             );
-            for address in live.references() {
+            let unnamed = live.blobs.iter().filter(|_| unnamed);
+            let unnamed = unnamed.filter(|blob| blob.role == BlobRole::Metadata);
+            let unnamed: Vec<_> = unnamed.map(|blob| &blob.address).collect();
+            for address in live.references().filter(|it| !unnamed.contains(it)) {
                 let stored = self.server.blobs.stat(address).await.expect("stat");
                 assert!(
                     stored.is_none() || rebuilt.references().any(|held| held == address),
@@ -890,7 +960,9 @@ async fn run(seed: u64, steps: u64) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_equals_the_live_row_whatever_the_history() {
     let steps = setting("CAPSULE_MODEL_STEPS", STEPS);
+    let only = Some(setting("CAPSULE_MODEL_SEED", 0)).filter(|seed| *seed != 0);
     let histories: Vec<_> = (1..=setting("CAPSULE_MODEL_HISTORIES", HISTORIES))
+        .filter(|seed| only.is_none_or(|only| only == *seed))
         .map(|seed| (seed, tokio::spawn(run(seed, steps))))
         .collect();
     let mut failed = Vec::new();

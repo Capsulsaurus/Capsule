@@ -330,6 +330,7 @@ impl MlsDeviceIdentity {
             directory_version,
             updated_at: updated_at.to_string(),
             devices: vec![self.directory_entry(updated_at)],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(ik)

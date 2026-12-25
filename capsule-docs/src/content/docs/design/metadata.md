@@ -122,7 +122,7 @@ character boundary to 128 bytes. An empty result is absent.
 
 K5. The lens serial number is not stored.
 
-K6 (planned #1381). Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
+K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
 `capture_settings.focal_length_35mm` are smart-album terms.
 
 K7 (planned #1778). Re-deriving them from the original is a `metadata-update` that rewrites only `capture_settings` and
@@ -202,16 +202,18 @@ and taking the import clock instead loses the time altogether.
 
 A camera set to the wrong zone gets every photo of a trip wrong, so a batch corrects a selection at once.
 
-:::rules[Batch corrections]{complete planned="#1293"}
+:::rules[Batch corrections]{complete}
 
 B1. _Shift_ adds a signed duration to each asset's effective capture time. _Set zone_ keeps each local wall-clock time
-and gives it a new offset or IANA zone.
+and gives it a new offset or IANA zone. A time recorded in UTC alone (`Z`) says nothing of the wall clock, so it keeps
+its moment and is written in the zone.
 
 B2. Both write `capture_timestamp_user` per asset and never touch `capture_timestamp`.
 
 B3. The batch is previewed before and after per asset, and staged and committed atomically
 ([](/design/threat-model/validation/#atomicity-invariants)). Undo is one more batch that writes the prior effective
-values back.
+values back, from the record of the batch in `.library/time-batches/`. An asset dated anew since is left alone and
+named. Undo without a batch named takes the latest that still has something to undo.
 
 :::
 
@@ -383,10 +385,10 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed
-off), the fields the privacy table lists are stripped from its sidecar unless the user opts in for that one export. A
-member of the album is inside the boundary on whatever server (:rule[design/metadata/privacy#E7]). A share link does this
-today, and plaintext export is not built.
+X1. When an asset crosses a trust boundary (a share link or a plaintext export), the fields the privacy table lists are
+stripped from its sidecar unless the user opts in for that one export. A member of the album is inside the boundary on
+whatever server (:rule[design/metadata/privacy#E7]), and so is the encrypted backup artifact, which only the owner's
+secret opens.
 
 X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
 is not a crossing.
@@ -515,11 +517,12 @@ as-imported fix only, never a pin the user set.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`.
 - The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_not_written_with_its_record_is_quarantined`.
 - The caption's bound: `capsule-library/src/lifecycle/metadata/tests.rs::a_caption_over_the_limit_is_refused_and_appends_nothing`.
+- Batches: `capsule-core/src/domain/capture_time/tests.rs::a_zone_keeps_the_wall_clock`, `capsule-library/src/lifecycle/time_batch/tests.rs::a_batch_is_all_or_nothing`, `capsule-library/src/lifecycle/time_batch/tests.rs::a_batch_is_undone_as_one`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 Nothing tests a round trip between readers of two schemas, because there is one.
 
 ## Gaps
 
-- Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
+- Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) are not implemented.
 - Video facts ([#1777](https://github.com/Capsulsaurus/Capsule/issues/1777)), the platform's screenshot flag ([#1779](https://github.com/Capsulsaurus/Capsule/issues/1779)), and the camera facts of assets imported before they were recorded ([#1778](https://github.com/Capsulsaurus/Capsule/issues/1778)).

@@ -13,10 +13,12 @@ pub mod datasets;
 use std::fmt;
 use std::path::Path;
 
-use capsule_core::domain::GeoBox;
+use capsule_core::domain::{GeoBox, GeoDisc, Wgs84Location};
+use capsule_core::search::fold;
+use capsule_core::sidecar::GpsTerm;
 use placewise::pack::ByteSource;
 use placewise::pack::pw::{INSTALLED_FRAME_CACHE, Options, Pw};
-use placewise::{Answer, Area, Geocoder, LookupOptions, Relation};
+use placewise::{Answer, Area, FindOptions, Geocoder, LookupOptions, Relation};
 use sha2::{Digest as _, Sha256};
 
 /// The pack that has every country's full outlines; without it only the bundled one is used.
@@ -28,6 +30,9 @@ const NAME_FIELDS: [&str; 5] = ["country", "admin1", "city", "locality", "water"
 /// How far a cell is widened, in degrees: twice the grid the packs' coordinates are rounded to, so
 /// a location on the cell's edge is inside the area whatever the rounding.
 const EDGE_DEGREES: f64 = 2e-7;
+
+/// The largest radius a place is given, in kilometres.
+const LARGEST_KM: f64 = 500.0;
 
 /// Why a place could not be named.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -206,6 +211,75 @@ pub trait PlaceResolver {
         lon: f64,
         languages: &Languages,
     ) -> Result<Option<PlaceName>, PlaceError>;
+}
+
+/// Finds places by name, offline.
+pub trait PlaceFinder {
+    /// Where the place `name` is, as a disc of 1 km to 500 km: the best known place of that name.
+    /// Given `around`, only one it lies in, and none that is larger than such a disc, as a
+    /// country is: the caller has something better to go by. `None` when there is no such place,
+    /// or the data cannot look up names, as the bundled one cannot.
+    ///
+    /// # Errors
+    ///
+    /// [`PlaceError::Dataset`] when the data cannot be read.
+    fn find(
+        &self,
+        name: &str,
+        around: Option<Wgs84Location>,
+        languages: &Languages,
+    ) -> Result<Option<GpsTerm>, PlaceError>;
+}
+
+/// Knows no place.
+impl PlaceFinder for () {
+    fn find(
+        &self,
+        _: &str,
+        _: Option<Wgs84Location>,
+        _: &Languages,
+    ) -> Result<Option<GpsTerm>, PlaceError> {
+        Ok(None)
+    }
+}
+
+impl PlaceFinder for OfflineGeocoder {
+    fn find(
+        &self,
+        name: &str,
+        around: Option<Wgs84Location>,
+        languages: &Languages,
+    ) -> Result<Option<GpsTerm>, PlaceError> {
+        let mut options = FindOptions::default().languages(languages.0.iter().map(String::as_str));
+        if let Some(at) = around {
+            options = options.near(at.lat(), at.lon());
+        }
+        // The geocoder also answers with places of a similar name.
+        let wanted = fold(name.split(',').next().unwrap_or(name).trim());
+        let found = self.geocoder.find(name, &options)?;
+        Ok(found.into_iter().find_map(|entity| {
+            let place = &entity.place;
+            let is_called = std::iter::once(&place.name)
+                .chain(&place.name_en)
+                .chain(&place.aliases)
+                .chain(place.names.iter().map(|name| &name.text))
+                .any(|name| fold(name) == wanted);
+            if !is_called {
+                return None;
+            }
+            if let Some(at) = around {
+                let edges = entity.bbox;
+                let area = GeoBox::new(edges.south, edges.west, edges.north, edges.east).ok()?;
+                if entity.radius_km > LARGEST_KM || !area.contains(at) {
+                    return None;
+                }
+            }
+            let metres = entity.radius_km.clamp(1.0, LARGEST_KM) * 1000.0;
+            GeoDisc::new(entity.point.lat, entity.point.lon, metres)
+                .ok()
+                .map(GpsTerm::Near)
+        }))
+    }
 }
 
 /// A pack's bytes: compiled into the program, or a memory-mapped file.

@@ -6,6 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: invalid value '10,0,5,1' for '--bbox <S,W,N,E>': invalid location: invalid value for `south_west`: its latitude 10 lies north of the north-east corner's 5
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: invalid value '10,0,5,1' for '--bbox <S,W,N,E>': invalid location: invalid value for `south_west`: its latitude 10 lies north of the north-east corner's 5\n\nFor more information, try '--help'."},"schema":1}

@@ -1431,6 +1431,7 @@ impl Workspace {
         }
         let records = records.len();
         let adoption = self.hold_adopted(chain, facts, sidecar, entry.metadata_blob, plaintext)?;
+        self.settle_adopted(&facts.asset_id)?;
         tracing::info!(
             asset_id = %facts.asset_id,
             action = ?facts.action,
@@ -1472,6 +1473,8 @@ impl Workspace {
         } else {
             self.adopt_unheld(record, facts, entry.metadata_blob, plaintext)?
         };
+        // Also of one held already: the write that brought it may have been cut before this.
+        self.settle_adopted(&facts.asset_id)?;
         tracing::info!(
             asset_id = %facts.asset_id,
             action = ?facts.action,
@@ -1498,7 +1501,12 @@ impl Workspace {
             );
             return Ok(Adoption::MissingHistory);
         }
-        let Some(plaintext) = plaintext else {
+        // Another entry of the photo may hold the same original already.
+        let sibling = facts
+            .sidecar
+            .as_ref()
+            .and_then(|sidecar| self.entry_original(&sidecar.hash));
+        let Some(plaintext) = plaintext.or(sibling.as_deref()) else {
             tracing::debug!(asset_id = %facts.asset_id, "sync-adopt: a create needs its original");
             return Ok(Adoption::NeedsOriginal);
         };

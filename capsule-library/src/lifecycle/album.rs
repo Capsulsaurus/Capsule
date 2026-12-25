@@ -16,7 +16,7 @@ use capsule_core::crypto::keys::albumstore::{
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
 use capsule_core::metadata::crdt::{AddId, OrSet, Stamp};
 use capsule_core::sidecar::{
-    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, SeenVersions, normalize_label,
+    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, SeenVersions, album_retention_secs, normalize_label,
 };
 use jiff::Timestamp;
 use serde_bytes::ByteBuf;
@@ -127,6 +127,34 @@ impl Workspace {
         self.create_album_with_id(Uuid::now_v7(), name)
     }
 
+    /// Create an album that keeps deleted photos for `retention_days` unless a delete asks for
+    /// something else. That stays so for the album's life, and it is never under 30 days.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create_album`](Self::create_album), and [`LifecycleError::AlbumRetention`] for a
+    /// window an album cannot have. No album is made.
+    pub fn create_album_keeping(&mut self, name: &str, retention_days: u32) -> Result<Uuid> {
+        let secs = u64::from(retention_days) * 24 * 60 * 60;
+        if album_retention_secs(Some(secs)) != secs {
+            return Err(LifecycleError::AlbumRetention(retention_days));
+        }
+        self.found_album(Uuid::now_v7(), name, Some(secs))
+    }
+
+    /// How long `album_id` keeps a deleted photo by default, in seconds. An album whose record
+    /// cannot be read has the shortest window an album may have.
+    #[must_use]
+    pub fn album_retention_secs(&self, album_id: &Uuid) -> u64 {
+        self.album_doc(album_id).map_or_else(
+            |error| {
+                tracing::warn!(%album_id, %error, "the album's record was not read; deletes keep the shortest default window");
+                album_retention_secs(None)
+            },
+            |doc| doc.default_retention_secs(),
+        )
+    }
+
     /// Create an album with a specific id (e.g. the derived default-album id).
     ///
     /// Refuses with [`LifecycleError::AlbumExists`] if the workspace already holds key material
@@ -136,8 +164,17 @@ impl Workspace {
     /// The name follows the label rule, as [`rename_album`](Self::rename_album)'s does, so
     /// creation never accepts a name a rename would refuse: [`LifecycleError::InvalidLabel`]
     /// before any key is minted.
-    #[tracing::instrument(skip_all, fields(album_id = %album_id, name = name))]
     pub fn create_album_with_id(&mut self, album_id: Uuid, name: &str) -> Result<Uuid> {
+        self.found_album(album_id, name, None)
+    }
+
+    #[tracing::instrument(skip_all, fields(album_id = %album_id, name = name, retention_secs))]
+    fn found_album(
+        &mut self,
+        album_id: Uuid,
+        name: &str,
+        retention_secs: Option<u64>,
+    ) -> Result<Uuid> {
         if self.albums.contains_key(&album_id) {
             return Err(LifecycleError::AlbumExists(album_id));
         }
@@ -178,6 +215,7 @@ impl Workspace {
         let mut doc = AlbumDocV1::new(album_id);
         doc.name
             .set(name.to_string(), self.document_stamp(doc.version));
+        doc.retention_secs = retention_secs;
         self.store_album_doc(doc)?;
         tracing::info!(
             "album created: group founded, AMK_v1 exported, epoch attested, keystore persisted"
@@ -196,6 +234,11 @@ impl Workspace {
             return Ok(album_id);
         }
         self.create_album_with_id(album_id, name)
+    }
+
+    /// The name of an album this workspace holds.
+    pub fn album_name(&self, album_id: &Uuid) -> Option<&str> {
+        self.albums.get(album_id).map(|album| album.name.as_str())
     }
 
     /// Whether this workspace holds key material for `album_id`.
@@ -296,7 +339,7 @@ impl Workspace {
             if let Some(refused) = self.refused_capabilities.get(&album.album_id) {
                 refused.strip_from(&mut usable);
             }
-            match usable.escrow_coverage(blob, &self.account.master) {
+            match self.escrow_coverage(&usable, blob) {
                 EscrowCoverage::Current => plan.current += 1,
                 EscrowCoverage::Behind => {
                     tracing::info!(
@@ -327,6 +370,24 @@ impl Workspace {
             "album key escrows compared against what the server holds"
         );
         Ok(plan)
+    }
+
+    /// How the escrow `blob` stands against `album`. One still sealed under a master key that is
+    /// being replaced is [`Superseded`](EscrowCoverage::Superseded) at best.
+    pub(super) fn escrow_coverage(&self, album: &PersistedAlbum, blob: &[u8]) -> EscrowCoverage {
+        let replaced = &self.account.replaced;
+        match (
+            album.escrow_coverage(blob, &self.account.master),
+            replaced.masters.last(),
+        ) {
+            (EscrowCoverage::Unreadable, Some(before)) if replaced.unfinished.is_some() => {
+                match album.escrow_coverage(blob, before) {
+                    EscrowCoverage::Current => EscrowCoverage::Superseded,
+                    other => other,
+                }
+            }
+            (coverage, _) => coverage,
+        }
     }
 
     /// Adopt the account's escrowed albums into this library — the step `capsule auth recover`
@@ -367,7 +428,10 @@ impl Workspace {
         let mut already_held = 0;
         let mut unopenable = 0;
         for (album_id, blob) in escrowed {
-            let album = match PersistedAlbum::open_escrow(blob, &self.account.master, *album_id) {
+            let album = match self
+                .account
+                .open_either(|master| PersistedAlbum::open_escrow(blob, master, *album_id))
+            {
                 Ok(album) => album,
                 Err(AlbumStoreError::Crypto(error)) => {
                     tracing::warn!(
@@ -888,6 +952,7 @@ impl Workspace {
             labels = doc.labels.value().len(),
             "album label record persisted"
         );
+        self.follow_record(|asset| asset.album_id == doc.album_id);
         Ok(())
     }
 

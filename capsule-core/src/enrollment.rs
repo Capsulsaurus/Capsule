@@ -9,16 +9,21 @@
 //! 3. B → A: [`EnrollmentPayload::EnrolleeKeys`], which A checks against the commitment
 //!    ([`EnrolleeKeys::matches_commitment`]);
 //! 4. both display [`enrollment_safety_code`] over what they hold and the user compares them;
-//! 5. A admits B with `Workspace::cross_sign_device` (`capsule-library`) and sends
-//!    [`EnrollmentPayload::Directory`], which B verifies under the user IK.
+//! 5. B says that its user confirmed ([`EnrollmentPayload::Confirmed`]);
+//! 6. A signs a directory that lists B, publishes it and sends [`EnrollmentPayload::Directory`],
+//!    which B verifies under the user IK;
+//! 7. A sends [`EnrollmentPayload::Keys`], the account's keys sealed to B's device encryption key
+//!    ([`SealedKeys`]);
+//! 8. B answers [`EnrollmentPayload::Done`], so that A knows it may close the channel.
+//!
+//! [`EnrollmentPayload::Stopped`] ends the ceremony at any point. The messages without a body carry
+//! no authority: a relay that forges or drops one stops the ceremony, which it can do anyway.
 //!
 //! The commit-before-reveal order in steps 1–3, over inputs that each carry a fresh per-ceremony
 //! nonce, is what makes a twelve-digit code sound against a man in the middle (see
 //! the safety-code module, `crypto::keys::safety_code`). Each side therefore draws its
 //! bundle **once per ceremony** and keeps the one it sent: a second call draws a new nonce, and
-//! so a different code. The master-key transfer under a
-//! channel key (design step 5) is not here: the channel's ephemeral key agreement is not yet
-//! defined.
+//! so a different code.
 //!
 //! ## Wire form
 //!
@@ -32,6 +37,10 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
+
+mod key_transfer;
+
+pub use key_transfer::{SealedKeys, TransferKem};
 
 use crate::crypto::keys::{
     DekPublic, DeviceDirectory, DeviceEntry, HybridVerifyingKey, KEY_COMMITMENT_LEN,
@@ -134,7 +143,7 @@ pub fn enrollment_safety_code(initiator: &InitiatorKeys, enrollee: &EnrolleeKeys
 
 /// One message relayed between the two devices.
 ///
-/// Variants are held inline rather than boxed: a ceremony relays four of them, once, so the
+/// Variants are held inline rather than boxed: a ceremony relays each of them once, so the
 /// size spread clippy flags costs nothing and boxing would only burden every caller's match.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,8 +155,16 @@ pub enum EnrollmentPayload {
     InitiatorKeys(InitiatorKeys),
     /// B → A, after A's keys: the keys B committed to.
     EnrolleeKeys(EnrolleeKeys),
-    /// A → B, last: the cross-signed directory that admits B.
+    /// A → B: the cross-signed directory that admits B.
     Directory(DeviceDirectory),
+    /// A → B: the account's keys, sealed to B.
+    Keys(SealedKeys),
+    /// B → A, after the safety code: B's user confirmed it.
+    Confirmed,
+    /// B → A, last: B has everything.
+    Done,
+    /// Either way: this side gave up.
+    Stopped,
 }
 
 #[derive(Serialize, Deserialize)]

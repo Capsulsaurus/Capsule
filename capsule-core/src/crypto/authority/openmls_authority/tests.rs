@@ -57,6 +57,7 @@ fn list(set: &mut VerifiedDirectories, user_id: Uuid, entries: Vec<DeviceEntry>)
         directory_version: entries.len() as u64,
         updated_at: "2026-05-30T00:00:00Z".into(),
         devices: entries,
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);
@@ -240,6 +241,7 @@ fn directory_for(user: Uuid, device_id: Uuid, device: &HybridSigningKey) -> Devi
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik)
@@ -262,6 +264,8 @@ fn create_manifest_core(album: Uuid, epoch: AmkVersion, user: Uuid, device: Uuid
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(hash::Hash32([0x4D; 32])),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: user,
@@ -1513,6 +1517,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&HybridSigningKey::from_seed_bytes(&[7; 32], &[7; 32]));

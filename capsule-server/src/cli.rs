@@ -23,6 +23,8 @@
 //! stdout parseable, which is the failure mode being avoided here.
 
 mod account;
+mod doctor;
+mod moderation;
 mod probe;
 mod stop;
 
@@ -38,6 +40,7 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt as log_fmt};
 
 pub use self::account::AccountAction;
+pub use self::moderation::ModerationCommand;
 use crate::boot::{self, Assembled, Maintenance};
 use crate::config::{Config, Demands, Environment, LogFormat, Overrides, ProcessEnvironment};
 use crate::federation::{
@@ -46,6 +49,7 @@ use crate::federation::{
 };
 use crate::gc::quarantine::PruneReport;
 use crate::gc::{AcceptedBreak, CollectionReport, Mode, PurgeReport};
+use crate::jobs::Job;
 use crate::ledger::ChainFault;
 use crate::ledger::rebuild::RebuildReport;
 use crate::ledger::rebuild::sizes::{Resized, SizeRepairReport, ZeroSized};
@@ -211,6 +215,30 @@ pub enum Command {
         backend: BackendArgs,
     },
 
+    /// Say what is wrong with this server, who has to act on it and what to run. Changes nothing.
+    ///
+    /// Checks the database, the clock, the free space, the index against the store, the owner
+    /// ledgers and the age of the scheduled jobs. Exits 0 when nothing needs anybody, 1 on a
+    /// finding, 2 when the configuration is refused, and 3 when nothing was found but a check could
+    /// not run or was cut short.
+    Doctor {
+        /// Also re-hash blobs, from the first one until the budget is spent.
+        #[arg(long)]
+        deep: bool,
+
+        /// The most bytes `--deep` reads. A store larger than it is reported as cut short.
+        #[arg(long, value_name = "BYTES", requires = "deep")]
+        budget: Option<u64>,
+
+        /// Print one JSON document on stdout.
+        #[arg(long)]
+        json: bool,
+
+        /// Where state lives.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
     /// Compare the index against the store and report every disagreement.
     ///
     /// Exits non-zero on a non-empty report, which is what makes it usable as a monitoring probe.
@@ -308,7 +336,7 @@ pub enum Command {
         action: AccountAction,
     },
 
-    /// Read the moderation queue.
+    /// Read the moderation queue, and act on accounts and assets.
     Moderation {
         /// Which read.
         #[command(subcommand)]
@@ -507,26 +535,6 @@ impl PeerAction {
     }
 }
 
-/// The operator's reads of the moderation queue (#476).
-#[derive(Debug, Subcommand)]
-pub enum ModerationCommand {
-    /// List every federated report on file, oldest first.
-    Reports {
-        /// Where state lives.
-        #[command(flatten)]
-        backend: BackendArgs,
-    },
-}
-
-impl ModerationCommand {
-    /// Where state lives.
-    fn backend(&self) -> &BackendArgs {
-        match self {
-            Self::Reports { backend } => backend,
-        }
-    }
-}
-
 impl Command {
     /// What this subcommand needs from the configuration.
     fn demands(&self) -> Demands {
@@ -540,6 +548,7 @@ impl Command {
             | Self::Purge { .. }
             | Self::Quarantine { .. }
             | Self::Scrub { .. }
+            | Self::Doctor { .. }
             | Self::Rebuild { .. }
             | Self::RepairSizes { .. }
             | Self::Quota { .. }
@@ -575,6 +584,7 @@ impl Command {
             Self::Purge { backend, .. }
             | Self::Quarantine { backend, .. }
             | Self::Scrub { backend, .. }
+            | Self::Doctor { backend, .. }
             | Self::Rebuild { backend, .. }
             | Self::RepairSizes { backend, .. } => {
                 overrides.blob_root.clone_from(&backend.blob_root);
@@ -653,6 +663,9 @@ pub async fn run() -> Result<ExitCode> {
             };
             scrub(&config, depth).await
         }
+        Command::Doctor {
+            deep, budget, json, ..
+        } => doctor::run(&config, deep, budget, json).await,
         Command::Rebuild {
             apply,
             accept_rewrites,
@@ -662,7 +675,7 @@ pub async fn run() -> Result<ExitCode> {
         Command::Quota { action } => quota(&config, &action).await,
         Command::Peer { action } => peer(&config, &action).await,
         Command::Account { action } => account(&config, &action).await,
-        Command::Moderation { action } => moderation(&config, &action).await,
+        Command::Moderation { action } => moderate(&config, &action).await,
         Command::RotateAttestationKey { active_from } => {
             println!("{}", boot::rotate_attestation_key(&config, active_from)?);
             Ok(ExitCode::SUCCESS)
@@ -949,16 +962,13 @@ async fn recover_stranded_claims(app: &crate::App) {
 /// malformed one falls back to the build profile's default — because the configuration error
 /// this cannot read has to be *reported*, and reporting it needs a subscriber.
 fn install_tracing(environment: &dyn Environment, overrides: &Overrides) {
-    let format = Config::load(environment, overrides, Demands::Nothing).map_or_else(
-        |_| {
-            if cfg!(debug_assertions) {
-                LogFormat::Pretty
-            } else {
-                LogFormat::Json
-            }
-        },
-        |config| config.log_format,
-    );
+    let fallback = if cfg!(debug_assertions) {
+        LogFormat::Pretty
+    } else {
+        LogFormat::Json
+    };
+    let format = Config::load(environment, overrides, Demands::Nothing)
+        .map_or(fallback, |config| config.log_format);
 
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| {
@@ -1019,10 +1029,13 @@ fn mode(apply: bool) -> Mode {
 /// Exits [`EXIT_FINDINGS`] when an owner ledger that does not verify withheld the collection.
 async fn collect(config: &Config, mode: Mode, accepted: Vec<AcceptedBreak>) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    let collection = maintenance.collection.accepting(accepted);
+    let collection = maintenance.collection.clone().accepting(accepted);
     let report = crate::gc::collect(&collection, mode)
         .await
         .map_err(|error| eyre!("the collection pass could not finish: {error}"))?;
+    if mode == Mode::Apply && report.withheld.is_empty() {
+        succeeded(&maintenance, Job::Collection).await;
+    }
     print!("{}", render_collection(&report, mode));
     Ok(if report.withheld.is_empty() {
         ExitCode::SUCCESS
@@ -1042,6 +1055,9 @@ async fn purge(config: &Config, mode: Mode, limit: usize) -> Result<ExitCode> {
     let report = crate::gc::purge_expired(&maintenance.collection, mode, limit)
         .await
         .map_err(|error| eyre!("the retention purge could not finish: {error}"))?;
+    if mode == Mode::Apply && report.unrecorded.is_empty() {
+        succeeded(&maintenance, Job::Purge).await;
+    }
     print!("{}", render_purge(&report, mode));
     if report.unrecorded.is_empty() {
         Ok(ExitCode::SUCCESS)
@@ -1072,12 +1088,26 @@ async fn scrub(config: &Config, depth: Depth) -> Result<ExitCode> {
     let report = crate::scrub::scrub(&maintenance.scrub, depth)
         .await
         .map_err(|error| eyre!("the integrity scrub could not finish: {error}"))?;
+    // It ran, whatever it found: `doctor` reports the findings themselves.
+    succeeded(&maintenance, Job::Scrub).await;
     print!("{}", render_scrub(&report));
     Ok(if report.is_clean() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(EXIT_FINDINGS)
     })
+}
+
+/// Put on record that `job` succeeded now, for `doctor` to judge its age. The job did its work
+/// whether or not that is recorded, so a failure is logged.
+async fn succeeded(maintenance: &Maintenance, job: Job) {
+    if let Err(error) = maintenance
+        .jobs
+        .succeeded(job, jiff::Timestamp::now())
+        .await
+    {
+        tracing::error!(%error, job = job.as_str(), "the job's success was not recorded");
+    }
 }
 
 /// Rebuild the asset index from the owner ledgers and the blobs (#697).
@@ -1379,28 +1409,21 @@ impl std::fmt::Display for RenderedPeer<'_> {
     }
 }
 
-/// Read the moderation queue (#476).
+/// Read the moderation queue and act on it (#476, #1455).
 ///
 /// design/moderation.md names an admin who works the queue and no way for one to authenticate
 /// over HTTP; the operator who runs this on the host is that admin, authenticated by holding the
 /// deployment's database credentials, exactly as for every other command here.
-async fn moderation(config: &Config, action: &ModerationCommand) -> Result<ExitCode> {
+async fn moderate(config: &Config, action: &ModerationCommand) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    match action {
-        ModerationCommand::Reports { .. } => {
-            let reports = maintenance
-                .moderation
-                .pending_reports()
-                .await
-                .map_err(|error| eyre!("the moderation store could not list reports: {error}"))?;
-            tracing::info!(
-                reports = reports.len(),
-                "an operator read the moderation queue"
-            );
-            print!("{}", render_reports(&reports));
-        }
-    }
-    Ok(ExitCode::SUCCESS)
+    let outcome =
+        moderation::perform(&maintenance.accounts, &maintenance.moderation, action).await?;
+    print!("{}", outcome.report);
+    Ok(if outcome.refused {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// The federated report queue, rendered for a person, oldest first.
@@ -1739,6 +1762,12 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
             };
             for (class, assets) in [
                 (restored, &owner.restored),
+                ("still held by the moderation record", &owner.held),
+                (
+                    "served, but the moderation record still holds them: place each hold again \
+                     with moderation hold ASSET_ID --apply",
+                    &owner.hold_lost,
+                ),
                 ("unprovable sequence", &owner.unprovable),
                 ("incomplete bundle", &owner.incomplete),
                 ("purged, backup only", &owner.purged),

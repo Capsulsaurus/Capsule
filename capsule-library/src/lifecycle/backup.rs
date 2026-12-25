@@ -44,11 +44,17 @@ use crate::bounded::read_whole;
 /// that record is merged; only an artifact exported before the records existed leaves it.
 const RECOVERED_ALBUM_NAME: &str = "Recovered album";
 
-/// What [`Workspace::import_backup`] did.
+/// What [`Workspace::import_backup`] did, or what [`Workspace::check_backup`] says it would do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupImport {
+    /// Assets the artifact carries.
+    pub carried: usize,
     /// Assets written into the library.
     pub added: usize,
+    /// Assets the library already holds as the artifact has them.
+    pub held: usize,
+    /// Assets the library holds with another history. They were left as they are.
+    pub differing: usize,
     /// Assets the artifact carried that were not written, and why. Nothing of them was.
     pub refused: Vec<RefusedAsset>,
     /// The device that exported the artifact, when the account's directory lists it as revoked.
@@ -139,20 +145,37 @@ impl Workspace {
 
     /// Export every managed asset to a portable backup artifact.
     ///
+    /// `recovery_secret` is the account's, proven against this device's copy of the recovery
+    /// backup before anything is read or written: under any other passphrase the album keys in
+    /// the file would be one guess away.
+    ///
     /// The AMK ledger is wrapped at the production Argon2id cost
     /// ([`backup::WRAP_PARAMS`]) and there is no way to ask for another: this method takes no
     /// cost argument and [`backup::export`] takes none either, so no caller reachable from a
     /// production build can write a brute-forceable artifact.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NoRecoveryCopy`] and [`LifecycleError::WrongRecoverySecret`] when the
+    /// secret is not proven, and [`LifecycleError::OriginalsNotHere`] naming every asset whose
+    /// original is not on this device. Nothing was written then.
     #[tracing::instrument(skip_all, fields(out = %out.display()))]
-    pub fn export_backup(&self, out: &Path, passphrase: &[u8]) -> Result<()> {
+    pub fn export_backup(&self, out: &Path, recovery_secret: &[u8]) -> Result<()> {
+        match self.check_recovery_secret(recovery_secret)? {
+            Some(RecoveryVerdict::Verified) => {}
+            Some(RecoveryVerdict::NotVerified | RecoveryVerdict::CostRefused) => {
+                return Err(LifecycleError::WrongRecoverySecret);
+            }
+            None => return Err(LifecycleError::NoRecoveryCopy),
+        }
         let input = self.backup_input()?;
         write_artifact(out, |w| {
-            backup::export_to(&input, passphrase, self.device_signer.as_ref(), w)
+            backup::export_to(&input, recovery_secret, self.device_signer.as_ref(), w)
         })
     }
 
-    /// As [`export_backup`](Self::export_backup) but with an explicit Argon2id cost for the
-    /// artifact's wrap key.
+    /// As [`export_backup`](Self::export_backup) but under any passphrase, and with an explicit
+    /// Argon2id cost for the artifact's wrap key.
     ///
     /// The cost is recorded in the artifact, so [`import_backup`](Self::import_backup)
     /// reproduces the wrap key from what it reads rather than from a constant: exporting cheaply
@@ -560,9 +583,69 @@ impl Workspace {
     /// the import stops there, with the assets already added whole and nothing of the next.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
     pub fn import_backup(&mut self, archive: &Path, passphrase: &[u8]) -> Result<BackupImport> {
+        let mut artifact = self.open_backup(archive, passphrase)?;
+        let revoked_exporter = self.revoked_exporter(&artifact);
+        let import = self.import_verified(&mut artifact)?;
+        Ok(BackupImport {
+            revoked_exporter,
+            ..import
+        })
+    }
+
+    /// Check the artifact at `archive` and say what [`import_backup`](Self::import_backup) would
+    /// do with it. The library is not changed.
+    ///
+    /// The artifact's own HMAC and signature are checked, every entry is hashed and every original
+    /// is decrypted. An asset's history is judged only by the import, which may refuse an asset
+    /// that this counts in [`BackupImport::added`].
+    ///
+    /// # Errors
+    ///
+    /// [`backup::BackupError`] when the artifact does not verify, and an I/O error.
+    #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
+    pub fn check_backup(&self, archive: &Path, passphrase: &[u8]) -> Result<BackupImport> {
+        let mut artifact = self.open_backup(archive, passphrase)?;
+        let mut check = BackupImport {
+            revoked_exporter: self.revoked_exporter(&artifact),
+            ..self.plan(&mut artifact)?.1
+        };
+        let carried: Vec<Uuid> = artifact
+            .provenance_heads()
+            .iter()
+            .map(|(asset_id, _)| *asset_id)
+            .collect();
+        let held = self.local_heads();
+        for asset_id in carried {
+            match artifact.restored(&asset_id) {
+                Ok(_) if held.contains_key(&asset_id) => {}
+                Ok(_) => check.added += 1,
+                Err(error @ backup::BackupError::Changed(_)) => return Err(error.into()),
+                Err(error) => check.refused.push(RefusedAsset {
+                    asset_id,
+                    reason: error.to_string(),
+                }),
+            }
+        }
+        tracing::info!(
+            carried = check.carried,
+            refused = check.refused.len(),
+            "backup: the artifact is checked"
+        );
+        Ok(check)
+    }
+
+    fn open_backup(&self, archive: &Path, passphrase: &[u8]) -> Result<BackupArtifact<fs::File>> {
         let file = fs::File::open(archive)
             .map_err(|e| LifecycleError::Io(format!("open {}: {e}", archive.display())))?;
-        let mut artifact = BackupArtifact::open_from(file, passphrase, &self.directory)?;
+        Ok(BackupArtifact::open_from(
+            file,
+            passphrase,
+            &self.directory,
+        )?)
+    }
+
+    /// The device that exported `artifact`, when the account's directory lists it as revoked.
+    fn revoked_exporter<S: Read + Seek>(&self, artifact: &BackupArtifact<S>) -> Option<Uuid> {
         let exporter = artifact.exporter_device();
         let revoked_exporter = self
             .directory
@@ -572,11 +655,22 @@ impl Workspace {
         if revoked_exporter.is_some() {
             tracing::warn!(%exporter, "backup: the artifact was exported by a revoked device");
         }
-        let import = self.import_verified(&mut artifact)?;
-        Ok(BackupImport {
-            revoked_exporter,
-            ..import
-        })
+        revoked_exporter
+    }
+
+    /// The assets of `artifact` this library lacks, and the counts of what it carries.
+    fn plan<S: Read + Seek>(
+        &self,
+        artifact: &mut BackupArtifact<S>,
+    ) -> Result<(Vec<Uuid>, BackupImport)> {
+        let report = artifact.restore(RestoreMode::Preview, &self.local_heads())?;
+        let counts = BackupImport {
+            carried: report.verified,
+            held: report.identical.len(),
+            differing: report.conflicts.len(),
+            ..BackupImport::default()
+        };
+        Ok((report.would_add, counts))
     }
 
     /// The committing half of [`import_backup`](Self::import_backup), over an opened artifact.
@@ -585,9 +679,7 @@ impl Workspace {
         artifact: &mut BackupArtifact<S>,
     ) -> Result<BackupImport> {
         // Before anything is written: an entry whose reconciliation fails is one asset's.
-        let to_add = artifact
-            .restore(RestoreMode::Preview, &self.local_heads())?
-            .would_add;
+        let (to_add, mut import) = self.plan(artifact)?;
 
         // The pinned attestation-key history first: it is the one step that can refuse on the
         // library's own state (a pin that diverges from the carried one), and a refusal must
@@ -610,7 +702,6 @@ impl Workspace {
         // what names a recovered album.
         self.absorb_recovered_docs(artifact)?;
 
-        let mut import = BackupImport::default();
         for asset_id in to_add {
             let admitted = match artifact.restored(&asset_id) {
                 Ok(restored) => self
@@ -1226,6 +1317,7 @@ impl Workspace {
             regions: Default::default(),
             cull: Lww::new(),
             hidden: Lww::new(),
+            copied_from: None,
             camera_id: None,
             capture_settings: None,
             media_subtype: None,

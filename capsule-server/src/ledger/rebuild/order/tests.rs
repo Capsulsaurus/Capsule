@@ -32,6 +32,8 @@ fn core(action: Action, prior: Option<&str>, run: Option<(&str, &[&str])>) -> Ma
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::nil(),
@@ -95,6 +97,9 @@ impl Ledger {
             state: state.map(|state| (state, None)),
             lacks: None,
             linked: true,
+            terms: None,
+            asked: None,
+            maker: None,
             refusal: None,
             at: None,
         });
@@ -119,6 +124,10 @@ impl Ledger {
     }
 }
 
+fn owner() -> OwnerId {
+    OwnerId::new("owner")
+}
+
 fn chain(names: &[&str]) -> Vec<ContentAddress> {
     names.iter().map(|name| address(name)).collect()
 }
@@ -132,11 +141,11 @@ fn a_write_the_index_did_not_answer_is_ruled_out_by_a_later_answer() {
     let mut ledger = Ledger::created();
     let delete = core(Action::Delete, Some("create"), None);
     ledger.op("refused", &delete, None);
-    assert_eq!(ledger.decided().state().0, AssetState::Tombstoned);
+    assert_eq!(ledger.decided().state(&owner()).0, AssetState::Tombstoned);
     assert!(ledger.decided().unanswered);
     ledger.op("a", &edit("create"), Some(2));
     assert_eq!(ledger.chain(), chain(&["create", "a"]));
-    assert_eq!(ledger.decided().state().0, AssetState::Visible);
+    assert_eq!(ledger.decided().state(&owner()).0, AssetState::Visible);
     assert!(!ledger.decided().unanswered, "every write was numbered");
 }
 
@@ -271,13 +280,16 @@ fn a_delete_lost_after_its_purge_keeps_the_asset_in_the_trash() {
     // The answered retry of an earlier record moves nothing, though no record says it is one.
     ledger.op("a", &edit("create"), Some(2));
     assert_eq!(ledger.decided().head().address, address("delete"));
-    assert_eq!(ledger.decided().state(), (AssetState::Tombstoned, at));
+    assert_eq!(
+        ledger.decided().state(&owner()),
+        (AssetState::Tombstoned, at)
+    );
     ledger.op("delete", &delete, Some(3));
     ledger.entries.held[4].core = None;
     ledger.op("edit", &edit("delete"), Some(4));
     let decided = ledger.decided();
     assert_eq!(decided.head().address, address("edit"));
-    assert_eq!(decided.state(), (AssetState::Tombstoned, at));
+    assert_eq!(decided.state(&owner()), (AssetState::Tombstoned, at));
     assert!(decided.purged.is_some());
     // Trashed again and restored since, which the purge has no part in.
     ledger.op("again", &core(Action::Delete, Some("edit"), None), Some(5));
@@ -288,7 +300,7 @@ fn a_delete_lost_after_its_purge_keeps_the_asset_in_the_trash() {
     );
     let decided = ledger.decided();
     assert_eq!(decided.head().address, address("back"));
-    assert_eq!(decided.state().0, AssetState::Visible);
+    assert_eq!(decided.state(&owner()).0, AssetState::Visible);
     assert!(decided.purged.is_some());
 }
 

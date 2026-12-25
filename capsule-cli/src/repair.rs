@@ -137,6 +137,12 @@ pub struct RepairSummary {
     pub limit_reached: bool,
 }
 
+impl serde::Serialize for RepairSummary {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        document(self).serialize(serializer)
+    }
+}
+
 /// Why a repair could not complete.
 #[derive(Debug, Error)]
 pub enum RepairError {
@@ -276,6 +282,40 @@ pub fn run(ws: &mut Workspace, request: RepairRequest) -> Result<RepairSummary, 
     }
     summary.detection = detection;
     Ok(summary)
+}
+
+/// What `capsule repair capture-time --json` prints.
+#[must_use]
+pub fn document(summary: &RepairSummary) -> serde_json::Value {
+    let found = &summary.detection;
+    let affected: Vec<_> = found
+        .affected
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "asset_id": item.asset_id,
+                "recorded": item.recorded_text,
+                "recovered": item.recovered.time.to_string(),
+                "delta_seconds": item.delta_seconds(),
+            })
+        })
+        .collect();
+    let unreadable: Vec<_> = found
+        .unreadable
+        .iter()
+        .map(|(id, reason)| serde_json::json!({ "asset_id": id, "error": reason }))
+        .collect();
+    serde_json::json!({
+        "applied": summary.applied,
+        "scanned": found.scanned,
+        "already_correct": found.agrees,
+        "without_capture_time": found.no_time,
+        "affected": affected,
+        "unreadable": unreadable,
+        "in_trash": found.trashed,
+        "corrected": summary.corrected,
+        "limit_reached": summary.limit_reached,
+    })
 }
 
 /// A human-readable reason for a [`RepairError`], for the failure line.

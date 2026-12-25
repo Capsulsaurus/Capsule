@@ -5,12 +5,11 @@
 //! virtual table sized from the [`VectorTableSpec`] its writer declares, partitioned by
 //! `(platform, model_version)`. The table is keyed by task **and** model because the heads of one
 //! lineage (semantic, face) share a `model_id` yet are distinct vector spaces, and a new lineage
-//! may change the dimension. Querying the **current** canonical model's table at the current
-//! `(platform, model_version)` partition means stale embeddings (an older `model_version` or a
-//! retired lineage, left over after a model swap, or admitted at a superseded version) are
-//! excluded structurally — never compared across vector spaces — until the regeneration task
-//! replaces them per-asset. The companion [`embeddings`](crate::db::schema) table carries the
-//! provenance tuple and the `vec0` rowid so the index can find / replace / delete an asset's
+//! may change the dimension. `embedding_generations` names the one `(model_id, model_version)` that
+//! answers for each `(task, platform)`, and a query reads that partition alone, so vectors of two
+//! spaces are never compared. It changes only by a cutover, once the canonical generation covers
+//! every asset the answering one does. The companion [`embeddings`](crate::db::schema) table carries
+//! the provenance tuple and the `vec0` rowid so the index can find / replace / delete an asset's
 //! embedding without scanning the vector store.
 //!
 //! The index is **derived state**: if lost it is rebuilt by re-running inference over the
@@ -36,7 +35,7 @@ pub use capsule_core::ml::{
     EmbeddingInsert, EmbeddingProvenance, EmbeddingRecord, KnnHit, VectorIndex, VectorIndexError,
     VectorTableSpec,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::db::driver::DatabaseDriver;
 
@@ -169,12 +168,11 @@ impl DatabaseDriver {
 
     /// Insert (or replace) the embedding described by `e`.
     ///
-    /// Enforces the embedding-provenance invariant via [`EmbeddingProvenance::check_insert`]: an **unknown**
-    /// model or a non-embedding task is refused, while any version of a **known** model is
-    /// admitted — a *superseded-but-known* version lands as a stale-flagged row (excluded from
-    /// queries until regenerated). Replacing an existing entry (e.g. regeneration at a new
-    /// version, or under a new lineage) drops the prior vector first — from whichever model's
-    /// table holds it — so an asset never carries two embeddings for the same `(task, platform)`.
+    /// Enforces the embedding-provenance invariant via [`EmbeddingProvenance::check_insert`]: an
+    /// **unknown** model or a non-embedding task is refused, while any version of a **known** model
+    /// is admitted. A *superseded-but-known* one lands as a stale row. An asset has at most the
+    /// vector that answers and the canonical one for a `(task, platform)`; others go once it has the
+    /// canonical one.
     pub fn insert_embedding(
         &self,
         registry: &impl EmbeddingProvenance,
@@ -188,7 +186,9 @@ impl DatabaseDriver {
                 got: e.vector.len(),
             });
         }
-        self.insert_checked(e, dim, metric).map_err(store)
+        let canonical = registry.canonical_model(e.task);
+        self.insert_checked(e, dim, metric, canonical)
+            .map_err(store)
     }
 
     /// The SQL half of [`insert_embedding`](Self::insert_embedding), once the provenance gate and
@@ -198,6 +198,7 @@ impl DatabaseDriver {
         e: EmbeddingInsert<'_>,
         dim: EmbeddingDim,
         metric: DistanceMetric,
+        canonical: Option<(ModelId, ModelVersion)>,
     ) -> rusqlite::Result<()> {
         self.ensure_vector_table(&VectorTableSpec {
             task: e.task,
@@ -207,25 +208,32 @@ impl DatabaseDriver {
         })?;
         let table = vec_table(e.task, e.model_id);
 
-        // Replace semantics: drop any existing vector for this (asset, task, platform). The prior
-        // vector may live in another model's table (a lineage swap), so address it by its own
-        // recorded model id.
-        if let Some((prior_model, prior_rowid)) =
-            self.embedding_rowid(e.asset_id, e.task, e.platform)?
-        {
-            tracing::trace!(
-                asset_id = e.asset_id,
-                task = ?e.task,
-                platform = e.platform,
-                prior_model_id = %prior_model,
-                prior_rowid,
-                "vector index: replacing prior embedding"
-            );
-            self.drop_vector_row(e.task, &prior_model, prior_rowid)?;
-            self.conn.execute(
-                "DELETE FROM embeddings WHERE asset_id = ?1 AND task = ?2 AND platform = ?3",
-                params![e.asset_id, e.task.wire_name(), e.platform],
-            )?;
+        let tx = self.conn.unchecked_transaction()?;
+        let answering = self.stored_generation(e.task, e.platform)?;
+        let is_canonical = canonical
+            .as_ref()
+            .is_some_and(|(id, version)| id == e.model_id && version == e.model_version);
+        let mut statement = self.conn.prepare(
+            "SELECT model_id, model_version, vec_rowid FROM embeddings \
+             WHERE asset_id = ?1 AND task = ?2 AND platform = ?3",
+        )?;
+        let prior: Vec<(ModelId, ModelVersion, i64)> = statement
+            .query_map(params![e.asset_id, e.task.wire_name(), e.platform], |r| {
+                Ok((
+                    ModelId::from(r.get::<_, String>(0)?),
+                    ModelVersion::from(r.get::<_, String>(1)?),
+                    r.get(2)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (model_id, version, rowid) in prior {
+            let same = &model_id == e.model_id && &version == e.model_version;
+            let answers = answering
+                .as_ref()
+                .is_some_and(|of| of.0 == model_id && of.1 == version);
+            if same || (is_canonical && !answers) {
+                self.drop_embedding(e.asset_id, e.task, e.platform, &model_id, &version, rowid)?;
+            }
         }
 
         let rowid: i64 = self.conn.query_row(
@@ -260,12 +268,168 @@ impl DatabaseDriver {
                 now_secs(),
             ],
         )?;
+        if is_canonical && answering.is_none() {
+            self.set_generation(e.task, e.platform, e.model_id, e.model_version)?;
+        }
+        tx.commit()
+    }
+
+    /// The generation recorded as answering, while it still has a vector.
+    fn stored_generation(
+        &self,
+        task: TaskKind,
+        platform: &str,
+    ) -> rusqlite::Result<Option<(ModelId, ModelVersion)>> {
+        self.conn
+            .query_row(
+                "SELECT model_id, model_version FROM embedding_generations AS g \
+                 WHERE task = ?1 AND platform = ?2 AND EXISTS ( \
+                     SELECT 1 FROM embeddings AS e WHERE e.task = g.task \
+                     AND e.platform = g.platform AND e.model_version = g.model_version \
+                     AND e.model_id = g.model_id)",
+                params![task.wire_name(), platform],
+                |r| {
+                    Ok((
+                        ModelId::from(r.get::<_, String>(0)?),
+                        ModelVersion::from(r.get::<_, String>(1)?),
+                    ))
+                },
+            )
+            .optional()
+    }
+
+    fn set_generation(
+        &self,
+        task: TaskKind,
+        platform: &str,
+        model_id: &ModelId,
+        version: &ModelVersion,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO embedding_generations(task, platform, model_id, model_version) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                task.wire_name(),
+                platform,
+                model_id.as_str(),
+                version.as_str()
+            ],
+        )?;
         Ok(())
     }
 
-    /// K nearest neighbours for `query` in `task`'s **current canonical** model's table, at its
-    /// `(platform, model_version)` partition. Stale embeddings (older versions, retired lineages)
-    /// are excluded structurally.
+    /// Delete one generation's vector of one asset, and its provenance.
+    fn drop_embedding(
+        &self,
+        asset_id: &str,
+        task: TaskKind,
+        platform: &str,
+        model_id: &ModelId,
+        version: &ModelVersion,
+        rowid: i64,
+    ) -> rusqlite::Result<()> {
+        tracing::trace!(asset_id, ?task, platform, %model_id, model_version = %version, "vector index: dropping an embedding");
+        self.drop_vector_row(task, model_id, rowid)?;
+        self.conn.execute(
+            "DELETE FROM embeddings WHERE asset_id = ?1 AND task = ?2 AND platform = ?3 \
+             AND model_id = ?4 AND model_version = ?5",
+            params![
+                asset_id,
+                task.wire_name(),
+                platform,
+                model_id.as_str(),
+                version.as_str()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The model whose vectors answer queries for `(task, platform)`: the canonical one, unless an
+    /// earlier generation has not been cut over yet.
+    pub fn answering_model(
+        &self,
+        registry: &impl EmbeddingProvenance,
+        task: TaskKind,
+        platform: &str,
+    ) -> rusqlite::Result<Option<(ModelId, ModelVersion)>> {
+        Ok(self
+            .stored_generation(task, platform)?
+            .or_else(|| registry.canonical_model(task)))
+    }
+
+    /// Make the canonical generation answer, and drop what it replaces, if it covers every asset
+    /// the answering one does. One transaction. Says whether the canonical one answers now.
+    pub fn cut_over(
+        &self,
+        registry: &impl EmbeddingProvenance,
+        task: TaskKind,
+        platform: &str,
+    ) -> rusqlite::Result<bool> {
+        let Some((model_id, version)) = registry.canonical_model(task) else {
+            return Ok(false);
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some((old_id, old_version)) = self.stored_generation(task, platform)? {
+            let uncovered: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM embeddings AS old \
+                 WHERE task = ?1 AND platform = ?2 AND model_id = ?3 AND model_version = ?4 \
+                 AND NOT EXISTS (SELECT 1 FROM embeddings AS new \
+                     WHERE new.asset_id = old.asset_id AND new.task = old.task \
+                     AND new.platform = old.platform AND new.model_id = ?5 \
+                     AND new.model_version = ?6)",
+                params![
+                    task.wire_name(),
+                    platform,
+                    old_id.as_str(),
+                    old_version.as_str(),
+                    model_id.as_str(),
+                    version.as_str()
+                ],
+                |r| r.get(0),
+            )?;
+            if uncovered > 0 {
+                tracing::debug!(?task, platform, uncovered, "vector index: no cutover yet");
+                return Ok(false);
+            }
+        }
+        self.set_generation(task, platform, &model_id, &version)?;
+        let mut statement = self.conn.prepare(
+            "SELECT asset_id, model_id, model_version, vec_rowid FROM embeddings AS old \
+             WHERE task = ?1 AND platform = ?2 AND (model_id != ?3 OR model_version != ?4) \
+             AND EXISTS (SELECT 1 FROM embeddings AS new \
+                 WHERE new.asset_id = old.asset_id AND new.task = old.task \
+                 AND new.platform = old.platform AND new.model_id = ?3 \
+                 AND new.model_version = ?4)",
+        )?;
+        let replaced: Vec<(String, ModelId, ModelVersion, i64)> = statement
+            .query_map(
+                params![
+                    task.wire_name(),
+                    platform,
+                    model_id.as_str(),
+                    version.as_str()
+                ],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        ModelId::from(r.get::<_, String>(1)?),
+                        ModelVersion::from(r.get::<_, String>(2)?),
+                        r.get(3)?,
+                    ))
+                },
+            )?
+            .collect::<Result<_, _>>()?;
+        for (asset, old_id, old_version, rowid) in &replaced {
+            self.drop_embedding(asset, task, platform, old_id, old_version, *rowid)?;
+        }
+        tx.commit()?;
+        tracing::info!(?task, platform, model_version = %version, replaced = replaced.len(), "vector index: cut over");
+        Ok(true)
+    }
+
+    /// K nearest neighbours for `query` among the vectors of the
+    /// [answering model](Self::answering_model), which must have encoded it. Those of every other
+    /// generation are excluded structurally.
     /// Returns hits nearest-first (inner-product ranking over normalized vectors).
     pub fn knn(
         &self,
@@ -275,16 +439,26 @@ impl DatabaseDriver {
         k: usize,
         platform: &str,
     ) -> Result<Vec<KnnHit>, VectorIndexError> {
-        let (canonical_model, canonical_version) =
+        let canonical =
             registry
                 .canonical_model(task)
                 .ok_or_else(|| RegistryError::NonCanonical {
                     task,
                     model_id: ModelId::from(""),
                 })?;
-        let (dim, metric) = registry
+        let (canonical_dim, metric) = registry
             .embedding_spec(task)
             .ok_or(RegistryError::NotAnEmbeddingTask { task })?;
+        let (model_id, version) = self
+            .stored_generation(task, platform)
+            .map_err(store)?
+            .unwrap_or_else(|| canonical.clone());
+        // An earlier lineage may have had another dimension, which its own vectors say.
+        let dim = if model_id == canonical.0 {
+            canonical_dim
+        } else {
+            self.stored_dim(task, &model_id).map_err(store)?
+        };
         if query.len() != dim.get() {
             return Err(VectorIndexError::DimMismatch {
                 task,
@@ -294,15 +468,25 @@ impl DatabaseDriver {
         }
         let spec = VectorTableSpec {
             task,
-            model_id: canonical_model,
+            model_id,
             dim,
             metric,
         };
-        self.knn_checked(&spec, query, k, platform, &canonical_version)
+        self.knn_checked(&spec, query, k, platform, &version)
             .map_err(store)
     }
 
-    /// The SQL half of [`knn`](Self::knn), once the registry has named the canonical version and
+    /// The dimension of the vectors `model_id` stored for `task`.
+    fn stored_dim(&self, task: TaskKind, model_id: &ModelId) -> rusqlite::Result<EmbeddingDim> {
+        let table = vec_table(task, model_id);
+        self.conn.query_row(
+            &format!("SELECT vec_length(embedding) FROM {table} LIMIT 1"),
+            [],
+            |r| r.get(0).map(EmbeddingDim),
+        )
+    }
+
+    /// The SQL half of [`knn`](Self::knn), once the answering generation is known and
     /// the query's dimension has been checked.
     fn knn_checked(
         &self,
@@ -310,7 +494,7 @@ impl DatabaseDriver {
         query: &[f32],
         k: usize,
         platform: &str,
-        canonical_version: &ModelVersion,
+        version: &ModelVersion,
     ) -> rusqlite::Result<Vec<KnnHit>> {
         self.ensure_vector_table(spec)?;
         let table = vec_table(spec.task, &spec.model_id);
@@ -321,12 +505,7 @@ impl DatabaseDriver {
         ))?;
         let hits = stmt
             .query_map(
-                params![
-                    f32_to_le_blob(query),
-                    k as i64,
-                    platform,
-                    canonical_version.as_str(),
-                ],
+                params![f32_to_le_blob(query), k as i64, platform, version.as_str(),],
                 |r| {
                     Ok(KnnHit {
                         asset_id: r.get(0)?,
@@ -388,9 +567,8 @@ impl DatabaseDriver {
         Ok(())
     }
 
-    /// Assets in `task`'s `platform` partition whose stored embedding is **stale** — its
-    /// `(model_id, model_version)` is not the registry's canonical pair (an older version, or a
-    /// retired lineage). These are the regeneration work-list after a model swap.
+    /// Assets in `task`'s `platform` partition that have an embedding and none of the registry's
+    /// canonical `(model_id, model_version)`: what a regeneration would embed.
     pub fn stale_embedding_assets(
         &self,
         registry: &impl EmbeddingProvenance,
@@ -401,8 +579,11 @@ impl DatabaseDriver {
             return Ok(Vec::new());
         };
         let mut stmt = self.conn.prepare(
-            "SELECT asset_id FROM embeddings \
-             WHERE task = ?1 AND platform = ?2 AND (model_id != ?3 OR model_version != ?4) \
+            "SELECT DISTINCT asset_id FROM embeddings AS old \
+             WHERE task = ?1 AND platform = ?2 AND NOT EXISTS ( \
+                 SELECT 1 FROM embeddings AS new WHERE new.asset_id = old.asset_id \
+                 AND new.task = old.task AND new.platform = old.platform \
+                 AND new.model_id = ?3 AND new.model_version = ?4) \
              ORDER BY asset_id",
         )?;
         let rows = stmt
@@ -458,27 +639,6 @@ impl DatabaseDriver {
         }
         Ok(())
     }
-
-    /// The `(model_id, vec_rowid)` of the embedding stored for `(asset_id, task, platform)`.
-    fn embedding_rowid(
-        &self,
-        asset_id: &str,
-        task: TaskKind,
-        platform: &str,
-    ) -> Result<Option<(ModelId, i64)>, rusqlite::Error> {
-        self.conn
-            .query_row(
-                "SELECT model_id, vec_rowid FROM embeddings \
-                 WHERE asset_id = ?1 AND task = ?2 AND platform = ?3",
-                params![asset_id, task.wire_name(), platform],
-                |r| Ok((ModelId::from(r.get::<_, String>(0)?), r.get(1)?)),
-            )
-            .map(Some)
-            .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })
-    }
 }
 
 /// The catalog is the production [`VectorIndex`]: each port method is the inherent method of the
@@ -490,6 +650,24 @@ impl VectorIndex for DatabaseDriver {
         e: EmbeddingInsert<'_>,
     ) -> Result<(), VectorIndexError> {
         DatabaseDriver::insert_embedding(self, registry, e)
+    }
+
+    fn answering_model<P: EmbeddingProvenance>(
+        &self,
+        registry: &P,
+        task: TaskKind,
+        platform: &str,
+    ) -> Result<Option<(ModelId, ModelVersion)>, VectorIndexError> {
+        DatabaseDriver::answering_model(self, registry, task, platform).map_err(store)
+    }
+
+    fn cut_over<P: EmbeddingProvenance>(
+        &self,
+        registry: &P,
+        task: TaskKind,
+        platform: &str,
+    ) -> Result<bool, VectorIndexError> {
+        DatabaseDriver::cut_over(self, registry, task, platform).map_err(store)
     }
 
     fn knn<P: EmbeddingProvenance>(

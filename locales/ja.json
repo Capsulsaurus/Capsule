@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "このサーバーはそのライブラリのアカウントIDをすでに使用したことがあるため、引き継げません。ライブラリは変更されていません。",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "このアカウントはすでに使用中のため、ライブラリのIDを引き継げません。このライブラリ用に新しいアカウントを作成してください。",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "現在、利用者が多すぎます。しばらくしてからもう一度お試しください。",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "このデバイスが新しいアカウントの鍵を持っていることを証明できませんでした。サーバーのアドレスを確認して、もう一度お試しください。",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "本人確認ができませんでした。ログアウトは行われていません。",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "所有者がこのアカウントを終了しました。新しいものは追加できません。",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "このデバイス一覧は別のアカウントキーで署名されています。",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "このアカウントはまだデバイス一覧を公開していません。",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "このデバイスにはアカウントの現在の復元キーがありません。同期してからもう一度お試しください。",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule はデバイス一覧にアクセスできませんでした。もう一度お試しください。",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "復元用バックアップが別のデバイスで変更されました。更新してもう一度お試しください。",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "このアカウントのリカバリーバックアップには ID キーが含まれていないため、このデバイスを同じアカウントとして復元できません。このアカウントのライブラリをまだ開けるデバイスでリカバリーを再設定し、新しいリカバリーシークレットで復元してください。",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "このアカウントにはリカバリーバックアップが保存されていません。",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "このデバイスが復元用バックアップを変更できることを証明できませんでした。",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule はリカバリーバックアップにアクセスできませんでした。もう一度お試しください。",
@@ -10213,6 +10248,16 @@
     "message": "アカウントが停止されています。復元されるまで、アップロードや共有はできません。",
     "origin": "machine",
     "source": "54d9310c671c2b06"
+  },
+  "error.moderation.block_list_full": {
+    "message": "このサーバーで許可されている人数の上限までブロックしています。先に誰かのブロックを解除してください。",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "どちらかが相手をブロックしているため、この人とは共有できません。",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
   },
   "error.moderation.report_at_capacity": {
     "message": "このサーバーは現在、多数の報告を処理しています。しばらくしてからもう一度お試しください。",
@@ -10524,6 +10569,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "このデバイスは、この項目をアップロードする担当ではなくなりました。",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "引き継ぎを読み取れませんでした。",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "その引き継ぎは存在しません。",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "この変更は、このアルバムで許可されていない操作を使用しています。",
     "origin": "machine",
@@ -10784,6 +10844,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} フィート",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} マイル",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "確認コード",
     "origin": "machine",
@@ -10928,6 +11008,31 @@
     "message": "ゴミ箱",
     "origin": "machine",
     "source": "c560122ac4706dcb"
+  },
+  "network.ask.not_now": {
+    "message": "今はしない",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "データセーバーがオンのままアップロードしますか？",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "モバイルデータ通信でアップロードしますか？",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "アップロード",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, other {# 個のファイル、約 {size}。}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
   },
   "no_data_available": {
     "message": "データがありません",

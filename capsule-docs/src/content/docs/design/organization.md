@@ -9,6 +9,8 @@ audit:
 governs:
   - capsule-library/src/lifecycle/organize.rs
   - capsule-library/src/lifecycle/album.rs
+  - capsule-library/src/lifecycle/entries.rs
+  - capsule-library/src/lifecycle/default_album.rs
   - capsule-library/src/db/album_order.rs
   - capsule-core/src/import/default_album.rs
   - capsule-core/src/import/scope.rs
@@ -16,6 +18,7 @@ governs:
   - capsule-core/src/culling.rs
   - capsule-core/src/sidecar/label.rs
   - capsule-core/src/sidecar/region.rs
+  - capsule-core/src/sidecar/entry.rs
   - capsule-core/src/sidecar/album_doc.rs
   - capsule-core/src/sidecar/stack_doc.rs
 ---
@@ -30,7 +33,7 @@ Two limits. Hiding is a view and not a lock: a hidden asset is on disk and in it
 
 ## Albums
 
-An asset belongs to exactly one **container album**, which holds its keys. Every other grouping is a **view**, computed on the client, which owns nothing.
+An asset belongs to exactly one **container album**, which holds its keys, and a photo in several albums is an asset in each ([](#several-albums)). Every other grouping is a **view**, computed on the client, which owns nothing.
 
 ### Container Albums
 
@@ -44,9 +47,35 @@ A2 (planned #1787). A role is read, write or admin, and is held as keys delivere
 
 A3 (planned #1787). An invitation adds all of the invitee's verified devices, and the history they receive follows the album's `history_policy` ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). A removal starts a new epoch.
 
-A4 (planned #1620). A move is a signed action naming the asset, the target album and the epoch. A replay finds the target state and does nothing, and concurrent moves resolve by commit order. No such action exists.
+A4. A move takes write access to both albums and is two signed records: a `create` of the photo's entry in the target ([](#several-albums)), then a **departure** from the source, a `delete` that names the entry by its link (:rule[A8]), which tells nobody where the photo went unless they hold both. The original passes on its key and is not sent again. The entry comes first, so a move cut off half way leaves the photo in both albums, and asking again finishes it. Two devices that move one photo to different albums leave it in both of those. When the target has the photo from elsewhere, imported there or added from a third album, that entry is not changed: the source is deleted like any photo, and the trash shows it with all that was written on it.
+
+A6. A departure keeps the source's window like any delete, so its bytes stay on the server while the entry in the target is on its way. The trash does not show it while the photo has another entry, except when it holds an edit whose way on is not on this device yet (:rule[A7]).
+
+A7. No edit stays behind on a departed asset. Whatever is written on it after its entry in the target was made goes to that entry, whichever device wrote it and in whatever order the two arrive. Every device that holds both and may write the target does this in the same write as the change that brought it about, and all of them arrive at the same metadata. A device without the entry does nothing until it has it. Only what the source has and the entry never had is taken, and only what the entry took from the source is removed with it. A field nobody changed on the entry follows the source. One that was changed there stays, and the source's value goes to its log of displaced writes ([](/design/metadata/merge/#register-order)); of two ratings, which have no log, the higher stands. A stack is one album's and is not taken.
+
+A8. An entry records what it was made from, so that "added there" and "removed here" can be told apart. `copied_from` holds the **link**, a UUIDv5 of the entry's id under the source's, and the hashes of the source's values that the entry has had. A label, a region or a region's label is on the entry under an id derived from its id on the source, so its tombstone tells that it was removed and not that it never came. The hashes and the derived ids are made with the source's own id, so a member who has only the entry cannot try out values or devices against them. Nothing here names the source, its album or the device that wrote there, and an export leaves `copied_from` out.
 
 A5. An album's policy is fixed at creation and changes only through an upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)).
+
+:::
+
+### Several Albums
+
+One photo belongs in the trip and in the family album. Storing it twice would cost the space twice, and one record for both would show each album's members the other. So each album has an **entry**, an asset of its own, and all entries share one stored original (:adr[0056]).
+
+:::rules[Several albums]{complete}
+
+E1. Each entry has its own id, signed history, key, metadata and derivatives. An edit, a hide or a delete changes the entry it was made on.
+
+E2. Adding a photo to an album takes write access to both albums and the original on the device. The new entry's `create` names the original as it is sealed, wraps its file key for the album, and starts with a copy of the caption, labels, rating, regions, culling, hiding and corrections, and with nothing of what they displaced. It is in no stack. An album has a photo once.
+
+E3. The server takes the original of a `create` from an asset of the same owner in another album, when the caller may write to that album too. Nothing is sent or charged for it. Otherwise it answers as if it held nothing, and the bytes are uploaded.
+
+E4. Nothing an entry signs or seals names another album. What a member can see is that the original was sealed under the key of another one, and at which epoch. Only a member of both can tell that it is the same photo.
+
+E5. Assets with one plaintext digest are entries of one photo, however they came to be. A client lists the photo once wherever it is not listing one album, and its info page names the other albums it is in.
+
+E6. Deleting an entry leaves the others. The bytes go with the last one ([](/design/filesystem/server/#deletion-and-garbage-collection)).
 
 :::
 
@@ -60,9 +89,9 @@ An import must always have somewhere to land, so every owner has one nameless an
 
 D1. Every owner has a default album from first-device enrollment onward ([](/design/device-enrollment/#first-device-enrollment)).
 
-D2 (planned #1477). Its id is derived once, at account creation, and then stored sealed beside the identity key, and never derived again. Today every device derives it from the master key, so after a key rotation it would name a different, empty album.
+D2. Its id is derived once, at account creation, and then stored sealed with the identity key, and never derived again (:rule[design/cryptography/keys#K7]). A device that derived it from a later master key would name a different, empty album.
 
-D3 (planned #1620). The current default is a pointer on the server's owner record, which starts at the stored id. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. Today no server stores it.
+D3. The current default is a pointer on the server's owner record, and is the stored id until the owner sets it. It is no secret and grants nothing, since a write still needs the album's write capability (invariant 6). The album it names cannot be deleted. A sync brings it to a device, which keeps the last one it read and passes over an album it does not hold.
 
 D4. The first of these that is present wins: the user's pick, the owner's pointer, the default album. The answer is always a container album, is a pure function of its inputs, and names the rule that chose it.
 
@@ -128,7 +157,7 @@ S1. A stack edit writes the `stack_membership` register of each member and signs
 
 S2. Every member of a stack is in the same container album, whose key seals the stack's record. A join that would split a stack is refused.
 
-S3 (planned #1620). Moving a member to another album removes it from the stack.
+S3. Moving a member to another album removes it from the stack.
 
 S4. An edit of several members is staged and committed as one ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
 
@@ -186,9 +215,9 @@ L3. User labels and AI tags are separate sets. A suggestion becomes a label only
 
 L4. A region is a circle or a rectangle that lies wholly inside the image, in `[0, 1]` coordinates over its display orientation. A circle's radius is a fraction of the shorter side, so it stays round at every aspect ratio and size.
 
-L5. A region has a UUIDv7 and its own label set. Its deletion is final: the tombstone absorbs every concurrent or later edit, and the id is not reused. Two live writes keep the later shape and both label sets.
+L5. A region has a UUIDv7 (on an entry, one copied from another entry has the UUIDv5 of :rule[A8], so that every device derives it alike) and its own label set. Its deletion is final: the tombstone absorbs every concurrent or later edit, and the id is not reused. Two live writes keep the later shape and both label sets.
 
-L6. The stack and album records follow the sidecar's rules: version first, unknown keys kept under the signature, and only fields that merge. The album record also carries the album's name, a register under the label rule, at creation and at every rename.
+L6. The stack and album records follow the sidecar's rules: version first, unknown keys kept under the signature, and only fields that merge. The album record also carries the album's name, a register under the label rule, at creation and at every rename. How long the album keeps deleted photos is in it from creation and never changes (:rule[design/organization/deletion#T2]); where two copies differ, the longer time holds.
 
 L7. A backup carries each album and stack record sealed under its album key, so a restored library recovers names and labels.
 
@@ -236,7 +265,11 @@ H1. A hidden asset, a sidecar register that is visible when absent, is left out 
 
 H2. Hiding is neither deletion nor access control: the asset keeps its album and keeps syncing.
 
-H3 (planned #1482). Hiding or trashing a collapsed stack applies to every file in it, after a preview and under a cap.
+H3. Hiding, trashing or restoring a collapsed stack applies to every file in it, written as one: a failure or a crash leaves all of them as they were. What would change can be listed first, and a change of more than 200 files waits until the user confirms the number. The command-line client does this (`capsule stack`). A stack member whose time in the trash is over is left out, and does not keep the others from coming back.
+
+H3.1 (planned #1836). The apps do the same.
+
+H4. Each file's change is a signed record of its own and reaches other devices one by one, so for a moment another device can show part of a stack hidden.
 
 :::
 
@@ -250,11 +283,15 @@ Live, trashed and purged, and the one signed record behind each move: [](/design
 
 ### Retention Window
 
-The signed `retention_until`, which no server setting can shorten: [](/design/organization/deletion/#retention).
+The signed window, counted from the server's receipt of the delete, which no server setting can shorten: [](/design/organization/deletion/#retention).
 
 ## Validation
 
 - Default album and scopes: `capsule-core/src/import/default_album/tests.rs::explicit_pick_wins`, `capsule-core/src/import/default_album/tests.rs::unbound_context_is_refused`, `capsule-core/src/import/scope/tests.rs::separator_in_locator_cannot_forge_another_scope`.
+- Several albums: :rule[E1], :rule[E2] and :rule[E4]: `capsule-library/src/lifecycle/entries/tests.rs::a_photo_in_a_second_album_is_the_same_stored_original`, `capsule-library/src/lifecycle/entries/tests.rs::metadata_starts_the_same_and_is_edited_apart`. :rule[E3]: `capsule-server/tests/upload.rs::a_photo_in_a_second_album_takes_the_original_the_server_holds`, `capsule-server/tests/upload.rs::an_original_of_an_album_the_uploader_cannot_write_is_not_taken`, `capsule-e2e/tests/case_24_photo_in_two_albums.rs::e2e_case_24_a_photo_in_a_second_album_is_not_sent_again`. :rule[E5]: `capsule-cli/tests/json_contract.rs::album_add_json_puts_a_photo_in_a_second_album_once`. :rule[E6]: `capsule-library/src/lifecycle/entries/tests.rs::purging_one_entry_leaves_the_others`.
+- Moves: :rule[A4], :rule[A6] and :rule[S3]: `capsule-library/src/lifecycle/entries/tests.rs::a_move_leaves_a_signed_departure_that_names_no_album`, `capsule-library/src/lifecycle/entries/tests.rs::a_departed_asset_is_shown_in_the_trash_only_when_it_is_the_last_entry`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_entry_made_from_a_third_album_keeps_all_it_says`, `capsule-library/src/lifecycle/entries/tests.rs::a_move_from_an_album_this_device_cannot_write_to_changes_nothing`. :rule[A7]: `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_between_the_steps_of_a_move_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::a_cut_at_every_write_leaves_the_edit_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_accepted_before_the_departure_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_edit_made_before_hearing_of_the_departure_goes_with_the_photo`, `capsule-library/src/lifecycle/entries/carry/tests.rs::a_departure_made_again_and_its_edit_land_together`, `capsule-library/src/lifecycle/entries/carry/tests.rs::an_unrelated_edit_elsewhere_brings_back_nothing_removed_from_the_entry`, `capsule-library/src/lifecycle/entries/carry/tests.rs::what_is_added_again_after_a_removal_is_taken_again`, and over random histories of three devices and three albums `capsule-library/src/lifecycle/entries/carry/tests/model.rs::a_moved_photo_keeps_every_edit_and_takes_back_no_removal`. :rule[A8]: `capsule-core/src/sidecar/entry/tests.rs::an_entry_tells_nothing_of_the_album_it_came_from`, `capsule-core/src/sidecar/entry/tests.rs::what_an_entry_records_cannot_be_guessed_at`, `capsule-core/src/sidecar/entry/tests.rs::a_taken_value_never_ends_on_top_of_the_entrys_own`.
+- The owner's default: :rule[D3]: `capsule-server/src/album/conformance.rs::a_default_album_is_one_of_the_owners`, `capsule-library/src/lifecycle/default_album/tests.rs::the_owners_album_is_kept_and_yields_to_a_pick_and_to_one_not_held`.
+- Whole stacks: :rule[H3]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_stands_for_its_whole_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_whole_stack_goes_or_none_of_it_does`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_member_past_its_time_does_not_block_the_stack`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_change_over_the_cap_waits_for_confirmation`, `capsule-cli/tests/json_contract.rs::stack_json_changes_every_member_and_shows_it_first`.
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
@@ -262,4 +299,4 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 
 ## Gaps
 
-album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), stored default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).
+album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs in the apps [#1836](https://github.com/Capsulsaurus/Capsule/issues/1836), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).

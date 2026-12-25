@@ -565,6 +565,29 @@ pub async fn on_roster_applied(
     album: &crate::store::AlbumId,
     listed: &[crate::store::UserId],
 ) -> Result<usize, crate::store::StoreError> {
+    cut_grants(federation, album, |member| !listed.contains(member)).await
+}
+
+/// Cut every live grant `blocked` holds on `album`, whose owner just blocked them.
+///
+/// # Errors
+///
+/// Returns the store error. As for [`on_roster_applied`], the grant is refused at its next
+/// presentation whatever happens here.
+pub async fn on_member_blocked(
+    federation: &FederationContext,
+    album: &crate::store::AlbumId,
+    blocked: &crate::store::UserId,
+) -> Result<usize, crate::store::StoreError> {
+    cut_grants(federation, album, |member| member == blocked).await
+}
+
+/// Revoke and publish the live grants on `album` whose member `cut` picks.
+async fn cut_grants(
+    federation: &FederationContext,
+    album: &crate::store::AlbumId,
+    cut: impl Fn(&crate::store::UserId) -> bool,
+) -> Result<usize, crate::store::StoreError> {
     let now = federation.clock().now();
     let live = federation
         .capabilities()
@@ -572,7 +595,7 @@ pub async fn on_roster_applied(
         .await?;
     let mut revoked = 0;
     for record in live {
-        if listed.contains(&record.member) {
+        if !cut(&record.member) {
             continue;
         }
         federation
@@ -585,11 +608,11 @@ pub async fn on_roster_applied(
             peer = %record.peer_id,
             member = %record.member,
             jti = %record.jti,
-            "a roster change revoked a federation capability"
+            "a member's federation capability was revoked"
         );
     }
     if revoked > 0 {
-        tracing::info!(%album, revoked, "a roster change cut federated grants");
+        tracing::info!(%album, revoked, "a change to an album's members cut federated grants");
     }
     Ok(revoked)
 }

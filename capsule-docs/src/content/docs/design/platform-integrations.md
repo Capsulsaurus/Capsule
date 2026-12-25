@@ -42,7 +42,7 @@ flowchart LR
 
 B1. Pixels, captions, place names, album titles, people and labels are decrypted only inside Capsule's own processes. Every service of the operating system is outside: search index, widget renderer, assistant, media provider, launcher.
 
-B2 (planned #1382). Crossing is an export. It happens when the user asks (a share sheet, an action that returns files) or has opted in, applies the privacy strip ([](/design/metadata/#privacy-on-export)) and is logged. The Apple share sheet exists, and it re-encodes the image itself without the core's strip.
+B2 (planned #1810). Crossing is an export. It happens when the user asks (a share sheet, an action that returns files) or has opted in, applies the privacy strip ([](/design/metadata/#privacy-on-export)) and is logged. The Apple share sheet exists, and it re-encodes the image itself without the core's strip.
 
 B3 (planned #1617). An integration that hands over library content, entity names included, sits behind a setting per library that is off by default. Turning it off deletes what was handed over before the setting reports off, and every entity query then returns nothing.
 
@@ -64,7 +64,7 @@ An integration is a thin adapter. It resolves to a screen the app already has, o
 
 G1. An integration adds no logic. It resolves to an existing route or an existing core call.
 
-G2 (planned #1554). A core call behind an integration is reachable as a `--json` subcommand first.
+G2. A core call behind an integration is reachable as a `--json` subcommand first.
 
 :::
 
@@ -92,7 +92,7 @@ I2 (planned #1617). An asset entity carries its id, capture date, media type and
 
 I3 (planned #1617). Shortcuts offered without an opt-in are static and carry no content. A platform may train on their phrases.
 
-I4 (planned #1617). No action removes an asset from its album. An album is the cryptographic sharing boundary and an asset is in exactly one, so removing it would move it into another boundary unseen. Moving is an explicit, signed action ([](/design/organization/#albums)).
+I4 (planned #1617). No action removes an asset from its album. An album is the cryptographic sharing boundary and an asset is in exactly one, so removing it would move it into another boundary unseen. Adding a photo to another album and moving it there are each an explicit, signed action ([](/design/organization/#albums)).
 
 I5 (planned #1617). Deleting through an action asks for confirmation and moves to Recently Deleted.
 
@@ -174,4 +174,4 @@ M2. Capsule is not an Android cloud media provider. The system would hold the li
 
 ## Gaps
 
-Apple backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), export and its strip [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), Apple app on real data [#1391](https://github.com/Capsulsaurus/Capsule/issues/1391), Android layout [#1330](https://github.com/Capsulsaurus/Capsule/issues/1330) and [#1341](https://github.com/Capsulsaurus/Capsule/issues/1341), capture [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298).
+Apple backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), export and its strip [#1810](https://github.com/Capsulsaurus/Capsule/issues/1810), Apple app on real data [#1391](https://github.com/Capsulsaurus/Capsule/issues/1391), Android layout [#1330](https://github.com/Capsulsaurus/Capsule/issues/1330) and [#1341](https://github.com/Capsulsaurus/Capsule/issues/1341), capture [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298).

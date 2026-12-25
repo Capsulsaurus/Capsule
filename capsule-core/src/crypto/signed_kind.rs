@@ -77,6 +77,24 @@ signed_kinds! {
         DeviceDirectory = "capsule/device-directory/v1",
         /// The proof that ends every session of an account, over the server's challenge.
         RevokeAll = "capsule/revoke-all/v1",
+        /// The registration of an address at a server, by the identity key the account is
+        /// anchored to.
+        Registration = "capsule/registration/v1",
+        /// The move of an account that holds nothing to the id of a library that began offline.
+        AccountId = "capsule/account-id/v1",
+        /// The replacement of an account's identity key, by its recovery key.
+        IdentityRotation = "capsule/identity-rotation/v1",
+        /// The replacement of an account's recovery key, by the one in force.
+        RecoveryKeyChange = "capsule/recovery-key-change/v1",
+        /// The end of an account, by its identity key.
+        AccountRevocation = "capsule/account-revocation/v1",
+        /// A store of the wrapped master key, or of one album's sealed keys.
+        EscrowWrite = "capsule/escrow-write/v1",
+        /// One step of a sponsorship, by the sponsor's identity key.
+        SponsorshipRecord = "capsule/sponsorship-record/v1",
+        /// A sponsored account's request to be released, by its new identity key and by the device
+        /// that asks.
+        ReleaseRequest = "capsule/release-request/v1",
         /// An album's roster of members.
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.
@@ -94,12 +112,20 @@ signed_kinds! {
         BackupManifest = "capsule/backup-manifest/v1",
         /// A peering hello's proof of its device key, over the TLS exporter.
         PeeringHello = "capsule/peering-hello/v1",
+        /// An origin's registration of an upload hand-off with the server.
+        HandOffRegistration = "capsule/hand-off-registration/v1",
+        /// A courier's start of a registered hand-off.
+        HandOffStart = "capsule/hand-off-start/v1",
+        /// An origin's withdrawal of a hand-off it registered.
+        HandOffWithdrawal = "capsule/hand-off-withdrawal/v1",
         /// A share link's record, by the key made for that link alone.
         ShareRecord = "capsule/share-record/v1",
         /// A server's receipt for bytes it took custody of.
         CustodyReceipt = "capsule/custody-receipt/v1",
         /// A server's statement that it still stores what was asked about.
         StorageAttestation = "capsule/storage-attestation/v1",
+        /// What an operator did to an account, as an entry of its moderation record.
+        ModerationEntry = "capsule/moderation-entry/v1",
         /// The next attestation key of a server, by the key before it.
         AttestationKeySuccession = "capsule/attestation-key-succession/v1",
         /// An entry of a server's owner ledger.

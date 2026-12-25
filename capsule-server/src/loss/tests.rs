@@ -32,6 +32,7 @@ impl Server {
         server
             .index
             .reserve(PendingAsset {
+                created_by: crate::store::UserId::new(OwnerId::new("owner").as_str()),
                 asset_id: asset.clone(),
                 owner_id: OwnerId::new("owner"),
                 album_id: AlbumId::new("album"),

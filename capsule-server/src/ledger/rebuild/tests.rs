@@ -80,6 +80,8 @@ fn manifest(asset: &AssetId, metadata: &ContentAddress) -> Vec<u8> {
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(Hash32::from_hex(metadata.as_str()).expect("a digest")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: SIGNER,
@@ -244,9 +246,10 @@ impl Server {
                 content_hash: hash_bytes(bytes),
                 size: bytes.len() as u64,
                 manifest_sha256,
-                upload_user_id: owner.as_str().to_owned(),
+                upload_user_id: SIGNER.to_string(),
                 uploader_device: None,
                 received_at: at().to_string(),
+                reannounced: false,
             },
         )
         .await;
@@ -293,6 +296,7 @@ impl Server {
         let id = asset(name);
         self.index
             .reserve(PendingAsset {
+                created_by: UserId::new(SIGNER.to_string()),
                 asset_id: id.clone(),
                 owner_id: owner.clone(),
                 album_id: AlbumId::new(ALBUM),
@@ -337,6 +341,21 @@ impl Server {
         crash: bool,
         prior: Option<Hash32>,
     ) {
+        let terms = crate::index::DeleteTerms::by_owner(owner);
+        self.op_under(owner, asset, action, crash, prior, terms)
+            .await;
+    }
+
+    /// [`op`](Self::op), under the delete terms the route decided.
+    async fn op_under(
+        &self,
+        owner: &OwnerId,
+        asset: &AssetId,
+        action: OpAction,
+        crash: bool,
+        prior: Option<Hash32>,
+        terms: crate::index::DeleteTerms,
+    ) {
         let row = self.index.read(asset).await.expect("read").expect("a row");
         let chains = prior.is_none();
         let prior = prior.or(row.chain_head);
@@ -349,6 +368,7 @@ impl Server {
         let address = self.store(&bytes).await;
         let manifest_hash = hash_bytes(&bytes);
         let event = |sync_seq| LedgerEvent::Lifecycle {
+            terms: (action == OpAction::Delete).then(|| terms.clone()),
             asset_id: asset.as_str().to_owned(),
             action: action.as_str().to_owned(),
             manifest_hash: Some(manifest_hash),
@@ -362,6 +382,7 @@ impl Server {
         let outcome = self
             .index
             .apply_op(crate::index::LifecycleOp {
+                terms: terms.clone(),
                 asset_id: asset.clone(),
                 owner_id: owner.clone(),
                 album_id: row.album_id.clone(),
@@ -461,7 +482,7 @@ async fn dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_chan
     assert!(
         server
             .quotas
-            .usage(&UserId::new("alice"))
+            .usage(&UserId::new(SIGNER.to_string()))
             .await
             .expect("usage")
             .used
@@ -492,7 +513,7 @@ async fn a_dry_run_reports_and_writes_nothing() {
     assert_eq!(
         server
             .quotas
-            .usage(&UserId::new("alice"))
+            .usage(&UserId::new(SIGNER.to_string()))
             .await
             .expect("usage")
             .used,
@@ -866,6 +887,7 @@ async fn a_malformed_manifest_is_quarantined_with_its_reason_and_its_entry_is_no
     server
         .index
         .reserve(PendingAsset {
+            created_by: crate::store::UserId::new(alice.as_str()),
             asset_id: id.clone(),
             owner_id: alice.clone(),
             album_id: AlbumId::new(ALBUM),
@@ -905,6 +927,7 @@ async fn reserve_with_provenance(
     server
         .index
         .reserve(PendingAsset {
+            created_by: UserId::new(SIGNER.to_string()),
             asset_id: id.clone(),
             owner_id: owner.clone(),
             album_id: AlbumId::new(ALBUM),
@@ -1055,6 +1078,327 @@ async fn without_keys_a_rebuild_verifies_links_and_says_so() {
     assert_eq!(report.owners[0].restored.len(), 1);
 }
 
+/// The window of a delete by somebody who neither made the asset nor owns the album is the
+/// album's, on the live row and on the one a rebuild makes from the ledger, although the record
+/// signs a shorter one.
+#[tokio::test]
+async fn a_rebuild_counts_a_members_window_as_the_index_did() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "deleted-by-bob", false).await;
+    let terms = crate::index::DeleteTerms {
+        by: Some(UserId::new("bob")),
+        album_retention_secs: 90 * 24 * 60 * 60,
+    };
+    server
+        .op_under(&alice, &id, OpAction::Delete, false, None, terms)
+        .await;
+    let original = rows(&server.index).await;
+    let albums = at() + jiff::SignedDuration::from_hours(90 * 24);
+    assert!(retention() < albums, "the record asks for less");
+    assert_eq!(original[0].retention_until, Some(albums));
+    server.sign(&alice).await;
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(rows(&empty).await, original);
+}
+
+/// A delete whose index write failed is sent again as it was, and the live row counts the window
+/// from the try that was applied. So does the rebuilt one, however many tries were ledgered, and a
+/// try after that one, which the index answered as a replay, moves nothing.
+#[tokio::test]
+async fn a_retried_delete_is_never_due_earlier_than_the_index_has_it() {
+    let hour = jiff::SignedDuration::from_hours(1);
+    for (seqs, applied) in [
+        (vec![None, None, Some(3)], 1),
+        (vec![None, Some(3), None, Some(3)], 0),
+        // Nothing says which try was applied, so the last one it can be.
+        (vec![None, None], 1),
+    ] {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "retried", false).await;
+        let head = server.index.read(&id).await.expect("read");
+        let head = head.and_then(|row| row.chain_head).expect("a head");
+        let bytes = op_record(&id, head, Action::Delete);
+        server.store(&bytes).await;
+        let mut tries = 0;
+        for seq in seqs {
+            let event = LedgerEvent::Lifecycle {
+                terms: Some(crate::index::DeleteTerms::by_owner(&alice)),
+                asset_id: id.as_str().to_owned(),
+                action: OpAction::Delete.as_str().to_owned(),
+                manifest_hash: Some(hash_bytes(&bytes)),
+                sync_seq: seq,
+                album_seq: seq,
+            };
+            let received = at() + hour * tries;
+            tries += i32::from(seq.is_none());
+            crate::ledger::AnchoredLedger::new(server.ledger.clone(), server.index.clone())
+                .append(&alice, event, received, &server.signer)
+                .await
+                .expect("an append lands");
+        }
+        server.sign(&alice).await;
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+        report.expect("a pass");
+        let row = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(row.state, AssetState::Tombstoned);
+        assert_eq!(row.retention_until, Some(retention() + hour * applied));
+    }
+}
+
+/// A purge is of what is in the trash, so an unrecorded restore before a confirmed one was refused.
+#[tokio::test]
+async fn a_confirmed_purge_undoes_a_restore_that_was_refused() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "kept out", false).await;
+    server.delete(&alice, &id, false, None).await;
+    let late = retention() + jiff::SignedDuration::from_hours(1);
+    refused_restore(&server, &alice, &id, late).await;
+    let purge_seq = server.append(&alice, purge_entry(&id)).await;
+    let purged = server.index.purge(&id, retention()).await;
+    purged.expect("the index purges");
+    server.append(&alice, purged_entry(&id, purge_seq)).await;
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+    report.expect("a pass");
+    assert_eq!(rows(&index).await, rows(&server.index).await);
+}
+
+/// A metadata update nothing recorded, and then a recorded delete onto the head before it: the row
+/// names the metadata it had, and the delete's window is its own.
+#[tokio::test]
+async fn a_refused_metadata_update_leaves_the_metadata_that_was_there() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "edited", false).await;
+    let row = server.index.read(&id).await.expect("read").expect("a row");
+    let head = row.chain_head.expect("a head");
+
+    let metadata = server.store(b"metadata of a refused update").await;
+    let create: capsule_core::crypto::provenance::ProvenanceRecord =
+        capsule_core::cbor::from_slice(&manifest(&id, &metadata)).expect("decodes");
+    let mut core = create.manifest.core;
+    core.action = Action::MetadataUpdate;
+    core.prior_provenance_hash = Some(head);
+    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
+    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let uuid = uuid::Uuid::parse_str(id.as_str()).expect("a uuid");
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(uuid, signed, Some(head));
+    let bytes = capsule_core::cbor::to_canonical_vec(&record).expect("encodes");
+    server.store(&bytes).await;
+    let update = LedgerEvent::Lifecycle {
+        terms: None,
+        asset_id: id.as_str().to_owned(),
+        action: OpAction::MetadataUpdate.as_str().to_owned(),
+        manifest_hash: Some(hash_bytes(&bytes)),
+        sync_seq: None,
+        album_seq: None,
+    };
+    server.append(&alice, update).await;
+    server.delete(&alice, &id, false, None).await;
+    server.sign(&alice).await;
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+    report.expect("a pass");
+    assert_eq!(rows(&index).await, rows(&server.index).await);
+}
+
+/// Ops of one asset in the order they were ledgered, some of which the index never applied. The
+/// next recorded one says which: it is judged over the state it chains onto, so the row is the live
+/// one. Where nothing says, the window ends no earlier than either would have it.
+#[tokio::test]
+async fn an_op_that_was_never_applied_moves_no_deadline() {
+    use Action::{Delete, TrashRestore};
+    let hour = jiff::SignedDuration::from_hours(1);
+    let ends = |hours: i32| Some(retention() + hour * hours);
+    let tombstoned = AssetState::Tombstoned;
+    // Each op: its action, the op it chains onto (0 is the create), and whether it was recorded. An
+    // op is received an hour after the one before it.
+    type Op = (Action, usize, bool);
+    let cases: [(&str, Vec<Op>, usize, Option<Timestamp>); 7] = [
+        (
+            "a refused delete, then one that was applied",
+            vec![(Delete, 0, false), (Delete, 0, true)],
+            2,
+            ends(1),
+        ),
+        (
+            "an unrecorded delete that the next record follows was applied",
+            vec![(Delete, 0, false), (Delete, 1, true)],
+            2,
+            ends(0),
+        ),
+        (
+            "a refused restore moves no window that runs",
+            vec![
+                (Delete, 0, true),
+                (TrashRestore, 1, false),
+                (Delete, 1, true),
+            ],
+            3,
+            ends(0),
+        ),
+        (
+            "two refused ones in a row",
+            vec![
+                (Delete, 0, false),
+                (TrashRestore, 1, false),
+                (Delete, 0, true),
+            ],
+            3,
+            ends(2),
+        ),
+        (
+            "the first of two unrecorded ones was applied",
+            vec![
+                (Delete, 0, false),
+                (TrashRestore, 1, false),
+                (Delete, 1, true),
+            ],
+            3,
+            ends(0),
+        ),
+        (
+            "nothing says which delete was applied",
+            vec![(Delete, 0, false), (Delete, 0, false)],
+            1,
+            ends(1),
+        ),
+        (
+            "nothing says whether the delete or the restore was, and a restored photo has no end",
+            vec![
+                (Delete, 0, true),
+                (Delete, 1, false),
+                (TrashRestore, 1, false),
+            ],
+            2,
+            None,
+        ),
+    ];
+    for (what, ops, head, until) in cases {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "raced", false).await;
+        let created = server.index.read(&id).await.expect("read");
+        let mut hashes = vec![created.and_then(|row| row.chain_head).expect("a head")];
+        for (at_hour, (action, prior, recorded)) in ops.into_iter().enumerate() {
+            let received = at() + hour * i32::try_from(at_hour).expect("a few");
+            let bytes = raced_record(&id, hashes[prior], action, at_hour);
+            server.store(&bytes).await;
+            hashes.push(hash_bytes(&bytes));
+            let op = match action {
+                Delete => OpAction::Delete,
+                _ => OpAction::TrashRestore,
+            };
+            for seq in [None, Some(3 + at_hour as u64)] {
+                if seq.is_some() && !recorded {
+                    continue;
+                }
+                let event = LedgerEvent::Lifecycle {
+                    terms: (action == Delete).then(|| crate::index::DeleteTerms::by_owner(&alice)),
+                    asset_id: id.as_str().to_owned(),
+                    action: op.as_str().to_owned(),
+                    manifest_hash: Some(hash_bytes(&bytes)),
+                    sync_seq: seq,
+                    album_seq: seq,
+                };
+                crate::ledger::AnchoredLedger::new(server.ledger.clone(), server.index.clone())
+                    .append(&alice, event, received, &server.signer)
+                    .await
+                    .expect("an append lands");
+            }
+        }
+        server.sign(&alice).await;
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let report = rebuild(&server.rebuild_into(index.clone()), Mode::Apply).await;
+        report.expect("a pass");
+        let row = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(row.state, tombstoned, "{what}");
+        assert_eq!(row.retention_until, until, "{what}");
+        assert_eq!(row.chain_head, Some(hashes[head]), "{what}");
+        assert!(
+            row.superseded.len() < hashes.len(),
+            "{what}: what was refused is not of the chain"
+        );
+    }
+}
+
+/// [`op_record`], told apart from another by its client version.
+fn raced_record(asset: &AssetId, prior: Hash32, action: Action, nth: usize) -> Vec<u8> {
+    let record: capsule_core::crypto::provenance::ProvenanceRecord =
+        capsule_core::cbor::from_slice(&op_record(asset, prior, action)).expect("decodes");
+    let mut core = record.manifest.core;
+    core.client_version = format!("raced-{nth}");
+    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
+    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let id = uuid::Uuid::parse_str(asset.as_str()).expect("a uuid");
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(id, signed, Some(prior));
+    capsule_core::cbor::to_canonical_vec(&record).expect("a record encodes")
+}
+
+/// A rebuilt row is under the hold its owner's moderation record still shows, and the report names
+/// it. One that an earlier restore already serves again is a fault the operator is told of.
+#[tokio::test]
+async fn a_photo_that_was_taken_down_is_rebuilt_held() {
+    use crate::index::ServingHold;
+    use crate::moderation::{
+        InMemoryModeration, ModerationAction, ModerationEvent, ModerationStore as _,
+    };
+    let server = Server::new();
+    let alice = owner("alice");
+    let held = server.publish(&alice, "held", false).await;
+    let free = server.publish(&alice, "free", false).await;
+    server.sign(&alice).await;
+    let moderation = Arc::new(InMemoryModeration::new());
+    let event = ModerationEvent {
+        user_id: UserId::new(alice.as_str()),
+        action: ModerationAction::TakenDown,
+        asset_id: Some(held.clone()),
+        at: at(),
+        reason: None,
+    };
+    let recorded = moderation.apply(event, None, &server.signer);
+    recorded.await.expect("recorded");
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let context = server
+        .rebuild_into(index.clone())
+        .with_moderation(moderation);
+    for mode in [Mode::DryRun, Mode::Apply] {
+        let report = rebuild(&context, mode).await.expect("a pass");
+        assert_eq!(
+            report.owners[0].held,
+            std::slice::from_ref(&held),
+            "{mode:?}"
+        );
+        assert!(!report.has_faults());
+    }
+    let hold = async |id| index.read(id).await.expect("read").expect("a row").hold;
+    assert_eq!(hold(&held).await, Some(ServingHold::Takedown));
+    assert_eq!(hold(&free).await, None);
+
+    index.set_hold(&held, None).await.expect("lost");
+    let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+    assert_eq!(report.owners[0].hold_lost, std::slice::from_ref(&held));
+    assert!(report.has_faults());
+    assert_eq!(
+        hold(&held).await,
+        None,
+        "a row that is there is not written"
+    );
+}
+
 #[tokio::test]
 async fn a_ledgered_delete_is_replayed_into_the_rebuilt_row() {
     let server = Server::new();
@@ -1161,6 +1505,7 @@ async fn refused_restore(server: &Server, owner: &OwnerId, asset: &AssetId, late
         .append(
             owner,
             LedgerEvent::Lifecycle {
+                terms: None,
                 asset_id: asset.as_str().to_owned(),
                 action: OpAction::TrashRestore.as_str().to_owned(),
                 manifest_hash: Some(manifest_hash),
@@ -1175,6 +1520,7 @@ async fn refused_restore(server: &Server, owner: &OwnerId, asset: &AssetId, late
     let outcome = server
         .index
         .apply_op(crate::index::LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(owner),
             asset_id: asset.clone(),
             owner_id: owner.clone(),
             album_id: row.album_id.clone(),
@@ -1282,6 +1628,7 @@ async fn a_restore_refused_before_any_purge_is_replayed_as_unprovable() {
 /// A retention purge entry for `asset`, as the purge worker writes it before the index call.
 fn purge_entry(asset: &AssetId) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.as_str().to_owned(),
         action: PURGE.to_owned(),
         manifest_hash: None,
@@ -1294,6 +1641,7 @@ fn purge_entry(asset: &AssetId) -> LedgerEvent {
 /// `purge_seq`.
 fn purged_entry(asset: &AssetId, purge_seq: u64) -> LedgerEvent {
     LedgerEvent::Lifecycle {
+        terms: None,
         asset_id: asset.as_str().to_owned(),
         action: PURGED.to_owned(),
         manifest_hash: None,
@@ -1541,6 +1889,7 @@ async fn an_unrecorded_op_that_does_not_chain_was_refused_and_is_not_replayed() 
 #[test]
 fn only_facts_a_rebuild_can_reconstruct_are_compared() {
     let row = AssetRow {
+        created_by: Some(crate::store::UserId::new(OwnerId::new("o").as_str())),
         asset_id: AssetId::new("a"),
         owner_id: OwnerId::new("o"),
         album_id: AlbumId::new("al"),
@@ -1736,6 +2085,7 @@ async fn a_rebuilt_row_holds_the_original_its_manifest_names() {
                 upload_user_id: owner.as_str().to_owned(),
                 uploader_device: None,
                 received_at: at().to_string(),
+                reannounced: false,
             },
         )
         .await;
@@ -1763,6 +2113,7 @@ async fn a_rebuilt_row_keeps_its_number_in_both_sequences() {
     server
         .index
         .reserve(PendingAsset {
+            created_by: crate::store::UserId::new(alice.as_str()),
             asset_id: elsewhere.clone(),
             owner_id: alice.clone(),
             album_id: AlbumId::new("another-album"),

@@ -121,6 +121,8 @@ pub enum AlbumWriteAccess {
         /// passed" — an expired quiescence aborts the upgrade, so it is indistinguishable from
         /// none by design.
         quiescing_under: Option<uuid::Uuid>,
+        /// How long the album keeps a deleted asset, in seconds, fixed when it was provisioned.
+        retention_secs: u64,
     },
     /// The album does not exist, or the caller may not write to it.
     Denied,
@@ -237,6 +239,33 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
         &'a self,
         user: &'a UserId,
     ) -> AuthorityFuture<'a, Option<DeviceDirectory>>;
+
+    /// `user`'s last published directory, in force or left by an account that has ended.
+    ///
+    /// For the owner's own delete and nothing else ([`Self::device_for_owners_delete`]).
+    fn last_directory<'a>(
+        &'a self,
+        user: &'a UserId,
+    ) -> AuthorityFuture<'a, Option<DeviceDirectory>> {
+        self.device_directory(user)
+    }
+
+    /// [`Self::device_in_force`] for the owner's delete in their own album, which goes on after
+    /// the account ends (keys C3). The device must still be listed unrevoked.
+    fn device_for_owners_delete<'a>(
+        &'a self,
+        user: &'a UserId,
+        device: Uuid,
+    ) -> AuthorityFuture<'a, Option<DeviceInForce>> {
+        Box::pin(async move {
+            let directory = self.last_directory(user).await?;
+            Ok(DeviceInForce::judge(directory.as_ref(), device)
+                .inspect_err(|fault| {
+                    tracing::info!(%user, %device, %fault, "a delete's device may not sign it");
+                })
+                .ok())
+        })
+    }
 }
 
 #[cfg(test)]

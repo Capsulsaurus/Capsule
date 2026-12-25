@@ -1,27 +1,27 @@
-//! [`PostgresEscrow`] — the durable master-key escrow (#446) and the sealed identity
-//! beside it (#544).
+//! [`PostgresEscrow`] — the durable master-key escrow (#446) and the album key escrows beside it.
 //!
-//! # The replace is one statement
+//! # A store is one transaction
 //!
-//! `escrows` holds one row per account, and so does `sealed_identities`; both are written by the
-//! same statement shape, in `PostgresEscrow::upsert`. [`EscrowStore::store`] is a single
-//! `INSERT … ON CONFLICT (user_id) DO UPDATE`, which is the atomicity the port owes: there is no
-//! instant at which the account has no escrow, and none at which the secret being rotated away
-//! from still unwraps anything this table holds. A delete followed by an insert would open the
-//! first window; an insert beside the old row would open the second.
-//!
-//! Whether a row was displaced is read from the same statement — `RETURNING (xmax = 0)` is true
-//! exactly when the row was freshly inserted — so the [`Replaced`] answer cannot disagree with
-//! what was written, which a separate `SELECT` beforehand could under a concurrent store.
+//! `escrows` holds one row per account: the escrow in force, and the change that waits to replace
+//! it. A store reads the row under a lock on the account, decides with the same function as the
+//! in-memory adapter (`super::place`) and writes the whole row back in one upsert, so there is
+//! no instant at which the account has no escrow, and none at which the secret being rotated away
+//! from still unwraps anything this table holds. The lock is an advisory one, because a first
+//! store has no row to lock.
 //!
 //! `album_key_escrows` (#741) holds one row per `(user_id, album_id)` and is written by the same
 //! statement shape over that composite key, inside a transaction holding a per-account advisory
-//! lock so the per-account bound ([`super::album_keys_fit`]) is checked against the rows the
+//! lock of its own, so the per-account bound ([`super::album_keys_fit`]) is checked against the rows the
 //! upsert lands beside.
 
+use capsule_core::crypto::escrow_write::follows;
+use jiff::Timestamp;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 
-use super::{AlbumKeyRecord, AlbumKeysStored, EscrowRecord, EscrowStore, Replaced, album_keys_fit};
+use super::{
+    AlbumKeyRecord, AlbumKeysStored, EscrowStore, PendingRoot, Replaced, RootRecord, RootSlot,
+    RootStored, album_keys_fit, place,
+};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
@@ -29,7 +29,7 @@ use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
 /// Which port is speaking, for every error this adapter raises.
 const PORT: Port = Port {
     store: "escrow",
-    record: "EscrowRecord",
+    record: "RootRecord",
 };
 
 /// The durable escrow store.
@@ -45,104 +45,147 @@ impl PostgresEscrow {
     }
 }
 
-/// One of the two one-row-per-account tables this adapter writes.
-///
-/// The escrow and the sealed identity obey the same rules — one per account, opaque, replaced by
-/// one upsert — so they share one statement shape, and only the table and the log noun differ.
-#[derive(Debug, Clone, Copy)]
-struct Slot {
-    /// The table: `escrows` or `sealed_identities`. A compile-time constant, never input.
-    table: &'static str,
-    /// The operation a failed write names, for the error line.
-    storing: &'static str,
-    /// The operation a failed read names, for the error line.
-    reading: &'static str,
+/// A generation as its column holds it.
+fn generation_column(generation: u64) -> Result<i64, StoreError> {
+    i64::try_from(generation).map_err(|_| StoreError::Rejected {
+        store: PORT.store,
+        detail: format!("generation {generation} is past what a BIGINT column holds"),
+    })
 }
 
-/// The wrapped master key.
-const ESCROW: Slot = Slot {
-    table: "escrows",
-    storing: "storing an escrow",
-    reading: "reading an escrow",
-};
+/// The instant a column holds.
+fn instant(micros: i64) -> Result<Timestamp, StoreError> {
+    from_micros(micros)
+        .ok_or_else(|| PORT.undecodable(format!("{micros}µs is not a representable instant")))
+}
 
-/// The user identity key sealed under the master key.
-const SEALED_IDENTITY: Slot = Slot {
-    table: "sealed_identities",
-    storing: "storing a sealed identity",
-    reading: "reading a sealed identity",
-};
+/// The generation a column holds.
+fn generation_of(column: i64) -> Result<u64, StoreError> {
+    u64::try_from(column).map_err(|_| PORT.undecodable(format!("generation {column} is negative")))
+}
+
+/// The row of `user`, unsettled.
+async fn select_root(
+    connection: &impl ConnectionTrait,
+    user: &UserId,
+) -> Result<Option<RootSlot>, StoreError> {
+    let failed = PORT.failing("reading an escrow");
+    let Some(row) = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT escrow, generation, stored_at, pending_escrow, pending_generation, \
+                    pending_stored_at, pending_effective_at \
+             FROM escrows WHERE user_id = $1",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(&failed)?
+    else {
+        return Ok(None);
+    };
+    let record = |escrow: Vec<u8>, generation: i64, stored_at: i64| {
+        Ok::<_, StoreError>(RootRecord {
+            user_id: user.clone(),
+            escrow,
+            generation: generation_of(generation)?,
+            stored_at: instant(stored_at)?,
+        })
+    };
+    let current = record(
+        row.try_get("", "escrow").map_err(&failed)?,
+        row.try_get("", "generation").map_err(&failed)?,
+        row.try_get("", "stored_at").map_err(&failed)?,
+    )?;
+    let pending: Option<Vec<u8>> = row.try_get("", "pending_escrow").map_err(&failed)?;
+    let pending = match pending {
+        None => None,
+        Some(escrow) => Some(PendingRoot {
+            record: record(
+                escrow,
+                row.try_get("", "pending_generation").map_err(&failed)?,
+                row.try_get("", "pending_stored_at").map_err(&failed)?,
+            )?,
+            effective_at: instant(row.try_get("", "pending_effective_at").map_err(&failed)?)?,
+        }),
+    };
+    Ok(Some(RootSlot { current, pending }))
+}
+
+/// Write `slot` as the whole row of its account.
+async fn upsert_root(connection: &impl ConnectionTrait, slot: RootSlot) -> Result<(), StoreError> {
+    let RootSlot { current, pending } = slot;
+    let pending_generation = pending
+        .as_ref()
+        .map(|pending| generation_column(pending.record.generation))
+        .transpose()?;
+    let pending_stored_at = pending
+        .as_ref()
+        .map(|pending| to_micros(pending.record.stored_at));
+    let pending_effective_at = pending
+        .as_ref()
+        .map(|pending| to_micros(pending.effective_at));
+    connection
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO escrows (user_id, escrow, generation, stored_at, pending_escrow, \
+               pending_generation, pending_stored_at, pending_effective_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             ON CONFLICT (user_id) DO UPDATE SET \
+               escrow = EXCLUDED.escrow, generation = EXCLUDED.generation, \
+               stored_at = EXCLUDED.stored_at, pending_escrow = EXCLUDED.pending_escrow, \
+               pending_generation = EXCLUDED.pending_generation, \
+               pending_stored_at = EXCLUDED.pending_stored_at, \
+               pending_effective_at = EXCLUDED.pending_effective_at",
+            [
+                Value::from(current.user_id.as_str().to_owned()),
+                Value::from(current.escrow),
+                Value::from(generation_column(current.generation)?),
+                Value::from(to_micros(current.stored_at)),
+                Value::from(pending.map(|pending| pending.record.escrow)),
+                Value::from(pending_generation),
+                Value::from(pending_stored_at),
+                Value::from(pending_effective_at),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("storing an escrow"))?;
+    Ok(())
+}
 
 impl PostgresEscrow {
-    /// Upsert `record` into `slot`'s table, reading from the same statement whether a row was
-    /// displaced.
-    async fn upsert(&self, slot: Slot, record: EscrowRecord) -> Result<Replaced, StoreError> {
-        let user = record.user_id.clone();
-        let bytes = record.blob.len();
-        let doing = slot.storing;
-        let row = self
+    /// Settle, check and write the root slot under one lock on the account.
+    async fn place_root(
+        &self,
+        record: RootRecord,
+        after: Option<u64>,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> Result<RootStored, StoreError> {
+        let transaction = self
             .connection
-            .query_one_raw(Statement::from_sql_and_values(
+            .begin()
+            .await
+            .map_err(PORT.failing("opening a transaction"))?;
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                format!(
-                    "INSERT INTO {} (user_id, blob, stored_at) VALUES ($1, $2, $3) \
-                     ON CONFLICT (user_id) DO UPDATE SET \
-                       blob = EXCLUDED.blob, stored_at = EXCLUDED.stored_at \
-                     RETURNING (xmax = 0) AS inserted",
-                    slot.table
-                ),
-                [
-                    Value::from(user.as_str().to_owned()),
-                    Value::from(record.blob),
-                    Value::from(to_micros(record.stored_at)),
-                ],
+                "SELECT pg_advisory_xact_lock(hashtext('escrows:' || $1))",
+                [Value::from(record.user_id.as_str().to_owned())],
             ))
             .await
-            .map_err(PORT.failing(doing))?
-            .ok_or_else(|| PORT.undecodable("an upsert returned no row".to_owned()))?;
-        let inserted: bool = row.try_get("", "inserted").map_err(PORT.failing(doing))?;
-        if inserted {
-            tracing::info!(%user, bytes, slot = slot.table, "stored for the first time");
-            Ok(Replaced::No)
-        } else {
-            tracing::info!(
-                %user,
-                bytes,
-                slot = slot.table,
-                "replaced; the previous blob is gone"
-            );
-            Ok(Replaced::Yes)
+            .map_err(PORT.failing("locking an account's escrow"))?;
+        let held = select_root(&transaction, &record.user_id)
+            .await?
+            .map(|slot| slot.settle(now));
+        let (slot, stored) = place(held, record, after, effective_at);
+        if let Some(slot) = slot {
+            upsert_root(&transaction, slot).await?;
         }
-    }
-
-    /// The row `slot`'s table holds for `user`, or `None`.
-    async fn select(&self, slot: Slot, user: &UserId) -> Result<Option<EscrowRecord>, StoreError> {
-        let doing = slot.reading;
-        let Some(row) = self
-            .connection
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "SELECT blob, stored_at FROM {} WHERE user_id = $1",
-                    slot.table
-                ),
-                [Value::from(user.as_str().to_owned())],
-            ))
+        transaction
+            .commit()
             .await
-            .map_err(PORT.failing(doing))?
-        else {
-            return Ok(None);
-        };
-        let failed = PORT.failing(doing);
-        let blob: Vec<u8> = row.try_get("", "blob").map_err(&failed)?;
-        let stored_at: i64 = row.try_get("", "stored_at").map_err(&failed)?;
-        Ok(Some(EscrowRecord {
-            user_id: user.clone(),
-            blob,
-            stored_at: from_micros(stored_at).ok_or_else(|| {
-                PORT.undecodable(format!("{stored_at}µs is not a representable instant"))
-            })?,
-        }))
+            .map_err(PORT.failing("committing a transaction"))?;
+        Ok(stored)
     }
 }
 
@@ -177,8 +220,11 @@ impl PostgresEscrow {
         let held = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT count(*) AS slots, coalesce(sum(octet_length(blob)), 0)::BIGINT AS bytes \
-                 FROM album_key_escrows WHERE user_id = $1 AND album_id <> $2",
+                "SELECT count(*) FILTER (WHERE album_id <> $2) AS slots, \
+                   coalesce(sum(octet_length(blob)) FILTER (WHERE album_id <> $2), 0)::BIGINT \
+                     AS bytes, \
+                   coalesce(max(generation) FILTER (WHERE album_id = $2), 0) AS generation \
+                 FROM album_key_escrows WHERE user_id = $1",
                 [
                     Value::from(user.as_str().to_owned()),
                     Value::from(album.clone()),
@@ -191,6 +237,14 @@ impl PostgresEscrow {
         let other_bytes: i64 = held.try_get("", "bytes").map_err(PORT.failing(DOING))?;
         let other_slots = usize::try_from(other_slots).unwrap_or(usize::MAX);
         let other_bytes = usize::try_from(other_bytes).unwrap_or(usize::MAX);
+        let at = generation_of(
+            held.try_get("", "generation")
+                .map_err(PORT.failing(DOING))?,
+        )?;
+        if !follows(at, record.generation) {
+            tracing::info!(%user, %album, at, submitted = record.generation, "album key escrow refused: it is not the next generation");
+            return Ok(AlbumKeysStored::Conflict(at));
+        }
         if !album_keys_fit(other_slots, other_bytes, bytes) {
             tracing::warn!(
                 %user,
@@ -206,16 +260,18 @@ impl PostgresEscrow {
         let row = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO album_key_escrows (user_id, album_id, blob, stored_at) \
-                 VALUES ($1, $2, $3, $4) \
+                "INSERT INTO album_key_escrows (user_id, album_id, blob, stored_at, generation) \
+                 VALUES ($1, $2, $3, $4, $5) \
                  ON CONFLICT (user_id, album_id) DO UPDATE SET \
-                   blob = EXCLUDED.blob, stored_at = EXCLUDED.stored_at \
+                   blob = EXCLUDED.blob, stored_at = EXCLUDED.stored_at, \
+                   generation = EXCLUDED.generation \
                  RETURNING (xmax = 0) AS inserted",
                 [
                     Value::from(user.as_str().to_owned()),
                     Value::from(album.clone()),
                     Value::from(record.blob),
                     Value::from(to_micros(record.stored_at)),
+                    Value::from(generation_column(record.generation)?),
                 ],
             ))
             .await
@@ -242,7 +298,7 @@ impl PostgresEscrow {
             .connection
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT album_id, blob, stored_at FROM album_key_escrows \
+                "SELECT album_id, blob, stored_at, generation FROM album_key_escrows \
                  WHERE user_id = $1 ORDER BY album_id COLLATE \"C\"",
                 [Value::from(user.as_str().to_owned())],
             ))
@@ -254,13 +310,13 @@ impl PostgresEscrow {
                 let album_id: String = row.try_get("", "album_id").map_err(&failed)?;
                 let blob: Vec<u8> = row.try_get("", "blob").map_err(&failed)?;
                 let stored_at: i64 = row.try_get("", "stored_at").map_err(&failed)?;
+                let generation: i64 = row.try_get("", "generation").map_err(&failed)?;
                 Ok(AlbumKeyRecord {
                     user_id: user.clone(),
                     album_id: AlbumId::new(album_id),
                     blob,
-                    stored_at: from_micros(stored_at).ok_or_else(|| {
-                        PORT.undecodable(format!("{stored_at}µs is not a representable instant"))
-                    })?,
+                    stored_at: instant(stored_at)?,
+                    generation: generation_of(generation)?,
                 })
             })
             .collect()
@@ -268,20 +324,26 @@ impl PostgresEscrow {
 }
 
 impl EscrowStore for PostgresEscrow {
-    fn store(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
-        Box::pin(self.upsert(ESCROW, record))
+    fn store_root(
+        &self,
+        record: RootRecord,
+        after: Option<u64>,
+        now: Timestamp,
+        effective_at: Option<Timestamp>,
+    ) -> StoreFuture<'_, RootStored> {
+        Box::pin(self.place_root(record, after, now, effective_at))
     }
 
-    fn fetch<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        Box::pin(self.select(ESCROW, user))
-    }
-
-    fn store_identity(&self, record: EscrowRecord) -> StoreFuture<'_, Replaced> {
-        Box::pin(self.upsert(SEALED_IDENTITY, record))
-    }
-
-    fn fetch_identity<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Option<EscrowRecord>> {
-        Box::pin(self.select(SEALED_IDENTITY, user))
+    fn fetch_root<'a>(
+        &'a self,
+        user: &'a UserId,
+        now: Timestamp,
+    ) -> StoreFuture<'a, Option<RootSlot>> {
+        Box::pin(async move {
+            Ok(select_root(&self.connection, user)
+                .await?
+                .map(|slot| slot.settle(now)))
+        })
     }
 
     fn store_album_keys(&self, record: AlbumKeyRecord) -> StoreFuture<'_, AlbumKeysStored> {

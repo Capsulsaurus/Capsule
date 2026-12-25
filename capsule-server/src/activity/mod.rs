@@ -187,7 +187,8 @@ pub enum ActivityKind {
     PeerServed,
     /// The master-key escrow was served to a session of the account.
     EscrowFetched,
-    /// The sealed identity was served to a session of the account.
+    /// The sealed identity was served to a session of the account. It travels with the escrow now,
+    /// so this names rows an older server wrote.
     SealedIdentityFetched,
     /// An operator made a provider identity the one that signs in to the account.
     IdentityLinked,
@@ -201,11 +202,19 @@ pub enum ActivityKind {
     /// A spent refresh token was presented again, so every session of its sign-in was closed; one
     /// event per session.
     LineageRevoked,
+    /// The account took the id of a library that began offline. The subject is the id it left.
+    AccountIdChanged,
+    /// A new recovery backup was stored without the recovery key's signature, and waits.
+    EscrowChangeStarted,
+    /// The recovery key overrode a change that waited.
+    EscrowChangeCancelled,
+    /// The owner ended the account with a certificate its identity key signed.
+    AccountRevoked,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 32] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -234,6 +243,10 @@ impl ActivityKind {
         Self::TotpRemovedByOperator,
         Self::SignInThrottled,
         Self::LineageRevoked,
+        Self::AccountIdChanged,
+        Self::EscrowChangeStarted,
+        Self::EscrowChangeCancelled,
+        Self::AccountRevoked,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -267,6 +280,10 @@ impl ActivityKind {
             Self::TotpRemovedByOperator => "totp.removed_by_operator",
             Self::SignInThrottled => "sign_in.throttled",
             Self::LineageRevoked => "session.lineage_revoked",
+            Self::AccountIdChanged => "account.id_changed",
+            Self::EscrowChangeStarted => "escrow.change_started",
+            Self::EscrowChangeCancelled => "escrow.change_cancelled",
+            Self::AccountRevoked => "account.revoked",
         }
     }
 

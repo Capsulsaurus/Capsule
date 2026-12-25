@@ -4,6 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use capsule_core::crypto::keys::HybridSigningKey;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -726,7 +727,7 @@ async fn a_full_registration_limiter_keeps_its_at_capacity_code() {
     let server = start_mock(handler).await;
     let client = AuthClient::new(&server.base_url).unwrap();
     let error = client
-        .register("a@example.com", "pw")
+        .register("a@example.com", "pw", &proof("a@example.com"))
         .await
         .err()
         .expect("refused");
@@ -1588,6 +1589,12 @@ fn capturing_handler(captured: Arc<std::sync::Mutex<Option<serde_json::Value>>>)
     })
 }
 
+/// The proof a test registers with.
+fn proof(address: &str) -> RegistrationProof {
+    let key = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    RegistrationProof::sign(&key, "capsule.example", address)
+}
+
 /// The configured cohort hash rides the login body verbatim and lands server-side.
 #[tokio::test]
 async fn cohort_hash_rides_login_body() {
@@ -1611,21 +1618,25 @@ async fn cohort_hash_rides_login_body() {
     );
 }
 
-/// Registration sends an address and a password, and **nothing else**.
+/// Registration sends an address, a password, and the identity key with its proof, and
+/// **nothing else**.
 ///
 /// It used to send a username, a display name and the advisory cohort hash. The server takes
 /// none of them, and its body is strict — so a field this client added for
 /// old times' sake would be a `422` rather than a value quietly ignored. Asserted as an
 /// exact key set, because the failure mode here is a field creeping back in.
 #[tokio::test]
-async fn registration_sends_only_an_address_and_a_password() {
+async fn registration_sends_an_address_a_password_and_a_proof() {
     let captured = Arc::new(std::sync::Mutex::new(None));
     let server = start_mock(capturing_handler(captured.clone())).await;
 
     let client = AuthClient::new(&server.base_url)
         .unwrap()
         .with_cohort_hash("cafef00d".to_string());
-    client.register("john@example.com", "pw").await.unwrap();
+    client
+        .register("john@example.com", "pw", &proof("john@example.com"))
+        .await
+        .unwrap();
 
     let body = captured
         .lock()
@@ -1638,7 +1649,13 @@ async fn registration_sends_only_an_address_and_a_password() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["email", "password"]);
+    assert_eq!(
+        keys,
+        ["email", "identity_key", "identity_proof", "password"]
+    );
+    let field = |name: &str| BASE64.decode(body[name].as_str().unwrap()).unwrap();
+    let sent = RegistrationProof::from_bytes(&field("identity_key"), &field("identity_proof"));
+    assert!(sent.unwrap().verify("capsule.example", "john@example.com"));
 }
 
 /// Absent stays legal: with no cohort configured, the field is **omitted entirely**

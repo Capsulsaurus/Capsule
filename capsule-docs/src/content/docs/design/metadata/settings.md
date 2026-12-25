@@ -83,7 +83,7 @@ master key is dropped. An operation sealed under the old key and delivered later
 receipt, and the old key is kept until every device has acknowledged the new one.
 
 M4. A sponsored account holds no settings document until sponsored accounts are built
-([#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)).
+([#1386](https://github.com/Capsulsaurus/Capsule/issues/1386)).
 
 :::
 

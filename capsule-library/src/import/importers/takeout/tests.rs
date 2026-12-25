@@ -159,22 +159,27 @@ fn albums_are_sorted_and_deduped() {
 // ── Filename normalization ───────────────────────────────────────────────
 
 #[test]
-fn dup_counter_normalizes_media_and_sidecar_to_one_key() {
-    let media = media_key_from_name("photo(1).jpg");
-    let (json, _) = parse_sidecar_target("photo.jpg(1).json").unwrap();
-    assert_eq!(media, json);
-    assert_eq!(media.dup, 1);
-    // The un-suffixed original must NOT collide with the duplicate's key.
-    assert_ne!(media, media_key_from_name("photo.jpg"));
-}
-
-#[test]
-fn supplemental_metadata_suffix_targets_the_media() {
-    let (key, _) = parse_sidecar_target("photo.jpg.supplemental-metadata.json").unwrap();
-    assert_eq!(key, media_key_from_name("photo.jpg"));
-    // Truncated supplemental tail resolves the same.
-    let (trunc, _) = parse_sidecar_target("photo.jpg.supplemental-met.json").unwrap();
-    assert_eq!(trunc, media_key_from_name("photo.jpg"));
+fn a_records_name_gives_the_name_of_its_file() {
+    for (record, file) in [
+        ("photo.jpg.json", "photo.jpg"),
+        ("photo.jpg(1).json", "photo(1).jpg"),
+        // The counter is the user's own here, and the record is not the one of `photo.jpg`.
+        ("photo(1).jpg.json", "photo(1).jpg"),
+        ("photo(1).jpg(2).json", "photo(1)(2).jpg"),
+        ("Photo.JPG.supplemental-metadata.JSON", "Photo.JPG"),
+        ("photo.jpg.supplemental-metadata(1).json", "photo(1).jpg"),
+        ("photo.jpg.supplemental-met.json", "photo.jpg"),
+        ("photo.jpg.s.json", "photo.jpg"),
+        ("photo.jpg..json", "photo.jpg"),
+        ("NOEXTENSION(1).json", "NOEXTENSION(1)"),
+    ] {
+        assert_eq!(
+            Target::parse(record).unwrap().media_name(),
+            file,
+            "{record}"
+        );
+    }
+    assert_eq!(Target::parse("photo.jpg"), None);
 }
 
 #[test]
@@ -236,14 +241,14 @@ fn build_takeout_fixture(root: &Path) {
         br#"{"title":"edit.jpg","description":"Edited photo","photoTakenTime":{"timestamp":"1622600000"}}"#,
     );
 
-    // Truncated filename: sidecar name truncated, no `title` — only the prefix fallback pairs it.
+    // Truncated filename: both names cut short, and the title whole — only the start pairs them.
     write(
-        &y.join("this_is_a_very_long_photo_name_1234567.jpg"),
+        &y.join("this_is_a_very_long_photo_name_1234567890.jpg"),
         b"long-bytes",
     );
     write(
         &y.join("this_is_a_very_long_photo_name_12345.json"),
-        br#"{"description":"Truncated sidecar","photoTakenTime":{"timestamp":"1622700000"}}"#,
+        br#"{"title":"this_is_a_very_long_photo_name_1234567890_and_more.jpg","description":"Truncated sidecar","photoTakenTime":{"timestamp":"1622700000"}}"#,
     );
 }
 
@@ -299,11 +304,11 @@ fn takeout_mapping_table() {
         Some(1_622_509_200)
     );
 
-    // Row: truncated-filename pairing (no `title`, prefix fallback only).
+    // Row: truncated-filename pairing (the start of the names only).
     let long = meta(
         &ex,
         tmp.path(),
-        "this_is_a_very_long_photo_name_1234567.jpg",
+        "this_is_a_very_long_photo_name_1234567890.jpg",
     );
     assert_eq!(long.description.as_deref(), Some("Truncated sidecar"));
     assert_eq!(
@@ -592,4 +597,695 @@ fn fixture_import_is_resumable_and_skips_completed_work() {
         plan2.counts.duplicates, imported,
         "all candidates skip as duplicates"
     );
+}
+
+// ── Every sidecar is imported with its file, or reported ─────────────────
+
+#[test]
+fn a_sidecar_that_reaches_no_file_is_reported_and_takeouts_own_json_is_not() {
+    let tmp = TempDir::new().unwrap();
+    let gp = tmp.path().join("Takeout/Google Photos");
+    let year = gp.join("Photos from 2021");
+    build_takeout_fixture(tmp.path());
+
+    // A renamed file leaves its sidecar without a pair, and one sidecar is not JSON at all.
+    let orphan = year.join("gone.jpg.json");
+    write(&orphan, br#"{"title":"gone.jpg","description":"lost"}"#);
+    write(&year.join("torn.jpg"), b"torn-photo-bytes");
+    let torn = year.join("torn.jpg.json");
+    write(&torn, br#"{"title":"torn.jp"#);
+    // Takeout's own JSON, which describes no media file: never a finding.
+    for name in [
+        "print-subscriptions.json",
+        "shared_album_comments.json",
+        "user-generated-memory-titles.json",
+        "Vacation/metadata(1).json",
+    ] {
+        write(&gp.join(name), br#"{"title":"not a sidecar"}"#);
+    }
+
+    let ex = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+
+    assert_eq!(ex.notes.len(), 2, "{:?}", ex.notes);
+    assert_eq!(ex.notes[0], (orphan, ScanNote::SidecarWithoutPair));
+    assert_eq!(ex.notes[1].0, torn);
+    assert!(matches!(ex.notes[1].1, ScanNote::UnreadableSidecar(_)));
+    // The photo beside the torn sidecar is still an entry, with nothing folded into it.
+    assert_eq!(
+        *meta(&ex, tmp.path(), "torn.jpg"),
+        ExtractedMetadata::default()
+    );
+    // The notes reach the pipeline with the candidates.
+    assert_eq!(ex.to_scan_result().notes, ex.notes);
+}
+
+// ── Parts and extracted folders give the same plan ───────────────────────
+
+/// One file of an export: its path under the export root, and its bytes.
+type ExportFile = (String, Vec<u8>);
+
+fn photo(folder: &str, name: &str) -> ExportFile {
+    let path = format!("Takeout/Google Photos/{folder}/{name}");
+    let bytes = path.clone().into_bytes();
+    (path, bytes)
+}
+
+/// The record of `folder/name`, whose description names the file it belongs to.
+fn record(folder: &str, name: &str, suffix: &str) -> ExportFile {
+    let path = format!("Takeout/Google Photos/{folder}/{name}{suffix}");
+    let json = format!(r#"{{"title":"{name}","description":"{folder}/{name}"}}"#);
+    (path, json.into_bytes())
+}
+
+fn zip_part(path: &Path, files: &[&ExportFile]) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, bytes) in files {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// What an import of the export would write: every entry's members and folded metadata, and every
+/// finding, by path under the export root.
+fn plan_of(roots: &[PathBuf]) -> BTreeSet<String> {
+    let inside = |path: &Path| {
+        let path = path.to_string_lossy().into_owned();
+        path.split_once("Takeout/").unwrap().1.to_owned()
+    };
+    let extracted = TakeoutAdapter::new().extract(roots).unwrap();
+    let entries = extracted.entries.iter().map(|entry| {
+        let members: Vec<_> = entry
+            .candidate
+            .members
+            .iter()
+            .map(|(path, role)| (inside(path), *role))
+            .collect();
+        format!("{members:?} {:?}", entry.metadata)
+    });
+    let notes = extracted.notes.iter();
+    entries
+        .chain(notes.map(|(path, note)| format!("{} {note:?}", inside(path))))
+        .collect()
+}
+
+/// The export in every layout a user can have it in, `part_of[i]` being the part of file `i`.
+fn layouts(root: &Path, files: &[ExportFile], part_of: &[usize]) -> Vec<Vec<PathBuf>> {
+    let part_files = |part: usize| -> Vec<&ExportFile> {
+        files
+            .iter()
+            .zip(part_of)
+            .filter_map(|(file, of)| (*of == part).then_some(file))
+            .collect()
+    };
+    let (merged, extracted) = (root.join("merged"), root.join("extracted"));
+    let zips = root.join("zips");
+    for dir in [&merged, &extracted, &zips] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let (mut parts, mut folders) = (Vec::new(), Vec::new());
+    for part in 0..3 {
+        let name = format!("takeout-20260101T000000Z-00{}", part + 1);
+        let zip = zips.join(format!("{name}.zip"));
+        zip_part(&zip, &part_files(part));
+        parts.push(zip);
+        let folder = extracted.join(&name);
+        fs::create_dir_all(&folder).unwrap();
+        for (path, bytes) in part_files(part) {
+            write(&merged.join(path), bytes);
+            write(&folder.join(path), bytes);
+        }
+        folders.push(folder);
+    }
+    vec![
+        vec![merged.clone()],
+        vec![merged.join("Takeout")],
+        parts.clone(),
+        // One part extracted, and the others left as they came.
+        vec![folders[0].clone(), parts[1].clone(), parts[2].clone()],
+        parts.into_iter().rev().collect(),
+        vec![zips],
+        folders.clone(),
+        vec![extracted],
+    ]
+}
+
+#[test]
+fn a_photo_never_takes_the_record_of_a_same_named_one_in_another_folder() {
+    let files = [
+        photo("2021", "IMG_0001.jpg"),
+        photo("2019", "IMG_0001.jpg"),
+        record("2019", "IMG_0001.jpg", ".json"),
+        record("2021", "IMG_0001.jpg", ".json"),
+        photo("2021", "IMG_0001-edited.jpg"),
+        // No record of it is in the export, and one of another folder's is not its own.
+        photo("2022", "IMG_0002.jpg"),
+        record("2023", "IMG_0002.jpg", ".json"),
+    ];
+    let tmp = TempDir::new().unwrap();
+    for roots in layouts(tmp.path(), &files, &[0, 1, 1, 2, 2, 0, 1]) {
+        let ex = TakeoutAdapter::new().extract(&roots).unwrap();
+        let of = |rel: &str| meta(&ex, tmp.path(), rel).description.clone();
+        for file in ["2019/IMG_0001.jpg", "2021/IMG_0001.jpg"] {
+            assert_eq!(of(file).as_deref(), Some(file), "{roots:?}");
+        }
+        assert_eq!(of("2022/IMG_0002.jpg"), None, "{roots:?}");
+        assert_eq!(ex.notes.len(), 1, "{roots:?}: {:?}", ex.notes);
+        assert!(ex.notes[0].0.ends_with("2023/IMG_0002.jpg.json"));
+        // The edited copy is in another part than its original, and still one entry with it.
+        assert_eq!(ex.entries.len(), 3, "{roots:?}");
+    }
+}
+
+/// Two exports in one folder hold the same folder names, and each keeps its own records.
+#[test]
+fn two_exports_side_by_side_do_not_share_records() {
+    let tmp = TempDir::new().unwrap();
+    let photo = photo("2021", "a.jpg");
+    for (stamp, caption) in [
+        ("20260101T000000Z", "first"),
+        ("20260201T000000Z", "second"),
+    ] {
+        let path = |part: u32| tmp.path().join(format!("takeout-{stamp}-00{part}.zip"));
+        let json = format!(r#"{{"description":"{caption}"}}"#).into_bytes();
+        let record = ("Takeout/Google Photos/2021/a.jpg.json".to_owned(), json);
+        // The first export has its photo in the earlier part, and the second its record.
+        let parts = if caption == "first" {
+            [&photo, &record]
+        } else {
+            [&record, &photo]
+        };
+        zip_part(&path(1), &[parts[0]]);
+        zip_part(&path(2), &[parts[1]]);
+    }
+    let ex = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert_eq!(ex.entries.len(), 2);
+    for (stamp, caption) in [("20260101", "first"), ("20260201", "second")] {
+        let entry = ex
+            .entries
+            .iter()
+            .find(|e| e.primary_path().to_string_lossy().contains(stamp))
+            .unwrap();
+        assert_eq!(entry.metadata.description.as_deref(), Some(caption));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
+
+    /// Pipeline A3: however the files are spread over parts, and whether the parts are zipped,
+    /// extracted apart or extracted into one tree, the plan is the same.
+    #[test]
+    fn every_layout_of_an_export_gives_the_same_plan(
+        chosen in proptest::collection::vec((proptest::bool::weighted(0.7), 0usize..3), 48),
+    ) {
+        let mut all = Vec::new();
+        for folder in ["Photos from 2019", "Photos from 2021", "Trip"] {
+            for name in ["IMG_0001.jpg", "IMG_0001(1).jpg", "a_name_long_enough_to_be_cut.jpg"] {
+                all.push(photo(folder, name));
+                all.push(record(folder, name, ".json"));
+            }
+            all.push(photo(folder, "IMG_0001-edited.jpg"));
+            all.push(record(folder, "IMG_0001.jpg", ".supplemental-metadata.json"));
+            // A record cut short, which only its prefix pairs.
+            let (_, json) = record(folder, "a_name_long_enough_to_be_cut.jpg", "");
+            all.push((
+                format!("Takeout/Google Photos/{folder}/a_name_long_enough_to.json"),
+                json,
+            ));
+            all.push((
+                format!("Takeout/Google Photos/{folder}/metadata.json"),
+                format!(r#"{{"title":"{folder}!"}}"#).into_bytes(),
+            ));
+        }
+        let (files, part_of): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .zip(chosen)
+            .filter_map(|(file, (kept, part))| kept.then_some((file, part)))
+            .unzip();
+        // Takeout writes no part without a file, and an archive that is empty is reported.
+        proptest::prop_assume!((0..3).all(|part| part_of.contains(&part)));
+        let tmp = TempDir::new().unwrap();
+        let layouts = layouts(tmp.path(), &files, &part_of);
+        let expected = plan_of(&layouts[0]);
+        for roots in &layouts[1..] {
+            proptest::prop_assert_eq!(&plan_of(roots), &expected, "{:?}", roots);
+        }
+    }
+}
+
+// ── Damaged and missing parts ────────────────────────────────────────────
+
+#[test]
+fn a_damaged_part_stops_the_run_whatever_its_name() {
+    let tmp = TempDir::new().unwrap();
+    zip_part(
+        &tmp.path().join("takeout-001.zip"),
+        &[&photo("2021", "a.jpg")],
+    );
+    let renamed = tmp.path().join("photos (2).zip");
+    zip_part(&renamed, &[&photo("2021", "b.jpg")]);
+    let whole = fs::read(&renamed).unwrap();
+    fs::write(&renamed, &whole[..whole.len() - 10]).unwrap();
+    let refused = TakeoutAdapter::new().extract(&[tmp.path().to_path_buf()]);
+    assert!(
+        matches!(&refused, Err(AdapterError::Archive { archive, .. }) if archive.contains("photos (2)")),
+        "{refused:?}"
+    );
+
+    // A damaged archive that was never a part is a file the user kept.
+    zip_part(&renamed, &[&("notes.txt".to_owned(), b"mine".to_vec())]);
+    let whole = fs::read(&renamed).unwrap();
+    fs::write(&renamed, &whole[..whole.len() - 10]).unwrap();
+    let ex = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert_eq!(ex.entries.len(), 2);
+}
+
+#[test]
+fn a_missing_part_stops_the_run() {
+    let tmp = TempDir::new().unwrap();
+    let part = |name: &str, file: &str| {
+        let path = tmp.path().join(name);
+        zip_part(&path, &[&photo("2021", file)]);
+        path
+    };
+    let first = part("takeout-20260101T000000Z-001.zip", "a.jpg");
+    let third = part("takeout-20260101T000000Z-003.zip", "c.jpg");
+    for roots in [vec![tmp.path().to_path_buf()], vec![first, third]] {
+        let refused = TakeoutAdapter::new()
+            .extract(&roots)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("part 2"), "{refused}");
+    }
+    // A second copy of a download is no gap, and neither are the two number groups of a name.
+    part("takeout-20260101T000000Z-002 (1).zip", "b.jpg");
+    part("takeout-20260301T000000Z-1-001.zip", "d.jpg");
+    part("takeout-20260301T000000Z-2-001.zip", "e.jpg");
+    let ex = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert_eq!(ex.entries.len(), 5);
+}
+
+// ── Sources, roots and folders ───────────────────────────────────────────
+
+/// The caption of each photo, by the photo's bytes.
+type Captions = BTreeMap<String, Option<String>>;
+
+/// The caption each photo of `roots` gets, and what is reported.
+fn captions(roots: &[PathBuf]) -> (Captions, Vec<(PathBuf, ScanNote)>) {
+    let extracted = TakeoutAdapter::new().extract(roots).unwrap();
+    let entries = extracted.entries.iter().map(|entry| {
+        let bytes = archive::read_bounded(entry.primary_path(), 1024).unwrap();
+        let photo = String::from_utf8(bytes).unwrap();
+        (photo, entry.metadata.description.clone())
+    });
+    (entries.collect(), extracted.notes)
+}
+
+/// Write `files` below `root`.
+fn tree(root: &Path, files: &[ExportFile]) {
+    for (path, bytes) in files {
+        write(&root.join(path), bytes);
+    }
+}
+
+/// A photo of `person` whose bytes say so, and its record, whose description says the same.
+fn theirs(person: &str, folder: &str, name: &str) -> [ExportFile; 2] {
+    let of = format!("{person}/{folder}/{name}");
+    let path = format!("Takeout/Google Photos/{folder}/{name}");
+    let json = format!(r#"{{"title":"{name}","description":"{of}"}}"#);
+    [
+        (path.clone(), of.into_bytes()),
+        (format!("{path}.json"), json.into_bytes()),
+    ]
+}
+
+#[test]
+fn folders_named_directly_keep_their_own_records() {
+    let tmp = TempDir::new().unwrap();
+    let mut files = Vec::new();
+    for year in ["2019", "2021"] {
+        files.extend(theirs("me", year, "IMG_0001.jpg"));
+        files.push(photo(year, "IMG_0001-edited.jpg"));
+    }
+    tree(tmp.path(), &files);
+    let above = tmp.path().join("Takeout/Google Photos");
+    // The same with nothing around the folders that says it is an export.
+    let bare = tmp.path().join("bare");
+    for year in ["2019", "2021"] {
+        for (path, bytes) in &files {
+            if let Some(name) = path.strip_prefix(&format!("Takeout/Google Photos/{year}/")) {
+                write(&bare.join(year).join(name), bytes);
+            }
+        }
+    }
+    for root in [above, bare] {
+        let roots = [root.join("2019"), root.join("2021")];
+        let extracted = TakeoutAdapter::new().extract(&roots).unwrap();
+        assert_eq!(
+            extracted.entries.len(),
+            2,
+            "an edited copy is with its original"
+        );
+        let (captions, notes) = captions(&roots);
+        for (photo, caption) in &captions {
+            assert_eq!(caption.as_ref(), Some(photo));
+        }
+        assert_eq!(notes, []);
+    }
+}
+
+#[test]
+fn exports_below_one_source_keep_their_own_records_and_albums() {
+    let tmp = TempDir::new().unwrap();
+    for person in ["anna", "ben"] {
+        let root = tmp.path().join(person);
+        tree(&root, &theirs(person, "Trip", "IMG_0001.jpg"));
+        let title = format!(r#"{{"title":"Trip of {person}"}}"#);
+        write(
+            &root.join("Takeout/Google Photos/Trip/metadata.json"),
+            title.as_bytes(),
+        );
+    }
+    // Only Ben has a record of this one, and he has no such photo.
+    let of_both = |name| theirs("anna", "Trip", name);
+    tree(&tmp.path().join("anna"), &of_both("IMG_0002.jpg")[..1]);
+    let stray = theirs("ben", "Trip", "IMG_0002.jpg");
+    tree(&tmp.path().join("ben"), &stray[1..]);
+
+    let below = vec![tmp.path().to_path_buf()];
+    let apart = vec![tmp.path().join("anna"), tmp.path().join("ben")];
+    for roots in [below, apart] {
+        let extracted = TakeoutAdapter::new().extract(&roots).unwrap();
+        for entry in &extracted.entries {
+            let path = entry.primary_path().to_string_lossy();
+            let person = if path.contains("/anna/") {
+                "anna"
+            } else {
+                "ben"
+            };
+            if !path.ends_with("IMG_0002.jpg") {
+                assert_eq!(entry.metadata.albums, [format!("Trip of {person}")]);
+            }
+        }
+        let (captions, notes) = captions(&roots);
+        assert_eq!(
+            captions["anna/Trip/IMG_0001.jpg"].as_deref(),
+            Some("anna/Trip/IMG_0001.jpg")
+        );
+        assert_eq!(
+            captions["ben/Trip/IMG_0001.jpg"].as_deref(),
+            Some("ben/Trip/IMG_0001.jpg")
+        );
+        assert_eq!(captions["anna/Trip/IMG_0002.jpg"], None);
+        let [(path, ScanNote::AmbiguousSidecar)] = notes.as_slice() else {
+            panic!("{notes:?}");
+        };
+        assert!(path.ends_with("ben/Takeout/Google Photos/Trip/IMG_0002.jpg.json"));
+    }
+}
+
+#[test]
+fn a_source_named_twice_or_within_another_is_read_once() {
+    let tmp = TempDir::new().unwrap();
+    tree(tmp.path(), &theirs("me", "2021", "a.jpg"));
+    let inner = tmp.path().join("Takeout/Google Photos/2021");
+    let roots = [inner.clone(), tmp.path().to_path_buf(), inner];
+    let extracted = TakeoutAdapter::new().extract(&roots).unwrap();
+    assert_eq!(extracted.entries.len(), 1);
+    assert_eq!(extracted.notes, []);
+}
+
+#[test]
+fn a_part_downloaded_twice_gives_both_copies_their_record() {
+    let tmp = TempDir::new().unwrap();
+    let [image, json] = theirs("me", "2021", "a.jpg");
+    let zip = |name: &str| tmp.path().join(name);
+    zip_part(&zip("takeout-20260101T000000Z-001.zip"), &[&image]);
+    zip_part(&zip("takeout-20260101T000000Z-001 (1).zip"), &[&image]);
+    zip_part(&zip("takeout-20260101T000000Z-002.zip"), &[&json]);
+    let extracted = TakeoutAdapter::new()
+        .extract(&[tmp.path().to_path_buf()])
+        .unwrap();
+    assert_eq!(extracted.entries.len(), 2);
+    for entry in &extracted.entries {
+        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
+    }
+    assert_eq!(extracted.notes, []);
+}
+
+/// A photo whose own record is missing takes none that only looks like it.
+#[test]
+fn a_record_that_only_looks_right_is_reported() {
+    let long = "a_name_that_is_long_enough_for_the_archive_to";
+    for (file, record, title) in [
+        ("photo.jpg", "photo(1).jpg.json", Some("photo(1).jpg")),
+        ("photo.jpg", "photo.jpg(1).json", Some("photo.jpg")),
+        ("photo(1).jpg", "photo.jpg.json", Some("photo.jpg")),
+        ("other.jpg", "photo.jpg.json", Some("other.jpg")),
+        // Cut to the same start, and the title or its absence says the rest.
+        (
+            &format!("{long}_one.jpg"),
+            &format!("{long}.json"),
+            Some(&format!("{long}_two.jpg")),
+        ),
+        (&format!("{long}_one.jpg"), &format!("{long}.json"), None),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let folder = tmp.path().join("Takeout/Google Photos/2021");
+        write(&folder.join(file), file.as_bytes());
+        let title = title.map_or(String::new(), |title| format!(r#""title":"{title}","#));
+        let json = format!(r#"{{{title}"description":"of another"}}"#);
+        write(&folder.join(record), json.as_bytes());
+        let (captions, notes) = captions(&[tmp.path().to_path_buf()]);
+        assert_eq!(captions[file], None, "{file} and {record}");
+        assert_eq!(notes.len(), 1, "{file} and {record}");
+    }
+}
+
+/// An edited copy sorts before its original, and does not take the record from it.
+#[test]
+fn an_edited_copy_leaves_a_cut_record_to_its_original() {
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join("Takeout/Google Photos/2021");
+    let long = "a_name_that_is_long_enough_for_the_archive";
+    write(&folder.join(format!("{long}.jpg")), b"original");
+    write(&folder.join(format!("{long}-edited.jpg")), b"edited");
+    let json = format!(r#"{{"title":"{long}_to_cut.jpg","description":"mine"}}"#);
+    write(&folder.join(format!("{long}.json")), json.as_bytes());
+    let (captions, notes) = captions(&[tmp.path().to_path_buf()]);
+    assert_eq!(captions.len(), 1);
+    assert_eq!(captions["original"].as_deref(), Some("mine"));
+    assert_eq!(notes, []);
+}
+
+/// An entry has one record. Whichever file of a stack a second one is of, it is not lost unsaid.
+#[test]
+fn a_second_record_of_an_entry_is_reported() {
+    let tmp = TempDir::new().unwrap();
+    let [image, json] = theirs("me", "2021", "a.jpg");
+    let [edited, of_edited] = theirs("me", "2021", "a-edited.jpg");
+    // The other form of the name, and unreadable: the one that can be read is taken.
+    let torn = (json.0.clone(), b"{".to_vec());
+    let good = (
+        json.0.replace(".json", ".supplemental-metadata.json"),
+        json.1,
+    );
+    tree(tmp.path(), &[image, edited, of_edited, torn, good]);
+    let (captions, notes) = captions(&[tmp.path().to_path_buf()]);
+    assert_eq!(captions.len(), 1);
+    assert_eq!(captions["me/2021/a.jpg"].as_deref(), Some("me/2021/a.jpg"));
+    let reported: Vec<_> = notes
+        .iter()
+        .map(|(path, _)| path.file_name().unwrap())
+        .collect();
+    assert_eq!(reported, ["a-edited.jpg.json", "a.jpg.json"]);
+}
+
+/// The ways an exporter names a photo and its record: the file, the record and the title.
+const NAMED: [(&str, &str, &str); 6] = [
+    ("IMG_0001.jpg", "IMG_0001.jpg.json", "IMG_0001.jpg"),
+    ("IMG_0001(1).jpg", "IMG_0001.jpg(1).json", "IMG_0001.jpg"),
+    (
+        "image.jpg",
+        "image.jpg.supplemental-metadata.json",
+        "image.jpg",
+    ),
+    ("image(1).jpg", "image(1).jpg.suppl.json", "image(1).jpg"),
+    (
+        "a_name_long_enough_to_be_cut_one.jpg",
+        "a_name_long_enough_to_be_cut_o.json",
+        "a_name_long_enough_to_be_cut_one.jpg",
+    ),
+    (
+        "a_name_long_enough_to_be_cut_two.jpg",
+        "a_name_long_enough_to_be_cut.json",
+        "a_name_long_enough_to_be_cut_two.jpg",
+    ),
+];
+const PEOPLE: [&str; 2] = ["anna", "ben"];
+const PARTS: usize = 3;
+
+/// One person's export: each file with the part it is in.
+type Spread = Vec<(ExportFile, usize)>;
+
+/// How the exports lie on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// `anna/Takeout`, `ben/Takeout`.
+    Merged,
+    /// The folders of `Google Photos`, each named.
+    FoldersNamed,
+    /// `takeout-…Z-001.zip`, all in one folder.
+    Stamped,
+    /// The same, extracted beside each other.
+    StampedExtracted,
+    /// `anna/Takeout`, `anna/Takeout 2`, `anna/Takeout 3`.
+    Unpacked,
+    /// ZIPs with names of the user's own.
+    Renamed,
+    /// The same, extracted beside each other.
+    RenamedExtracted,
+}
+
+impl Shape {
+    const ALL: [Self; 7] = [
+        Self::Merged,
+        Self::FoldersNamed,
+        Self::Stamped,
+        Self::StampedExtracted,
+        Self::Unpacked,
+        Self::Renamed,
+        Self::RenamedExtracted,
+    ];
+
+    /// Whether the layout says whose each part is, when there is more than one export.
+    fn tells_exports_apart(self) -> bool {
+        !matches!(self, Self::Renamed | Self::RenamedExtracted)
+    }
+
+    /// Lay `exports` out below `root`, and give every path a user could name for them.
+    fn lay(self, root: &Path, exports: &[Spread]) -> Vec<PathBuf> {
+        let mut sources = BTreeSet::new();
+        for (who, files) in exports.iter().enumerate() {
+            let person = PEOPLE[who];
+            for part in 0..PARTS {
+                let of_part = files.iter().filter(|(_, of)| *of == part);
+                let of_part: Vec<&ExportFile> = of_part.map(|(file, _)| file).collect();
+                let stamped = format!("takeout-2026010{}T000000Z-00{}", who + 1, part + 1);
+                let renamed = format!("{person} {part}");
+                let into = match self {
+                    Self::Merged | Self::FoldersNamed | Self::Unpacked => root.join(person),
+                    Self::Stamped => root.join(format!("{stamped}.zip")),
+                    Self::Renamed => root.join(format!("{renamed}.zip")),
+                    Self::StampedExtracted => root.join(stamped),
+                    Self::RenamedExtracted => root.join(renamed),
+                };
+                if matches!(self, Self::Stamped | Self::Renamed) {
+                    zip_part(&into, &of_part);
+                    sources.insert(into);
+                    continue;
+                }
+                fs::create_dir_all(&into).unwrap();
+                for (path, bytes) in of_part {
+                    let path = match (self, part) {
+                        (Self::Unpacked, 1..) => {
+                            path.replacen("Takeout", &format!("Takeout {}", part + 1), 1)
+                        }
+                        _ => path.clone(),
+                    };
+                    write(&into.join(&path), bytes);
+                    if self == Self::FoldersNamed {
+                        sources.insert(into.join(path).parent().unwrap().to_path_buf());
+                    }
+                }
+                if self != Self::FoldersNamed {
+                    sources.insert(into);
+                }
+            }
+        }
+        sources.into_iter().collect()
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// Pipeline A3: however one or two exports with same-named photos lie on disk, and whether
+    /// they are named one by one or by what holds them, no photo gets the record of another, and
+    /// each record is used or reported. Where the layout says what belongs together, each record
+    /// whose photo is there is used.
+    #[test]
+    fn no_photo_gets_the_record_of_another(
+        people in 1usize..=PEOPLE.len(),
+        chosen in proptest::collection::vec(
+            (proptest::bool::weighted(0.8), 0..PARTS, proptest::bool::weighted(0.8), 0..PARTS),
+            2 * 4 * NAMED.len(),
+        ),
+    ) {
+        let mut chosen = chosen.into_iter();
+        let mut exports: Vec<Spread> = Vec::new();
+        let mut photos = BTreeSet::new();
+        let mut records = BTreeSet::new();
+        for person in &PEOPLE[..people] {
+            let mut files = Spread::new();
+            // Equal names at two depths, and an album called as the folder around them all.
+            for folder in ["Trip", "Trip/Trip", "Photos from 2019", "Takeout"] {
+                for (file, record, title) in NAMED {
+                    let (with_photo, photo_part, with_record, record_part) =
+                        chosen.next().unwrap();
+                    let of = format!("{person}/{folder}/{file}");
+                    let inside = format!("Takeout/Google Photos/{folder}");
+                    // One photo that everybody has, which is what tells unnamed exports apart.
+                    if with_photo || (folder, file) == ("Trip", NAMED[0].0) {
+                        files.push(((format!("{inside}/{file}"), of.clone().into_bytes()), photo_part));
+                        photos.insert(of.clone());
+                    }
+                    if with_record {
+                        let json = format!(r#"{{"title":"{title}","description":"{of}"}}"#);
+                        files.push(((format!("{inside}/{record}"), json.into_bytes()), record_part));
+                        records.insert(of);
+                    }
+                }
+            }
+            exports.push(files);
+        }
+        for shape in Shape::ALL {
+            let tmp = TempDir::new().unwrap();
+            let mut sources = shape.lay(tmp.path(), &exports);
+            let whole = vec![tmp.path().to_path_buf()];
+            sources.reverse();
+            for roots in [sources, whole] {
+                let (captions, notes) = captions(&roots);
+                proptest::prop_assert_eq!(captions.keys().collect::<Vec<_>>(), photos.iter().collect::<Vec<_>>());
+                let mut accounted = BTreeSet::new();
+                for (photo, caption) in &captions {
+                    if let Some(caption) = caption {
+                        proptest::prop_assert_eq!(caption, photo, "{:?} {:?}", shape, roots);
+                        accounted.insert(caption.clone());
+                    }
+                }
+                if people == 1 || shape.tells_exports_apart() {
+                    let both = photos.intersection(&records).cloned().collect::<BTreeSet<_>>();
+                    proptest::prop_assert_eq!(&accounted, &both, "{:?} {:?}", shape, roots);
+                }
+                for (path, note) in &notes {
+                    let json = archive::read_bounded(path, 1024).unwrap();
+                    let sidecar: TakeoutSidecar = serde_json::from_slice(&json).unwrap();
+                    let of = sidecar.description.unwrap();
+                    proptest::prop_assert!(accounted.insert(of), "{:?} {:?}", path, note);
+                }
+                proptest::prop_assert_eq!(&accounted, &records, "{:?} {:?}", shape, roots);
+            }
+        }
+    }
 }

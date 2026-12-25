@@ -101,15 +101,15 @@ U1. Clusters are computed in WGS-84 and placed in the datum the renderer declare
 
 ### Budgets
 
-These are targets, and none has been benchmarked ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)). The location index alone took about 92 MiB for 1,000,000 synthetic rows, so the disk target is already missed.
+| Measure                                  | Target, 1,000,000 geotagged assets | Measured                                              | Target, 5,000,000 geotagged assets |
+| ---------------------------------------- | ---------------------------------- | ----------------------------------------------------- | ---------------------------------- |
+| Clusters for any viewport (p95, warm)    | < 16 ms                            | not built                                             | < 100 ms                           |
+| Index and pyramid on disk                | < 64 MiB                           | **83 MiB**, the index alone                           | < 320 MiB                          |
+| One edit's update                        | < 2 ms                             | 1.5 ms p50, **2.3 ms** p95                            | < 2 ms                             |
+| Full rebuild                             | < 60 s                             | 37 s, the index alone                                 | < 5 min                            |
+| First full place-name pass, bundled data | < 10 min                           | not measured; 70 s for 48,001 cells at 100,000 assets | < 30 min                           |
 
-| Measure                                  | 1,000,000 geotagged assets | 5,000,000 geotagged assets |
-| ---------------------------------------- | -------------------------- | -------------------------- |
-| Clusters for any viewport (p95, warm)    | < 16 ms                    | < 100 ms                   |
-| Index and pyramid on disk                | < 64 MiB                   | < 320 MiB                  |
-| One edit's update                        | < 2 ms                     | < 2 ms                     |
-| Full rebuild                             | < 60 s                     | < 5 min                    |
-| First full place-name pass, bundled data | < 10 min                   | < 30 min                   |
+Bold is a missed target ([#1819](https://github.com/Capsulsaurus/Capsule/issues/1819)). The harness, build and machine are those of [](/design/search/#budgets). The place-name pass at 1,000,000 assets did not finish: the sidecars held in memory left too little for it, and the system stopped the run.
 
 ### Renderers and Basemap Privacy
 
@@ -171,9 +171,9 @@ C3. Hidden and trashed assets are not cached, and a cell's names go with the las
 
 ### Place Search
 
-:::rules[Place search]{complete planned="#1381"}
+:::rules[Place search]{complete}
 
-H1. `near:` and free-text place words look in the cache, then in the geocoder's offline forward index. The place becomes a centre and a radius of 1 km to 500 km from its extent, which search freezes into the predicate, so a saved search does not depend on the dataset.
+H1. `near:` and free-text place words look in the cache, then `near:` in the geocoder's offline forward index, which only a fetched pack has. The place becomes a centre and a radius of 1 km to 500 km from its extent. A place in the cache that no pack finds, or that is larger than such a circle, as a country is, becomes the box around the photos named after it. Search freezes either into the predicate, so a saved search does not depend on the dataset.
 
 :::
 
@@ -202,6 +202,7 @@ For the place names:
 - Fetching over a loopback mirror: the resume, a mirror that is down, wrong or without ranges, the metered refusal, and no header that names the user: `capsule-sdk/src/places/tests.rs`.
 - What is offered, held, in use and credited: `capsule-library/src/places/datasets/tests.rs`.
 - The bindings the apps use, with every refusal an app has to word: `capsule-sdk/src/ffi/places/tests.rs`.
+- Place search: `capsule-library/src/lifecycle/search/tests.rs::a_place_word_becomes_the_place`, and against real packs, by hand, `capsule-library/src/places/tests.rs::a_fetched_pack_finds_places_by_name`.
 - No network: `capsule-cli/tests/places_offline.rs` runs the CLI under a kernel filter that kills it when it asks for an internet socket. It runs on Linux only.
 
 The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; and no name in a sync payload.
@@ -212,4 +213,4 @@ The pinned release lists one mirror, GitHub, so a fetch depends on that host for
 
 The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch (:rule[N8]). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate (:rule[N2]). No client runs one in the background yet: the pass takes a callback where one would, and the bindings do one batch per call. Over the bindings the app reports the link and whether it is in the foreground, and a fetch is refused from that report.
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), missed budgets [#1819](https://github.com/Capsulsaurus/Capsule/issues/1819).

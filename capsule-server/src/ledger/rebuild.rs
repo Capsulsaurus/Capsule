@@ -99,8 +99,9 @@ use crate::attestation::{ReceiptLog, filable};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
 use crate::index::{
-    AssetIndex, AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome,
+    AssetIndex, AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome, ServingHold,
 };
+use crate::moderation::{ModerationStore, standing_holds};
 use crate::quota::{PulledDrift, QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
 use crate::upload::checkpoint;
@@ -135,6 +136,8 @@ pub struct RebuildContext {
     accept_rewrites: bool,
     /// The receipt log the ledgers' receipts are filed in again.
     receipts: Option<Arc<dyn ReceiptLog>>,
+    /// The moderation record, which says what a restored row is still held by.
+    moderation: Option<Arc<dyn ModerationStore>>,
 }
 
 impl RebuildContext {
@@ -156,6 +159,7 @@ impl RebuildContext {
             clock,
             accept_rewrites: false,
             receipts: None,
+            moderation: None,
         }
     }
 
@@ -180,6 +184,17 @@ impl RebuildContext {
     #[must_use]
     pub fn with_receipts(mut self, receipts: Arc<dyn ReceiptLog>) -> Self {
         self.receipts = Some(receipts);
+        self
+    }
+
+    /// Also restore each row under the hold its owner's record in `moderation` still shows, and
+    /// report the rows that are served although it does.
+    ///
+    /// The ledger says nothing of a hold, so without it a restored photo that was taken down is
+    /// served again.
+    #[must_use]
+    pub fn with_moderation(mut self, moderation: Arc<dyn ModerationStore>) -> Self {
+        self.moderation = Some(moderation);
         self
     }
 }
@@ -215,6 +230,12 @@ pub struct OwnerReport {
     pub restored: Vec<AssetId>,
     /// Rows the index holds that agree with the ledger.
     pub agreed: Vec<AssetId>,
+    /// Restored rows, or in a dry run rows to restore, that the owner's moderation record still
+    /// holds. They come back held.
+    pub held: Vec<AssetId>,
+    /// Rows the index serves although the owner's moderation record still holds them: an earlier
+    /// restore lost the hold. Never overwritten; the operator places it again.
+    pub hold_lost: Vec<AssetId>,
     /// Rows the index holds that disagree with the ledger. Never overwritten.
     pub differs: Vec<RowDifference>,
     /// Rows whose `sync_seq` the ledger cannot prove, numbered above the owner's head.
@@ -261,6 +282,7 @@ impl OwnerReport {
     pub fn has_faults(&self) -> bool {
         self.chain_fault.is_some()
             || !self.differs.is_empty()
+            || !self.hold_lost.is_empty()
             || !self.dangling.is_empty()
             || !self.unusable_manifests.is_empty()
             || !self.foreign_manifests.is_empty()
@@ -497,6 +519,8 @@ async fn rebuild_owner(
         chain_fault: chain.fault,
         restored: Vec::new(),
         agreed: Vec::new(),
+        held: Vec::new(),
+        hold_lost: Vec::new(),
         differs: Vec::new(),
         unprovable: Vec::new(),
         incomplete: Vec::new(),
@@ -570,15 +594,21 @@ async fn rebuild_owner(
         }
     }
 
+    let holds = match &context.moderation {
+        Some(moderation) => standing_holds(moderation.as_ref(), owner).await?,
+        None => BTreeMap::new(),
+    };
+
     // Rows the ledger numbered are restored first, each raising the owner's allocator past its
     // number; rows it could not number go last and are numbered by that allocator inside the
     // restore, so they land above every proven number and above anything a live server mints
     // meanwhile.
     let mut unnumbered: Vec<(AssetRow, Accumulated)> = Vec::new();
     for asset in order {
-        let Some(facts) = assets.remove(&asset) else {
+        let Some(mut facts) = assets.remove(&asset) else {
             continue;
         };
+        facts.entries.close();
         let decided = facts.entries.decide();
         report.dangling.extend(
             facts
@@ -604,7 +634,14 @@ async fn rebuild_owner(
         let row = match &decided {
             Some(decided) => {
                 let superseded = superseded(context, &asset, &facts, decided, named).await?;
-                assemble(owner, &asset, &facts, decided, superseded)
+                assemble(
+                    owner,
+                    &asset,
+                    &facts,
+                    decided,
+                    superseded,
+                    holds.get(&asset).copied(),
+                )
             }
             None => None,
         };
@@ -777,6 +814,17 @@ impl Replay<'_> {
     }
 }
 
+/// The index's answer to custody, when the ledger has one.
+fn answer_to(record: &Custody) -> Option<Answer> {
+    let Resolution::Indexed { sync_seq, .. } = record.resolution else {
+        return None;
+    };
+    Some(Answer {
+        seq: record.resolved_at.unwrap_or(record.ledger_seq),
+        number: sync_seq,
+    })
+}
+
 /// Fold one custody entry into its asset's facts.
 async fn accumulate(
     replay: &Replay<'_>,
@@ -787,27 +835,13 @@ async fn accumulate(
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<(), RebuildError> {
     let (context, mode) = (replay.context, replay.mode);
-    let answer = match record.resolution {
-        Resolution::Indexed {
-            sync_seq,
-            album_seq,
-        } => {
-            let answer = Answer {
-                seq: record.resolved_at.unwrap_or(record.ledger_seq),
-                number: sync_seq,
-            };
-            facts.numbered(answer, album_seq);
-            Some(answer)
-        }
-        Resolution::Refused => None,
-        Resolution::Unresolved => {
-            facts.unresolved = true;
-            None
-        }
-    };
-    facts
-        .entries
-        .brought(&record.upload_id, record.content_hash);
+    let answer = answer_to(record);
+    if let (Some(answer), Resolution::Indexed { album_seq, .. }) = (answer, &record.resolution) {
+        facts.numbered(answer, *album_seq);
+    }
+    facts.unresolved |= record.resolution == Resolution::Unresolved;
+    let blob = record.content_hash;
+    facts.entries.brought(&record.upload_id, blob);
     let at = record.received_at.parse::<Timestamp>().ok();
     facts.created_at = facts.created_at.or(at);
     facts.updated_at = at.or(facts.updated_at);
@@ -826,6 +860,7 @@ async fn accumulate(
     let lost = |address: ContentAddress| Entry {
         answer,
         upload: Some(record.upload_id.clone()),
+        maker: maker_of(replay.owner, record, None),
         hash: record.manifest_sha256,
         ..entry_of(record.ledger_seq, record.content_hash, address, None)
     };
@@ -865,6 +900,7 @@ async fn accumulate(
                 };
                 let refusal = replay.device_check(asset, &signed);
                 let core = parsed.core;
+                let maker = maker_of(replay.owner, record, Some(&core));
                 let original = matches!(core.action, Action::Create | Action::Replace)
                     .then_some(core.ciphertext_hash);
                 let entry = Entry {
@@ -877,6 +913,7 @@ async fn accumulate(
                         metadata: core.metadata_blob_hash.and_then(address_of),
                     },
                     state: moved_to(&core),
+                    maker,
                     refusal,
                     ..entry_of(record.ledger_seq, record.content_hash, address, Some(core))
                 };
@@ -903,6 +940,23 @@ async fn accumulate(
     Ok(())
 }
 
+/// The account that made the asset, when `record` is of the create it starts at, or may be of one that
+/// is lost.
+///
+/// The account that uploaded it, which the server authenticated, and not the one the manifest names. A
+/// re-announced one was only ever read, so it makes nobody but the owner the creator.
+fn maker_of(owner: &OwnerId, record: &Custody, core: Option<&ManifestCore>) -> Option<UserId> {
+    match core {
+        Some(core) if !core.action.is_create() => None,
+        Some(core) if record.reannounced => {
+            let named = core.created_by_user.to_string();
+            (named == owner.as_str()).then(|| UserId::new(named))
+        }
+        None if record.reannounced => None,
+        _ => Some(UserId::new(record.upload_user_id.as_str())),
+    }
+}
+
 /// Where a record that custody was taken of leaves the asset, when it says so by itself. One other
 /// than a create came with a row that was announced again.
 fn moved_to(core: &ManifestCore) -> Option<(AssetState, Option<Timestamp>)> {
@@ -913,7 +967,8 @@ fn moved_to(core: &ManifestCore) -> Option<(AssetState, Option<Timestamp>)> {
     }
 }
 
-/// The retention floor a delete sets.
+/// The retention floor a delete signs, which is the row's where the ledger does not say what the
+/// window was judged with.
 fn floor_of(core: &ManifestCore) -> Option<Timestamp> {
     core.retention_until.as_deref()?.parse().ok()
 }
@@ -940,6 +995,9 @@ fn entry_of(seq: u64, key: Hash32, address: ContentAddress, core: Option<Manifes
             .as_ref()
             .and_then(|core| core.checkpoint.as_ref())
             .map(|_| (AssetState::Visible, None)),
+        terms: None,
+        asked: None,
+        maker: None,
         lacks: None,
         linked: true,
         refusal: None,
@@ -1122,6 +1180,7 @@ async fn apply_lifecycle(
             facts.entries.push(Entry {
                 answer,
                 state,
+                terms: op.terms.clone(),
                 at: op.recorded_at.parse::<Timestamp>().ok(),
                 ..entry_of(op.ledger_seq, manifest_hash, address.clone(), None)
             });
@@ -1161,6 +1220,8 @@ async fn apply_lifecycle(
     let until = floor_of(&parsed.core);
     let mut entry = Entry {
         answer,
+        terms: op.terms.clone(),
+        asked: parsed.core.retention_window(),
         size: size.unwrap_or(0),
         refusal,
         at: op.recorded_at.parse::<Timestamp>().ok(),
@@ -1237,6 +1298,7 @@ fn assemble(
     facts: &Accumulated,
     decided: &Decided<'_>,
     superseded: Vec<ContentAddress>,
+    hold: Option<ServingHold>,
 ) -> Option<AssetRow> {
     let head = decided.head();
     let first = facts.entries.first()?;
@@ -1257,7 +1319,7 @@ fn assemble(
         .chain(provenance)
         .collect();
     blobs.sort();
-    let (state, retention_until) = decided.state();
+    let (state, retention_until) = decided.state(owner);
     let earliest = |numbers: &[(u64, u64)]| numbers.iter().map(|(_, number)| *number).min();
     let row = AssetRow {
         asset_id: asset.clone(),
@@ -1265,6 +1327,7 @@ fn assemble(
         album_id: AlbumId::new(first.album_id.to_string()),
         protocol_version: first.protocol_version.clone(),
         crypto_suite_id: first.crypto_suite_id,
+        created_by: decided.made_by().cloned(),
         state,
         blobs,
         first_seq: earliest(&facts.numbers),
@@ -1275,7 +1338,7 @@ fn assemble(
         amk_version: u64::from(decided.core()?.amk_version.0),
         named: Some(names),
         superseded,
-        hold: None,
+        hold,
         retention_until,
         created_at: facts.created_at.unwrap_or(Timestamp::UNIX_EPOCH),
         updated_at: facts
@@ -1297,6 +1360,7 @@ async fn compare_or_restore(
     report: &mut OwnerReport,
 ) -> Result<(), RebuildError> {
     let asset = row.asset_id.clone();
+    let held = row.hold.is_some();
     let existing = match context.index.read(&asset).await? {
         Some(existing) => Some(existing),
         None if mode == Mode::DryRun => None,
@@ -1330,8 +1394,18 @@ async fn compare_or_restore(
         }
     };
     match existing {
-        None => report.restored.push(asset),
+        None => {
+            if held {
+                tracing::warn!(%asset, "a restored asset is still held by its owner's moderation record");
+                report.held.push(asset.clone());
+            }
+            report.restored.push(asset);
+        }
         Some(existing) => {
+            if held && existing.hold.is_none() {
+                tracing::warn!(%asset, "an asset is served although its owner's moderation record still holds it");
+                report.hold_lost.push(asset.clone());
+            }
             let facts = differences(&existing, &row);
             if facts.is_empty() {
                 report.agreed.push(asset);

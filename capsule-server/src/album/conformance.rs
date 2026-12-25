@@ -60,6 +60,7 @@ fn owner(case: &str, name: &str) -> OwnerId {
 /// A fresh record for `case`'s album, bound to `who`.
 fn record(case: &str, who: &OwnerId) -> AlbumRecord {
     AlbumRecord {
+        retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
         album_id: album(case),
         owner_id: who.clone(),
         protocol_version: "2026-01-01".to_owned(),
@@ -164,6 +165,7 @@ pub async fn re_provisioning_by_the_owner_answers_the_stored_record_and_writes_n
 
     let retry = AlbumRecord {
         protocol_version: "2027-01-01".to_owned(),
+        retention_secs: created.retention_secs * 2,
         created_at: at(500),
         ..record(case, &alice)
     };
@@ -419,6 +421,31 @@ pub async fn a_ceremony_does_not_leak_between_albums(h: &dyn Harness) {
     ));
 }
 
+/// An owner's default is what they last pointed it at, and only an album of theirs.
+pub async fn a_default_album_is_one_of_the_owners(h: &dyn Harness) {
+    let (first, second) = ("default-first", "default-second");
+    let (alice, bob) = (owner(first, "alice"), owner(first, "bob"));
+    provisioned(h, first, &alice).await;
+    provisioned(h, second, &alice).await;
+    let default = async |who: &OwnerId| ok(h.albums().default_of(who).await, "reading a default");
+    let set = async |who: &OwnerId, case: &str| {
+        let album = album(case);
+        ok(
+            h.albums().set_default(who, &album).await,
+            "setting a default",
+        )
+    };
+    assert_eq!(default(&alice).await, None);
+    assert!(set(&alice, first).await);
+    assert_eq!(default(&alice).await, Some(album(first)));
+    assert!(!set(&bob, first).await, "somebody else's album");
+    assert!(!set(&alice, "default-unknown").await, "no album at all");
+    assert_eq!(default(&bob).await, None);
+    assert_eq!(default(&alice).await, Some(album(first)));
+    assert!(set(&alice, second).await);
+    assert_eq!(default(&alice).await, Some(album(second)));
+}
+
 // ===========================================================================================
 // The whole suite
 // ===========================================================================================
@@ -442,6 +469,7 @@ pub async fn run_all(h: &dyn Harness) {
     ending_a_different_live_ceremony_conflicts_and_changes_nothing(h).await;
     an_expired_ceremony_is_cleared_whatever_id_ends_it(h).await;
     a_ceremony_does_not_leak_between_albums(h).await;
+    a_default_album_is_one_of_the_owners(h).await;
 }
 
 #[cfg(test)]

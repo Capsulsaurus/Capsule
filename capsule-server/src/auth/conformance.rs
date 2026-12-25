@@ -88,6 +88,9 @@ fn present<T>(value: Option<T>, what: &str) -> T {
 /// The password every case registers with unless it is about passwords.
 const PASSWORD: &str = "correct horse battery staple";
 
+/// The identity key every seeded account registers with. Opaque to the ports.
+const IDENTITY_KEY: &[u8] = b"an identity key";
+
 /// `case`'s own address, so cases may share a harness.
 fn email(case: &str) -> String {
     format!("{case}@example.test")
@@ -118,7 +121,7 @@ async fn seed(h: &dyn Harness, case: &str) -> (String, UserId) {
     assert_eq!(
         ok(
             h.registry()
-                .create(&address, PASSWORD, &id, Timestamp::UNIX_EPOCH)
+                .create(&address, PASSWORD, &id, IDENTITY_KEY, Timestamp::UNIX_EPOCH)
                 .await,
             "create an account",
         ),
@@ -143,6 +146,35 @@ pub async fn registering_then_signing_in_works(h: &dyn Harness) {
     );
 }
 
+/// The anchor is written with the account, a second registration leaves it alone, and an account
+/// no key was registered for has none.
+pub async fn registration_keeps_the_key_and_a_refused_one_changes_nothing(h: &dyn Harness) {
+    let (address, id) = seed(h, "registered-key").await;
+    let registered = || async { ok(h.registry().registered_key(&id).await, "read the key") };
+    assert_eq!(registered().await.as_deref(), Some(IDENTITY_KEY));
+
+    let refused = h
+        .registry()
+        .create(
+            &address,
+            PASSWORD,
+            &user("registered-key", 9),
+            b"other",
+            Timestamp::UNIX_EPOCH,
+        )
+        .await;
+    assert_eq!(ok(refused, "register again"), Registration::AlreadyExists);
+    assert_eq!(registered().await.as_deref(), Some(IDENTITY_KEY));
+
+    let identity = identity("registered-key", "federated", None);
+    let federated = user("registered-key", 2);
+    resolve(h, &identity, &federated).await;
+    for keyless in [federated, user("registered-key", 3)] {
+        let key = ok(h.registry().registered_key(&keyless).await, "read the key");
+        assert_eq!(key, None, "{keyless}");
+    }
+}
+
 /// A taken address is reported, and the account behind it is untouched.
 ///
 /// The one disclosure this surface makes, and the alternative — answering success and creating
@@ -158,6 +190,7 @@ pub async fn a_taken_address_is_reported_and_nothing_is_written(h: &dyn Harness)
                     &address,
                     "a different password entirely",
                     &second,
+                    b"another key",
                     Timestamp::UNIX_EPOCH,
                 )
                 .await,
@@ -550,7 +583,13 @@ pub async fn registering_over_a_federated_address_is_refused(h: &dyn Harness) {
     assert_eq!(
         ok(
             h.registry()
-                .create(&address, PASSWORD, &user(case, 1), Timestamp::UNIX_EPOCH)
+                .create(
+                    &address,
+                    PASSWORD,
+                    &user(case, 1),
+                    IDENTITY_KEY,
+                    Timestamp::UNIX_EPOCH
+                )
                 .await,
             "register over a federated address",
         ),
@@ -575,7 +614,13 @@ pub async fn an_unverified_address_neither_blocks_nor_reserves(h: &dyn Harness) 
     assert_eq!(
         ok(
             h.registry()
-                .create(&address, PASSWORD, &user(case, 1), Timestamp::UNIX_EPOCH)
+                .create(
+                    &address,
+                    PASSWORD,
+                    &user(case, 1),
+                    IDENTITY_KEY,
+                    Timestamp::UNIX_EPOCH
+                )
                 .await,
             "the owner registers a password account",
         ),
@@ -803,7 +848,13 @@ pub async fn an_operator_links_an_account_and_never_takes_anothers_identity(h: &
     assert_eq!(
         ok(
             h.registry()
-                .create(&email("operator-link-other"), PASSWORD, &other, at)
+                .create(
+                    &email("operator-link-other"),
+                    PASSWORD,
+                    &other,
+                    IDENTITY_KEY,
+                    at
+                )
                 .await,
             "create an account",
         ),
@@ -911,6 +962,7 @@ pub async fn an_issuer_rewrite_moves_every_link_or_none(h: &dyn Harness) {
 /// Run every case above against one harness, in order.
 pub async fn run_all(h: &dyn Harness) {
     registering_then_signing_in_works(h).await;
+    registration_keeps_the_key_and_a_refused_one_changes_nothing(h).await;
     a_taken_address_is_reported_and_nothing_is_written(h).await;
     an_unknown_address_and_a_wrong_password_are_one_answer(h).await;
     addresses_are_compared_verbatim(h).await;

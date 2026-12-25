@@ -3,10 +3,12 @@
 //! is decided on one device (the server half is `capsule-server`'s, the whole flow E2E case 15).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey, HybridVerifyingKey,
 };
@@ -103,6 +105,7 @@ impl Fixture {
             directory_version: version,
             updated_at: "2026-10-01T00:00:00Z".to_owned(),
             devices: entries,
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&self.ik)
@@ -121,12 +124,29 @@ impl Fixture {
     }
 
     fn sealed(&self) -> SealedHandOff {
-        seal(&self.bundle, self.delegate, &self.trust()).expect("the hand-off seals")
+        self.seal_for(self.delegate, &self.trust())
+            .expect("the hand-off seals")
     }
 
-    fn verify(&self, bytes: &[u8]) -> Result<VerifiedHandOff, DelegationError> {
+    fn seal_for(
+        &self,
+        delegate: Uuid,
+        trust: &PinnedTrust,
+    ) -> Result<SealedHandOff, DelegationError> {
+        let file = self._dir.path().join(Uuid::now_v7().to_string());
+        seal(&self.bundle, delegate, trust, &file)
+    }
+
+    /// The directory pulls land in.
+    fn incoming(&self) -> PathBuf {
+        let dir = self._dir.path().join("incoming");
+        std::fs::create_dir_all(&dir).expect("the directory");
+        dir
+    }
+
+    fn verify(&self, contents: &Contents) -> Result<VerifiedHandOff, DelegationError> {
         verify_hand_off(
-            bytes,
+            contents,
             &self.trust(),
             &MemoryDirectoryVersions::default(),
             self.delegate,
@@ -135,18 +155,37 @@ impl Fixture {
 }
 
 /// Re-encode a decoded hand-off after `edit`.
-fn edited(bytes: &[u8], edit: impl FnOnce(&mut HandOff)) -> Vec<u8> {
-    let mut hand_off = HandOff::decode(bytes).expect("the hand-off decodes");
+fn edited(contents: &Contents, edit: impl FnOnce(&mut HandOff)) -> Contents {
+    let mut hand_off = HandOff::decode(contents).expect("the hand-off decodes");
     edit(&mut hand_off);
-    hand_off.encode().expect("the hand-off encodes")
+    let mut out = Vec::new();
+    hand_off.write_to(&mut out).expect("the hand-off encodes");
+    out.into()
+}
+
+fn bytes_of(contents: &Contents) -> Vec<u8> {
+    contents.read_up_to(usize::MAX).expect("reads").into()
+}
+
+/// What an inbox holds under `address`, in memory.
+fn held_bytes(contents: io::Result<Option<Contents>>) -> Option<Vec<u8>> {
+    contents.expect("reads").as_ref().map(bytes_of)
+}
+
+/// Change the first byte of member `index`, or its last.
+fn flip(hand_off: &mut HandOff, index: usize, last: bool) {
+    let mut bytes = bytes_of(&hand_off.blobs[index]);
+    let at = if last { bytes.len() - 1 } else { 0 };
+    bytes[at] ^= 0x01;
+    hand_off.blobs[index] = bytes.into();
 }
 
 /// Point member `index`'s declared address at its (edited) bytes, as a delegate covering its
 /// tracks would.
 fn redeclare(hand_off: &mut HandOff, index: usize) {
-    let hash = hash_bytes(&hand_off.blobs[index]).to_hex();
+    let hash = hash_bytes(&bytes_of(&hand_off.blobs[index])).to_hex();
     let member = &mut hand_off.header.members[index];
-    member.size = hand_off.blobs[index].len() as u64;
+    member.size = hand_off.blobs[index].len();
     member.hash.clone_from(&hash);
     member.manifest_envelope.ciphertext_hash = hash;
 }
@@ -171,7 +210,7 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     let verified = fixture
-        .verify(&sealed.bytes)
+        .verify(&sealed.contents)
         .expect("the delegate verifies it");
 
     assert_eq!(verified.address, sealed.address);
@@ -182,8 +221,11 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
         .iter()
         .map(|(blob, hash)| {
             (
-                serde_json::to_string(&create_request(&fixture.bundle, blob, hash))
-                    .expect("a request serializes"),
+                serde_json::to_string(&CreateUploadRequest {
+                    hand_off_id: Nullable::Value(sealed.hand_off_id.to_string()),
+                    ..create_request(&fixture.bundle, blob, hash)
+                })
+                .expect("a request serializes"),
                 blob.bytes.to_vec().expect("the bytes read"),
             )
         })
@@ -193,7 +235,7 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
         .map(|(request, bytes)| {
             (
                 serde_json::to_string(request).expect("a request serializes"),
-                bytes.to_vec(),
+                bytes_of(bytes),
             )
         })
         .collect();
@@ -216,11 +258,11 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
 fn the_origin_seals_only_for_another_unrevoked_device_of_its_directory() {
     let fixture = Fixture::new();
     assert!(matches!(
-        seal(&fixture.bundle, fixture.origin(), &fixture.trust()),
+        fixture.seal_for(fixture.origin(), &fixture.trust()),
         Err(DelegationError::SelfDelegation)
     ));
     assert!(matches!(
-        seal(&fixture.bundle, Uuid::from_u128(7), &fixture.trust()),
+        fixture.seal_for(Uuid::from_u128(7), &fixture.trust()),
         Err(DelegationError::Peering(PeeringError::UnknownDevice(_)))
     ));
     let revoked = fixture.trust_of(fixture.directory(
@@ -228,7 +270,7 @@ fn the_origin_seals_only_for_another_unrevoked_device_of_its_directory() {
         vec![fixture.origin_entry(), fixture.delegate_entry(true)],
     ));
     assert!(matches!(
-        seal(&fixture.bundle, fixture.delegate, &revoked),
+        fixture.seal_for(fixture.delegate, &revoked),
         Err(DelegationError::Peering(PeeringError::RevokedDevice(_)))
     ));
 }
@@ -237,26 +279,28 @@ fn the_origin_seals_only_for_another_unrevoked_device_of_its_directory() {
 fn the_container_round_trips_and_refuses_anything_malformed() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
-    let decoded = HandOff::decode(&sealed.bytes).expect("the hand-off decodes");
-    assert_eq!(decoded.encode().expect("re-encodes"), sealed.bytes);
+    let decoded = HandOff::decode(&sealed.contents).expect("the hand-off decodes");
+    assert_eq!(decoded.header.hand_off_id, Some(sealed.hand_off_id));
+    let bytes = bytes_of(&sealed.contents);
+    assert_eq!(bytes_of(&edited(&sealed.contents, |_| ())), bytes);
 
     // A partial hand-off — cut anywhere — is never a bundle to upload.
-    for cut in [0, 4, 12, sealed.bytes.len() / 2, sealed.bytes.len() - 1] {
+    for cut in [0, 4, 12, bytes.len() / 2, bytes.len() - 1] {
         assert!(
             matches!(
-                HandOff::decode(&sealed.bytes[..cut]),
+                HandOff::decode(&bytes[..cut].to_vec().into()),
                 Err(DelegationError::Malformed(_))
             ),
             "cut at {cut}"
         );
     }
-    let mut trailing = sealed.bytes.to_vec();
+    let mut trailing = bytes;
     trailing.push(0);
     assert!(matches!(
-        HandOff::decode(&trailing),
+        HandOff::decode(&trailing.into()),
         Err(DelegationError::Malformed(_))
     ));
-    let newer = edited(&sealed.bytes, |h| h.header.format = HAND_OFF_FORMAT + 1);
+    let newer = edited(&sealed.contents, |h| h.header.format = HAND_OFF_FORMAT + 1);
     assert!(matches!(
         HandOff::decode(&newer),
         Err(DelegationError::UnsupportedFormat { .. })
@@ -271,21 +315,20 @@ fn a_delegate_that_alters_a_byte_of_any_member_is_refused() {
     // both failing — here, at the delegate, before the server ever sees it.
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
-    let members = HandOff::decode(&sealed.bytes)
+    let members = HandOff::decode(&sealed.contents)
         .expect("decodes")
         .header
         .members
         .len();
     for index in 0..members {
         // The bytes alone: they no longer hash to the declared address.
-        let flipped = edited(&sealed.bytes, |h| h.blobs[index][0] ^= 0x01);
+        let flipped = edited(&sealed.contents, |h| flip(h, index, false));
         assert!(tampered(fixture.verify(&flipped)), "member {index}");
         // The bytes and their declared address together: the signed manifest commits to the
         // original and metadata, the provenance member is the signature, and derivatives are
         // committed by their signed derivative manifests.
-        let covered = edited(&sealed.bytes, |h| {
-            let last = h.blobs[index].len() - 1;
-            h.blobs[index][last] ^= 0x01;
+        let covered = edited(&sealed.contents, |h| {
+            flip(h, index, true);
             redeclare(h, index);
         });
         assert!(
@@ -300,7 +343,7 @@ fn a_hand_off_missing_a_member_is_refused_whole() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     for role in [BlobRole::Original, BlobRole::Provenance, BlobRole::Metadata] {
-        let partial = edited(&sealed.bytes, |h| {
+        let partial = edited(&sealed.contents, |h| {
             let index = index_of(h, role);
             h.header.members.remove(index);
             h.blobs.remove(index);
@@ -316,7 +359,7 @@ fn append_member(hand_off: &mut HandOff, role: BlobRole, content_type: &str, byt
     request.blob_role = role;
     request.content_type = content_type.to_owned();
     hand_off.header.members.push(request);
-    hand_off.blobs.push(bytes);
+    hand_off.blobs.push(bytes.into());
     let last = hand_off.blobs.len() - 1;
     redeclare(hand_off, last);
 }
@@ -328,7 +371,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     // A thumbnail slipped in with no derivative manifest naming it.
-    let bare = edited(&sealed.bytes, |h| {
+    let bare = edited(&sealed.contents, |h| {
         append_member(
             h,
             BlobRole::Derivative,
@@ -364,7 +407,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
         unknown: Default::default(),
     };
     let derivative = core.clone().sign(&foreign, &foreign).expect("signs");
-    let forged = edited(&sealed.bytes, |h| {
+    let forged = edited(&sealed.contents, |h| {
         append_member(
             h,
             BlobRole::DerivativeManifest,
@@ -386,7 +429,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
             fixture.workspace.device_signer(),
         )
         .expect("signs");
-        let handed = edited(&sealed.bytes, |h| {
+        let handed = edited(&sealed.contents, |h| {
             append_member(
                 h,
                 BlobRole::DerivativeManifest,
@@ -403,9 +446,9 @@ fn a_manifest_the_origin_did_not_sign_is_refused() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     // The delegate re-signs the manifest with its own key: a courier never signs.
-    let resigned = edited(&sealed.bytes, |h| {
+    let resigned = edited(&sealed.contents, |h| {
         let index = index_of(h, BlobRole::Provenance);
-        let mut record = ProvenanceRecord::decode(&h.blobs[index]).expect("a record");
+        let mut record = ProvenanceRecord::decode(&bytes_of(&h.blobs[index])).expect("a record");
         let delegate_key = HybridSigningKey::from_seed64(&[0xDE; 64]);
         record.manifest = record
             .manifest
@@ -413,10 +456,33 @@ fn a_manifest_the_origin_did_not_sign_is_refused() {
             .clone()
             .sign(&delegate_key, &delegate_key)
             .expect("signs");
-        h.blobs[index] = cbor::to_canonical_vec(&record).expect("encodes");
+        h.blobs[index] = cbor::to_canonical_vec(&record).expect("encodes").into();
         redeclare(h, index);
     });
     assert!(tampered(fixture.verify(&resigned)));
+}
+
+/// The origin's own signature does not make a blob openable: one that does not begin with the
+/// header its manifest describes is refused here, before it is uploaded for nobody.
+#[test]
+fn a_member_that_does_not_begin_with_its_signed_header_is_refused() {
+    let fixture = Fixture::new();
+    let sealed = fixture.sealed();
+    let signer = fixture.workspace.device_signer();
+    let resigned = edited(&sealed.contents, |h| {
+        let original = index_of(h, BlobRole::Original);
+        flip(h, original, false);
+        redeclare(h, original);
+        let index = index_of(h, BlobRole::Provenance);
+        let mut record = ProvenanceRecord::decode(&bytes_of(&h.blobs[index])).expect("a record");
+        let mut core = record.manifest.core.clone();
+        core.ciphertext_hash = hash_bytes(&bytes_of(&h.blobs[original]));
+        record.manifest = core.sign(signer, signer).expect("signs");
+        h.blobs[index] = cbor::to_canonical_vec(&record).expect("encodes").into();
+        redeclare(h, index);
+    });
+    let refused = fixture.verify(&resigned).expect_err("refused");
+    assert!(refused.to_string().contains("blob header"), "{refused}");
 }
 
 #[test]
@@ -425,7 +491,7 @@ fn an_older_delegate_refuses_a_bundle_newer_than_it_speaks() {
     fixture.bundle.protocol_version = "2999-01-01".to_owned();
     let sealed = fixture.sealed();
     let refused = verify_hand_off(
-        &sealed.bytes,
+        &sealed.contents,
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
@@ -441,7 +507,7 @@ fn a_hand_off_for_another_delegate_is_refused() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     let refused = verify_hand_off(
-        &sealed.bytes,
+        &sealed.contents,
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         Uuid::from_u128(99),
@@ -457,7 +523,7 @@ fn an_origin_the_pinned_directory_does_not_admit_is_refused() {
     let fixture = Fixture::new();
     let sealed = fixture.sealed();
     let verify_under = |trust: PinnedTrust, versions: &MemoryDirectoryVersions| {
-        verify_hand_off(&sealed.bytes, &trust, versions, fixture.delegate)
+        verify_hand_off(&sealed.contents, &trust, versions, fixture.delegate)
     };
     // Another account's directory: the origin is not one of its devices.
     let foreign = fixture.trust_of(fixture.directory(5, vec![fixture.delegate_entry(false)]));
@@ -498,10 +564,10 @@ fn an_origin_the_pinned_directory_does_not_admit_is_refused() {
 struct FullDisk;
 
 impl DelegateInbox for FullDisk {
-    fn persist(&self, _: &str, _: &[u8]) -> io::Result<()> {
+    fn persist(&self, _: &str, _: &Contents) -> io::Result<()> {
         Err(io::Error::other("no space left on device"))
     }
-    fn load(&self, _: &str) -> io::Result<Option<Vec<u8>>> {
+    fn load(&self, _: &str) -> io::Result<Option<Contents>> {
         Ok(None)
     }
     fn addresses(&self) -> io::Result<Vec<String>> {
@@ -516,7 +582,7 @@ impl DelegateInbox for FullDisk {
     fn quarantined(&self) -> io::Result<Vec<(String, Quarantine)>> {
         Ok(Vec::new())
     }
-    fn load_quarantined(&self, _: &str) -> io::Result<Option<Vec<u8>>> {
+    fn load_quarantined(&self, _: &str) -> io::Result<Option<Contents>> {
         Ok(None)
     }
     fn discard(&self, _: &str) -> io::Result<Option<Quarantine>> {
@@ -531,7 +597,7 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
     let versions = MemoryDirectoryVersions::default();
     let inbox = MemoryInbox::default();
     let (_, ack) = accept_hand_off(
-        &sealed.bytes,
+        &sealed.contents,
         &fixture.trust(),
         &versions,
         fixture.delegate,
@@ -547,14 +613,14 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
         }
     );
     assert_eq!(
-        inbox.load(&sealed.address).expect("reads"),
-        Some(sealed.bytes.to_vec())
+        held_bytes(inbox.load(&sealed.address)),
+        Some(bytes_of(&sealed.contents))
     );
 
     // Nothing persisted, nothing acknowledged: the origin keeps the upload.
     assert!(matches!(
         accept_hand_off(
-            &sealed.bytes,
+            &sealed.contents,
             &fixture.trust(),
             &versions,
             fixture.delegate,
@@ -564,7 +630,7 @@ fn the_delegate_acknowledges_only_what_it_persisted() {
     ));
     // And a tampered hand-off is never persisted.
     let empty = MemoryInbox::default();
-    let flipped = edited(&sealed.bytes, |h| h.blobs[0][0] ^= 0x01);
+    let flipped = edited(&sealed.contents, |h| flip(h, 0, false));
     assert!(
         accept_hand_off(
             &flipped,
@@ -1025,7 +1091,7 @@ fn coordinator(server: &MockServer) -> ReleaseCoordinator<FixedClock> {
 fn accepted(fixture: &Fixture, inbox: &MemoryInbox) -> VerifiedHandOff {
     let sealed = fixture.sealed();
     accept_hand_off(
-        &sealed.bytes,
+        &sealed.contents,
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
@@ -1197,7 +1263,7 @@ fn assert_quarantined(
         "a quarantined copy is not retried"
     );
     assert_eq!(
-        inbox.load_quarantined(address).expect("reads").as_deref(),
+        held_bytes(inbox.load_quarantined(address)).as_deref(),
         Some(bytes),
         "the bytes are kept"
     );
@@ -1303,7 +1369,7 @@ fn a_held_hand_off_whose_origin_was_revoked_after_acceptance_is_quarantined_not_
     assert_quarantined(
         &inbox,
         &hand_off.address,
-        &held,
+        &bytes_of(&held),
         hand_off.asset_id(),
         "revoked_device",
         None,
@@ -1329,10 +1395,7 @@ fn a_held_hand_off_whose_origin_was_revoked_after_acceptance_is_quarantined_not_
         .expect("it was quarantined");
     assert_eq!(note.kind, "revoked_device");
     assert!(inbox.quarantined().expect("reads").is_empty());
-    assert_eq!(
-        inbox.load_quarantined(&hand_off.address).expect("reads"),
-        None
-    );
+    assert_eq!(held_bytes(inbox.load_quarantined(&hand_off.address)), None);
     assert_eq!(inbox.discard(&hand_off.address).expect("discards"), None);
 }
 
@@ -1406,7 +1469,7 @@ async fn a_hand_off_the_server_refuses_for_good_is_quarantined() {
     assert_quarantined(
         &inbox,
         &hand_off.address,
-        &held,
+        &bytes_of(&held),
         hand_off.asset_id(),
         "upload",
         Some(capsule_i18n::error_codes::UPLOAD_ENVELOPE_REJECTED),
@@ -1454,7 +1517,7 @@ async fn a_create_time_refusal_no_retry_can_change_is_classified_as_its_finalize
         assert_quarantined(
             &inbox,
             &hand_off.address,
-            &held,
+            &bytes_of(&held),
             hand_off.asset_id(),
             "upload",
             Some(code),
@@ -1528,7 +1591,6 @@ async fn take(
     channel: PeerChannel,
     trust: &PinnedTrust,
     inbox: &MemoryInbox,
-    partials: &mut BTreeMap<String, Vec<u8>>,
 ) -> TakenHandOffs {
     let client = PeerClient::open(channel).await.expect("the listing reads");
     take_hand_offs(
@@ -1537,7 +1599,7 @@ async fn take(
         &MemoryDirectoryVersions::default(),
         fixture.delegate,
         inbox,
-        partials,
+        &fixture.incoming(),
     )
     .await
 }
@@ -1555,7 +1617,6 @@ async fn a_hand_off_crosses_a_verified_tls_channel_and_is_acknowledged_over_it()
     let mut ledger = OriginLedger::new();
     ledger.hand_off(&sealed, BOOT, 0, 60_000);
     let inbox = MemoryInbox::default();
-    let mut partials = BTreeMap::new();
     let versions = MemoryDirectoryVersions::default();
     let serving = offer_hand_offs(
         &mut origin,
@@ -1564,7 +1625,7 @@ async fn a_hand_off_crosses_a_verified_tls_channel_and_is_acknowledged_over_it()
         &versions,
         |ack| ledger.acknowledge(ack),
     );
-    let taking = take(&fixture, delegate, &trust, &inbox, &mut partials);
+    let taking = take(&fixture, delegate, &trust, &inbox);
     let (served, taken) = tokio::join!(serving, taking);
     let served = served.expect("the session ends when the delegate is done");
 
@@ -1580,15 +1641,20 @@ async fn a_hand_off_crosses_a_verified_tls_channel_and_is_acknowledged_over_it()
         vec![ServedRange {
             address: sealed.address.clone(),
             start: 0,
-            len: sealed.bytes.len() as u64,
+            len: sealed.contents.len(),
         }]
     );
     // Persisted durably before the acknowledgement, byte for byte.
     assert_eq!(
-        inbox.load(&sealed.address).expect("reads"),
-        Some(sealed.bytes.to_vec())
+        held_bytes(inbox.load(&sealed.address)),
+        Some(bytes_of(&sealed.contents))
     );
-    assert!(partials.is_empty());
+    assert_eq!(
+        std::fs::read_dir(fixture.incoming())
+            .expect("lists")
+            .count(),
+        0
+    );
     assert_eq!(
         ledger.get(&sealed.asset_id).expect("recorded").state,
         DelegationState::Acknowledged
@@ -1600,19 +1666,18 @@ async fn a_severed_pull_resumes_on_a_new_channel_without_re_fetching_a_byte() {
     let fixture = Fixture::new();
     let trust = fixture.trust();
     let sealed = fixture.sealed();
-    let total = sealed.bytes.len() as u64;
+    let total = sealed.contents.len();
     let half = total / 2;
     let inbox = MemoryInbox::default();
-    let mut partials = BTreeMap::new();
 
     // Session 1: the channel is cut after half the hand-off crossed it.
     let mut severing = Offering::new();
-    severing.offer(sealed.bytes.clone()).expect("offers");
+    severing.offer(sealed.contents.clone()).expect("offers");
     severing.sever_after = Some(half);
     let (mut origin, delegate) = channel_pair(&fixture, &trust).await;
     let versions = MemoryDirectoryVersions::default();
     let serving = serve(&mut origin, &severing, &trust, &versions, |_| Ok(()));
-    let taking = take(&fixture, delegate, &trust, &inbox, &mut partials);
+    let taking = take(&fixture, delegate, &trust, &inbox);
     let (served, taken) = tokio::join!(serving, taking);
     assert!(served.is_err());
     assert!(taken.severed);
@@ -1622,8 +1687,12 @@ async fn a_severed_pull_resumes_on_a_new_channel_without_re_fetching_a_byte() {
         Some("peering_io")
     );
     assert_eq!(
-        partials.get(&sealed.address).map(Vec::len),
-        Some(half as usize),
+        std::fs::metadata(crate::fetch::partial_path(
+            &fixture.incoming().join(&sealed.address)
+        ))
+        .expect("a partial file")
+        .len(),
+        half,
         "the delegate keeps what crossed before the cut"
     );
     assert!(
@@ -1633,10 +1702,10 @@ async fn a_severed_pull_resumes_on_a_new_channel_without_re_fetching_a_byte() {
 
     // Session 2: a fresh handshake, and the pull resumes after what is held.
     let mut whole = Offering::new();
-    whole.offer(sealed.bytes.clone()).expect("offers");
+    whole.offer(sealed.contents.clone()).expect("offers");
     let (mut origin, delegate) = channel_pair(&fixture, &trust).await;
     let serving = serve(&mut origin, &whole, &trust, &versions, |_| Ok(()));
-    let taking = take(&fixture, delegate, &trust, &inbox, &mut partials);
+    let taking = take(&fixture, delegate, &trust, &inbox);
     let (served, taken) = tokio::join!(serving, taking);
     let served = served.expect("the session ends cleanly");
     assert!(taken.taken[0].ack.is_some(), "{taken:?}");
@@ -1649,10 +1718,15 @@ async fn a_severed_pull_resumes_on_a_new_channel_without_re_fetching_a_byte() {
         }],
         "zero bytes cross the channel twice"
     );
-    assert!(partials.is_empty());
     assert_eq!(
-        inbox.load(&sealed.address).expect("reads"),
-        Some(sealed.bytes.to_vec())
+        std::fs::read_dir(fixture.incoming())
+            .expect("lists")
+            .count(),
+        0
+    );
+    assert_eq!(
+        held_bytes(inbox.load(&sealed.address)),
+        Some(bytes_of(&sealed.contents))
     );
 }
 
@@ -1668,14 +1742,14 @@ async fn a_delegate_revoked_mid_session_is_refused_at_its_next_request() {
         vec![fixture.origin_entry(), fixture.delegate_entry(true)],
     ));
     let mut offering = Offering::new();
-    let address = offering.offer(sealed.bytes.clone()).expect("offers");
+    let address = offering.offer(sealed.contents.clone()).expect("offers");
     let versions = MemoryDirectoryVersions::default();
 
     let serving = serve(&mut origin, &offering, &current, &versions, |_| Ok(()));
     let pulling = async {
         let client = PeerClient::open(delegate).await.expect("the listing reads");
         let first = client.range(&address, 0, Some(16)).await.expect("served");
-        assert_eq!(first, sealed.bytes[..16]);
+        assert_eq!(first, bytes_of(&sealed.contents)[..16]);
         // The directory refreshes on the origin between two requests of one session.
         current.replace(revoked);
         client.range(&address, 16, None).await
@@ -1754,21 +1828,142 @@ async fn an_acknowledgement_counts_only_for_the_verified_peer_and_an_offered_han
     assert_eq!(served.expect("ends cleanly").acks, vec![genuine]);
 }
 
-/// The origin holds a hand-off's bytes once: a clone of the sealed hand-off and the offering
-/// that serves it share one allocation rather than copying it.
+/// A sealed hand-off is served from its file: nothing needs the name any more, and nothing loads
+/// the bytes.
 #[test]
-fn a_sealed_hand_off_is_shared_not_copied_when_cloned_and_offered() {
+fn a_sealed_hand_off_is_served_from_its_file() {
     let fixture = Fixture::new();
-    let sealed = fixture.sealed();
-    let clone = sealed.clone();
-    assert_eq!(clone.bytes.as_ptr(), sealed.bytes.as_ptr());
+    let file = fixture.incoming().join("sealed");
+    let sealed = seal(&fixture.bundle, fixture.delegate, &fixture.trust(), &file).expect("seals");
+    let bytes = std::fs::read(&file).expect("reads");
+    std::fs::remove_file(&file).expect("deletes");
 
     let mut offering = Offering::new();
-    let address = offering.offer(clone.bytes).expect("offers");
+    let address = offering.offer(sealed.contents.clone()).expect("offers");
     assert_eq!(address, sealed.address);
     let served = offering.served(&address).expect("offered");
-    assert_eq!(served.as_ptr(), sealed.bytes.as_ptr());
-    assert_eq!(served.len(), sealed.bytes.len());
+    assert_eq!(bytes_of(served), bytes);
+}
+
+// ─── The server's record ──────────────────────────────────────────────────────
+
+fn standing(state: HandOffState, lapses_in: Option<u64>) -> HandOffStatus {
+    HandOffStatus {
+        state,
+        members: 3,
+        members_held: 1,
+        lapses_in: lapses_in.map_or(Nullable::Null, Nullable::Value),
+    }
+}
+
+#[test]
+fn a_registration_names_what_the_bundle_holds_and_who_may_upload_it() {
+    let fixture = Fixture::new();
+    let sealed = fixture.sealed();
+    let registration = sealed.registration(90_500).expect("registers");
+    assert_eq!(registration.hand_off_id, sealed.hand_off_id);
+    assert_eq!(registration.origin_device, fixture.origin());
+    assert_eq!(registration.courier_device, fixture.delegate);
+    assert_eq!(registration.address.to_hex(), sealed.address);
+    assert_eq!(registration.members.len(), sealed.own.len());
+    assert_eq!(registration.start_within_secs, 90);
+    assert_eq!(registration.liveness_secs, 90);
+
+    let verified = fixture.verify(&sealed.contents).expect("verifies");
+    let start = verified
+        .start()
+        .expect("reads")
+        .expect("format 2 has an id");
+    assert_eq!(start.hand_off_id, sealed.hand_off_id);
+    assert_eq!(start.courier_device, fixture.delegate);
+    assert_eq!(start.address, registration.address);
+}
+
+#[test]
+fn a_member_that_names_another_hand_off_or_none_is_refused() {
+    let fixture = Fixture::new();
+    let sealed = fixture.sealed();
+    for named in [
+        Nullable::Absent,
+        Nullable::Value(Uuid::from_u128(9).to_string()),
+    ] {
+        let edited = edited(&sealed.contents, |h| {
+            h.header.members[0].hand_off_id = named;
+        });
+        assert!(tampered(fixture.verify(&edited)));
+    }
+}
+
+#[test]
+fn a_format_1_hand_off_is_still_taken_and_starts_nothing() {
+    let fixture = Fixture::new();
+    let older = edited(&fixture.sealed().contents, |h| {
+        h.header.format = 1;
+        h.header.hand_off_id = None;
+        for member in &mut h.header.members {
+            member.hand_off_id = Nullable::Absent;
+        }
+    });
+    let verified = fixture.verify(&older).expect("verifies");
+    assert!(verified.start().expect("reads").is_none());
+}
+
+#[test]
+fn a_hand_off_the_server_still_waits_for_takes_the_servers_deadline() {
+    let fixture = Fixture::new();
+    let (mut ledger, sealed) = ledger_with(&fixture);
+    let started = standing(HandOffState::Started, Some(30));
+    // Past this device's own deadline, and after a reboot.
+    assert!(!ledger.stands(&sealed.asset_id, Some(&started), REBOOT, 70_000));
+    assert!(ledger.due(&fixture.trust(), REBOOT, 99_999).is_empty());
+    assert_eq!(
+        ledger.due(&fixture.trust(), REBOOT, 100_000),
+        vec![(sealed.asset_id, RequeueReason::DeadlineExpired)]
+    );
+}
+
+#[test]
+fn a_hand_off_the_server_closed_or_does_not_know_is_the_origins_again() {
+    let fixture = Fixture::new();
+    for standing in [
+        Some(standing(HandOffState::Forfeited, None)),
+        Some(standing(HandOffState::Withdrawn, None)),
+        None,
+    ] {
+        let (mut ledger, sealed) = ledger_with(&fixture);
+        assert!(ledger.stands(&sealed.asset_id, standing.as_ref(), BOOT, 2_000));
+        let delegation = ledger.get(&sealed.asset_id).expect("recorded");
+        assert_eq!(delegation.state, DelegationState::Requeued);
+        assert_eq!(delegation.requeued_because, Some(RequeueReason::Forfeited));
+    }
+}
+
+#[test]
+fn the_servers_word_that_a_hand_off_completed_releases_nothing() {
+    let fixture = Fixture::new();
+    let (mut ledger, sealed) = ledger_with(&fixture);
+    let completed = standing(HandOffState::Completed, None);
+    assert!(!ledger.stands(&sealed.asset_id, Some(&completed), BOOT, 2_000));
+    assert_eq!(
+        ledger.get(&sealed.asset_id).expect("recorded").state,
+        DelegationState::HandedOff
+    );
+}
+
+#[tokio::test]
+async fn an_upload_the_server_closed_is_told_from_one_it_refused() {
+    let fixture = Fixture::new();
+    let inbox = MemoryInbox::default();
+    let hand_off = accepted(&fixture, &inbox);
+    let server = refusing_create(
+        409,
+        "Conflict",
+        capsule_i18n::error_codes::UPLOAD_HANDOFF_CLOSED,
+    )
+    .await;
+    let (error, disposed) = upload_and_dispose(&inbox, &hand_off, &server).await;
+    assert!(error.is_closed(), "{error}");
+    assert_eq!(disposed, HeldFailure::Kept, "until custody is seen");
 }
 
 #[tokio::test]
@@ -1799,7 +1994,7 @@ fn a_hand_off_a_peer_did_not_seal_itself_is_refused_before_it_is_persisted() {
     let inbox = MemoryInbox::default();
     let other = Uuid::from_u128(7);
     let refused = accept_hand_off_from(
-        &sealed.bytes,
+        &sealed.contents,
         other,
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),
@@ -1812,7 +2007,7 @@ fn a_hand_off_a_peer_did_not_seal_itself_is_refused_before_it_is_persisted() {
     ));
     assert!(inbox.addresses().expect("reads").is_empty());
     let (_, ack) = accept_hand_off_from(
-        &sealed.bytes,
+        &sealed.contents,
         fixture.origin(),
         &fixture.trust(),
         &MemoryDirectoryVersions::default(),

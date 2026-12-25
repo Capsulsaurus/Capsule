@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule couldn\'t read that album upgrade request.</string>
     <string name="error_album_upgrade_not_found">That album isn\'t yours, or doesn\'t exist.</string>
     <string name="error_album_upgrade_proposer">Only an admin device on this account can upgrade an album.</string>
+    <string name="error_auth_account_id_used">This server has already used that library\'s account id, so it cannot adopt it. Your library is unchanged.</string>
+    <string name="error_auth_account_in_use">This account is already in use, so it cannot take over your library\'s id. Create a new account for this library.</string>
     <string name="error_auth_at_capacity">Too many people are using this right now. Please try again in a little while.</string>
     <string name="error_auth_credential_stale">Confirm it\'s you by signing in again, then retry.</string>
     <string name="error_auth_current_password_invalid">That is not your current password.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Too many attempts. Please wait and try again.</string>
     <string name="error_auth_registration_at_capacity">This server is handling too many sign-ups right now. Please try again shortly.</string>
     <string name="error_auth_registration_invalid">That email or password can\'t be used. Passwords need at least 12 characters.</string>
+    <string name="error_auth_registration_proof_invalid">This device could not prove that it holds the new account\'s key. Check the server address and try again.</string>
     <string name="error_auth_revoke_proof_invalid">That didn\'t confirm as you. Nothing was logged out.</string>
     <string name="error_auth_revoke_proof_required">Confirm with your account key to log out of all devices.</string>
     <string name="error_auth_session_expired">Your session has ended. Please sign in again.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule couldn\'t reach that photo file. Please try again.</string>
     <string name="error_client_unclassified">Something went wrong.</string>
     <string name="error_client_unexpected">Capsule ran into an unexpected problem.</string>
+    <string name="error_directory_account_ended">The owner ended this account. It cannot add anything new.</string>
     <string name="error_directory_identity_mismatch">This device list is signed by a different account key.</string>
     <string name="error_directory_malformed">The device list could not be read.</string>
     <string name="error_directory_not_published">This account hasn\'t published a device list yet.</string>
+    <string name="error_directory_recovery_mismatch">This device doesn\'t have your account\'s current recovery key. Sync it and try again.</string>
     <string name="error_directory_unavailable">Capsule couldn\'t reach the device list. Please try again.</string>
     <string name="error_directory_unsupported_media_type">That device list couldn\'t be read.</string>
     <string name="error_directory_untrusted_signature">This account\'s device list isn\'t signed by the account key this device trusts.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Too many device-add attempts. Please wait and try again.</string>
     <string name="error_enrollment_relay_malformed">The device-add request could not be read.</string>
     <string name="error_escrow_album_keys_full">This account\'s recovery backup has no room for another album\'s keys.</string>
+    <string name="error_escrow_generation_conflict">Your recovery backup was changed on another device. Refresh and try again.</string>
     <string name="error_escrow_identity_not_stored">This account\'s recovery backup does not include its identity key, so this device cannot be recovered as the same account. Set recovery up again from a device where this account\'s library still opens, then recover with the new recovery secret.</string>
     <string name="error_escrow_malformed">The recovery backup could not be saved.</string>
     <string name="error_escrow_not_stored">No recovery backup is saved for this account.</string>
+    <string name="error_escrow_proof_invalid">This device could not prove that it may change your recovery backup.</string>
     <string name="error_escrow_unavailable">Capsule couldn\'t reach the recovery backup. Please try again.</string>
     <string name="error_federation_album_not_found">That album couldn\'t be found.</string>
     <string name="error_federation_audience_mismatch">This access grant is for a different album.</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">You\'ve reached the limit of shared albums you can follow from other servers. Remove one to add another.</string>
     <string name="error_federation_unavailable">Capsule couldn\'t reach the federation records. Please try again.</string>
     <string name="error_moderation_account_suspended">Your account is suspended. You can\'t upload or share until it\'s reinstated.</string>
+    <string name="error_moderation_block_list_full">You already block as many people as this server allows. Unblock someone first.</string>
+    <string name="error_moderation_member_blocked">You can\'t share with this person because one of you has blocked the other.</string>
     <string name="error_moderation_report_at_capacity">This server is handling too many reports right now. Please wait and try again.</string>
     <string name="error_moderation_report_malformed">That report isn\'t valid.</string>
     <string name="error_moderation_report_rate_limited">Too many reports from this source. Please wait and try again.</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">This file exceeds the server\'s size limit.</string>
     <string name="error_upload_finalize_in_progress">This upload is already being finalized.</string>
     <string name="error_upload_forbidden">You don\'t have access to this upload.</string>
+    <string name="error_upload_handoff_closed">This device is no longer the one uploading this item.</string>
+    <string name="error_upload_handoff_invalid">The hand-off could not be read.</string>
+    <string name="error_upload_handoff_not_found">There is no such hand-off.</string>
     <string name="error_upload_invalid_action">This change uses an action the album doesn\'t allow.</string>
     <string name="error_upload_invalid_hash">The upload\'s declared content hash is invalid.</string>
     <string name="error_upload_invalid_size">The upload\'s declared size is invalid.</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">Items in trash will be permanently deleted after 30 days.</string>
     <string name="library_trash_empty">Trash is empty</string>
     <string name="library_trash_empty_button">Empty Trash</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Verification Code</string>
     <string name="mfa_totp_confirm">Confirm</string>
     <string name="mfa_totp_invalid_code">Invalid code. Please try again.</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">Source code</string>
     <string name="nav_storage_usage">15 GB used of 2 TB</string>
     <string name="nav_trash">Trash</string>
+    <string name="network_ask_not_now">Not now</string>
+    <string name="network_ask_title_data_saver">Upload with the data saver on?</string>
+    <string name="network_ask_title_metered">Upload over mobile data?</string>
+    <string name="network_ask_upload">Upload</string>
     <string name="no_data_available">No data available</string>
     <string name="notification_channel_description">Reminders about your library that need your attention, such as a sync that has fallen behind or a recovery check that is due.</string>
     <string name="notification_channel_name">Library alerts</string>
@@ -2361,6 +2381,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">Upload %d file</item>
         <item quantity="other">Upload %d files</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d file, about %2$s.</item>
+        <item quantity="other">%1$d files, about %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d guest drop is waiting for you to review it.</item>

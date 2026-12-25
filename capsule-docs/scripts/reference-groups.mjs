@@ -190,7 +190,7 @@ export const API_GROUPS = [
         slug: 'moderation',
         label: 'Moderation',
         description:
-            "The account's own moderation record — every action taken against it, in order.",
+            "The account's own moderation record, in order, and the accounts it blocks.",
         pathPrefixes: ['/v1/moderation/'],
         design: ['/design/moderation/'],
     },

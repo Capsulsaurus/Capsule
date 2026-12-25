@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::blob::{InMemoryBlobStore, QuarantineReason};
 use crate::index::memory::InMemoryAssetIndex;
-use crate::index::{AssetIndex as _, BlobRecord, PendingAsset};
+use crate::index::{BlobRecord, PendingAsset};
 use crate::share::InMemoryShares;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
 use crate::store::{AlbumId, OwnerId, SystemClock, UploadId};
@@ -107,6 +107,8 @@ fn manifest_bytes(name: &str, metadata: &ContentAddress) -> Vec<u8> {
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(
             capsule_core::crypto::hash::Hash32::from_hex(metadata.as_str()).expect("a digest"),
         ),
@@ -197,6 +199,7 @@ impl Harness {
         let id = asset_id(asset);
         self.index
             .reserve(PendingAsset {
+                created_by: crate::store::UserId::new(OwnerId::new("scrub-owner").as_str()),
                 asset_id: id.clone(),
                 owner_id: OwnerId::new("scrub-owner"),
                 album_id: AlbumId::new(SCRUB_ALBUM),
@@ -230,6 +233,7 @@ impl Harness {
         let address = self.store(&bytes).await;
         self.index
             .apply_op(crate::index::LifecycleOp {
+                terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("scrub-owner")),
                 asset_id: id,
                 owner_id: OwnerId::new("scrub-owner"),
                 album_id: AlbumId::new(SCRUB_ALBUM),
@@ -530,6 +534,38 @@ async fn a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back() {
 }
 
 #[tokio::test]
+async fn a_read_only_pass_finds_the_same_and_writes_nothing() {
+    let h = Harness::new();
+    for name in ["rotten", "gone"] {
+        h.publish(name).await;
+        let address = h.store(format!("{name}-original").as_bytes()).await;
+        h.record(&asset_id(name), BlobRole::Original, &address)
+            .await;
+    }
+    let rotten = h.store(b"rotten-original").await;
+    h.blobs.put(&rotten, b"rot").await.expect("damage");
+    let gone = h.store(b"gone-original").await;
+    h.blobs.remove(&gone).await.expect("remove");
+
+    let context = h.context.clone().read_only();
+    for _ in 0..2 {
+        let report = scrub(&context, deep()).await.expect("a pass");
+        assert_eq!(report.count("byte_mismatch"), 1, "{report:?}");
+        assert_eq!(report.count("dangling_reference"), 1, "{report:?}");
+        assert!(!report.budget_exhausted);
+    }
+    assert!(h.blobs.stat(&rotten).await.expect("stat").is_some());
+    assert_eq!(h.index.losses().await.expect("read"), Vec::new());
+    assert_eq!(h.positions.read().await.expect("read"), None);
+
+    let cut = scrub(&context, Depth::Deep { budget: 1 })
+        .await
+        .expect("a pass");
+    assert!(cut.budget_exhausted);
+    assert_eq!(cut.bytes_hashed, 0, "a budget is never exceeded");
+}
+
+#[tokio::test]
 async fn a_missing_blob_is_recorded_as_lost() {
     let h = Harness::new();
     h.publish("gone").await;
@@ -693,6 +729,7 @@ async fn a_mirrored_fact_that_disagrees_with_the_signed_manifest_is_reported() {
     // implementation bug or a hand-edited row; the scrub's job is that neither is silent.
     h.index
         .apply_op(crate::index::LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("scrub-owner")),
             asset_id: id.clone(),
             owner_id: OwnerId::new("scrub-owner"),
             album_id: AlbumId::new(SCRUB_ALBUM),
@@ -759,6 +796,7 @@ async fn a_provenance_blob_that_is_not_a_manifest_is_reported_rather_than_assume
     let junk = h.store(junk_bytes).await;
     h.index
         .apply_op(crate::index::LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("scrub-owner")),
             asset_id: id.clone(),
             owner_id: OwnerId::new("scrub-owner"),
             album_id: AlbumId::new(SCRUB_ALBUM),
@@ -909,6 +947,7 @@ async fn purging_a_tombstone_takes_the_chain_with_it() {
     };
     h.index
         .apply_op(crate::index::LifecycleOp {
+            terms: crate::index::DeleteTerms::by_owner(&OwnerId::new("scrub-owner")),
             asset_id: id.clone(),
             owner_id: OwnerId::new("scrub-owner"),
             album_id: AlbumId::new(SCRUB_ALBUM),

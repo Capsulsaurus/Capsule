@@ -5,12 +5,13 @@ expression: "run_redacted(&scratch,\n&[\"region\", \"add\", \"--asset\", &asset,
 status: 0
 --- stdout ---
 {
-  "edit": "region-add",
   "asset_id": "[ASSET]",
-  "region_id": "[REGION]",
   "changed": true,
+  "edit": "region-add",
   "labels": [
     "Ada"
-  ]
+  ],
+  "region_id": "[REGION]",
+  "schema": 1
 }
 --- stderr ---

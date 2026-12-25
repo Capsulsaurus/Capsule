@@ -190,9 +190,10 @@ finding adds one.
 
 ## Prerequisites in the CLI
 
-A driver can only use what the CLI offers without a person. Recovery setup, authenticator codes and reset need a
-terminal, several flows have no command, and failures have one exit code. Those issues come before the scenarios that
-need them and not before the sandbox itself: `exec` can allocate a terminal.
+A driver can only use what the CLI offers without a person. Every command reads its secrets from stdin, takes its
+confirmations as flags, prints one `--json` document, and says by its exit status what went wrong
+([](/reference/cli/)). `capsule doctor` and `capsule-server doctor` say what is left to repair. Some flows still have no
+command, and their issues come before the scenarios that need them.
 
 ## Validation
 

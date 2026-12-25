@@ -37,8 +37,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use thiserror::Error;
 
 use super::{
-    LocalDb, Retention, SyncStoreError, SyncedAssetRow, deadline_of, decode_id, encode_id,
-    kind_label, prior_of, verified_heads, wrapped_key_of,
+    LocalDb, SyncStoreError, SyncedAssetRow, decode_id, encode_id, kind_label, prior_of,
+    retention_of, verified_heads, wrapped_key_of,
 };
 use crate::syncverify::{Claim, Hold, HoldState};
 
@@ -49,6 +49,8 @@ pub(super) struct HeldRow {
     sync_seq: i64,
     kind: String,
     original_held: bool,
+    /// The deadline of a delete, as [`SyncedAssetRow::retention_until`] stores it.
+    retention_until: Option<i64>,
 }
 
 /// What the store knows of a held entry beside the entry.
@@ -66,6 +68,7 @@ impl HeldRow {
             sync_seq: entry.sync_seq as i64,
             kind: kind_label(entry.kind).to_owned(),
             original_held: entry.original_held,
+            retention_until: retention_of(entry).stored(),
         }
     }
 
@@ -135,8 +138,9 @@ impl HeldRow {
         conn.execute(
             "INSERT OR REPLACE INTO synced_held \
              (asset_id, album_id, sync_seq, kind, original_held, original, record, \
-              state, reason, detail, waiting_since, newer, passed) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              state, reason, detail, waiting_since, newer, passed, \
+              retention_until) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 asset_id,
                 encode_id(&self.claim.album),
@@ -151,6 +155,7 @@ impl HeldRow {
                 waiting_since,
                 newer,
                 before.passed && !hold.follows_the_head(),
+                self.retention_until,
             ],
         )?;
         Ok(())
@@ -158,11 +163,6 @@ impl HeldRow {
 
     /// The row it becomes once its record verified.
     fn verified(&self, asset_id: &str) -> SyncedAssetRow {
-        let retention = if self.claim.deleted {
-            deadline_of(&self.claim.record, &self.claim.asset)
-        } else {
-            Retention::Open
-        };
         SyncedAssetRow {
             asset_id: asset_id.to_owned(),
             album_id: encode_id(&self.claim.album),
@@ -170,7 +170,7 @@ impl HeldRow {
             kind: self.kind.clone(),
             original_held: self.original_held,
             tombstoned: self.claim.deleted,
-            retention_until: retention.stored(),
+            retention_until: self.retention_until,
             head: Some(hash_bytes(&self.claim.record).as_bytes().to_vec()),
             wrapped_key: wrapped_key_of(&self.claim.record),
             verified: true,
@@ -289,8 +289,8 @@ pub(super) async fn unjudged(db: &LocalDb, which: Which) -> Result<Vec<Unjudged>
     let held = db
         .call(move |conn| {
             conn.prepare(
-                "SELECT asset_id, album_id, sync_seq, kind, original_held, original, record \
-                 FROM synced_held WHERE passed = 1 OR ?1 ORDER BY asset_id, sync_seq, rowid",
+                "SELECT asset_id, album_id, sync_seq, kind, original_held, original, record, \
+                 retention_until FROM synced_held WHERE passed = 1 OR ?1 ORDER BY asset_id, sync_seq, rowid",
             )?
             .query_map([which == Which::All], |row| {
                 Ok((
@@ -301,6 +301,7 @@ pub(super) async fn unjudged(db: &LocalDb, which: Which) -> Result<Vec<Unjudged>
                     row.get::<_, bool>(4)?,
                     row.get::<_, Option<[u8; 32]>>(5)?,
                     row.get::<_, Vec<u8>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()
@@ -308,7 +309,7 @@ pub(super) async fn unjudged(db: &LocalDb, which: Which) -> Result<Vec<Unjudged>
         .await?;
     held.into_iter()
         .map(
-            |(id, album, sync_seq, kind, original_held, original, record)| {
+            |(id, album, sync_seq, kind, original_held, original, record, retention_until)| {
                 let claim = Claim {
                     asset: decode_id(&id)?,
                     album: decode_id(&album)?,
@@ -323,6 +324,7 @@ pub(super) async fn unjudged(db: &LocalDb, which: Which) -> Result<Vec<Unjudged>
                         sync_seq,
                         kind,
                         original_held,
+                        retention_until,
                     },
                 })
             },

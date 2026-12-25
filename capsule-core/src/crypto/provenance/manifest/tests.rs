@@ -19,6 +19,8 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
@@ -437,4 +439,58 @@ fn a_derivative_signs_its_generator_and_reads_without_one() {
     let read: DerivativeCore = crate::cbor::from_slice(&later).unwrap();
     assert!(read.unknown.contains_key("cuts"));
     assert_eq!(read.signing_bytes(), later);
+}
+
+/// A departure is a delete with one signed word more, which nothing else may carry and which is
+/// not written when it is not said.
+#[test]
+fn only_a_delete_is_a_departure() {
+    let device = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
+    let ok = |core: &ManifestCore| core.clone().sign(&device, &write).unwrap().structural_ok();
+    let mut core = valid_core(Action::Delete);
+    let plain = core.signing_bytes();
+    assert!(!plain.windows(8).any(|w| w == b"departed"));
+    core.departed = Some(Uuid::from_bytes([5; 16]));
+    assert!(ok(&core));
+    assert_ne!(core.signing_bytes(), plain);
+    let back: ManifestCore = cbor::from_slice(&core.signing_bytes()).unwrap();
+    assert_eq!(back, core);
+    let mut restore = valid_core(Action::TrashRestore);
+    assert!(ok(&restore));
+    restore.departed = Some(Uuid::from_bytes([5; 16]));
+    assert!(!ok(&restore));
+}
+
+/// An entry's manifest names the epoch in its original's header, which belongs to another album:
+/// only a wrapped key goes with one, every later record repeats it, and nothing else writes it.
+#[test]
+fn only_a_wrapped_key_names_the_epoch_an_original_was_sealed_in() {
+    let device = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
+    let signed = |core: ManifestCore| core.sign(&device, &write).unwrap();
+    let mut entry = valid_core(Action::Create);
+    entry.key_mode = KeyMode::Wrapped;
+    entry.wrapped_file_key = Some(WrappedFileKey(vec![7; WRAPPED_LEN]));
+    assert_eq!(entry.stream_id().key_epoch, NO_EPOCH);
+    entry.sealed_epoch = Some(AmkVersion(9));
+    assert_eq!(entry.stream_id().key_epoch, 9);
+    assert_eq!(entry.described_original().key_epoch, 9);
+    let entry = signed(entry);
+    assert!(entry.structural_ok());
+    let bytes = cbor::to_canonical_vec(&entry).unwrap();
+    assert_eq!(cbor::from_slice::<AssetManifest>(&bytes).unwrap(), entry);
+
+    let mut next = entry.core.clone();
+    next.action = Action::Delete;
+    assert!(next.keeps_file_key_of(&entry.core));
+    next.sealed_epoch = None;
+    assert!(!next.keeps_file_key_of(&entry.core));
+
+    let mut derived = valid_core(Action::Create);
+    let absent = b"sealed_epoch";
+    let bytes = derived.signing_bytes();
+    assert!(!bytes.windows(absent.len()).any(|w| w == absent));
+    derived.sealed_epoch = Some(AmkVersion(9));
+    assert!(!signed(derived).structural_ok());
 }

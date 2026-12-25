@@ -670,8 +670,14 @@ fn the_runtime_renders_what_the_android_resource_carries() {
                 let expected = arm
                     .replacen("%1$d", &n.to_string(), 1)
                     .replacen("%d", &n.to_string(), 1)
+                    .replace("%2$s", "42 MB")
                     .replace("%%", "%");
-                let runtime = bundle.format(key, &[("count", capsule_i18n::Value::Int(n))]);
+                // `size` is the one other argument a plural takes today.
+                let args = [
+                    ("count", capsule_i18n::Value::Int(n)),
+                    ("size", capsule_i18n::Value::Str("42 MB")),
+                ];
+                let runtime = bundle.format(key, &args);
                 assert_eq!(
                     android_escape(&runtime),
                     expected,

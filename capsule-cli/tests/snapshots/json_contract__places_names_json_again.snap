@@ -5,13 +5,14 @@ expression: "run_on(args(&[\"places\", \"names\", \"--json\"], &[]))"
 status: 0
 --- stdout ---
 {
-  "dataset": "placewise",
-  "version": "2026.12-8fbd215c",
-  "tier": "bundled",
-  "language": "en",
+  "assets": 0,
   "cells": 0,
+  "dataset": "placewise",
+  "language": "en",
   "resolved": 0,
+  "schema": 1,
   "straddling": 0,
-  "assets": 0
+  "tier": "bundled",
+  "version": "2026.12-8fbd215c"
 }
 --- stderr ---

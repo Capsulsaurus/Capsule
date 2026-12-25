@@ -53,6 +53,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         regions,
         cull: Lww::new(),
         hidden: Lww::new(),
+        copied_from: None,
         camera_id: None,
         capture_settings: None,
         media_subtype: None,

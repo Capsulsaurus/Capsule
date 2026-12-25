@@ -5,8 +5,9 @@ expression: "run(&scratch, &[\"auth\", \"status\", \"--json\"])"
 status: 0
 --- stdout ---
 {
-  "signed_in": false,
   "access_token_fresh": false,
+  "schema": 1,
+  "signed_in": false,
   "token_expires_at": null
 }
 --- stderr ---

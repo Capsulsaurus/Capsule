@@ -48,46 +48,46 @@ This is the canonical list. Its numbers are stable and cited elsewhere: a new in
 
 _Failed_ means the session ends as `FailedProcessing`. One test is named per check; most have more.
 
-| #   | Check                                       | Refusal            | Status                                                               | A test that holds it                                                                                                |
-| --- | ------------------------------------------- | ------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 1   | protocol inside the window                  | 426                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_1_refuses_a_protocol_version_it_does_not_speak`             |
-| 2   | known crypto suite                          | 400                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_2_refuses_a_suite_it_does_not_implement`                    |
-| 3   | hash length                                 | 400                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_3_refuses_a_hash_that_is_not_the_suites_digest`             |
-| 4   | size bounds                                 | 400, 413           | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_4_refuses_zero_and_the_over_large`                          |
-| 5   | content type                                | 400                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_5_refuses_a_content_type_outside_the_closed_enum`           |
-| 6   | album, capability and pin                   | 403                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_6_compares_the_request_against_the_albums_pin_not_its_own`  |
-| 7   | device in the directory in force            | 403                | Built                                                                | `capsule-server/tests/upload.rs::a_manifest_naming_a_revoked_device_is_refused`                                     |
-| 8   | gross clock drift                           | 400                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_8_refuses_a_grossly_drifted_timestamp`                      |
-| 9   | chunk range admission                       | 409                | Built                                                                | `capsule-server/src/upload/chunk/tests.rs::an_overlap_is_a_conflict_and_says_whether_it_is_in_flight`               |
-| 10  | chunk shape                                 | 400, 413, 415      | Built                                                                | `capsule-server/src/upload/chunk/tests.rs::every_range_sits_on_the_grid_and_only_the_last_may_be_short`             |
-| 11  | range inside the declared size              | 400                | Built                                                                | `capsule-server/tests/upload.rs::a_chunk_past_the_declared_size_fails_the_session`                                  |
-| 12  | chunk checksum                              | 400                | Built                                                                | `capsule-server/src/upload/chunk/tests.rs::a_checksum_header_is_a_bare_lowercase_sha256`                            |
-| 13  | committed set is whole                      | —                  | Built                                                                | `capsule-server/tests/upload.rs::a_replay_on_a_session_still_short_of_its_size_finalizes_nothing`                   |
-| 14  | recomputed hash                             | failed             | Built                                                                | `capsule-server/tests/drops.rs::a_drop_whose_bytes_are_not_its_declared_hash_is_refused_and_gives_the_link_back`    |
-| 15  | 1 to 8 again                                | failed             | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::finalization_re_runs_the_battery_against_the_moment_it_runs_at`       |
-| 16  | closed action                               | 400                | Built                                                                | `capsule-server/tests/ops.rs::an_unknown_action_is_refused`                                                         |
-| 17  | prior record is the head                    | 409                | Built                                                                | `capsule-server/tests/ops.rs::a_manifest_that_does_not_chain_is_a_stale_revival`                                    |
-| 18  | album epoch never regresses                 | 400                | Built                                                                | `capsule-server/tests/upload.rs::a_create_below_the_albums_epoch_is_refused_at_finalization`                        |
-| 19  | capability                                  | 401, 403           | Built                                                                | `capsule-server/tests/federation.rs::a_capability_this_server_did_not_issue_is_unauthenticated`                     |
-| 20  | pulled entries                              | refused            | Built                                                                | `capsule-server/src/federation/pull/validate/tests.rs::an_unknown_suite_is_refused`                                 |
-| 21  | per-peer budgets                            | 429                | Partly: CPU is not metered                                           | `capsule-server/tests/federation.rs::a_peers_budget_is_enforced_and_resets_with_the_window`                         |
-| 22  | cursor MAC                                  | 400                | Built                                                                | `capsule-server/tests/sync.rs::a_forged_cursor_is_refused_with_its_code`                                            |
-| 23  | directory publish                           | 403, 409           | Built                                                                | `capsule-server/tests/directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account`                     |
-| 24  | federated report                            | 403                | Built                                                                | `capsule-server/tests/federation.rs::a_stranger_cannot_spend_a_real_peers_intake_budget`                            |
-| 25  | metadata blob hash                          | 400                | Built                                                                | `capsule-server/src/upload/envelope/tests.rs::invariant_25_binds_a_metadata_upload_to_the_hash_its_manifest_signed` |
-| 26  | live link                                   | 404, 409, 413      | Built                                                                | `capsule-server/tests/drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`                             |
-| 27  | drop content type                           | 400                | Built                                                                | —                                                                                                                   |
-| 28  | drop size                                   | 400, 413           | Built                                                                | `capsule-server/tests/drops.rs::an_oversized_file_is_told_so_rather_than_told_the_link_is_full`                     |
-| 29  | owner quota                                 | 403                | Built                                                                | `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`        |
-| 30  | drop descriptor                             | 400                | Built                                                                | `capsule-server/tests/drops.rs::a_drop_that_names_an_album_is_refused_rather_than_ignored`                          |
-| 31  | drop rate limits                            | 429                | Built                                                                | `capsule-server/tests/drops.rs::drop_session_creation_is_rate_limited_per_source_independently_of_the_link`         |
-| 32  | adoption                                    | 400, 403, 409      | Built                                                                | `capsule-server/tests/drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`                          |
-| 33  | receipt with the finalization               | 409                | Built                                                                | `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`                        |
-| 34  | attestation echoes the nonce                | —                  | Built                                                                | `capsule-server/tests/storage.rs::a_signed_verdict_verifies_under_the_attestation_key_and_binds_the_nonce`          |
-| 35  | album roster                                | 400, 403, 404, 409 | Built                                                                | `capsule-server/tests/roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`                           |
-| 36  | blobs are the manifest's, and headers agree | failed             | Built                                                                | `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`               |
-| 37  | identity key at registration                | 400                | Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441) | —                                                                                                                   |
-| 38  | checkpoint releases only its run            | 400, 409           | Built                                                                | `capsule-server/tests/ops.rs::a_checkpoint_releases_records_only_on_the_owners_signature`                           |
+| #   | Check                                       | Refusal            | Status                     | A test that holds it                                                                                                |
+| --- | ------------------------------------------- | ------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 1   | protocol inside the window                  | 426                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_1_refuses_a_protocol_version_it_does_not_speak`             |
+| 2   | known crypto suite                          | 400                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_2_refuses_a_suite_it_does_not_implement`                    |
+| 3   | hash length                                 | 400                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_3_refuses_a_hash_that_is_not_the_suites_digest`             |
+| 4   | size bounds                                 | 400, 413           | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_4_refuses_zero_and_the_over_large`                          |
+| 5   | content type                                | 400                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_5_refuses_a_content_type_outside_the_closed_enum`           |
+| 6   | album, capability and pin                   | 403                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_6_compares_the_request_against_the_albums_pin_not_its_own`  |
+| 7   | device in the directory in force            | 403                | Built                      | `capsule-server/tests/upload.rs::a_manifest_naming_a_revoked_device_is_refused`                                     |
+| 8   | gross clock drift                           | 400                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_8_refuses_a_grossly_drifted_timestamp`                      |
+| 9   | chunk range admission                       | 409                | Built                      | `capsule-server/src/upload/chunk/tests.rs::an_overlap_is_a_conflict_and_says_whether_it_is_in_flight`               |
+| 10  | chunk shape                                 | 400, 413, 415      | Built                      | `capsule-server/src/upload/chunk/tests.rs::every_range_sits_on_the_grid_and_only_the_last_may_be_short`             |
+| 11  | range inside the declared size              | 400                | Built                      | `capsule-server/tests/upload.rs::a_chunk_past_the_declared_size_fails_the_session`                                  |
+| 12  | chunk checksum                              | 400                | Built                      | `capsule-server/src/upload/chunk/tests.rs::a_checksum_header_is_a_bare_lowercase_sha256`                            |
+| 13  | committed set is whole                      | —                  | Built                      | `capsule-server/tests/upload.rs::a_replay_on_a_session_still_short_of_its_size_finalizes_nothing`                   |
+| 14  | recomputed hash                             | failed             | Built                      | `capsule-server/tests/drops.rs::a_drop_whose_bytes_are_not_its_declared_hash_is_refused_and_gives_the_link_back`    |
+| 15  | 1 to 8 again                                | failed             | Built                      | `capsule-server/src/upload/envelope/tests.rs::finalization_re_runs_the_battery_against_the_moment_it_runs_at`       |
+| 16  | closed action                               | 400                | Built                      | `capsule-server/tests/ops.rs::an_unknown_action_is_refused`                                                         |
+| 17  | prior record is the head                    | 409                | Built                      | `capsule-server/tests/ops.rs::a_manifest_that_does_not_chain_is_a_stale_revival`                                    |
+| 18  | album epoch never regresses                 | 400                | Built                      | `capsule-server/tests/upload.rs::a_create_below_the_albums_epoch_is_refused_at_finalization`                        |
+| 19  | capability                                  | 401, 403           | Built                      | `capsule-server/tests/federation.rs::a_capability_this_server_did_not_issue_is_unauthenticated`                     |
+| 20  | pulled entries                              | refused            | Built                      | `capsule-server/src/federation/pull/validate/tests.rs::an_unknown_suite_is_refused`                                 |
+| 21  | per-peer budgets                            | 429                | Partly: CPU is not metered | `capsule-server/tests/federation.rs::a_peers_budget_is_enforced_and_resets_with_the_window`                         |
+| 22  | cursor MAC                                  | 400                | Built                      | `capsule-server/tests/sync.rs::a_forged_cursor_is_refused_with_its_code`                                            |
+| 23  | directory publish                           | 403, 409           | Built                      | `capsule-server/tests/directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account`                     |
+| 24  | federated report                            | 403                | Built                      | `capsule-server/tests/federation.rs::a_stranger_cannot_spend_a_real_peers_intake_budget`                            |
+| 25  | metadata blob hash                          | 400                | Built                      | `capsule-server/src/upload/envelope/tests.rs::invariant_25_binds_a_metadata_upload_to_the_hash_its_manifest_signed` |
+| 26  | live link                                   | 404, 409, 413      | Built                      | `capsule-server/tests/drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`                             |
+| 27  | drop content type                           | 400                | Built                      | —                                                                                                                   |
+| 28  | drop size                                   | 400, 413           | Built                      | `capsule-server/tests/drops.rs::an_oversized_file_is_told_so_rather_than_told_the_link_is_full`                     |
+| 29  | owner quota                                 | 403                | Built                      | `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`        |
+| 30  | drop descriptor                             | 400                | Built                      | `capsule-server/tests/drops.rs::a_drop_that_names_an_album_is_refused_rather_than_ignored`                          |
+| 31  | drop rate limits                            | 429                | Built                      | `capsule-server/tests/drops.rs::drop_session_creation_is_rate_limited_per_source_independently_of_the_link`         |
+| 32  | adoption                                    | 400, 403, 409      | Built                      | `capsule-server/tests/drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`                          |
+| 33  | receipt with the finalization               | 409                | Built                      | `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`                        |
+| 34  | attestation echoes the nonce                | —                  | Built                      | `capsule-server/tests/storage.rs::a_signed_verdict_verifies_under_the_attestation_key_and_binds_the_nonce`          |
+| 35  | album roster                                | 400, 403, 404, 409 | Built                      | `capsule-server/tests/roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`                           |
+| 36  | blobs are the manifest's, and headers agree | failed             | Built                      | `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`               |
+| 37  | identity key at registration                | 400                | Built                      | `capsule-server/tests/auth.rs::a_registration_without_a_valid_proof_creates_nothing`                                |
+| 38  | checkpoint releases only its run            | 400, 409           | Built                      | `capsule-server/tests/ops.rs::a_checkpoint_releases_records_only_on_the_owners_signature`                           |
 
 ### On `POST /v1/upload` (session creation)
 
@@ -198,8 +198,8 @@ not verify, the write is unconfirmed.
 C8. Discarding the only copy of irreplaceable bytes requires every condition of
 [](/design/transfer/durability/#verify-before-destroy). A delete the user asks for is not gated.
 
-C9 (planned #1580). The client keeps a high-water mark of each user's `directory_version`, and refuses and shows a
-regression. Peering keeps one; the other paths that read a directory do not.
+C9. The client keeps a high-water mark of each user's `directory_version`, its own account's included, and refuses and
+shows a regression.
 
 C10. An OR-set remove of an unobserved `add_id` is refused, by the edit that would make it and at the decode of another
 replica's set (:rule[design/metadata/merge#O3]).
@@ -232,8 +232,8 @@ would do by hand: a scan, a watched folder, a duplicate review, a migration.
 B1. Absence is never a delete. A file missing from a scanned folder, a source that disappears or a scan that matches
 nothing changes nothing in the library. It is reported.
 
-B2 (planned #1482). A bulk trash, release or replace shows a dry-run list first, and a run past its cap pauses for
-confirmation. No automatic process deletes or purges what a user has not trashed.
+B2. A change to whole stacks can list what it would touch first, and one past its cap waits for confirmation
+(:rule[design/organization#H3]). No automatic process deletes or purges what a user has not trashed.
 
 B3 (planned #1287, #1289). Merging people, duplicates or stacks writes ordinary signed operations that never delete
 their inputs, so a merge can be undone and a replayed one does nothing.
@@ -241,7 +241,8 @@ their inputs, so a merge can be undone and a replayed one does nothing.
 B4 (planned #1287). A model, schema or feature migration carries user corrections forward or keeps them verbatim. It
 never asks the user to discard names, labels or edits to proceed.
 
-B5 (planned #1482). Hiding, trashing or restoring a stack member applies to the whole stack in one atomic batch.
+B5. Hiding, trashing or restoring a collapsed stack applies to the whole stack in one atomic batch
+(:rule[design/organization#H3]).
 
 B6. The server never moves a file a user can see. Its layout is opaque and content-addressed, and folder layouts exist
 only in exports ([](/design/export/)).
@@ -320,10 +321,11 @@ A1. Each blob of a bundle finalizes on its own, and its index rows and custody r
 failure ends the session and the partials are collected. A bundle becomes visible only once its provenance and metadata
 blobs have finalized, and a `replace` applies as one act when its manifest lands.
 
-A2 (planned #1482). A stack edit stages every file and renames them together. Any failure discards the bundle.
+A2. A stack edit stages every file and renames them together. Any failure discards the bundle.
 
-A3 (planned #1293, #1482). A batch metadata change (a time correction, a duplicate merge, a rule action, a stack-wide
-hide or trash) is staged and committed together under the same rule.
+A3. A batch metadata change is staged and committed together under the same rule: a time correction
+and a stack-wide hide, trash or restore. A duplicate merge completes the copy that is kept before it trashes the others,
+so one cut short loses nothing and is run again.
 
 A4. An epoch bump and its write-tier rotation are one MLS commit. The keys, the group and the ledger's attestation reach the album keystore in one write.
 
@@ -342,6 +344,7 @@ The index names one test for each server check. For the rest:
 - :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
 - :rule[C6]: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. :rule[C7]: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
 - :rule[C10]: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. :rule[C11]: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
+- :rule[B2], :rule[B5], :rule[A2]: `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_whole_stack_goes_or_none_of_it_does`, `capsule-library/src/lifecycle/organize/bulk/tests.rs::a_change_over_the_cap_waits_for_confirmation`.
 - :rule[F1]: `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`. :rule[H1]: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`.
 - :rule[I1]: `capsule-server/tests/ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`. :rule[A1]: `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`.
 - :rule[A4]: `capsule-core/src/crypto/authority/openmls_authority/delivery/tests.rs::a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
@@ -349,5 +352,3 @@ The index names one test for each server check. For the rest:
 :rule[B1] has no test of its own, and no test compares the idempotency table with the surfaces.
 
 ## Gaps
-
-- **37** is not enforced: a password account's anchor is pinned by its first directory publish ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).

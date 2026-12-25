@@ -55,7 +55,7 @@ pub(crate) fn import_scanned(
     let config = ImportConfig {
         import_mode: ImportMode::Copy,
         force_reimport_duplicates: false,
-        album: DefaultAlbumContext::derived(workspace.default_album_id()),
+        album: workspace.default_albums(&DefaultAlbumContext::default()),
         ..Default::default()
     };
     let plan_result = plan(scan_result, workspace.db(), &config)

@@ -13,11 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, Checkpoint, ManifestCore};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::blob::ContentAddress;
-use crate::index::{AssetState, NamedBlobs};
+use crate::index::{AssetState, DeleteTerms, NamedBlobs};
 use crate::ledger::directory::Refusal;
+use crate::store::{OwnerId, UserId, deadline};
 
 /// The index's answer to a write, as the ledger recorded it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +48,14 @@ pub(super) struct Entry {
     pub(super) size: u64,
     /// The original and the metadata blob the row is pointed at, each when this entry moves it.
     pub(super) names: NamedBlobs,
-    /// The state it leaves the asset in with its retention floor, when it moves that.
+    /// The state it leaves the asset in, when it moves that, with the deadline the record signs.
+    /// That is the asset's own only where the ledger has no [`Self::terms`].
     pub(super) state: Option<(AssetState, Option<Timestamp>)>,
+    /// What a delete's window was judged with, and how long the window its record asks for is.
+    pub(super) terms: Option<DeleteTerms>,
+    pub(super) asked: Option<SignedDuration>,
+    /// The account that made the asset, on the entry of a create the server knows the uploader of.
+    pub(super) maker: Option<UserId>,
     /// A blob it names that the store does not hold.
     pub(super) lacks: Option<ContentAddress>,
     /// Whether it is no checkpoint, or one whose run is linked as it lists it.
@@ -66,12 +73,6 @@ impl Entry {
 
     fn checkpoint(&self) -> Option<&Checkpoint> {
         self.core.as_ref()?.checkpoint.as_ref()
-    }
-
-    /// Whether the record says by itself where it leaves the asset.
-    fn sets_state(&self) -> bool {
-        let moves = [Action::Create, Action::Delete, Action::TrashRestore];
-        self.checkpoint().is_some() || self.action().is_some_and(|it| moves.contains(&it))
     }
 
     fn follows(&self, key: &Hash32) -> bool {
@@ -131,18 +132,7 @@ impl Entries {
         self.held.is_empty()
     }
 
-    pub(super) fn push(&mut self, mut entry: Entry) {
-        // A row that was announced again is live at the last of the records it came with.
-        if let Some(before) = self.held.last_mut()
-            && entry.upload.is_some()
-            && before.upload == entry.upload
-            && before.key != entry.key
-        {
-            if !before.sets_state() {
-                before.state = None;
-            }
-            entry.state = entry.state.or(Some((AssetState::Visible, None)));
-        }
+    pub(super) fn push(&mut self, entry: Entry) {
         self.of.entry(entry.key).or_default().push(self.held.len());
         self.held.push(entry);
     }
@@ -156,6 +146,39 @@ impl Entries {
     /// Note a number the asset was given.
     pub(super) fn numbered(&mut self, answer: Answer) {
         self.numbers.push(answer);
+    }
+
+    /// Finish once every entry of the asset is here, before [`decide`](Self::decide).
+    pub(super) fn close(&mut self) {
+        self.join_announced();
+    }
+
+    /// Make the deletes and restores of a row that was announced again part of that announcement.
+    ///
+    /// They are ledgered as ops at their place between its records, and answered after it. By their
+    /// answers alone, a delete in the middle of the chain would be the last write.
+    fn join_announced(&mut self) {
+        let mut announced: BTreeMap<String, (u64, u64, Option<Answer>)> = BTreeMap::new();
+        for entry in &self.held {
+            let Some(upload) = entry.upload.as_ref().filter(|_| self.is_whole(entry)) else {
+                continue;
+            };
+            let end = entry.answer.map_or(entry.seq, |answer| answer.seq);
+            let known = announced.entry(upload.clone());
+            let (_, last, answer) = known.or_insert((entry.seq, end, entry.answer));
+            *last = end.max(*last);
+            *answer = entry.answer;
+        }
+        for (upload, (first, last, answer)) in announced {
+            for entry in &mut self.held {
+                let number = |answer: Option<Answer>| answer.map(|answer| answer.number);
+                let same = entry.answer.is_none() || number(entry.answer) == number(answer);
+                if entry.upload.is_none() && (first..last).contains(&entry.seq) && same {
+                    entry.upload = Some(upload.clone());
+                    entry.answer = answer;
+                }
+            }
+        }
     }
 
     /// Note a retention purge, and whether the index confirmed it.
@@ -200,16 +223,6 @@ impl Entries {
             }
             let entry = &self.held[*at];
             let number = |at: usize| self.held[at].answer.map(|answer| answer.number);
-            // A lost record that was never answered is only known from what goes on from it.
-            let down = self.back_from(*at, &places);
-            if let Some(lost) = down.last().copied().filter(|last| last != at)
-                && self.held[lost].core.is_none()
-                && !self.is_whole(&self.held[lost])
-                && !down.contains(&before)
-                && !self.back_from(before, &places).contains(&lost)
-            {
-                places.after.insert(lost, before);
-            }
             let is_create = entry.action() == Some(Action::Create);
             let with_before = entry.upload.is_some() && entry.upload == self.held[before].upload;
             let announced = entry.core.is_none() && self.is_whole(entry) && !with_before;
@@ -281,7 +294,8 @@ impl Entries {
         })
     }
 
-    /// Whether `entry` is of a row that was announced again: only that brings many blobs at once.
+    /// Whether `entry` is of a row that the index had lost: one that was announced again, which alone
+    /// brings many blobs at once, or that was uploaded again.
     fn is_whole(&self, entry: &Entry) -> bool {
         let brought = entry.upload.as_ref().and_then(|it| self.uploads.get(it));
         brought.is_some_and(|blobs| blobs.len() > 1)
@@ -502,26 +516,135 @@ impl<'a> Decided<'a> {
         held.or_else(|| self.entries.first())
     }
 
-    /// The state of the row, with its retention floor.
-    pub(super) fn state(&self) -> (AssetState, Option<Timestamp>) {
+    /// The state of the row, which is `owner`'s, with its retention floor.
+    pub(super) fn state(&self, owner: &OwnerId) -> (AssetState, Option<Timestamp>) {
         let set = self.below.iter().find(|entry| entry.state.is_some());
-        let (mut state, floor) =
-            (set.and_then(|entry| entry.state)).unwrap_or((AssetState::Visible, None));
+        let state =
+            (set.and_then(|entry| entry.state)).map_or(AssetState::Visible, |(state, _)| state);
         // A purge the index confirmed found the asset in the trash, whatever is left to say so.
         let is_purged = self.purged.is_some() && set.is_none_or(|entry| !self.keeps(entry.seq));
-        if is_purged {
-            state = AssetState::Tombstoned;
-        }
-        if state == AssetState::Visible {
+        if state == AssetState::Visible && !is_purged {
             return (state, None);
         }
+        let window = self.window(owner, 0);
+        let floor = window.and_then(|window| self.unless_another(owner, window));
         // The purge lets go of the delete's record, and the floor it set is gone with it. The row
         // still needs one, or a late restore would be taken.
         let first = set.filter(|entry| entry.core.is_none());
         let first = first.and_then(|entry| self.entries.record(&entry.key));
         let elapsed = (self.entries.elapsed)
             .filter(|(purge, _)| is_purged || first.is_some_and(|entry| entry.seq < *purge));
-        (state, floor.or(elapsed.and_then(|(_, at)| at)))
+        let floor = floor.or(elapsed.and_then(|(_, at)| at));
+        (AssetState::Tombstoned, floor)
+    }
+
+    /// The account that made the asset, as far as the server knows it.
+    pub(super) fn made_by(&self) -> Option<&'a UserId> {
+        let below = self
+            .below
+            .iter()
+            .rev()
+            .find_map(|entry| entry.maker.as_ref());
+        below.or_else(|| {
+            self.entries
+                .held
+                .iter()
+                .find_map(|entry| entry.maker.as_ref())
+        })
+    }
+
+    /// The deadline of the trash the row was in at `below[at]`, or `None` where it was live. Each
+    /// delete is judged over the one before it, as the index judged it.
+    fn window(&self, owner: &OwnerId, at: usize) -> Option<Option<Timestamp>> {
+        let mut running = None;
+        for entry in self.below[at..].iter().rev() {
+            match entry.state {
+                Some((AssetState::Tombstoned, _)) => {
+                    let until = self.deadline(owner, entry, running);
+                    // What the delete signed is lost with its record. A purge asked for since then
+                    // shows that its window was over.
+                    let lost = until.is_none() && entry.core.is_none();
+                    let asked = (self.entries.elapsed).filter(|(purge, _)| *purge > entry.seq);
+                    running = Some(until.or(asked.filter(|_| lost).and_then(|(_, at)| at)));
+                }
+                Some(_) => running = None,
+                None => {}
+            }
+        }
+        running
+    }
+
+    /// The deadline that the delete at `entry` left, over the one that was `running`.
+    ///
+    /// The index may have taken any try of it that has no answer, up to the one it answered, so the
+    /// latest of them counts. An older index that took the delete again answers as to a retry, and the
+    /// window then runs from when the server had it first.
+    fn deadline(
+        &self,
+        owner: &OwnerId,
+        entry: &Entry,
+        running: Option<Option<Timestamp>>,
+    ) -> Option<Timestamp> {
+        let of = |entry: &Entry| {
+            let signed = entry.state.and_then(|(_, signed)| signed);
+            let (Some(terms), Some(at)) = (&entry.terms, entry.at) else {
+                return signed;
+            };
+            let asked = entry.asked.map(|asked| deadline(at, asked));
+            terms.deadline(owner, self.made_by(), running, asked, at)
+        };
+        let tries: Vec<&Entry> = (self.entries.of[&entry.key].iter())
+            .map(|at| &self.entries.held[*at])
+            .collect();
+        let (before, after) = tries.split_at(tries.partition_point(|it| it.seq < entry.seq));
+        let open = |it: &&&Entry| it.answer.is_none();
+        let before = before.iter().rev().take_while(open);
+        let first = after.iter().position(|it| it.answer.is_some());
+        let after = &after[..first.map_or(after.len(), |first| first + 1)];
+        (before.chain(after)).fold(of(entry), |until, again| later(until, of(again)))
+    }
+
+    /// `floor`, or a later one where a write that the ledger leaves open as well would have left it.
+    ///
+    /// Of two writes on one head, neither answered, the first is followed, and either may be the one
+    /// the index took. The photo must not be purged earlier than the live row's may be.
+    fn unless_another(&self, owner: &OwnerId, mut floor: Option<Timestamp>) -> Option<Timestamp> {
+        let answered = |entry: &Entry| {
+            let of = &self.entries.of[&entry.key];
+            of.iter().any(|at| self.entries.held[*at].answer.is_some())
+        };
+        let open = self
+            .below
+            .iter()
+            .take_while(|entry| !answered(entry))
+            .count();
+        for at in 1..=open.min(self.below.len() - 1) {
+            let head = self.below[at].key;
+            let others = self.entries.held.iter().filter(|other| {
+                let prior = other
+                    .core
+                    .as_ref()
+                    .and_then(|core| core.prior_provenance_hash);
+                prior == Some(head)
+                    && other.linked
+                    && other.upload.is_none()
+                    && other.seq >= self.since
+                    && !self.ancestry.contains(&other.key)
+                    && !answered(other)
+            });
+            for other in others {
+                let running = self.window(owner, at);
+                floor = later(
+                    floor,
+                    match other.state {
+                        Some((AssetState::Tombstoned, _)) => self.deadline(owner, other, running),
+                        Some(_) => None,
+                        None => running.flatten(),
+                    },
+                );
+            }
+        }
+        floor
     }
 
     /// The original and the metadata blob the row names.
@@ -590,6 +713,11 @@ impl<'a> Decided<'a> {
         let since = numbers.iter().filter(|(seq, _)| *seq >= self.since);
         since.map(|(_, number)| *number).max()
     }
+}
+
+/// The later of two ends of a window, `None` being never.
+fn later(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
+    a.zip(b).map(|(a, b)| a.max(b))
 }
 
 #[cfg(test)]

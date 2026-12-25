@@ -62,6 +62,7 @@ impl AdopterFixture {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&ik);
@@ -144,6 +145,8 @@ fn browser_sealed_drop_adopts_and_verifies() {
         key_mode: KeyMode::Wrapped,
         wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(hash_bytes(b"the adopter's freshly authored sidecar")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: f.user_id,

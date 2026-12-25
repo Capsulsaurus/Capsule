@@ -106,7 +106,8 @@ pub enum ShareCommandError {
     /// `--expires-at` is not after now, so the link would never open.
     #[error("expiry {0} is not in the future")]
     ExpiryNotInFuture(String),
-    /// The revoke argument is not 32 lowercase hex characters.
+    /// The revoke argument is not 32 lowercase hex characters. It is kept without what follows a
+    /// `#`: a whole link typed here has its secret there.
     #[error("{0:?} is not a share link's opaque id")]
     InvalidOpaqueId(String),
     /// The scope covers no asset outside trash.
@@ -189,7 +190,7 @@ pub fn validate_opaque_id(raw: &str) -> Result<String, ShareCommandError> {
     if well_formed {
         Ok(id.to_owned())
     } else {
-        Err(ShareCommandError::InvalidOpaqueId(raw.to_owned()))
+        Err(ShareCommandError::InvalidOpaqueId(without_fragment(raw)))
     }
 }
 
@@ -303,13 +304,21 @@ async fn create_with(
     Ok(issued)
 }
 
+/// What was typed for an opaque id, without the secret of a whole link typed instead.
+pub(crate) fn without_fragment(typed: &str) -> String {
+    typed
+        .split_once('#')
+        .map_or(typed, |(link, _)| link)
+        .to_owned()
+}
+
 /// `capsule share revoke`: stop the link `opaque_id` from opening.
 ///
 /// # Errors
 ///
 /// [`ShareCommandError::InvalidOpaqueId`] before any request, else what the session or the
 /// server answered.
-#[instrument(skip(store))]
+#[instrument(skip_all)]
 pub async fn revoke(
     remote: &RemoteConfig,
     store: &SessionStore,

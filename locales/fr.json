@@ -9729,6 +9729,16 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
+  "error.auth.account_id_used": {
+    "message": "Ce serveur a déjà utilisé l'identifiant de compte de cette bibliothèque et ne peut donc pas l'adopter. Votre bibliothèque est inchangée.",
+    "origin": "machine",
+    "source": "9bfbb583f1ae6c4b"
+  },
+  "error.auth.account_in_use": {
+    "message": "Ce compte est déjà utilisé et ne peut donc pas reprendre l'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque.",
+    "origin": "machine",
+    "source": "ddaee9654a103444"
+  },
   "error.auth.at_capacity": {
     "message": "Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.",
     "origin": "machine",
@@ -9854,6 +9864,11 @@
     "origin": "machine",
     "source": "a2e392733185782a"
   },
+  "error.auth.registration_proof_invalid": {
+    "message": "Cet appareil n'a pas pu prouver qu'il détient la clé du nouveau compte. Vérifiez l'adresse du serveur et réessayez.",
+    "origin": "machine",
+    "source": "404ca32e93d2b91c"
+  },
   "error.auth.revoke_proof_invalid": {
     "message": "Votre identité n'a pas pu être confirmée. Aucune session n'a été déconnectée.",
     "origin": "machine",
@@ -9944,6 +9959,11 @@
     "origin": "machine",
     "source": "edc3480b6a7b9257"
   },
+  "error.directory.account_ended": {
+    "message": "Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter.",
+    "origin": "machine",
+    "source": "1021b755f0b6ab3c"
+  },
   "error.directory.identity_mismatch": {
     "message": "Cette liste d'appareils est signée par une autre clé de compte.",
     "origin": "machine",
@@ -9958,6 +9978,11 @@
     "message": "Ce compte n'a pas encore publié de liste d'appareils.",
     "origin": "machine",
     "source": "f12bd7a12ea0468d"
+  },
+  "error.directory.recovery_mismatch": {
+    "message": "Cet appareil n'a pas la clé de récupération actuelle de votre compte. Synchronisez-le et réessayez.",
+    "origin": "machine",
+    "source": "64657ba889d4f903"
   },
   "error.directory.unavailable": {
     "message": "Capsule n'a pas pu accéder à la liste d'appareils. Veuillez réessayer.",
@@ -10089,6 +10114,11 @@
     "origin": "machine",
     "source": "2868a7c413a1567d"
   },
+  "error.escrow.generation_conflict": {
+    "message": "Votre sauvegarde de récupération a été modifiée sur un autre appareil. Actualisez et réessayez.",
+    "origin": "machine",
+    "source": "90e640da64a45eca"
+  },
   "error.escrow.identity_not_stored": {
     "message": "La sauvegarde de récupération de ce compte ne contient pas sa clé d'identité : cet appareil ne peut donc pas être récupéré en tant que même compte. Configurez à nouveau la récupération depuis un appareil où la bibliothèque de ce compte s'ouvre encore, puis effectuez la récupération avec le nouveau secret de récupération.",
     "origin": "machine",
@@ -10103,6 +10133,11 @@
     "message": "Aucune sauvegarde de récupération n'est enregistrée pour ce compte.",
     "origin": "machine",
     "source": "abae4c0906f8a411"
+  },
+  "error.escrow.proof_invalid": {
+    "message": "Cet appareil n'a pas pu prouver qu'il peut modifier votre sauvegarde de récupération.",
+    "origin": "machine",
+    "source": "c2fa6a9f8461f259"
   },
   "error.escrow.unavailable": {
     "message": "Capsule n'a pas pu accéder à la sauvegarde de récupération. Veuillez réessayer.",
@@ -10213,6 +10248,16 @@
     "message": "Votre compte est suspendu. Vous ne pouvez ni téléverser ni partager tant qu'il n'est pas rétabli.",
     "origin": "machine",
     "source": "54d9310c671c2b06"
+  },
+  "error.moderation.block_list_full": {
+    "message": "Vous bloquez déjà autant de personnes que ce serveur le permet. Débloquez d'abord quelqu'un.",
+    "origin": "machine",
+    "source": "0fb3198deacd7d70"
+  },
+  "error.moderation.member_blocked": {
+    "message": "Vous ne pouvez pas partager avec cette personne, car l'un de vous a bloqué l'autre.",
+    "origin": "machine",
+    "source": "f0c4fccd64e4f5af"
   },
   "error.moderation.report_at_capacity": {
     "message": "Ce serveur gère trop de signalements en ce moment. Veuillez patienter et réessayer.",
@@ -10524,6 +10569,21 @@
     "origin": "machine",
     "source": "2fe0c2c608f9541a"
   },
+  "error.upload.handoff_closed": {
+    "message": "Cet appareil n’est plus celui qui importe cet élément.",
+    "origin": "machine",
+    "source": "0c5ee2e3dacd76b2"
+  },
+  "error.upload.handoff_invalid": {
+    "message": "Le transfert n’a pas pu être lu.",
+    "origin": "machine",
+    "source": "31af70fae6ddc8c3"
+  },
+  "error.upload.handoff_not_found": {
+    "message": "Ce transfert n’existe pas.",
+    "origin": "machine",
+    "source": "3febcbfca61dd6fd"
+  },
   "error.upload.invalid_action": {
     "message": "Cette modification utilise une action que l'album n'autorise pas.",
     "origin": "machine",
@@ -10784,6 +10844,26 @@
     "origin": "machine",
     "source": "b85cf0888f791b8d"
   },
+  "measure.length.feet": {
+    "message": "{value} pi",
+    "origin": "machine",
+    "source": "2ede10cb8f100e33"
+  },
+  "measure.length.kilometres": {
+    "message": "{value} km",
+    "origin": "machine",
+    "source": "49e9cbe00a486906"
+  },
+  "measure.length.metres": {
+    "message": "{value} m",
+    "origin": "machine",
+    "source": "ae5ce5501c63d5f2"
+  },
+  "measure.length.miles": {
+    "message": "{value} mi",
+    "origin": "machine",
+    "source": "1fbaf34f609a3656"
+  },
   "mfa.totp.code_label": {
     "message": "Code de vérification",
     "origin": "machine",
@@ -10928,6 +11008,31 @@
     "message": "Corbeille",
     "origin": "machine",
     "source": "c560122ac4706dcb"
+  },
+  "network.ask.not_now": {
+    "message": "Pas maintenant",
+    "origin": "machine",
+    "source": "a0e63d7c7125d29a"
+  },
+  "network.ask.title_data_saver": {
+    "message": "Importer alors que l’économiseur de données est activé ?",
+    "origin": "machine",
+    "source": "100af64e0259dca1"
+  },
+  "network.ask.title_metered": {
+    "message": "Importer avec les données mobiles ?",
+    "origin": "machine",
+    "source": "1f4a2676711d6684"
+  },
+  "network.ask.upload": {
+    "message": "Importer",
+    "origin": "machine",
+    "source": "865e89de78d94c74"
+  },
+  "network.ask.upload_body": {
+    "message": "{count, plural, one {# fichier, environ {size}.} many {# de fichiers, environ {size}.} other {# fichiers, environ {size}.}}",
+    "origin": "machine",
+    "source": "a8566574761708a5"
   },
   "no_data_available": {
     "message": "Aucune donnée disponible",

@@ -98,6 +98,13 @@ pub fn summary_lines(summary: &SyncSummary) -> Vec<Line<'static>> {
     if summary.dry_run {
         lines.push(Line::from("Dry run: nothing was persisted."));
     }
+    for warning in summary
+        .recovery
+        .iter()
+        .flat_map(crate::remote::RecoveryReport::warnings)
+    {
+        lines.push(Line::from(warning.fg(Color::Yellow)));
+    }
     if summary.resynced {
         lines.push(Line::from(
             "The server rebuilt this library's index; resynced from the start.".fg(Color::Yellow),

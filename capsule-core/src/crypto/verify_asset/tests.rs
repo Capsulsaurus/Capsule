@@ -48,6 +48,7 @@ impl Fixture {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&ik);
@@ -83,6 +84,8 @@ impl Fixture {
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             key_epoch: None,
+            sealed_epoch: None,
+            departed: None,
             // Present exactly on the metadata-bearing actions, so `structural_ok` (checked
             // before any signature) holds for every otherwise-valid fixture.
             metadata_blob_hash: action.binds_metadata_blob().then_some(Hash32([0x4D; 32])),
@@ -412,6 +415,7 @@ fn accept_valid_create_from_p256_device() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);
@@ -555,6 +559,7 @@ fn pending_when_amk_within_range_but_not_local() {
             revoked_at: None,
             unknown: Default::default(),
         }],
+        recovery: None,
         unknown: Default::default(),
     }
     .sign(&ik);

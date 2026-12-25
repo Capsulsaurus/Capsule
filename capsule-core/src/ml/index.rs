@@ -127,8 +127,8 @@ pub trait EmbeddingProvenance {
     /// The `(dim, metric)` of `task`'s vector space, or `None` if `task` stores no embeddings.
     fn embedding_spec(&self, task: TaskKind) -> Option<(EmbeddingDim, DistanceMetric)>;
 
-    /// The **current** canonical `(model_id, model_version)` for `task` — the table and partition
-    /// queries are answered from — or `None` if the task has no canonical model.
+    /// The **current** canonical `(model_id, model_version)` for `task`, which every new embedding
+    /// is made with, or `None` if the task has no canonical model.
     fn canonical_model(&self, task: TaskKind) -> Option<(ModelId, ModelVersion)>;
 
     /// The current partition table shape for `task`, if it stores embeddings.
@@ -146,19 +146,23 @@ pub trait EmbeddingProvenance {
 
 /// The store port the ML layer writes embeddings into and ranks them from.
 ///
-/// One table per `(task, model_id)`, partitioned by `(platform, model_version)`: a query answers
-/// from the **current** canonical model and version only, so a stale embedding (an older version
-/// or another lineage, left over after a model swap) is excluded
-/// structurally until [`regenerate_stale`](crate::ml::regenerate_stale) replaces it. The production
-/// implementor is the library catalog; an implementation must honour these laws:
+/// One table per `(task, model_id)`, partitioned by `(platform, model_version)`. One **generation**,
+/// a `(model_id, model_version)` pair, [answers](Self::answering_model) for each task and platform.
+/// A new release does not change which: the old generation answers until
+/// [`regenerate_stale`](crate::ml::regenerate_stale), which only a user starts, has covered every
+/// asset it covers and [cuts over](Self::cut_over). Two generations never answer one query. The
+/// production implementor is the library catalog; an implementation must honour these laws:
 ///
 /// - [`insert_embedding`](Self::insert_embedding) refuses what
 ///   [`EmbeddingProvenance::check_insert`] refuses and a vector whose length is not the declared
-///   dimension, and **replaces** any prior embedding for the same `(asset, task, platform)`;
-/// - [`knn`](Self::knn) returns hits nearest-first from the `platform` partition at the
-///   registry's current canonical `(model_id, model_version)` only;
+///   dimension, **replaces** any prior embedding of the same generation for the same `(asset,
+///   task, platform)`, and keeps the one of the answering generation beside it;
+/// - [`knn`](Self::knn) returns hits nearest-first from the `platform` partition of the answering
+///   generation only;
 /// - [`stale_embedding_assets`](Self::stale_embedding_assets) lists, sorted, the assets in the
-///   `platform` partition whose stored `(model_id, model_version)` is not the canonical pair.
+///   `platform` partition that have an embedding and none of the canonical pair;
+/// - [`cut_over`](Self::cut_over) is atomic, and does nothing while the answering generation covers
+///   an asset the canonical one does not.
 pub trait VectorIndex {
     /// Insert (or replace) one provenanced embedding.
     fn insert_embedding<P: EmbeddingProvenance>(
@@ -167,7 +171,26 @@ pub trait VectorIndex {
         e: EmbeddingInsert<'_>,
     ) -> Result<(), VectorIndexError>;
 
-    /// The `k` nearest neighbours of `query` in `task`'s current canonical `platform` partition.
+    /// The model whose vectors answer queries for `task` in the `platform` partition: the one a
+    /// query must be encoded with. `None` if the task has no canonical model.
+    fn answering_model<P: EmbeddingProvenance>(
+        &self,
+        registry: &P,
+        task: TaskKind,
+        platform: &str,
+    ) -> Result<Option<(ModelId, ModelVersion)>, VectorIndexError>;
+
+    /// Make the canonical generation the one that answers and drop the vectors it replaces, if it
+    /// covers every asset the answering one does. Says whether the canonical one answers now.
+    fn cut_over<P: EmbeddingProvenance>(
+        &self,
+        registry: &P,
+        task: TaskKind,
+        platform: &str,
+    ) -> Result<bool, VectorIndexError>;
+
+    /// The `k` nearest neighbours of `query`, which the [answering model](Self::answering_model)
+    /// encoded, in `task`'s `platform` partition.
     fn knn<P: EmbeddingProvenance>(
         &self,
         registry: &P,

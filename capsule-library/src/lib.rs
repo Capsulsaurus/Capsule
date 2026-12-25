@@ -16,6 +16,7 @@ pub mod ambient;
 mod bounded;
 pub mod db;
 pub mod exif;
+pub mod export;
 pub mod file_metadata;
 pub mod import;
 pub mod library;

@@ -17,9 +17,9 @@ and the diagnostics in the first section are what a bug report needs.
 <!-- pre-release-only -->
 
 No release has been published, so the version number does not tell builds apart. Everything is
-built from source, so report the commit you built from: `git rev-parse --short HEAD` in your
-checkout. The CLI has no version flag, and `capsule-server --version` prints only the crate version,
-which every build shares.
+built from source, so report the commit too: `capsule --version` prints it after the `+`.
+`capsule-server --version` prints only the crate version, which every build shares, so for the server
+give the output of `git rev-parse --short HEAD` in the checkout it was built from.
 
 ### Logs
 
@@ -39,7 +39,16 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
   writes `tui.log` to the CLI's cache directory, which `capsule status` prints as its Cache
   Directory. The file is overwritten each session, so copy it before you start the TUI again.
 - `--json` output is the most precise record of what a command did, because it reports each asset's
-  outcome. Attach it when a command reports failures.
+  outcome. Attach it when a command reports failures. The exit status and the last line of stderr
+  say what kind of failure it was ([](/reference/cli/#in-a-script)).
+
+`capsule status --library ~/Photos.capsule` says whether anything needs you: a sync that is overdue, a
+check of your recovery secret, storage that is filling up, a quarantine, or files that guests sent. It
+names the command that settles each one.
+
+`capsule diagnostics --ask-server` prints what the client sees of your connection, which uploads wait on
+it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
+names your server and no photo.
 
 **Redact before you share.** Remove passphrases, recovery secrets, tokens, keys, server addresses
 and personal file paths. Never paste a library passphrase or a recovery secret anywhere, including
@@ -96,12 +105,25 @@ was given. The server then refuses new uploads (`503 error.upload.unavailable`) 
 reads until it restarts. Check the disk and the kernel log and replace the disk if it is failing,
 then restart the server and run `capsule-server scrub`. Clients send the interrupted files again.
 
+### Find out what is wrong with a server
+
+`capsule-server doctor` runs every cheap check, changes nothing, and prints for each finding whether
+it heals by itself, who has to act, and the command to run. Its codes are explained in the
+[](/design/server/storage/failure-matrix/). Add `--deep` to read stored bytes back too.
+
 ### The index and the blob store disagree
 
 `capsule-server scrub` is a read-only integrity check, and it exits non-zero on any finding. After
 you restore a backup or lose the database, `capsule-server rebuild` compares the index with the
 owner ledgers. It changes nothing until you stop `serve` and run `capsule-server rebuild --apply`
 ([](/guides/self-hosting/#maintenance)).
+
+## Find out what is wrong with a library
+
+`capsule doctor --library PATH` checks the library's files, its sync, its quarantine and the account,
+repairs nothing, and prints the command that resolves each finding. With `--deep` it also hashes the
+originals, up to `--budget` bytes. Exit status 3 means that nothing was found but not everything
+could be checked.
 
 ## Imports and uploads
 
@@ -112,9 +134,21 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
   reports its asset verified, or use `import --move --push`, which deletes each source only after
   its asset is verified.
 - **Every upload fails with `error.upload.device_not_authorized`.** The library was never tied to your
-  account. `capsule auth escrow` does that, and only before the first import. If the library already
-  holds photos, create a new one, run `capsule auth escrow` on it, and import again
-  ([](/guides/user-guide/#set-up)).
+  account. `capsule auth escrow` does that ([](/guides/user-guide/#set-up)). A library that already holds
+  photos needs an account that holds nothing yet.
+- **A sync says that the recovery secret is about to change.** If you did not ask for that, someone has
+  a copy of one of your devices. Run `capsule auth recovery --library PATH --cancel` with your
+  current recovery secret, and set up a new account if you no longer have it.
+- **A command says the server's list of your devices is older than one this library has seen.** Either the
+  server was restored from an old backup, or it is showing you a device you removed. Ask who runs it. If it
+  was restored, run `capsule push` from the library you used last.
+- **Somebody's identity key changed since you compared their safety number.** They may have replaced their
+  keys, or somebody may be between you. Ask them outside Capsule, and compare the new number
+  ([](/guides/user-guide/#check-who-you-share-with)).
+- **The server no longer has your recovery backup.** Sign in again, then run
+  `capsule auth recovery --library PATH --restore`. It stores this library's copy.
+- **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
+  ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
   downloaded and extracted, and read what the importer cannot guarantee
   ([](/guides/google-photos-migration/#what-the-importer-cannot-guarantee)).

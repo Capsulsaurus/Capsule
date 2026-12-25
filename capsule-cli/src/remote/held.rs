@@ -16,19 +16,17 @@
 //! ([`ServerChains`]), so a lost upload queue or ledger, a reinstall that keeps the library, or a
 //! crash between signing and sending loses nothing.
 //!
-//! One stretch is never sent: a `trash-restore` that undoes a held `delete` whose window has
-//! closed. The server judges a restore by when it arrives, so it would apply the delete, refuse
-//! the restore and purge an asset the user restored in time. The pair is withheld instead
-//! ([`HoldReason::RestoreTooLate`]): the server keeps the asset live at the head it holds, and
-//! the library keeps every record. The chain is hash-linked, so nothing after the pair can be
-//! sent either: a later delete of the asset never reaches the server, which keeps it live, and
-//! only the library's own trash holds it.
+//! A held delete has no window running: the server starts it when the delete arrives, so a restore
+//! made after it is in time however long both were held, and goes in the same stretch. Only a
+//! restore that undoes a held `delete` which asks for no window is never sent
+//! ([`HoldReason::RestoreTooLate`]): the server would apply the delete and refuse the restore. It
+//! keeps the asset live at the head it holds, and the library keeps every record.
 //!
 //! Both rules are the SDK's, defined once for every client that sends a lifecycle record
 //! ([`capsule_sdk::albums::plan_delivery`]): the CLI and the FFI lane hold and withhold the
 //! same stretches. What this module adds is the CLI's reading of the library and the feed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::ProvenanceRecord;
@@ -72,8 +70,10 @@ pub(crate) struct ServerChains {
     /// head record its latest entry carries, or `None` for an entry that carries none (a purged
     /// asset, or a server that could not produce the record).
     heads: HashMap<Uuid, Option<Hash32>>,
-    /// The latest `changed_at` the drain saw, on the server's clock.
-    latest_changed_at: Option<jiff::Timestamp>,
+    /// When the server purges each asset in its trash, counted from its receipt of the delete.
+    deadlines: HashMap<Uuid, jiff::Timestamp>,
+    /// The assets it has purged.
+    purged: HashSet<Uuid>,
 }
 
 impl ServerChains {
@@ -92,13 +92,18 @@ impl ServerChains {
             // is the digest of exactly that encoding.
             let head = (!entry.manifest_cbor.is_empty()).then(|| hash_bytes(&entry.manifest_cbor));
             chains.heads.insert(asset_id, head);
-            if let Ok(at) = entry.changed_at.parse::<jiff::Timestamp>() {
-                chains.latest_changed_at = Some(chains.latest_changed_at.map_or(at, |t| t.max(at)));
+            chains.deadlines.remove(&asset_id);
+            chains.purged.remove(&asset_id);
+            if let Some(deadline) = entry.trash_deadline() {
+                chains.deadlines.insert(asset_id, deadline);
+            }
+            if entry.purged {
+                chains.purged.insert(asset_id);
             }
         }
         tracing::debug!(
             indexed = chains.heads.len(),
-            latest_changed_at = ?chains.latest_changed_at,
+            in_trash = chains.deadlines.len(),
             "held records: the server's chain heads read off the feed"
         );
         chains
@@ -117,10 +122,11 @@ impl ServerChains {
             .is_some_and(|head| self.head(asset_id) == Some(Some(head.record_hash())))
     }
 
-    /// The clock a held stretch is judged by: this device's, floored by the latest server
-    /// `changed_at` the drain saw ([`capsule_sdk::albums::judging_clock`]).
-    pub(crate) fn judging_clock(&self, now: jiff::Timestamp) -> jiff::Timestamp {
-        capsule_sdk::albums::judging_clock(now, self.latest_changed_at)
+    /// Whether the server takes no restore of `asset_id` any more at `now`: it purged the asset, or
+    /// the window it counts has closed. It has no window for a delete it was not sent.
+    pub(crate) fn past_restore(&self, asset_id: &Uuid, now: jiff::Timestamp) -> bool {
+        let deadline = self.deadlines.get(asset_id);
+        self.purged.contains(asset_id) || deadline.is_some_and(|deadline| now >= *deadline)
     }
 }
 

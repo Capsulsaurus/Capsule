@@ -6,48 +6,50 @@ status: 0
 --- stdout ---
 {
   "candidates": 4,
-  "files": 4,
-  "planned": 4,
-  "planned_bytes": 65,
-  "imported": 4,
+  "derivatives_decode_failed": 0,
+  "derivatives_deferred": 2,
   "duplicates": 0,
   "errors": 0,
-  "derivatives_deferred": 2,
-  "derivatives_decode_failed": 0,
+  "files": 4,
   "formats_deferred": 0,
+  "imported": 4,
   "outcomes": [
     {
+      "asset_id": "[ASSET_ID]",
+      "deferred_formats": 0,
+      "derivatives": "deferred",
+      "error": null,
       "path": "[SCRATCH]/source/clip.mp4",
-      "status": "imported",
-      "asset_id": "[ASSET_ID]",
-      "derivatives": "deferred",
-      "deferred_formats": 0,
-      "error": null
+      "status": "imported"
     },
     {
+      "asset_id": "[ASSET_ID]",
+      "deferred_formats": 0,
+      "derivatives": "not_applicable",
+      "error": null,
       "path": "[SCRATCH]/source/empty",
-      "status": "imported",
-      "asset_id": "[ASSET_ID]",
-      "derivatives": "not_applicable",
-      "deferred_formats": 0,
-      "error": null
+      "status": "imported"
     },
     {
-      "path": "[SCRATCH]/source/iphone.heic",
-      "status": "imported",
       "asset_id": "[ASSET_ID]",
+      "deferred_formats": 0,
       "derivatives": "deferred",
-      "deferred_formats": 0,
-      "error": null
+      "error": null,
+      "path": "[SCRATCH]/source/iphone.heic",
+      "status": "imported"
     },
     {
-      "path": "[SCRATCH]/source/scan.pdf",
-      "status": "imported",
       "asset_id": "[ASSET_ID]",
-      "derivatives": "not_applicable",
       "deferred_formats": 0,
-      "error": null
+      "derivatives": "not_applicable",
+      "error": null,
+      "path": "[SCRATCH]/source/scan.pdf",
+      "status": "imported"
     }
-  ]
+  ],
+  "planned": 4,
+  "planned_bytes": 65,
+  "schema": 1,
+  "sidecars_without_pair": 0
 }
 --- stderr ---

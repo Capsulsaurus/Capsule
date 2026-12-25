@@ -71,7 +71,7 @@ H4. The server answers `425` to a non-safe method that a proxy forwards with `Ea
 
 H5. Parallel bulk transfers use several connections where the platform allows it, and correctness does not depend on that.
 
-H6 (planned #1458). Each origin has an interactive and a bulk connection pool, so a queue of chunks never holds the connection that a login or a visible thumbnail waits for.
+H6. A queue of chunks never holds the connection that a login or a visible thumbnail waits for. Over HTTP/1.1 each request in flight has a connection of its own, so one pool per origin gives this. A transport that multiplexes needs an interactive and a bulk one.
 
 H7. Every response body is capped after content decoding, per operation, before a byte is parsed. A body past the cap is malformed and is not retried as it is: a feed page is asked for again with fewer entries. A streamed blob is held to the length its signed record lists instead.
 

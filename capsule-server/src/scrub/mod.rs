@@ -50,7 +50,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::attestation::{AttestationContext, ReceiptLog, fill};
 use crate::blob::{BlobStore, ContentAddress, Recheck};
 use crate::gc::References;
-use crate::index::AssetState;
+use crate::index::{AssetIndex, AssetState};
 use crate::ledger::manifest::ManifestFault;
 use crate::ledger::replay::{self, LedgerKeys, Resolution};
 use crate::ledger::{ChainFault, OwnerLedger};
@@ -387,6 +387,8 @@ pub struct ScrubContext {
     receipts: Option<(Arc<dyn ReceiptLog>, Option<AttestationContext>)>,
     /// The quota ledger, for check 8 (#1183). `None` skips the check.
     quotas: Option<Arc<dyn QuotaStore>>,
+    /// Whether the pass writes nothing at all.
+    read_only: bool,
 }
 
 impl ScrubContext {
@@ -408,7 +410,35 @@ impl ScrubContext {
             ledger: None,
             receipts: None,
             quotas: None,
+            read_only: false,
         }
+    }
+
+    /// The same checks, writing nothing: no blob is quarantined, no loss is recorded or cleared,
+    /// no receipt is appended, and a deep pass starts at the first blob and leaves the scrub's
+    /// own position where it is. For `capsule-server doctor`.
+    #[must_use]
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        if let Some((_, attestation)) = &mut self.receipts {
+            *attestation = None;
+        }
+        self
+    }
+
+    /// The index it compares.
+    pub(crate) fn index(&self) -> &dyn AssetIndex {
+        self.references.index().as_ref()
+    }
+
+    /// The store it compares.
+    pub(crate) fn blobs(&self) -> &dyn BlobStore {
+        self.blobs.as_ref()
+    }
+
+    /// Where the deep pass stopped.
+    pub(crate) fn positions(&self) -> &dyn ScrubPositions {
+        self.positions.as_ref()
     }
 
     /// Also run check 6 over `ledger`, verifying under `keys`.
@@ -452,7 +482,8 @@ impl ScrubContext {
 /// It writes only this: a deep pass quarantines a blob whose bytes are not its address's and records
 /// where it stopped; a blob that an asset names and the store lacks is recorded as lost, and as
 /// repaired once it is back; and with the attestation key, a receipt the owner ledger lacks is
-/// appended to it, after which the database drops its copy. No asset row changes.
+/// appended to it, after which the database drops its copy. No asset row changes. A
+/// [`read_only`](ScrubContext::read_only) context writes none of it.
 ///
 /// # Errors
 ///
@@ -593,8 +624,9 @@ async fn rows_resolve_to_blobs(
 /// # What is compared, and what is not
 ///
 /// Every fact the index mirrors and can therefore drift from: the asset and album the manifest
-/// names, the suite and protocol it was written under, the epoch, the retention floor, and the
-/// addresses the manifest commits to for the blobs the index points at. `client_version` and
+/// names, the suite and protocol it was written under, the epoch, and the
+/// addresses the manifest commits to for the blobs the index points at. The retention deadline is
+/// counted from the receipt, so it is compared by a dry-run rebuild, which has the ledger. `client_version` and
 /// `plaintext_size` are *in* the manifest and mirrored **nowhere**, so there is nothing to
 /// compare them against — the maintenance doc lists them and this says plainly that it does not
 /// check them rather than pretending to.
@@ -783,11 +815,8 @@ fn compare(
         row.amk_version.to_string(),
         core.amk_version.0.to_string(),
     );
-    mismatch(
-        "retention_until",
-        row.retention_until.map_or_default(|at| at.to_string()),
-        core.retention_until.clone().unwrap_or_default(),
-    );
+    // Not the retention deadline: it is counted from the receipt, which the manifest does not hold.
+    // The ledger does, and a dry-run rebuild compares the two.
 
     // The addresses the manifest commits to, against the ones the index points at. Only where
     // the manifest carries them: the presence-by-action rule is core's, and an absent optional
@@ -818,6 +847,9 @@ async fn record_missing(
     context: &ScrubContext,
     address: &ContentAddress,
 ) -> Result<(), StoreError> {
+    if context.read_only {
+        return Ok(());
+    }
     let index = context.references.index().as_ref();
     crate::loss::missing(index, context.blobs.as_ref(), address, context.clock.now()).await?;
     Ok(())
@@ -845,10 +877,14 @@ async fn losses_are_open(
         {
             // Every write to an address hashed the bytes first, except an operator's, and the
             // deep pass reads those like any other.
-            crate::loss::repaired(index.as_ref(), address, context.clock.now()).await?;
+            if !context.read_only {
+                crate::loss::repaired(index.as_ref(), address, context.clock.now()).await?;
+            }
         } else if index.reference_count(address).await? == 0 {
-            index.forget_loss(address).await?;
-            tracing::info!(%address, "no asset names a lost blob any more; its record is dropped");
+            if !context.read_only {
+                index.forget_loss(address).await?;
+                tracing::info!(%address, "no asset names a lost blob any more; its record is dropped");
+            }
         } else {
             report.findings.push(Finding::BlobLost {
                 address: address.clone(),
@@ -870,6 +906,7 @@ async fn blobs_are_referenced(
     let now = context.clock.now();
     let position = match depth {
         Depth::Structural => None,
+        Depth::Deep { .. } if context.read_only => None,
         Depth::Deep { .. } => Some(context.positions.read().await?.unwrap_or(DeepPosition {
             after: None,
             round_started: now,
@@ -925,6 +962,8 @@ async fn blobs_are_referenced(
             );
         }
         read_again(context, position, budget.max(due), report).await?;
+    } else if let Depth::Deep { budget } = depth {
+        read_from_the_first(context, budget, report).await?;
     }
     Ok(())
 }
@@ -970,20 +1009,14 @@ async fn read_again(
                 break 'pass;
             }
             let now = context.clock.now();
-            match crate::loss::recheck(index, context.blobs.as_ref(), &entry.address, now).await? {
-                Recheck::Intact { .. } => {}
-                Recheck::Corrupt { found, .. } => report.findings.push(Finding::ByteMismatch {
-                    address: entry.address.clone(),
-                    found,
-                }),
-                Recheck::Unreadable { detail } => report.findings.push(Finding::BlobUnreadable {
-                    address: entry.address.clone(),
-                    detail,
-                }),
+            let found =
+                crate::loss::recheck(index, context.blobs.as_ref(), &entry.address, now).await?;
+            if found == Recheck::Absent {
                 // It went while the pass ran. The next pass over the rows says whether a row
                 // still names it.
-                Recheck::Absent => continue,
+                continue;
             }
+            report.findings.extend(damage(&entry.address, found));
             blobs += 1;
             report.bytes_hashed = report.bytes_hashed.saturating_add(entry.size);
             position.after = Some(entry.address.clone());
@@ -1011,6 +1044,50 @@ async fn read_again(
         "a deep pass finished"
     );
     Ok(())
+}
+
+/// Check 3 of a pass that writes nothing: read blobs from the first until `budget` bytes are read
+/// or every blob has been.
+async fn read_from_the_first(
+    context: &ScrubContext,
+    budget: u64,
+    report: &mut ScrubReport,
+) -> Result<(), StoreError> {
+    let mut after = None;
+    loop {
+        let page = context
+            .blobs
+            .enumerate(after.as_ref(), 256)
+            .await
+            .map_err(blob_failure)?;
+        for entry in &page.entries {
+            if report.bytes_hashed.saturating_add(entry.size) > budget {
+                report.budget_exhausted = true;
+                return Ok(());
+            }
+            let found = context
+                .blobs
+                .examine(&entry.address)
+                .await
+                .map_err(blob_failure)?;
+            report.findings.extend(damage(&entry.address, found));
+            report.bytes_hashed = report.bytes_hashed.saturating_add(entry.size);
+        }
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return Ok(()),
+        }
+    }
+}
+
+/// What a blob's re-hash says is wrong with it, if anything.
+fn damage(address: &ContentAddress, found: Recheck) -> Option<Finding> {
+    let address = address.clone();
+    match found {
+        Recheck::Intact { .. } | Recheck::Absent => None,
+        Recheck::Corrupt { found, .. } => Some(Finding::ByteMismatch { address, found }),
+        Recheck::Unreadable { detail } => Some(Finding::BlobUnreadable { address, detail }),
+    }
 }
 
 /// Check 6: every owner ledger verifies, and every write it records has its row.

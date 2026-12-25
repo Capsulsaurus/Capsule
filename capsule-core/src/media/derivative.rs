@@ -38,16 +38,15 @@
 //!
 //! | Build | Tiers | Formats |
 //! | --- | --- | --- |
-//! | `media-linked-codecs` (the CLI) | thumbnail, preview | **lossy** JXL (libjxl), AVIF (gamut) |
-//! | `media` alone (mobile FFI, cross targets) | thumbnail | AVIF (gamut) |
+//! | `media-linked-codecs` (the CLI) | thumbnail, preview at source resolution | **lossy** JXL (libjxl), AVIF (gamut) |
+//! | `media` alone (mobile FFI, cross targets) | thumbnail, preview at 3072 px | AVIF (gamut) |
 //!
 //! The AVIF encoder is gamut's pure-Rust AV1 intra encoder, so every `media` build writes the
 //! AVIF variant at the tier's quality. The only JPEG XL encoder `rawshift-image` has is libjxl,
 //! a C++ build, so without the feature the JXL master is not written at all and is recorded as a
-//! deferral until upstream has a pure-Rust JXL encoder (visualcommons/rawshift#80). The preview
-//! tier stays with the linked build: it encodes at source resolution, which a phone pays for in
-//! a slow pure-Rust AV1 encode of every original, and its master format is the JXL that build
-//! alone writes.
+//! deferral until upstream has a pure-Rust JXL encoder (visualcommons/rawshift#80). That build's
+//! preview is held to 3072 px on its long edge, because a phone would pay for a source-resolution
+//! AV1 encode of every original, and no phone's screen shows more before it zooms.
 //!
 //! WebP — the table's last-resort delivery variant — is **not enabled in either build**:
 //! `rawshift-image`'s WebP is now pure-Rust gamut, but turning it on is its own change. Each
@@ -88,22 +87,14 @@ use crate::lqip::RgbaImage;
 pub enum DerivativeTier {
     /// Grid display: long edge capped at 256 px, q=50.
     Thumbnail,
-    /// Lightbox / single-asset view: source resolution, q=70. **Generated only under
-    /// `media-linked-codecs`** — its master format is JXL, which only libjxl writes, and a
-    /// source-resolution pure-Rust AV1 encode of every original is too costly for the mobile
-    /// builds that lack it (see the module docs).
+    /// Lightbox / single-asset view, q=70: at source resolution where the JXL master is encoded
+    /// (`media-linked-codecs`), and at [`max_long_edge`](Self::max_long_edge) in the app build.
     Preview,
 }
 
 impl DerivativeTier {
-    /// The tiers this build actually generates: both with the JXL master codec linked
-    /// (`media-linked-codecs`), the thumbnail alone without it.
-    #[cfg(feature = "media-linked-codecs")]
+    /// The tiers every build generates.
     pub const GENERATED: &'static [Self] = &[Self::Thumbnail, Self::Preview];
-    /// The tiers this build actually generates: both with the JXL master codec linked
-    /// (`media-linked-codecs`), the thumbnail alone without it.
-    #[cfg(not(feature = "media-linked-codecs"))]
-    pub const GENERATED: &'static [Self] = &[Self::Thumbnail];
 
     /// The provenance role this tier records.
     pub const fn role(self) -> DerivativeRole {
@@ -123,12 +114,14 @@ impl DerivativeTier {
         }
     }
 
-    /// Long-edge cap in pixels, or `None` to keep the source resolution. The 1080p cap in the
-    /// tier table governs the *video* preview transcode, not the still preview.
+    /// Long-edge cap in pixels, or `None` to keep the source resolution, as a preview does where
+    /// the JXL master is linked. The 1080p cap in the tier table governs the *video* preview
+    /// transcode, not the still preview.
     pub const fn max_long_edge(self) -> Option<u32> {
         match self {
             Self::Thumbnail => Some(THUMBNAIL_LONG_EDGE),
-            Self::Preview => None,
+            Self::Preview if cfg!(feature = "media-linked-codecs") => None,
+            Self::Preview => Some(3072),
         }
     }
 
@@ -509,6 +502,21 @@ pub fn generate_still_derivatives(
         "media: still derivatives generated"
     );
     Ok(out)
+}
+
+/// A thumbnail of `decoded` to show on this device until the signed derivatives exist: the
+/// thumbnail tier as AVIF, which every build encodes. Unsigned and unencrypted, so it is never
+/// stored as a derivative and never leaves the device.
+///
+/// # Errors
+///
+/// [`MediaError::Encode`] or [`MediaError::DecoderPanic`] when the encoder refuses the frame.
+pub fn provisional_thumbnail(decoded: &DecodedImage) -> Result<Vec<u8>, MediaError> {
+    let (tier, format) = (DerivativeTier::Thumbnail, DerivativeFormat::Avif);
+    super::decode::guarded("provisional thumbnail", || {
+        let cap = tier.max_long_edge().unwrap_or(u32::MAX);
+        encode(&downscale_rgba8(&decoded.image, cap), format, tier)
+    })
 }
 
 /// Encode a tier-sized RGBA8 frame to `format`.

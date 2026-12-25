@@ -117,9 +117,9 @@ const CLIENT: &[Row<5>] = &[
         cells: &[
             "User IK",
             "Core",
-            "IK. Version floor in peering only",
-            "IK anchor, version advance",
-            "Built in part",
+            "IK, or a rotation the pinned recovery key signed. Version floor kept across restarts",
+            "IK anchor, version advance of at most 65,536",
+            "Built",
         ],
     },
     Row {
@@ -232,36 +232,94 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "Registration proof",
-        kinds: &[],
+        object: "Hand-off registration and withdrawal",
+        kinds: &[
+            SignedKind::HandOffRegistration,
+            SignedKind::HandOffWithdrawal,
+        ],
         cells: &[
-            "User IK",
+            "The origin device, which it names",
+            "The statement",
             "",
-            "",
-            "Proof of possession",
-            "Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)",
+            "The named device in the account's directory, unrevoked",
+            "Built",
         ],
     },
     Row {
-        object: "Identity rotation, recovery-key change",
-        kinds: &[],
+        object: "Hand-off start",
+        kinds: &[SignedKind::HandOffStart],
         cells: &[
-            "Recovery key, or IK with a lock",
-            "[](/design/cryptography/keys/#identity-rotation)",
-            "Pinned recovery key",
-            "Pinned recovery key",
-            "Planned [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)",
+            "The courier device, which it names",
+            "The statement",
+            "",
+            "The named device in the account's directory, unrevoked, as registered",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Registration proof",
+        kinds: &[SignedKind::Registration],
+        cells: &[
+            "User IK",
+            "The address and the server's published id",
+            "",
+            "Proof of possession, before the account is created",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Identity rotation",
+        kinds: &[SignedKind::IdentityRotation],
+        cells: &[
+            "Recovery key in force",
+            "The account, both identity keys and the directory version that first carries the change",
+            "",
+            "Server, and every reader that pinned the recovery key",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Recovery-key change",
+        kinds: &[SignedKind::RecoveryKeyChange],
+        cells: &[
+            "Recovery key in force",
+            "The account, both recovery keys and the directory version that first carries the change",
+            "",
+            "Every reader that pinned the recovery key",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Escrow write",
+        kinds: &[SignedKind::EscrowWrite],
+        cells: &[
+            "Root slot: the new recovery key, and the one in force or the User IK. Album slot: a device",
+            "The account, the slot, the blob's hash and the generation; for the root slot the recovery key and which key authorizes",
+            "",
+            "Server, and the device that recovers",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Account id change",
+        kinds: &[SignedKind::AccountId],
+        cells: &[
+            "User IK",
+            "The account's present id, the id asked for and the server's published id",
+            "",
+            "Server, for an account that holds nothing, once",
+            "Built",
         ],
     },
     Row {
         object: "Account revocation certificate",
-        kinds: &[],
+        kinds: &[SignedKind::AccountRevocation],
         cells: &[
             "User IK",
-            "",
-            "",
-            "",
-            "Planned [#1584](https://github.com/Capsulsaurus/Capsule/issues/1584)",
+            "The account and the time",
+            "The key pinned for the account",
+            "IK anchor, once",
+            "Built",
         ],
     },
     Row {
@@ -276,47 +334,25 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "Sponsorship grant and release",
-        kinds: &[],
-        cells: &[
-            "Sponsor IK",
-            ":rule[design/protocol/identity/sponsored-accounts#I2]",
-            "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
-        ],
-    },
-    Row {
         object: "Sponsorship record",
-        kinds: &[],
+        kinds: &[SignedKind::SponsorshipRecord],
         cells: &[
             "Sponsor IK",
             ":rule[design/protocol/identity/sponsored-accounts#F8]",
+            "The chain it has",
             "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+            "Records only",
         ],
     },
     Row {
-        object: "Graduation request",
-        kinds: &[],
+        object: "Release request",
+        kinds: &[SignedKind::ReleaseRequest],
         cells: &[
             "New IK and device key",
             ":rule[design/protocol/identity/sponsored-accounts#F4]",
+            "The hash the release names",
             "",
-            "",
-            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
-        ],
-    },
-    Row {
-        object: "Escrow write",
-        kinds: &[],
-        cells: &[
-            "Account",
-            "With a generation",
-            "",
-            "Generation and time lock",
-            "Planned [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)",
+            "Records only",
         ],
     },
     Row {
@@ -433,13 +469,13 @@ const SERVER: &[Row<4>] = &[
         ],
     },
     Row {
-        object: "Moderation record",
-        kinds: &[],
+        object: "Moderation entry",
+        kinds: &[SignedKind::ModerationEntry],
         cells: &[
-            "Server",
-            "",
-            "",
-            "Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)",
+            "Server attestation key, hybrid",
+            "The entry: account, number, the entry before it, action, assets, reason and time",
+            "Client, against the entries it kept",
+            "Built",
         ],
     },
     Row {
@@ -525,10 +561,12 @@ fn faults(rows: &[SignedKind], signed: &BTreeSet<String>) -> Vec<String> {
     faults
 }
 
-/// The names of the kinds `source` passes to a `sign` or `sign_token` call.
+/// The names of the kinds `source` passes to a `sign` or `sign_token` call, or gives a statement
+/// as its `KIND`, which one generic call signs.
 fn kinds_signed(source: &str) -> Result<Vec<String>> {
-    let call = Regex::new(r"\bsign(?:_token)?\(\s*(?:\w+::)*SignedKind::(\w+)")
-        .context("the pattern compiles")?;
+    let call =
+        Regex::new(r"(?:\bsign(?:_token)?\(\s*|\bKIND: SignedKind = )(?:\w+::)*SignedKind::(\w+)")
+            .context("the pattern compiles")?;
     Ok(call
         .captures_iter(source)
         .map(|found| found[1].to_string())

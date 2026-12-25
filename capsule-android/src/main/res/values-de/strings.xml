@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule konnte diese Anfrage zur Album-Aktualisierung nicht lesen.</string>
     <string name="error_album_upgrade_not_found">Dieses Album gehört nicht dir oder existiert nicht.</string>
     <string name="error_album_upgrade_proposer">Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.</string>
+    <string name="error_auth_account_id_used">Dieser Server hat die Konto-ID dieser Bibliothek bereits verwendet und kann sie daher nicht übernehmen. Deine Bibliothek ist unverändert.</string>
+    <string name="error_auth_account_in_use">Dieses Konto wird bereits verwendet und kann die ID deiner Bibliothek daher nicht übernehmen. Erstelle ein neues Konto für diese Bibliothek.</string>
     <string name="error_auth_at_capacity">Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.</string>
     <string name="error_auth_credential_stale">Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.</string>
     <string name="error_auth_current_password_invalid">Das ist nicht dein aktuelles Passwort.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Zu viele Versuche. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_auth_registration_at_capacity">Dieser Server verarbeitet gerade zu viele Registrierungen. Bitte versuche es in Kürze erneut.</string>
     <string name="error_auth_registration_invalid">Diese E-Mail-Adresse oder dieses Passwort kann nicht verwendet werden. Passwörter müssen mindestens 12 Zeichen lang sein.</string>
+    <string name="error_auth_registration_proof_invalid">Dieses Gerät konnte nicht nachweisen, dass es den Schlüssel des neuen Kontos besitzt. Prüfe die Serveradresse und versuche es erneut.</string>
     <string name="error_auth_revoke_proof_invalid">Deine Identität konnte nicht bestätigt werden. Es wurde nichts abgemeldet.</string>
     <string name="error_auth_revoke_proof_required">Bestätige mit deinem Kontoschlüssel, um dich von allen Geräten abzumelden.</string>
     <string name="error_auth_session_expired">Deine Sitzung ist beendet. Bitte melde dich erneut an.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule konnte diese Bilddatei nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_client_unclassified">Etwas ist schiefgelaufen.</string>
     <string name="error_client_unexpected">Bei Capsule ist ein unerwartetes Problem aufgetreten.</string>
+    <string name="error_directory_account_ended">Der Inhaber hat dieses Konto beendet. Es kann nichts Neues mehr hinzufügen.</string>
     <string name="error_directory_identity_mismatch">Diese Geräteliste ist mit einem anderen Kontoschlüssel signiert.</string>
     <string name="error_directory_malformed">Die Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_not_published">Dieses Konto hat noch keine Geräteliste veröffentlicht.</string>
+    <string name="error_directory_recovery_mismatch">Dieses Gerät hat nicht den aktuellen Wiederherstellungsschlüssel deines Kontos. Synchronisiere es und versuche es erneut.</string>
     <string name="error_directory_unavailable">Capsule konnte die Geräteliste nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_directory_unsupported_media_type">Diese Geräteliste konnte nicht gelesen werden.</string>
     <string name="error_directory_untrusted_signature">Die Geräteliste dieses Kontos ist nicht mit dem Kontoschlüssel signiert, dem dieses Gerät vertraut.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Zu viele Versuche, ein Gerät hinzuzufügen. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_enrollment_relay_malformed">Die Anfrage zum Hinzufügen eines Geräts konnte nicht gelesen werden.</string>
     <string name="error_escrow_album_keys_full">Im Wiederherstellungs-Backup dieses Kontos ist kein Platz für die Schlüssel eines weiteren Albums.</string>
+    <string name="error_escrow_generation_conflict">Deine Wiederherstellungssicherung wurde auf einem anderen Gerät geändert. Aktualisiere und versuche es erneut.</string>
     <string name="error_escrow_identity_not_stored">Das Wiederherstellungs-Backup dieses Kontos enthält nicht dessen Identitätsschlüssel, daher kann dieses Gerät nicht als dasselbe Konto wiederhergestellt werden. Richte die Wiederherstellung auf einem Gerät neu ein, auf dem sich die Mediathek dieses Kontos noch öffnen lässt, und stelle dann mit dem neuen Wiederherstellungsgeheimnis wieder her.</string>
     <string name="error_escrow_malformed">Das Wiederherstellungs-Backup konnte nicht gespeichert werden.</string>
     <string name="error_escrow_not_stored">Für dieses Konto ist kein Wiederherstellungs-Backup gespeichert.</string>
+    <string name="error_escrow_proof_invalid">Dieses Gerät konnte nicht nachweisen, dass es deine Wiederherstellungssicherung ändern darf.</string>
     <string name="error_escrow_unavailable">Capsule konnte das Wiederherstellungs-Backup nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_federation_album_not_found">Dieses Album wurde nicht gefunden.</string>
     <string name="error_federation_audience_mismatch">Diese Zugriffsberechtigung gilt für ein anderes Album.</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Du hast die maximale Anzahl geteilter Alben von anderen Servern erreicht, denen du folgen kannst. Entferne eines, um ein weiteres hinzuzufügen.</string>
     <string name="error_federation_unavailable">Capsule konnte die Föderationsdaten nicht erreichen. Bitte versuche es erneut.</string>
     <string name="error_moderation_account_suspended">Ihr Konto ist gesperrt. Sie können nichts hochladen oder teilen, bis es wiederhergestellt ist.</string>
+    <string name="error_moderation_block_list_full">Sie blockieren bereits so viele Personen, wie dieser Server erlaubt. Heben Sie zuerst eine Blockierung auf.</string>
+    <string name="error_moderation_member_blocked">Sie können mit dieser Person nichts teilen, weil einer von Ihnen den anderen blockiert hat.</string>
     <string name="error_moderation_report_at_capacity">Dieser Server verarbeitet gerade zu viele Meldungen. Bitte warten Sie und versuchen Sie es erneut.</string>
     <string name="error_moderation_report_malformed">Diese Meldung ist ungültig.</string>
     <string name="error_moderation_report_rate_limited">Zu viele Meldungen von dieser Quelle. Bitte warten Sie und versuchen Sie es erneut.</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">Diese Datei überschreitet das Größenlimit des Servers.</string>
     <string name="error_upload_finalize_in_progress">Dieser Upload wird bereits abgeschlossen.</string>
     <string name="error_upload_forbidden">Sie haben keinen Zugriff auf diesen Upload.</string>
+    <string name="error_upload_handoff_closed">Dieses Gerät lädt dieses Element nicht mehr hoch.</string>
+    <string name="error_upload_handoff_invalid">Die Übergabe konnte nicht gelesen werden.</string>
+    <string name="error_upload_handoff_not_found">Diese Übergabe gibt es nicht.</string>
     <string name="error_upload_invalid_action">Diese Änderung verwendet eine Aktion, die das Album nicht zulässt.</string>
     <string name="error_upload_invalid_hash">Der für den Upload angegebene Inhalts-Hash ist ungültig.</string>
     <string name="error_upload_invalid_size">Die für den Upload angegebene Größe ist ungültig.</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">Objekte im Papierkorb werden nach 30 Tagen endgültig gelöscht.</string>
     <string name="library_trash_empty">Der Papierkorb ist leer</string>
     <string name="library_trash_empty_button">Papierkorb leeren</string>
+    <string name="measure_length_feet">%s ft</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Bestätigungscode</string>
     <string name="mfa_totp_confirm">Bestätigen</string>
     <string name="mfa_totp_invalid_code">Ungültiger Code. Bitte versuche es erneut.</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">Quellcode</string>
     <string name="nav_storage_usage">15 GB von 2 TB belegt</string>
     <string name="nav_trash">Papierkorb</string>
+    <string name="network_ask_not_now">Nicht jetzt</string>
+    <string name="network_ask_title_data_saver">Trotz Datensparmodus hochladen?</string>
+    <string name="network_ask_title_metered">Über mobile Daten hochladen?</string>
+    <string name="network_ask_upload">Hochladen</string>
     <string name="no_data_available">Keine Daten verfügbar</string>
     <string name="notification_channel_description">Erinnerungen zu deiner Mediathek, die deine Aufmerksamkeit erfordern, etwa eine Synchronisierung, die in Verzug geraten ist, oder eine fällige Wiederherstellungsprüfung.</string>
     <string name="notification_channel_name">Mediathek-Hinweise</string>
@@ -2361,6 +2381,10 @@
     <plurals name="drop_upload_button">
         <item quantity="one">%d Datei hochladen</item>
         <item quantity="other">%d Dateien hochladen</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d Datei, etwa %2$s.</item>
+        <item quantity="other">%1$d Dateien, etwa %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d Gast-Upload wartet auf deine Prüfung.</item>

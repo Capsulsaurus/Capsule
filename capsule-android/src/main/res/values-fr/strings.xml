@@ -1928,6 +1928,8 @@
     <string name="error_album_upgrade_malformed">Capsule n\'a pas pu lire cette demande de mise à niveau d\'album.</string>
     <string name="error_album_upgrade_not_found">Cet album ne vous appartient pas ou n\'existe pas.</string>
     <string name="error_album_upgrade_proposer">Seul un appareil administrateur de ce compte peut mettre à niveau un album.</string>
+    <string name="error_auth_account_id_used">Ce serveur a déjà utilisé l\'identifiant de compte de cette bibliothèque et ne peut donc pas l\'adopter. Votre bibliothèque est inchangée.</string>
+    <string name="error_auth_account_in_use">Ce compte est déjà utilisé et ne peut donc pas reprendre l\'identifiant de votre bibliothèque. Créez un nouveau compte pour cette bibliothèque.</string>
     <string name="error_auth_at_capacity">Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.</string>
     <string name="error_auth_credential_stale">Confirmez votre identité en vous reconnectant, puis réessayez.</string>
     <string name="error_auth_current_password_invalid">Ce n\'est pas votre mot de passe actuel.</string>
@@ -1953,6 +1955,7 @@
     <string name="error_auth_rate_limited">Trop de tentatives. Veuillez patienter et réessayer.</string>
     <string name="error_auth_registration_at_capacity">Ce serveur gère trop d\'inscriptions en ce moment. Veuillez réessayer sous peu.</string>
     <string name="error_auth_registration_invalid">Cette adresse e-mail ou ce mot de passe ne peut pas être utilisé. Les mots de passe doivent comporter au moins 12 caractères.</string>
+    <string name="error_auth_registration_proof_invalid">Cet appareil n\'a pas pu prouver qu\'il détient la clé du nouveau compte. Vérifiez l\'adresse du serveur et réessayez.</string>
     <string name="error_auth_revoke_proof_invalid">Votre identité n\'a pas pu être confirmée. Aucune session n\'a été déconnectée.</string>
     <string name="error_auth_revoke_proof_required">Confirmez avec la clé de votre compte pour vous déconnecter de tous les appareils.</string>
     <string name="error_auth_session_expired">Votre session a pris fin. Veuillez vous reconnecter.</string>
@@ -1971,9 +1974,11 @@
     <string name="error_blob_unavailable">Capsule n\'a pas pu accéder à ce fichier photo. Veuillez réessayer.</string>
     <string name="error_client_unclassified">Un problème est survenu.</string>
     <string name="error_client_unexpected">Capsule a rencontré un problème inattendu.</string>
+    <string name="error_directory_account_ended">Le propriétaire a mis fin à ce compte. Il ne peut plus rien ajouter.</string>
     <string name="error_directory_identity_mismatch">Cette liste d\'appareils est signée par une autre clé de compte.</string>
     <string name="error_directory_malformed">La liste des appareils n\'a pas pu être lue.</string>
     <string name="error_directory_not_published">Ce compte n\'a pas encore publié de liste d\'appareils.</string>
+    <string name="error_directory_recovery_mismatch">Cet appareil n\'a pas la clé de récupération actuelle de votre compte. Synchronisez-le et réessayez.</string>
     <string name="error_directory_unavailable">Capsule n\'a pas pu accéder à la liste d\'appareils. Veuillez réessayer.</string>
     <string name="error_directory_unsupported_media_type">Cette liste d\'appareils n\'a pas pu être lue.</string>
     <string name="error_directory_untrusted_signature">La liste d\'appareils de ce compte n\'est pas signée par la clé de compte à laquelle cet appareil fait confiance.</string>
@@ -2000,9 +2005,11 @@
     <string name="error_enrollment_rate_limited">Trop de tentatives d\'ajout d\'appareil. Veuillez patienter et réessayer.</string>
     <string name="error_enrollment_relay_malformed">La demande d\'ajout d\'appareil n\'a pas pu être lue.</string>
     <string name="error_escrow_album_keys_full">La sauvegarde de récupération de ce compte n\'a plus de place pour les clés d\'un autre album.</string>
+    <string name="error_escrow_generation_conflict">Votre sauvegarde de récupération a été modifiée sur un autre appareil. Actualisez et réessayez.</string>
     <string name="error_escrow_identity_not_stored">La sauvegarde de récupération de ce compte ne contient pas sa clé d\'identité : cet appareil ne peut donc pas être récupéré en tant que même compte. Configurez à nouveau la récupération depuis un appareil où la bibliothèque de ce compte s\'ouvre encore, puis effectuez la récupération avec le nouveau secret de récupération.</string>
     <string name="error_escrow_malformed">La sauvegarde de récupération n\'a pas pu être enregistrée.</string>
     <string name="error_escrow_not_stored">Aucune sauvegarde de récupération n\'est enregistrée pour ce compte.</string>
+    <string name="error_escrow_proof_invalid">Cet appareil n\'a pas pu prouver qu\'il peut modifier votre sauvegarde de récupération.</string>
     <string name="error_escrow_unavailable">Capsule n\'a pas pu accéder à la sauvegarde de récupération. Veuillez réessayer.</string>
     <string name="error_federation_album_not_found">Cet album est introuvable.</string>
     <string name="error_federation_audience_mismatch">Cette autorisation d\'accès concerne un autre album.</string>
@@ -2025,6 +2032,8 @@
     <string name="error_federation_subscription_limit">Vous avez atteint la limite d\'albums partagés d\'autres serveurs que vous pouvez suivre. Retirez-en un pour en ajouter un autre.</string>
     <string name="error_federation_unavailable">Capsule n\'a pas pu accéder aux données de fédération. Veuillez réessayer.</string>
     <string name="error_moderation_account_suspended">Votre compte est suspendu. Vous ne pouvez ni téléverser ni partager tant qu\'il n\'est pas rétabli.</string>
+    <string name="error_moderation_block_list_full">Vous bloquez déjà autant de personnes que ce serveur le permet. Débloquez d\'abord quelqu\'un.</string>
+    <string name="error_moderation_member_blocked">Vous ne pouvez pas partager avec cette personne, car l\'un de vous a bloqué l\'autre.</string>
     <string name="error_moderation_report_at_capacity">Ce serveur gère trop de signalements en ce moment. Veuillez patienter et réessayer.</string>
     <string name="error_moderation_report_malformed">Ce signalement n\'est pas valide.</string>
     <string name="error_moderation_report_rate_limited">Trop de signalements provenant de cette source. Veuillez patienter et réessayer.</string>
@@ -2087,6 +2096,9 @@
     <string name="error_upload_file_too_large">Ce fichier dépasse la limite de taille du serveur.</string>
     <string name="error_upload_finalize_in_progress">Ce téléversement est déjà en cours de finalisation.</string>
     <string name="error_upload_forbidden">Vous n\'avez pas accès à ce téléversement.</string>
+    <string name="error_upload_handoff_closed">Cet appareil n’est plus celui qui importe cet élément.</string>
+    <string name="error_upload_handoff_invalid">Le transfert n’a pas pu être lu.</string>
+    <string name="error_upload_handoff_not_found">Ce transfert n’existe pas.</string>
     <string name="error_upload_invalid_action">Cette modification utilise une action que l\'album n\'autorise pas.</string>
     <string name="error_upload_invalid_hash">Le hachage de contenu déclaré pour le téléversement est invalide.</string>
     <string name="error_upload_invalid_size">La taille déclarée pour le téléversement est invalide.</string>
@@ -2139,6 +2151,10 @@
     <string name="library_trash_description">Les éléments de la corbeille seront définitivement supprimés au bout de 30 jours.</string>
     <string name="library_trash_empty">La corbeille est vide</string>
     <string name="library_trash_empty_button">Vider la corbeille</string>
+    <string name="measure_length_feet">%s pi</string>
+    <string name="measure_length_kilometres">%s km</string>
+    <string name="measure_length_metres">%s m</string>
+    <string name="measure_length_miles">%s mi</string>
     <string name="mfa_totp_code_label">Code de vérification</string>
     <string name="mfa_totp_confirm">Confirmer</string>
     <string name="mfa_totp_invalid_code">Code incorrect. Veuillez réessayer.</string>
@@ -2168,6 +2184,10 @@
     <string name="nav_source_code">Code source</string>
     <string name="nav_storage_usage">15 Go utilisés sur 2 To</string>
     <string name="nav_trash">Corbeille</string>
+    <string name="network_ask_not_now">Pas maintenant</string>
+    <string name="network_ask_title_data_saver">Importer alors que l’économiseur de données est activé ?</string>
+    <string name="network_ask_title_metered">Importer avec les données mobiles ?</string>
+    <string name="network_ask_upload">Importer</string>
     <string name="no_data_available">Aucune donnée disponible</string>
     <string name="notification_channel_description">Rappels concernant votre bibliothèque qui nécessitent votre attention, comme une synchronisation en retard ou une vérification de récupération à effectuer.</string>
     <string name="notification_channel_name">Alertes de la bibliothèque</string>
@@ -2379,6 +2399,11 @@
         <item quantity="one">Téléverser %d fichier</item>
         <item quantity="many">Téléverser %d de fichiers</item>
         <item quantity="other">Téléverser %d fichiers</item>
+    </plurals>
+    <plurals name="network_ask_upload_body">
+        <item quantity="one">%1$d fichier, environ %2$s.</item>
+        <item quantity="many">%1$d de fichiers, environ %2$s.</item>
+        <item quantity="other">%1$d fichiers, environ %2$s.</item>
     </plurals>
     <plurals name="notification_drop_pending_body">
         <item quantity="one">%d dépôt d\'invité attend votre examen.</item>

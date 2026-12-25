@@ -212,6 +212,7 @@ impl AdopterFixture {
                 revoked_at: None,
                 unknown: Default::default(),
             }],
+            recovery: None,
             unknown: Default::default(),
         }
         .sign(&ik);
@@ -281,6 +282,8 @@ fn adoption_rewrap_verifies_and_decrypts() {
         key_mode: KeyMode::Wrapped,
         wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
         key_epoch: None,
+        sealed_epoch: None,
+        departed: None,
         metadata_blob_hash: Some(hash::hash_bytes(b"the adopter's freshly authored sidecar")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: f.user_id,
@@ -440,4 +443,47 @@ fn passphrase_verifier_gates_without_leaking() {
     let contains = |h: &[u8]| h.windows(pw.len()).any(|w| w == pw);
     assert!(!contains(&v.salt));
     assert!(!contains(&v.verifier));
+}
+
+/// A fragment reads back as what the link carries, and one cut short, altered, or asking for a cost
+/// no client writes reads as nothing.
+#[test]
+fn a_guest_reads_back_the_fragment_and_refuses_a_damaged_one() {
+    let mut link = UploadLink {
+        link_id: LINK,
+        drop_pubkey: DekKeypair::generate().public_bytes(),
+        sealed_drop_key: SealedSecret::seal(
+            &crate::crypto::keys::MasterKey::generate(),
+            crate::crypto::keys::SealedSecretKind::DropKey,
+            Uuid::from_bytes(LINK.0),
+            &[1; 32],
+        ),
+        caps: LinkCaps::default(),
+        passphrase: None,
+    };
+    let plain = GuestFragment::parse(&link.fragment()).expect("a whole fragment");
+    assert_eq!(plain.drop_pubkey, link.drop_pubkey);
+    assert_eq!(plain.passphrase, None);
+
+    let params = Argon2Params {
+        mem_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let gate = PassphraseVerifier::derive("open sesame", params).expect("a verifier");
+    link.passphrase = Some(gate.clone());
+    let gated = link.fragment();
+    let read = GuestFragment::parse(&gated).expect("a whole fragment");
+    assert_eq!(read.passphrase, Some((gate.salt, params)));
+
+    for damaged in [
+        "",
+        &gated[1..],
+        &gated[..gated.len() - 1],
+        &format!("{gated}~1"),
+        &gated.replace("~64~1~1~", "~4294967295~1~1~"),
+        &gated.replace("~64~1~1~", "~64~0~1~"),
+    ] {
+        assert_eq!(GuestFragment::parse(damaged), None, "{damaged}");
+    }
 }

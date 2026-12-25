@@ -229,7 +229,7 @@ fn a_region_with_a_refused_label_is_not_written() {
 fn a_capture_time_correction_keeps_the_imported_value() {
     let mut fx = Fixture::with_assets(1);
     let asset = fx.ids[0];
-    let imported = crate::show::collect(&fx.ws, &asset)
+    let imported = crate::show::collect(&fx.ws, &asset, None)
         .expect("view")
         .capture_timestamp;
     let capture: Timestamp = "2021-07-04T18:30:00Z".parse().expect("instant");

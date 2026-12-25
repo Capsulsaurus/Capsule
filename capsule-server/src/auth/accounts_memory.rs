@@ -52,6 +52,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
+use super::account_id::{AdoptOutcome, RenameAccount};
 use super::administration::{
     AccountEntry, AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity,
 };
@@ -77,6 +78,8 @@ struct Account {
     stored: Option<String>,
     /// The name it chose to be shown as.
     display_name: Option<String>,
+    /// The identity key it registered with. `None` for a provider-created account.
+    identity_key: Option<Vec<u8>>,
     /// When it was created.
     created_at: Timestamp,
 }
@@ -265,6 +268,7 @@ impl AccountRegistry for InMemoryAccounts {
         email: &'a str,
         password: &'a str,
         user: &'a UserId,
+        identity_key: &'a [u8],
         at: Timestamp,
     ) -> DirectoryFuture<'a, Registration> {
         Box::pin(async move {
@@ -292,12 +296,17 @@ impl AccountRegistry for InMemoryAccounts {
                     user_id: user.clone(),
                     stored: Some(stored),
                     display_name: None,
+                    identity_key: Some(identity_key.to_vec()),
                     created_at: at,
                 },
             );
             tracing::info!(%user, "an account was created in the in-memory directory");
             Ok(Registration::Created(user.clone()))
         })
+    }
+
+    fn registered_key<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move { Ok(self.by_id(user).and_then(|held| held.identity_key)) })
     }
 }
 
@@ -310,6 +319,40 @@ fn minted_id_taken(user: &UserId) -> DirectoryError {
     tracing::error!(%user, "a freshly minted account id is already held");
     DirectoryError::Unavailable {
         detail: "a freshly minted account id is already held".to_owned(),
+    }
+}
+
+impl RenameAccount for InMemoryAccounts {
+    fn rename(&self, from: &UserId, to: &UserId, identity_key: &[u8]) -> AdoptOutcome {
+        let mut held = self.held();
+        let Some(account) = held.accounts.get(from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        if account
+            .identity_key
+            .as_deref()
+            .is_some_and(|key| key != identity_key)
+        {
+            return AdoptOutcome::AnotherKey;
+        }
+        if held.accounts.contains_key(to) {
+            return AdoptOutcome::IdUsed;
+        }
+        let Some(mut account) = held.accounts.remove(from) else {
+            return AdoptOutcome::NoSuchAccount;
+        };
+        account.user_id = to.clone();
+        account.identity_key = Some(identity_key.to_vec());
+        held.accounts.insert(to.clone(), account);
+        let Held {
+            addresses, links, ..
+        } = &mut *held;
+        for user in addresses.values_mut().chain(links.values_mut()) {
+            if user == from {
+                *user = to.clone();
+            }
+        }
+        AdoptOutcome::Adopted
     }
 }
 
@@ -351,6 +394,7 @@ impl FederatedAccounts for InMemoryAccounts {
                     user_id: user.clone(),
                     stored: None,
                     display_name: None,
+                    identity_key: None,
                     created_at: at,
                 },
             );
