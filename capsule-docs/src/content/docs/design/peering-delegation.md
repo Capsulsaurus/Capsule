@@ -95,7 +95,7 @@ stateDiagram-v2
     started --> withdrawn: origin
     started --> completed: every member held
     started --> forfeited: no progress for the liveness window
-    started --> forfeited: courier revoked
+    started --> forfeited: courier revoked or account ended
 ```
 
 :::rules[Registration]{complete}
@@ -104,11 +104,11 @@ H1. Before it releases a bundle, the origin registers it, signed by its device k
 
 H2. Before its first create, the courier sends a start signed by its own device key that names the id and the address it computed. The server admits it only from the registered and live courier, with the right address and before the deadline.
 
-H3. Every create of the courier names the hand-off. It is admitted only while the hand-off is started, or completed, and only for the registered asset. Recorded ranges and finalizations are progress. No progress for the liveness window forfeits it, and so does a revoked courier at its next request.
+H3. Every create of the courier names the hand-off. It is admitted only while the hand-off is started, or completed, and only for the registered asset. Recorded ranges and finalizations are progress. No progress for the liveness window forfeits it, and so does a courier that is revoked, or whose account has ended, when the record is next read.
 
 H4. A closed hand-off refuses every create that names it. A session opened before stays, because its bytes are the ones the origin signed for. The courier stops, and keeps its copy until custody of every member exists.
 
-H5. The origin reads the state with its own session. When it takes an upload back, or hands the asset off again, it withdraws the hand-off the server still has open. A withdrawal is taken from the origin in any open state.
+H5. The origin reads the state with its own session. When it takes an upload back, or hands the asset off again, it withdraws the hand-off the server still has open. A withdrawal is taken from the origin in any open state. Once the account has ended the server takes no registration, start or withdrawal, since none of its devices signs anything new (:rule[design/cryptography/keys#C3]).
 
 H6. Windows are judged only on the server's clock, when the record is next read, and travel only as durations. A record is kept 30 days past its final state.
 
@@ -146,6 +146,7 @@ Q3. Any other failure, such as the network, an outage, quota, a rate limit or th
 | Uploaded without naming the hand-off               | Nothing: any device of the account may upload the same signed bytes                              | Wasted upload, resolved by deduplication                          |
 | Courier revoked                                    | Refused at its next request on the channel, and the origin takes the upload back                 | Members already finalized are the origin's signed bytes and stand |
 | Origin revoked                                     | The server refuses a revoked signer                                                              | The courier quarantines what may be the last copy                 |
+| Account ended                                      | The server refuses every statement and create, and a started hand-off is forfeited              | Members already finalized stand; the rest is exported by hand     |
 
 An edit the origin makes after the hand-off is a new manifest it uploads itself, and the delegated create stays valid.
 
@@ -157,7 +158,7 @@ Until custody is confirmed, the origin shows the asset as handed to the courier 
 
 `delegation/tests.rs::a_delegate_that_alters_a_byte_of_any_member_is_refused`, `delegation/tests.rs::a_hand_off_missing_a_member_is_refused_whole`, `delegation/tests.rs::the_delegate_acknowledges_only_what_it_persisted`, `delegation/tests.rs::the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes`, `delegation/tests.rs::a_deadline_set_before_a_reboot_is_not_trusted_after_it`, `delegation/tests.rs::a_delete_after_hand_off_is_held_until_the_creates_custody`, `delegation/tests.rs::an_acknowledgement_counts_only_for_the_verified_peer_and_an_offered_hand_off`, `delegation/tests.rs::a_held_hand_off_whose_origin_was_revoked_after_acceptance_is_quarantined_not_deleted` and `delegation/tests.rs::only_a_refusal_no_retry_can_change_is_permanent`. The command line has `peer/tests.rs::a_delete_purged_before_custody_is_held_from_the_tombstone` and `peer/tests.rs::the_quarantine_survives_a_reopen_and_only_discard_deletes_it`. `capsule-e2e/tests/case_15_upload_delegation.rs` runs two devices and a server, a courier that dies and wakes up too late included.
 
-`capsule-server/tests/hand_off.rs` drives the record on the real server: a late start, a stall, a revoked courier, a withdrawal before and during the upload, and a wrong signer. `hand_off/conformance.rs` holds both stores to one behaviour, and `hand_off/tests.rs` the statements. `contents/tests.rs::a_file_reads_as_the_same_bytes_in_memory_do` covers the reads by window; that no step loads a member is a property of the types and has no test.
+`capsule-server/tests/hand_off.rs` drives the record on the real server: a late start, a stall, a revoked courier, a withdrawal before and during the upload, and a wrong signer. An ended account is `capsule-server/tests/hand_off.rs::an_ended_account_hands_nothing_off`. `hand_off/conformance.rs` holds both stores to one behaviour, and `hand_off/tests.rs` the statements. `contents/tests.rs::a_file_reads_as_the_same_bytes_in_memory_do` covers the reads by window; that no step loads a member is a property of the types and has no test.
 
 ## Gaps
 
