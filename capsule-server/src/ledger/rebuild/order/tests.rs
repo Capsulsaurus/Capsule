@@ -82,7 +82,7 @@ impl Ledger {
             _ => core.checkpoint.is_some().then_some(AssetState::Visible),
         };
         if let Some(upload) = upload {
-            self.entries.brought(upload, hash(name));
+            self.entries.brought(upload, hash(name), seq);
         }
         self.entries.push(Entry {
             seq,
@@ -551,4 +551,11 @@ fn what_no_signature_covers_takes_nothing_from_the_photo() {
     let covered = ledger.entries.covered(ledger.next - 1).expect("an answer");
     assert_eq!(covered.held.len(), 4);
     assert!(covered.held[3].answer.is_none() && covered.held[2].answer.is_some());
+
+    // Nor does a later blob make an earlier upload that of a row the index had lost.
+    let (mut ledger, signed) = build(false);
+    ledger.entries.brought("upload", hash("later"), signed + 1);
+    assert!(ledger.entries.is_whole(&ledger.entries.held[0]));
+    let covered = ledger.entries.covered(signed - 1).expect("an answer");
+    assert!(!covered.is_whole(&covered.held[0]));
 }

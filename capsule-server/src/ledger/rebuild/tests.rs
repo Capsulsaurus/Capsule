@@ -442,16 +442,62 @@ fn op_record(asset: &AssetId, prior: Hash32, action: Action) -> Vec<u8> {
 
 /// A signed metadata edit of `asset` on `prior` that names `metadata`, in its provenance record.
 fn edit_record(asset: &AssetId, prior: Hash32, metadata: &ContentAddress) -> Vec<u8> {
+    later_record(asset, prior, metadata, &device_key(), |core| {
+        core.action = Action::MetadataUpdate;
+    })
+}
+
+/// The record of a later write of `asset` on `prior` that names `metadata`, signed by `device` once
+/// `change` was made to it.
+fn later_record(
+    asset: &AssetId,
+    prior: Hash32,
+    metadata: &ContentAddress,
+    device: &HybridSigningKey,
+    change: impl FnOnce(&mut ManifestCore),
+) -> Vec<u8> {
     let create: capsule_core::crypto::provenance::ProvenanceRecord =
         capsule_core::cbor::from_slice(&manifest(asset, metadata)).expect("decodes");
     let mut core = create.manifest.core;
-    core.action = Action::MetadataUpdate;
     core.prior_provenance_hash = Some(prior);
+    change(&mut core);
     let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
-    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let signed = core.sign(device, &write_tier).expect("signs");
     let id = uuid::Uuid::parse_str(asset.as_str()).expect("a uuid");
     let record = capsule_core::crypto::provenance::ProvenanceRecord::new(id, signed, Some(prior));
     capsule_core::cbor::to_canonical_vec(&record).expect("encodes")
+}
+
+/// Custody of `blob` for `asset` that the upload `upload` brought.
+fn custody_entry(
+    asset: &AssetId,
+    upload: &str,
+    role: BlobRole,
+    (blob, size): (Hash32, u64),
+) -> LedgerEvent {
+    LedgerEvent::Custody {
+        upload_id: upload.to_owned(),
+        asset_id: asset.as_str().to_owned(),
+        blob_role: role.as_str().to_owned(),
+        content_hash: blob,
+        size,
+        manifest_sha256: (role == BlobRole::Provenance).then_some(blob),
+        upload_user_id: SIGNER.to_string(),
+        uploader_device: None,
+        received_at: at().to_string(),
+        reannounced: false,
+    }
+}
+
+/// The index's answer to the upload `upload`.
+fn indexed_entry(asset: &AssetId, upload: &str, sync_seq: u64) -> LedgerEvent {
+    LedgerEvent::Indexed {
+        upload_id: upload.to_owned(),
+        asset_id: asset.as_str().to_owned(),
+        sync_seq: Some(sync_seq),
+        album_seq: Some(sync_seq),
+        receipt: None,
+    }
 }
 
 /// The entry of a metadata edit, or of the index's answer to it.
@@ -2225,25 +2271,8 @@ async fn an_entry_no_signature_covers_never_undoes_a_restore() {
                 .await;
             hash_bytes(&bytes)
         } else {
-            let custody = LedgerEvent::Custody {
-                upload_id: "again".to_owned(),
-                asset_id: id.as_str().to_owned(),
-                blob_role: BlobRole::Provenance.as_str().to_owned(),
-                content_hash: delete,
-                size: 1,
-                manifest_sha256: Some(delete),
-                upload_user_id: SIGNER.to_string(),
-                uploader_device: None,
-                received_at: at().to_string(),
-                reannounced: false,
-            };
-            let indexed = LedgerEvent::Indexed {
-                upload_id: "again".to_owned(),
-                asset_id: id.as_str().to_owned(),
-                sync_seq: Some(9),
-                album_seq: Some(9),
-                receipt: None,
-            };
+            let custody = custody_entry(&id, "again", BlobRole::Provenance, (delete, 1));
+            let indexed = indexed_entry(&id, "again", 9);
             server.append(&alice, custody).await;
             server.append(&alice, indexed).await;
             delete
@@ -2272,6 +2301,123 @@ async fn an_entry_no_signature_covers_never_undoes_a_restore() {
         rebuild(&context, Mode::Apply).await.expect("a pass");
         let rebuilt = index.read(&id).await.expect("read").expect("a row");
         assert_eq!(rebuilt.state, AssetState::Tombstoned, "edit: {is_edit}");
+    }
+}
+
+/// What the entries of [`an_entry_no_signature_covers_never_takes_a_photo_away`] name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forged {
+    /// An upload of many blobs, with a record that the store lacks.
+    LostRecord,
+    /// An edit that no listed device signed.
+    Unverified,
+    /// A record whose metadata never landed.
+    WithoutMetadata,
+    /// A record whose original never landed.
+    WithoutOriginal,
+    /// An edit whose metadata the store lacks.
+    EditWithoutMetadata,
+}
+
+/// #1849: entries that no signature covers decide no row, or one that is not restored, or one without
+/// its original or metadata. The covered entries then decide the row, nothing of the photo is left to collect, and
+/// the owner moves epoch.
+#[tokio::test]
+async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
+    for forged in [
+        Forged::LostRecord,
+        Forged::Unverified,
+        Forged::WithoutMetadata,
+        Forged::WithoutOriginal,
+        Forged::EditWithoutMetadata,
+    ] {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "kept", false).await;
+        server
+            .finalize(&alice, &id, BlobRole::Original, b"original", false)
+            .await;
+        server.sign(&alice).await;
+        let live = server.index.read(&id).await.expect("read").expect("a row");
+        let head = live.chain_head.expect("a head");
+
+        // An edit the server took just before, which no signature covers either.
+        let metadata = server.store(b"edited metadata").await;
+        let edit = edit_record(&id, head, &metadata);
+        let edited = server.store(&edit).await;
+        server.append(&alice, edit_entry(&id, &edit, Some(8))).await;
+
+        let gone = hash_bytes(b"gone");
+        let on = hash_bytes(&edit);
+        let replace = |change: fn(&mut ManifestCore, Hash32)| {
+            later_record(&id, on, &metadata, &device_key(), |core| {
+                core.action = Action::Replace;
+                change(core, gone);
+            })
+        };
+        let record = match forged {
+            Forged::LostRecord => None,
+            Forged::Unverified => {
+                let stranger = HybridSigningKey::from_seed64(&[4; 64]);
+                Some(later_record(&id, on, &metadata, &stranger, |core| {
+                    core.action = Action::MetadataUpdate;
+                }))
+            }
+            Forged::WithoutMetadata => {
+                Some(replace(|core, gone| core.metadata_blob_hash = Some(gone)))
+            }
+            Forged::WithoutOriginal => Some(replace(|core, gone| core.ciphertext_hash = gone)),
+            Forged::EditWithoutMetadata => {
+                Some(edit_record(&id, on, &address_of(gone).expect("an address")))
+            }
+        };
+        if let Some(record) = &record {
+            server.store(record).await;
+        }
+        let key = record.as_deref().map_or(gone, hash_bytes);
+        if matches!(forged, Forged::Unverified | Forged::EditWithoutMetadata) {
+            let bytes = record.as_deref().expect("a record");
+            server.append(&alice, edit_entry(&id, bytes, Some(9))).await;
+        } else {
+            for (role, blob) in [
+                (BlobRole::Original, (hash_bytes(b"original"), 8)),
+                (BlobRole::Provenance, (key, 1)),
+            ] {
+                if role == BlobRole::Provenance || forged == Forged::LostRecord {
+                    let custody = custody_entry(&id, "forged", role, blob);
+                    server.append(&alice, custody).await;
+                    let indexed = indexed_entry(&id, "forged", 9);
+                    server.append(&alice, indexed).await;
+                }
+            }
+        }
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let context = server.rebuild_into(index.clone());
+        let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+        let rebuilt = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(rebuilt.state, AssetState::Visible, "{forged:?}");
+        assert_eq!(rebuilt.chain_head, live.chain_head, "{forged:?}");
+        assert_eq!(rebuilt.blobs, live.blobs, "{forged:?}");
+        assert!(rebuilt.original_held());
+        let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
+        assert!(holds(&edited), "{forged:?}: the edit stays referenced");
+
+        // The record itself stays too, but for one that is lost or that nobody listed signed.
+        let forged_at = address_of(key).expect("an address");
+        let is_unusable = matches!(forged, Forged::LostRecord | Forged::Unverified);
+        assert_eq!(holds(&forged_at), !is_unusable, "{forged:?}");
+        let report = &report.owners[0];
+        assert_eq!(report.restored, std::slice::from_ref(&id), "{forged:?}");
+        assert_eq!(report.epoch, Some(1), "{forged:?}");
+        assert!(report.unvouched.iter().all(|entry| !entry.applied));
+        let unverified = report.unverified_manifests.iter();
+        let unverified: Vec<_> = unverified.map(|(_, address, _)| address).collect();
+        let is_unverified = forged == Forged::Unverified;
+        assert_eq!(
+            unverified,
+            Vec::from_iter(is_unverified.then_some(&forged_at))
+        );
     }
 }
 

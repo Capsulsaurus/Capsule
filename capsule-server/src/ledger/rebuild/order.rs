@@ -104,8 +104,9 @@ pub(super) struct Entries {
     held: Vec<Entry>,
     /// The entries of each record.
     of: BTreeMap<Hash32, Vec<usize>>,
-    /// What each upload brought. A re-announced row is one upload of many blobs.
-    uploads: BTreeMap<String, BTreeSet<Hash32>>,
+    /// What each upload brought, with the first ledger position of each. A re-announced row is one
+    /// upload of many blobs.
+    uploads: BTreeMap<String, BTreeMap<Hash32, u64>>,
     /// Every number the asset is known to have had, by any role, with the entry of the answer.
     numbers: Vec<Answer>,
     /// Custody of each blob that has an answer.
@@ -159,10 +160,10 @@ impl Entries {
         self.held.push(entry);
     }
 
-    /// Note a blob of any role that the upload `upload` brought.
-    pub(super) fn brought(&mut self, upload: &str, blob: Hash32) {
+    /// Note a blob of any role that the upload `upload` brought, as the entry at `seq` says.
+    pub(super) fn brought(&mut self, upload: &str, blob: Hash32, seq: u64) {
         let blobs = self.uploads.entry(upload.to_owned()).or_default();
-        blobs.insert(blob);
+        blobs.entry(blob).or_insert(seq);
     }
 
     /// Note a number the asset was given.
@@ -197,8 +198,12 @@ impl Entries {
         if positions.all(|seq| seq <= signed) {
             return None;
         }
+        let mut uploads = self.uploads.clone();
+        for blobs in uploads.values_mut() {
+            blobs.retain(|_, seq| *seq <= signed);
+        }
         let mut covered = Self {
-            uploads: self.uploads.clone(),
+            uploads,
             numbers: self.numbers.iter().copied().filter(is_covered).collect(),
             // A purge carries its own signature, which covers what is before it.
             purge: self.purge,
@@ -393,6 +398,19 @@ impl Entries {
     /// The record `key`, as the ledger's entries of it have it.
     pub(super) fn record(&self, key: &Hash32) -> Option<&Entry> {
         self.of.get(key).map(|of| &self.held[of[0]])
+    }
+
+    /// An entry of each record that the store still has, in ledger order.
+    pub(super) fn stored(&self) -> Vec<&Entry> {
+        let held = self.held.iter();
+        held.filter(|entry| entry.core.is_some()).collect()
+    }
+
+    /// Why no directory vouches for the record `key` at any of its entries, or `None` when one does.
+    pub(super) fn refusal(&self, key: &Hash32) -> Option<Refusal> {
+        let mut of = self.of.get(key)?.iter().map(|at| self.held[*at].refusal);
+        let first = of.next()??;
+        of.all(|refusal| refusal.is_some()).then_some(first)
     }
 
     /// The row these entries decide, or `None` when none of them is of a create or a replace.
@@ -1103,6 +1121,13 @@ impl<'a> Decided<'a> {
         }
     }
 
+    /// Whether the store lacks the metadata blob that the row names.
+    pub(super) fn lacks_metadata(&self) -> bool {
+        let named = self.names().metadata;
+        let mut below = self.below.iter();
+        named.is_some() && below.any(|entry| entry.lacks == named)
+    }
+
     /// Whether the ledger holds an entry at `seq` that a purge has not emptied.
     pub(super) fn keeps(&self, seq: u64) -> bool {
         self.purged.is_none_or(|purge| seq > purge)
@@ -1146,15 +1171,11 @@ impl<'a> Decided<'a> {
 
     /// The records of the head's chain that no directory vouched for at any of their entries.
     pub(super) fn refused(&self) -> Vec<(ContentAddress, Refusal)> {
-        let refused = |entry: &Entry| {
-            let of = &self.entries.of[&entry.key];
-            let vouched = of.iter().any(|at| self.entries.held[*at].refusal.is_none());
-            let refusal = entry.refusal.filter(|_| !vouched)?;
-            Some((entry.address.clone(), refusal))
+        let refused = |key: &Hash32| {
+            let refusal = self.entries.refusal(key)?;
+            Some((self.entries.record(key)?.address.clone(), refusal))
         };
-        (self.ancestry.iter())
-            .filter_map(|key| refused(self.entries.record(key)?))
-            .collect()
+        self.ancestry.iter().filter_map(refused).collect()
     }
 
     /// The highest of `numbers`, each beside the ledger position of its answer, that the row had

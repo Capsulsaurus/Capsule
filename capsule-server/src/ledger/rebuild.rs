@@ -642,17 +642,31 @@ async fn rebuild_owner(
         had.push((asset.clone(), facts.had(replayed.as_ref())));
         // An entry no signature covers may be forged, so it takes nothing from the photo.
         let kept = covered.filter(|covered| {
-            let mut replayed = replayed.iter();
-            replayed.any(|replayed| replayed.takes_from(covered, owner))
+            let trashes = |replayed: &Decided<'_>| replayed.takes_from(covered, owner);
+            replayed.as_ref().is_some_and(trashes)
+                || loses(owner, &asset, &facts, replayed.as_ref(), covered)
         });
-        // The records it goes back through stay referenced all the same.
+        // The records of those entries stay referenced all the same, but for one that no directory
+        // vouches for, which is reported.
         let (decided, others) = match kept {
             Some(kept) => {
-                tracing::warn!(%owner, %asset, "entries that no signature covers would trash a photo; they are not followed");
+                tracing::warn!(%owner, %asset, "entries that no signature covers would take a photo away; they are not followed");
                 report.epoch_bump_needed = true;
                 disregard(verified, chain.signed, &asset, &mut report.unvouched);
-                let others = replayed.as_ref().map(Decided::roots);
-                (Some(kept), others.unwrap_or_default())
+                let unverified = replayed.as_ref().map_or_else(Vec::new, Decided::refused);
+                let (unverified, known) = (unverified.into_iter(), kept.refused());
+                let unverified = unverified.filter(|refused| !known.contains(refused));
+                report
+                    .unverified_manifests
+                    .extend(unverified.map(|(address, refusal)| (asset.clone(), address, refusal)));
+                let mut others = match &replayed {
+                    Some(replayed) => replayed.roots(),
+                    None => facts.entries.stored(),
+                };
+                others.retain(|entry| {
+                    kept.keeps(entry.seq) && facts.entries.refusal(&entry.key).is_none()
+                });
+                (Some(kept), others)
             }
             None => (replayed, Vec::new()),
         };
@@ -742,6 +756,32 @@ async fn rebuild_owner(
         }
     }
     Ok(report)
+}
+
+/// Whether the row that `covered` decides is lost, or its original or metadata is, when every entry
+/// decides it instead, as `replayed`: they decide none, or one that is not restored because a device
+/// signature is not vouched for, or one at a record that names a blob the store lacks. Nothing would
+/// then reference what the photo has, and its bytes would be collected.
+fn loses(
+    owner: &OwnerId,
+    asset: &AssetId,
+    facts: &Accumulated,
+    replayed: Option<&Decided<'_>>,
+    covered: &Decided<'_>,
+) -> bool {
+    let row = |decided: &Decided<'_>| {
+        let is_verified = decided.refused().is_empty();
+        let row = is_verified.then(|| assemble(owner, asset, facts, decided, Vec::new(), None));
+        row.flatten()
+    };
+    let Some(before) = row(covered) else {
+        return false;
+    };
+    let after = replayed.and_then(|replayed| Some((replayed, row(replayed)?)));
+    after.is_none_or(|(replayed, after)| {
+        before.original_held() && !after.original_held()
+            || replayed.lacks_metadata() && !covered.lacks_metadata()
+    })
 }
 
 /// Report the entries of `asset` after the first `signed` of `verified` as not replayed.
@@ -959,7 +999,9 @@ async fn take_custody(
     }
     facts.unresolved |= record.resolution == Resolution::Unresolved;
     let blob = record.content_hash;
-    facts.entries.brought(&record.upload_id, blob);
+    facts
+        .entries
+        .brought(&record.upload_id, blob, record.ledger_seq);
     let at = record.received_at.parse::<Timestamp>().ok();
     facts.created_at = facts.created_at.or(at);
     facts.updated_at = at.or(facts.updated_at);
@@ -1196,6 +1238,10 @@ async fn superseded(
             let Some(address) = address_of(key) else {
                 continue;
             };
+            // One of `others` may go on from a record that no directory vouches for.
+            if facts.entries.refusal(&key).is_some() && !row.took(&key) {
+                continue;
+            }
             let core = match facts.entries.record(&key) {
                 Some(entry) => match &entry.core {
                     Some(core) => core.clone(),
