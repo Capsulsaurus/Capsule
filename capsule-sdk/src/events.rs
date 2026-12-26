@@ -152,7 +152,8 @@ pub enum TransferEvent {
     },
     /// The server answered that it cannot take a request now, and the transfer waits before it
     /// asks again: a create, a `HEAD`, a chunk, a finalization that failed for now, or a custody
-    /// check. Published once for each wait, as it begins. Ranges refused together share one wait.
+    /// check. Published once for each wait, as it begins. Ranges refused together share one wait,
+    /// published with the answer that asked for the longest and at the length it has.
     ServerWaiting {
         /// The blob's content address; `None` for a custody check, which is about an asset.
         blob: Option<String>,

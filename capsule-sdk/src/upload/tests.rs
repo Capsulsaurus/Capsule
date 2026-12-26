@@ -3783,6 +3783,99 @@ async fn ranges_refused_together_share_one_wait() {
     assert_eq!(methods[6..10], ["PATCH"; 4], "{methods:?}");
 }
 
+/// The waits for the server that `subscriber` was told of: status, code and milliseconds.
+fn told_waits(
+    subscriber: &mut tokio::sync::broadcast::Receiver<TransferEvent>,
+) -> Vec<(u16, Option<String>, u64)> {
+    std::iter::from_fn(|| subscriber.try_recv().ok())
+        .filter_map(|event| match event {
+            TransferEvent::ServerWaiting {
+                status,
+                code,
+                wait_ms,
+                ..
+            } => Some((status, code, wait_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// R10: a wait that several ranges share is published once, as it begins, with the answer that
+/// asked for the longest and at the length it has. A connection lost first waits as well, and
+/// neither hides the full disk behind it nor sets the time told.
+#[tokio::test]
+async fn a_wait_ranges_share_is_published_at_its_full_length() {
+    let full = |seconds: &'static str| {
+        MockResponse::api_error(
+            507,
+            "Insufficient Storage",
+            error_codes::UPLOAD_STORAGE_FULL,
+            "no space left",
+        )
+        .header("Retry-After", seconds)
+    };
+    for first in [MockResponse::drop_connection(), full("1")] {
+        let size = 2 * C;
+        let grid = Grid::new(
+            size,
+            "chunk=262144, ranges=2",
+            Duration::ZERO,
+            Box::new(move |n, _, _| match n {
+                1 => Some(first.clone()),
+                2 => Some(full("2").after(Duration::from_millis(300))),
+                _ => None,
+            }),
+        );
+        let server = grid_server(&grid).await;
+        let events = TransferEvents::channel(256);
+        let mut subscriber = events.subscribe().unwrap();
+        server
+            .client()
+            .with_ranges_window(2)
+            .with_events(events)
+            .upload(&request(size), &vec![6u8; size as usize])
+            .await
+            .expect("the server has room again");
+
+        let code = Some(error_codes::UPLOAD_STORAGE_FULL.to_owned());
+        assert_eq!(told_waits(&mut subscriber), [(507, code, 2_000)]);
+    }
+}
+
+/// R10: a refusal of one range that names a wait is published like any other.
+#[tokio::test(start_paused = true)]
+async fn the_wait_a_refused_range_names_is_published() {
+    for code in [
+        error_codes::UPLOAD_RANGE_CONFLICT,
+        error_codes::UPLOAD_TOO_FRAGMENTED,
+        error_codes::UPLOAD_TOO_MANY_IN_FLIGHT,
+    ] {
+        let grid = Grid::new(
+            C,
+            "chunk=262144, ranges=1",
+            Duration::ZERO,
+            Box::new(move |n, _, _| {
+                (n == 1).then(|| {
+                    MockResponse::api_error(409, "Conflict", code, "refused")
+                        .header("Retry-After", "20")
+                })
+            }),
+        );
+        let server = grid_server(&grid).await;
+        let events = TransferEvents::channel(256);
+        let mut subscriber = events.subscribe().unwrap();
+        server
+            .client()
+            .with_events(events)
+            .upload(&request(C), &vec![7u8; C as usize])
+            .await
+            .expect("the range is taken the second time");
+
+        let told = told_waits(&mut subscriber);
+        assert_eq!(told, [(409, Some(code.to_owned()), 20_000)]);
+    }
+}
+
 /// **`too_many_in_flight`**: the client waits, then narrows its window to the ranges it still
 /// had in flight, so it never asks for more than the server is holding.
 #[tokio::test]
