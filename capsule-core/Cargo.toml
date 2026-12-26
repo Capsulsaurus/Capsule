@@ -198,7 +198,7 @@ hex = { workspace = true }
 
 # ── Cryptography (data plane) ──────────────────────────────────────────────
 # Pin the STABLE RustCrypto line: aes-gcm 0.11 / aead 0.6 deleted the STREAM module.
-aes-gcm = { version = "0.10", features = ["aes"] }
+aes-gcm = { version = "0.11", features = ["aes"] }
 aead = { version = "0.5", features = ["stream", "alloc"] }
 hkdf = "0.13"
 hmac = "0.13"
