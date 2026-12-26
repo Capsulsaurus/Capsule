@@ -137,8 +137,10 @@ use capsule_sdk::upload::{UploadClient, UploadTransport};
 use capsule_server::blob::address::{ContentAddress, blob_path};
 use capsule_server::boot::{self, Assembled};
 use capsule_server::config::{Config, Demands, Overrides};
+use capsule_server::escrow::{EscrowContext, RootRecord, RootSlot, RootStored};
 use capsule_server::quota::QuotaLimits;
 use capsule_server::store::UserId;
+use kynos::di::Provides as _;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -332,6 +334,30 @@ impl Server {
             .set_limits(&account, Some(own), quota.limits(), quota.clock().now())
             .await
             .expect("the ledger takes the limits");
+    }
+
+    /// What the server holds of `account`'s recovery backup.
+    pub async fn recovery_slot(&self, account: Uuid) -> RootSlot {
+        let escrow: EscrowContext = self.assembled.app.provide();
+        let account = UserId::new(account.to_string());
+        escrow
+            .escrows()
+            .fetch_root(&account, escrow.clock().now())
+            .await
+            .expect("the store answers")
+            .expect("a backup is stored")
+    }
+
+    /// Put `record` in force over a backup of generation `after`, or in an empty slot. No key is
+    /// asked for: this is a wait that ran out, or a store put back to an earlier day.
+    pub async fn force_recovery(&self, record: RootRecord, after: Option<u64>) {
+        let escrow: EscrowContext = self.assembled.app.provide();
+        let stored = escrow
+            .escrows()
+            .store_root(record, after, escrow.clock().now(), None)
+            .await
+            .expect("the store answers");
+        assert!(matches!(stored, RootStored::Stored { .. }), "{stored:?}");
     }
 
     /// The API root (`http://127.0.0.1:PORT`): what the generated client, the sync consumer,

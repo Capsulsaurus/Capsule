@@ -452,6 +452,9 @@ fn opens(library: &Workspace, typed: &str) -> Result<Option<bool>, RemoteError> 
 pub struct Restored {
     /// Whether the server had lost the backup, or gone back to an older one, and took it again.
     pub backup: bool,
+    /// The seconds until the backup is in force, when it waits. The server went back to one under
+    /// another recovery secret, and that one opens the account there until then.
+    pub backup_effective_in: Option<u64>,
     /// How many albums' keys it had lost and took again.
     pub albums: usize,
 }
@@ -484,10 +487,18 @@ pub async fn restore(
         let ours = copy.root.write.as_ref().map(|write| &write.recovery);
         let named = library.device_directory().core.recovery.as_ref();
         let is_named = ours.is_some() && named.map(|named| &named.anchor) == ours;
-        let lost = recovery.standing().await?.is_none_or(|held| {
-            held.current.seen.generation < copy.root.generation()
-                && (held.recovery.is_none() || is_named || held.recovery.as_ref() == ours)
-        });
+        let standing = recovery.standing().await?;
+        // Our copy may wait there from an earlier run. Storing it again would start the wait again.
+        let mut waits = standing
+            .as_ref()
+            .and_then(|held| held.pending.as_ref())
+            .filter(|(pending, _)| pending.seen == SeenEscrow::of(&copy.root))
+            .map(|(_, seconds)| *seconds);
+        let lost = waits.is_none()
+            && standing.is_none_or(|held| {
+                held.current.seen.generation < copy.root.generation()
+                    && (held.recovery.is_none() || is_named || held.recovery.as_ref() == ours)
+            });
         if lost {
             let user_id = account_id(&remote.sync_endpoint, session.clone()).await?;
             let directory = DirectoryClient::new(session.clone(), &remote.auth_endpoint);
@@ -495,8 +506,10 @@ pub async fn restore(
             recovery.ensure_fresh().await?;
             settle_account_id(remote, &session, user_id, library).await?;
             join_account_directory(&directory, library).await?;
-            recovery.store_escrow(&copy.root).await?;
-            library.remember_own_escrow(&copy.root)?;
+            waits = recovery.store_escrow(&copy.root).await?.effective_in;
+            if waits.is_none() {
+                library.remember_own_escrow(&copy.root)?;
+            }
         }
         let held = recovery.list_album_keys().await?;
         let held: Vec<_> = held.into_iter().map(kit_album).collect();
@@ -510,11 +523,13 @@ pub async fn restore(
         }
         tracing::info!(
             backup = lost,
+            backup_waits = ?waits,
             albums,
             "recovery: what the server lost is stored again"
         );
         Ok(Restored {
             backup: lost,
+            backup_effective_in: waits,
             albums,
         })
     }

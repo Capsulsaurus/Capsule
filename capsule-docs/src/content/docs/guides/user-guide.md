@@ -266,7 +266,8 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
 - `capsule auth recovery` shows how recovery stands and whether a change is waiting.
 - `capsule auth recovery --library ./photos --restore` gives a server that lost your recovery backup, or the
   whole account, what this library has a copy of. If the account itself is gone, register again first with the
-  same library.
+  same library. If the server went back to a backup from before you changed your recovery secret, yours may take
+  effect only after 7 days, and the command says so. Until then only the earlier secret works there.
 - `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
   copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
   they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives

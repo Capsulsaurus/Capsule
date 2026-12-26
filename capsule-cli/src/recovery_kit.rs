@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::failure::failed;
 use crate::output::print_json;
 use crate::remote::recovery_kit::{self, KitStanding};
-use crate::remote::{RemoteConfig, RemoteError};
+use crate::remote::{RemoteConfig, RemoteError, approximate_wait};
 use crate::{
     NOT_AUTHENTICATED, RecoverReport, describe_remote_error, open_workspace, read_password,
     session_store,
@@ -133,6 +133,18 @@ pub(crate) async fn restore(library: &Path, passphrase_stdin: bool, json: bool) 
             })?;
     if json {
         print_json(&restored)?;
+    } else if let Some(seconds) = restored.backup_effective_in {
+        println!(
+            "{}",
+            format!(
+                "The server has your recovery backup, but it takes effect in {}. Until then the \
+                 server gives out an older one, which only the recovery secret from before opens. \
+                 Album keys stored: {}.",
+                approximate_wait(seconds),
+                restored.albums
+            )
+            .yellow()
+        );
     } else if restored.backup || restored.albums > 0 {
         println!(
             "{}",

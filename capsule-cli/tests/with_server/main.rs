@@ -30,6 +30,7 @@ mod drops;
 mod ended_account;
 mod library_sync;
 mod move_release;
+mod older_backup;
 mod proxy;
 
 const NEW_PASSPHRASE: &str = "the new device's passphrase";
@@ -299,8 +300,10 @@ async fn recovery_kit_and_new_keys_print_one_document_or_a_reason() {
         refuse(&machine, check(), &wrong, "does not open your backup");
 
         let restore = || with(&["auth", "recovery"], &["--restore"]);
-        let restored = run(&machine, restore(), PASS, &["backup", "albums"]);
+        let fields = ["backup", "backup_effective_in", "albums"];
+        let restored = run(&machine, restore(), PASS, &fields);
         assert_eq!(restored["backup"], false, "nothing was lost");
+        assert_eq!(restored["backup_effective_in"], Value::Null, "{restored}");
         refuse(&stranger, restore(), PASS, "The backup was not stored");
 
         let rotate = || {
@@ -622,10 +625,18 @@ fn with_library<'a>(command: &[&'a str], root: &'a Path) -> Vec<&'a str> {
 
 /// Set recovery up for the account of the library at `root`, and give its secret.
 fn set_up_recovery(machine: &Machine, root: &Path) -> String {
-    let mut child = machine.spawn(&with_library(&["auth", "escrow"], root));
+    new_secret(machine, root, &["auth", "escrow"], PASS)
+}
+
+/// Run `command`, a form of `auth escrow`, with `stdin_first` before the secret is typed back, and give
+/// that secret.
+fn new_secret(machine: &Machine, root: &Path, command: &[&str], stdin_first: &str) -> String {
+    let mut child = machine.spawn(&with_library(command, root));
     let (mut stdin, mut stdout) = pipes(&mut child);
     let logged = logs(&mut child);
-    stdin.write_all(PASS.as_bytes()).expect("the passphrase");
+    stdin
+        .write_all(stdin_first.as_bytes())
+        .expect("the answers before the secret");
     let shown = event(&mut stdout, "secret", &["event", "recovery_secret"]);
     let secret = shown["recovery_secret"].as_str().expect("a secret");
     writeln!(stdin, "{secret}").expect("the answer");
