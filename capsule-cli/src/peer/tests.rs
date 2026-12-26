@@ -1320,6 +1320,30 @@ async fn a_released_stretch_the_server_could_not_take_is_kept_for_the_next_run()
     assert_eq!(views[0].outcome, "failed");
 }
 
+/// The epoch of a released delete and the restore that undid it closed before they were sent. They
+/// come to nothing, so the stretch is dropped as settled and nothing is sent: a send would fail.
+#[tokio::test]
+async fn a_released_stretch_of_a_closed_epoch_that_comes_to_nothing_is_settled() {
+    let scratch = Scratch::new();
+    let (mut ws, asset, _) = two_assets(&scratch);
+    let state = ws.asset(&asset).expect("held");
+    let (album, sealed) = (state.album_id, state.chain.records()[0].record_hash());
+    ws.soft_delete(&asset, 30).expect("deletes");
+    ws.restore(&asset).expect("restores");
+    let pending = released(&ws, asset, sealed);
+    let chains =
+        remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 0, "2026-10-01T00:00:00Z")]);
+    let feed = capsule_library::lifecycle::FeedRecords::default();
+    ws.rotate_albums(&[album], &feed).expect("rotates");
+    let (remote, session) = unreachable_server();
+
+    let (kept, views) = send_deletes(&remote, &session, &mut ws, Ok(&chains), pending).await;
+
+    assert!(kept.is_empty(), "nothing is left to send");
+    let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
+    assert_eq!(outcomes, ["sent"]);
+}
+
 /// **The delegation path never sends a restore too late.** The ledger released a delete and the
 /// restore that undoes it, and the delete asks for no window: sent, the server
 /// would apply the delete, refuse the restore and purge an asset restored in time. Nothing is

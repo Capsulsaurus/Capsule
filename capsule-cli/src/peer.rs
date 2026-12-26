@@ -2269,6 +2269,15 @@ async fn send_deletes(
                 tracing::info!(%asset_id, action = %applied.action, sync_seq = applied.sync_seq, replayed = applied.replayed, "peer status: held stretch sent after custody");
                 views.push(view(Some(applied.action), "sent", None, None));
             }
+            remote::Delivered::Level => {
+                tracing::info!(%asset_id, "peer status: the held stretch comes to nothing; the server already holds the chain's head");
+                views.push(view(
+                    None,
+                    "sent",
+                    None,
+                    Some("the server already holds this asset's head".to_owned()),
+                ));
+            }
             remote::Delivered::Held(hold) => match hold.reason {
                 remote::held::HoldReason::NotIndexed => {
                     tracing::info!(%asset_id, "peer status: the feed does not list the asset yet; kept for the next run");

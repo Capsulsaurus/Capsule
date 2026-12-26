@@ -2524,13 +2524,17 @@ async fn deliver_held_records(
         let Some(asset) = workspace.asset(asset_id) else {
             continue;
         };
-        let until = trashed_until(asset);
         if chains.is_level(asset_id, asset.chain.records()) {
             tracing::debug!(%asset_id, "push: the server holds this asset's head; nothing to send");
             continue;
         }
         let trashed = workspace.is_trashed(asset_id);
         let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
+        if matches!(delivered, Delivered::Level) {
+            continue;
+        }
+        // Read once the records are sent: a delete signed again on the way has a new date.
+        let until = workspace.asset(asset_id).and_then(trashed_until);
         let outcome = TrashOutcome {
             retention_until: trashed.then(|| until.clone()).flatten(),
             ..trash_outcome(*asset_id, delivered, until)
@@ -4085,7 +4089,8 @@ pub struct TrashRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrashStatus {
-    /// The server applied the op (or had applied it already: see `replayed`).
+    /// The server applied the op (or had applied it already: see `replayed`), or already held the
+    /// asset as the op leaves it, and nothing was sent.
     Applied,
     /// The record is signed in the library and held there, not sent; `held` says why. Not a
     /// failure: a later `capsule trash` or `capsule push` sends it once it may be sent.
@@ -4136,9 +4141,10 @@ pub struct TrashOutcome {
     pub asset_id: String,
     /// Where the asset ended up.
     pub status: TrashStatus,
-    /// The feed position the applied op occupies.
+    /// The feed position the applied op occupies, or `None` when nothing had to be sent.
     pub sync_seq: Option<u64>,
-    /// Whether the server had applied this op already (a resend after a lost answer).
+    /// Whether the server had applied this op already (a resend after a lost answer), or needed
+    /// none.
     pub replayed: bool,
     /// Why the op was not applied, for a [`TrashStatus::Failed`] asset only.
     pub error: Option<TrashFailure>,
@@ -4277,11 +4283,6 @@ async fn trash_with(
         ) {
             Err(failure) => failed_trash(asset_id, failure),
             Ok(prepared) => {
-                // The window a delete actually carries: the sent record's, which a resend
-                // keeps whatever `--retain-days` says.
-                let sent_until = (request.action == TrashAction::Delete)
-                    .then(|| prepared.retention_until.clone())
-                    .flatten();
                 // Redaction first: no further byte of a deleted asset leaves this device, and a
                 // session already finalizing lands before the delete that supersedes it.
                 let redaction = if request.action == TrashAction::Delete {
@@ -4304,10 +4305,17 @@ async fn trash_with(
                         permanent: false,
                     }),
                 };
+                // The window a delete actually carries: the sent record's, which a resend keeps
+                // whatever `--retain-days` says, and which one signed again on the way dates anew.
+                let until = workspace
+                    .asset(&asset_id)
+                    .map_or(prepared.retention_until, trashed_until);
                 TrashOutcome {
-                    retention_until: sent_until,
+                    retention_until: until
+                        .clone()
+                        .filter(|_| request.action == TrashAction::Delete),
                     redaction,
-                    ..trash_outcome(asset_id, delivered, prepared.retention_until)
+                    ..trash_outcome(asset_id, delivered, until)
                 }
             }
         };
@@ -4354,6 +4362,16 @@ fn trash_outcome(
             status: TrashStatus::Applied,
             sync_seq: Some(applied.sync_seq),
             replayed: applied.replayed,
+            error: None,
+            retention_until: None,
+            redaction: None,
+            held: None,
+        },
+        Delivered::Level => TrashOutcome {
+            asset_id: asset_id.to_string(),
+            status: TrashStatus::Applied,
+            sync_seq: None,
+            replayed: true,
             error: None,
             retention_until: None,
             redaction: None,
@@ -4406,6 +4424,9 @@ pub(crate) async fn server_chains(
 pub(crate) enum Delivered {
     /// Every record sent was applied; the last one's answer.
     Applied(OpApplied),
+    /// Nothing was left to send: once the records of a closed epoch were signed again, the server
+    /// already held the head. A delete and the restore that undid it come to that.
+    Level,
     /// Nothing was sent.
     Held(TrashHold),
     /// A record was not applied; those after it were not sent.
@@ -4438,6 +4459,11 @@ pub(crate) async fn deliver_chain(
             permanent: true,
         })
     };
+    let level = |workspace: &Workspace| {
+        held::local_chain(workspace, asset_id)
+            .is_some_and(|chain| chains.is_level(asset_id, chain.records))
+    };
+    let was_level = level(workspace);
     if let Some(Some(head)) = chains.head(asset_id)
         && let Err(error) = workspace.sign_unsent_again(asset_id, head)
     {
@@ -4450,6 +4476,12 @@ pub(crate) async fn deliver_chain(
         });
     }
     let workspace: &Workspace = workspace;
+    // A chain that was level before is sent its head again, for the answer that was lost. One that
+    // only became level holds nothing new, and its head may be a create, which is no op.
+    if !was_level && level(workspace) {
+        tracing::info!(%asset_id, "held records: nothing is left to send of the records of a closed epoch");
+        return Delivered::Level;
+    }
     // A purged asset's chain is the one its purge kept, so its held records outlive the purge.
     // A library that holds neither the asset nor its tombstone (one this build could not read,
     // say) has nothing to send now, but the records it owes the server are not shown to be
