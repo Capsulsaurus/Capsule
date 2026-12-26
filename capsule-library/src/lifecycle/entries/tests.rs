@@ -420,9 +420,10 @@ fn a_move_leaves_a_signed_departure_that_names_no_album() {
     let again = ws.move_to_album(&asset, family).unwrap();
     assert_eq!(
         again,
-        AddedEntry {
+        MovedEntry {
+            asset_id: entry.asset_id,
             created: false,
-            ..entry
+            trashed: None,
         }
     );
     assert_eq!(

@@ -137,6 +137,8 @@
 //! - `album_add_json_puts_a_photo_in_a_second_album_once` — exit 0, one JSON document with each
 //!   photo's entry; exit 8 with the same document when one could not be put there.
 //! - `album_move_and_default_json_report_where_photos_are_and_go` — exit 0, one JSON document.
+//! - `album_move_json_says_that_a_photo_went_to_the_trash_and_what_with_it` — exit 0, one JSON
+//!   document with the status `trashed`, the entry the album had, and the fields it does not say.
 //! - `stack_json_changes_every_member_and_shows_it_first` — exit 0, one JSON document: a dry run
 //!   names both members and changes neither, and the run then changes both.
 //! - `moderation_block_json_without_a_session_prints_nothing_on_stdout` — a run-level failure, for
@@ -1367,6 +1369,40 @@ fn album_late_json_lists_what_waits_and_refuses_a_photo_with_nothing_late() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     let last: Value = serde_json::from_str(stderr.lines().last().expect("a line")).expect("JSON");
     assert_eq!(last["error"]["kind"], "usage");
+}
+
+/// A move to an album that has the photo from elsewhere is told apart from one that changed
+/// nothing, and names what was written on the photo that went to the trash and is not in the album.
+#[test]
+fn album_move_json_says_that_a_photo_went_to_the_trash_and_what_with_it() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let (family, held) = {
+        let library = scratch.library();
+        let mut ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let family = ws.create_album("Family").expect("an album");
+        let file = scratch.0.join("source/photo-0.jpg");
+        let held = ws.import_asset(family, &file).expect("import it again");
+        let id = asset.parse().expect("an id");
+        ws.set_caption(&id, "Lake").expect("a caption");
+        ws.tag_add(&id, "water").expect("a label");
+        ws.set_rating(&id, 4).expect("a rating");
+        (family.to_string(), held.to_string())
+    };
+    let relocate = ["album", "move", "--album", &family, "--asset", &asset];
+    assert_eq!(
+        run_json(&scratch, &relocate)["assets"],
+        serde_json::json!([{
+            "asset_id": asset,
+            "status": "trashed",
+            "entry": held,
+            "not_taken": ["caption", "labels", "rating"],
+        }])
+    );
+    let again = run_json(&scratch, &relocate);
+    assert_eq!(again["assets"][0]["status"], "already_there");
+    assert_eq!(again["assets"][0]["entry"], held.as_str());
 }
 
 /// A file imported twice is listed with both its copies, and keeping one leaves it in both albums.

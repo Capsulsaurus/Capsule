@@ -114,7 +114,7 @@ pub use self::enrollment::{
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, NewDevice, SealedKeys,
     enrollment_safety_code,
 };
-pub use self::entries::{AddedEntry, PhotoEntry};
+pub use self::entries::{AddedEntry, MovedEntry, PhotoEntry};
 pub use self::import::ReadBackSource;
 pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};

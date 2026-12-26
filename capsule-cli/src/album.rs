@@ -2,7 +2,7 @@
 
 pub mod late;
 
-use capsule_library::lifecycle::{AddedEntry, LifecycleError, Workspace};
+use capsule_library::lifecycle::{LifecycleError, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumError, AlbumTransport};
 use capsule_sdk::auth::Session;
 use colored::*;
@@ -31,6 +31,13 @@ pub enum Outcome {
         /// The entry.
         entry: Uuid,
     },
+    /// The album had it already, from elsewhere, so the one that was to be moved went to the trash.
+    Trashed {
+        /// The entry the album has, which is as it was.
+        entry: Uuid,
+        /// The fields in which the one in the trash says something the entry does not.
+        not_taken: Vec<&'static str>,
+    },
     /// Nothing changed.
     Failed {
         /// A stable word for the reason.
@@ -38,6 +45,16 @@ pub enum Outcome {
         /// The reason, in English.
         reason: String,
     },
+}
+
+impl Outcome {
+    fn placed(entry: Uuid, created: bool) -> Self {
+        if created {
+            Self::Added { entry }
+        } else {
+            Self::AlreadyThere { entry }
+        }
+    }
 }
 
 /// One photo of a run.
@@ -50,7 +67,7 @@ pub struct Placed {
     pub outcome: Outcome,
 }
 
-/// What `capsule album add` did.
+/// What `capsule album add` or `capsule album move` did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     /// The album.
@@ -75,30 +92,37 @@ impl output::Report for Report {
 
 /// Put each of `assets` in `album`. One that cannot be does not stop the others.
 pub fn add(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
-    each(album, assets, |asset| ws.add_to_album(asset, album))
+    each(album, assets, |asset| {
+        let added = ws.add_to_album(asset, album)?;
+        Ok(Outcome::placed(added.asset_id, added.created))
+    })
 }
 
 /// Move each of `assets` to `album`. One that cannot be does not stop the others.
 pub fn relocate(ws: &mut Workspace, album: Uuid, assets: &[Uuid]) -> Report {
-    each(album, assets, |asset| ws.move_to_album(asset, album))
+    each(album, assets, |asset| {
+        let moved = ws.move_to_album(asset, album)?;
+        Ok(match moved.trashed {
+            Some(fields) => Outcome::Trashed {
+                entry: moved.asset_id,
+                not_taken: fields.iter().map(|field| field.as_str()).collect(),
+            },
+            None => Outcome::placed(moved.asset_id, moved.created),
+        })
+    })
 }
 
 fn each(
     album: Uuid,
     assets: &[Uuid],
-    mut place: impl FnMut(&Uuid) -> Result<AddedEntry, LifecycleError>,
+    mut place: impl FnMut(&Uuid) -> Result<Outcome, LifecycleError>,
 ) -> Report {
     let placed: Vec<Placed> = assets
         .iter()
         .map(|asset_id| Placed {
             asset_id: *asset_id,
             outcome: match place(asset_id) {
-                Ok(added) if added.created => Outcome::Added {
-                    entry: added.asset_id,
-                },
-                Ok(added) => Outcome::AlreadyThere {
-                    entry: added.asset_id,
-                },
+                Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!(%asset_id, %album, %error, "a photo was not put in the album");
                     Outcome::Failed {
@@ -259,6 +283,15 @@ fn show(report: &Report) {
         match &placed.outcome {
             Outcome::Added { entry } => println!("{asset}: added as {entry}"),
             Outcome::AlreadyThere { entry } => println!("{asset}: already there as {entry}"),
+            Outcome::Trashed { entry, not_taken } => {
+                println!("{asset}: in the trash, because the album had the photo as {entry}");
+                if !not_taken.is_empty() {
+                    println!(
+                        "  that one does not say what the one in the trash does: {}",
+                        not_taken.join(", ")
+                    );
+                }
+            }
             Outcome::Failed { reason, .. } => {
                 eprintln!("{}", format!("{asset}: {reason}").red());
             }

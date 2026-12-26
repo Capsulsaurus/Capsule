@@ -99,7 +99,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
   per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
   of the album it was in. If the other album already has that photo from elsewhere, its caption, labels and rating
-  there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
+  there stay as they are, and the one you moved goes to the trash with its own. The command then says so
+  (`trashed` with `--json`), and lists what the photo in the other album does not say. `capsule album default --set <id>` chooses where new photos go, on every device.
 - `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
   30 days. It cannot be changed later.
 - `capsule album late --library ./photos` lists photos and edits that reached your account after their album
