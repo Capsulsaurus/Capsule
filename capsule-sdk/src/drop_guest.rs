@@ -30,6 +30,12 @@ const CHUNK: usize = 4 * 1024 * 1024;
 /// who is told at once that the link takes nothing for now, rather than left with a silent program.
 const LONGEST_OPEN_WAIT: Duration = Duration::from_secs(30);
 
+/// The longest wait the sender is not told about: past it, a program that says nothing looks stuck.
+pub const ANNOUNCED_WAIT: Duration = Duration::from_secs(30);
+
+/// Told of each wait over [`ANNOUNCED_WAIT`] as it begins: how long it is, and the failure behind it.
+pub type WaitNotice = Box<dyn Fn(Duration, &GuestError) + Send + Sync>;
+
 /// How far a proof may be from the server's clock (design/web-upload W2).
 const PROOF_WINDOW: Duration = Duration::from_mins(5);
 
@@ -89,6 +95,7 @@ struct Failed {
 struct Retries<'a, S> {
     engine: RetryEngine,
     sleeper: &'a S,
+    notice: Option<&'a WaitNotice>,
 }
 
 impl<S: Sleeper> Retries<'_, S> {
@@ -109,6 +116,11 @@ impl<S: Sleeper> Retries<'_, S> {
             ?after,
             "drop: waiting before asking again"
         );
+        if after > ANNOUNCED_WAIT
+            && let Some(notice) = self.notice
+        {
+            notice(after, &failed.error);
+        }
         self.sleeper.sleep(after).await;
         Ok(())
     }
@@ -198,6 +210,7 @@ pub struct DropGuest<S = TokioSleeper> {
     link: UploadLinkId,
     verifier: Option<PassphraseVerifier>,
     sleeper: S,
+    notice: Option<WaitNotice>,
 }
 
 impl DropGuest {
@@ -215,7 +228,15 @@ impl DropGuest {
             link: url.link,
             verifier,
             sleeper: TokioSleeper,
+            notice: None,
         })
+    }
+
+    /// Tell `notice` of each wait over [`ANNOUNCED_WAIT`], as it begins.
+    #[must_use]
+    pub fn announcing(mut self, notice: WaitNotice) -> Self {
+        self.notice = Some(notice);
+        self
     }
 }
 
@@ -225,6 +246,7 @@ impl<S: Sleeper> DropGuest<S> {
         Retries {
             engine: class.engine(),
             sleeper: &self.sleeper,
+            notice: self.notice.as_ref(),
         }
     }
 

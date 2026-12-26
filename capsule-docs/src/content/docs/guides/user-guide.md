@@ -212,7 +212,8 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   is cut short, run it again.
 - `capsule drop reject <id>` deletes a file for good.
 - `capsule drop send <url> <file>...` sends files through a link somebody gave you, without a
-  browser or an account.
+  browser or an account. If the server makes it wait for more than 30 seconds, it says why and
+  until when.
 
 ## Check who you share with
 

@@ -73,6 +73,18 @@ async fn send_timed<F>(
 where
     F: Fn(&MockRequest, usize) -> MockResponse + Send + Sync + 'static,
 {
+    send_announcing(file, respond, Box::new(|_, _| {})).await
+}
+
+/// [`send_timed`], telling `notice` of the long waits.
+async fn send_announcing<F>(
+    file: &[u8],
+    respond: F,
+    notice: WaitNotice,
+) -> (Vec<MockRequest>, Result<(), GuestError>, Vec<Duration>)
+where
+    F: Fn(&MockRequest, usize) -> MockResponse + Send + Sync + 'static,
+{
     let seen: Arc<Mutex<Vec<MockRequest>>> = Arc::default();
     let sink = seen.clone();
     let server = MockServer::start(move |request| {
@@ -85,12 +97,20 @@ where
     let sealed = seal_drop(file, &key, LINK, "image/jpeg", Some("a.jpg")).expect("it seals");
     let link = UploadUrl::parse(&url(&server.base_url(), "")).expect("a link");
     let waits = Waits::default();
-    let DropGuest { client, link, .. } = DropGuest::new(&link, None).expect("a client");
+    let DropGuest {
+        client,
+        link,
+        notice,
+        ..
+    } = DropGuest::new(&link, None)
+        .expect("a client")
+        .announcing(notice);
     let guest = DropGuest {
         client,
         link,
         verifier: None,
         sleeper: waits.clone(),
+        notice,
     };
     let size = sealed.ciphertext.len() as u64;
     let outcome = guest
@@ -255,6 +275,45 @@ async fn a_chunk_waits_as_long_as_an_undeclared_answer_asks() {
         outcome.unwrap_or_else(|error| panic!("{code}: {error}"));
         assert_eq!(count(&seen, "PATCH"), 2, "{code}");
         assert_eq!(waits, [Duration::from_secs(45)], "{code} {body}");
+    }
+}
+
+/// A wait over thirty seconds is told to whoever sends as it begins, with why; a shorter one is
+/// not.
+#[tokio::test]
+async fn a_wait_over_thirty_seconds_is_announced_with_its_reason() {
+    for (asked, announced) in [("30", None), ("31", Some(31)), ("86400", Some(300))] {
+        let told: Arc<Mutex<Vec<(Duration, Option<String>)>>> = Arc::default();
+        let sink = told.clone();
+        let (_, outcome, waits) = send_announcing(
+            b"a photo",
+            move |request, nth| match (request.method.as_str(), nth) {
+                ("POST", _) => answer(201, OPENED),
+                ("PATCH", 2) => {
+                    refused(507, "error.drop.storage_full").header("retry-after", asked)
+                }
+                ("PATCH", _) => answer(204, ""),
+                ("GET", 3) => status("uploading", 0),
+                _ => status("completed", 1_000_000),
+            },
+            Box::new(move |wait, error| {
+                let code = error.error_code().map(str::to_owned);
+                sink.lock().expect("the notices").push((wait, code));
+            }),
+        )
+        .await;
+        outcome.expect("the second try lands");
+        assert_eq!(waits.len(), 1, "{asked}");
+        let expected: Vec<_> = announced
+            .map(|wait| {
+                (
+                    Duration::from_secs(wait),
+                    Some("error.drop.storage_full".to_owned()),
+                )
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(*told.lock().expect("the notices"), expected, "{asked}");
     }
 }
 

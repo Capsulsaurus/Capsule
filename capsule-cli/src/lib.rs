@@ -98,6 +98,7 @@ mod reset;
 pub mod restore;
 pub mod search;
 mod server_keys;
+mod server_wait;
 pub mod session;
 pub mod share;
 pub mod show;
