@@ -1026,6 +1026,13 @@ fn a_folder_named_as_the_exporters_own_above_the_parts_is_not_the_root() {
         ("Takeout/older/Takeout", [bare(&image), bare(&json)]),
         ("Takeout", [image.clone(), json.clone()]),
         ("Google Drive", [image.clone(), json.clone()]),
+        ("Google Drive", [bare(&image), bare(&json)]),
+        ("Google Drive/Takeout", [bare(&image), bare(&json)]),
+        ("Google Drive/Takeout", [image.clone(), json.clone()]),
+        ("Takeout/Google Drive", [bare(&image), bare(&json)]),
+        ("Takeout/Google Drive", [image.clone(), json.clone()]),
+        ("Google Backup", [bare(&image), bare(&json)]),
+        ("Takeout/Google Backup", [image.clone(), json.clone()]),
     ] {
         let tmp = TempDir::new().unwrap();
         let above = tmp.path().join(above);
@@ -1060,6 +1067,24 @@ fn an_export_in_a_google_drive_folder_keeps_its_records() {
         let (captions, notes) = captions(&[root.to_path_buf()]);
         assert_eq!(captions["me/Trip/a.jpg"].as_deref(), Some("me/Trip/a.jpg"));
         assert_eq!(notes, []);
+    }
+}
+
+/// An album of the user's that is called like one of the exporter's folders is an album, whichever
+/// folder is named as the source.
+#[test]
+fn an_album_named_as_the_exporters_own_is_not_the_root() {
+    for export in ["Takeout/Google Photos", "part1/Google Photos"] {
+        for album in ["Google Trip", "Google Drive", "Takeout", "Takeout 2"] {
+            let photos = Path::new("/exports").join(export);
+            let folder = photos.join(album);
+            for source in [Path::new("/exports"), &photos, &folder] {
+                let mut layout = Layout::default();
+                let at = layout.folder(source, &folder);
+                let path = Path::new("Google Photos").join(album);
+                assert_eq!(layout.of(at).path, path, "{folder:?} in {source:?}");
+            }
+        }
     }
 }
 

@@ -82,9 +82,10 @@ fn is_takeout_folder(name: &OsStr) -> bool {
 }
 
 /// Whether `name` is the folder of the photos in an export, which keeps its first word in every
-/// language (`Google Photos`, `Google Fotos`).
+/// language (`Google Photos`, `Google Fotos`). `Google Drive` is where a user keeps an export.
 fn is_google_folder(name: &OsStr) -> bool {
-    name.to_string_lossy().to_lowercase().starts_with("google ")
+    let name = name.to_string_lossy().to_lowercase();
+    name.starts_with("google ") && !name.starts_with("google drive")
 }
 
 /// What shows where a root is.
@@ -102,19 +103,24 @@ enum Mark {
 
 /// The place in `parts[from..]` that shows the root, and what it is.
 ///
-/// A `Takeout` folder right above the folder of the photos is the exporter's own. One further above
-/// is somewhere the user keeps exports: taken for the root, it would leave each part's own name in
-/// the folders below it, and no folder would be the same in two parts. One with no folder of photos
+/// The user may keep an export below folders with names like the exporter's, so the last folder that
+/// can be the one of the photos is, and a `Takeout` folder right above it is the exporter's own. One
+/// further above is the user's: taken for the root, it would leave each part's own name in the
+/// folders below it, and no folder would be the same in two parts. One with no folder of photos
 /// below it counts, since the user may have named a few folders of an export only.
+///
+/// An album can have either name too. It is right in the folder of the photos and holds no folder.
 fn mark(parts: &[Component<'_>], from: usize) -> Option<(usize, Mark)> {
-    let is_takeout = |at: &usize| is_takeout_folder(parts[*at].as_os_str());
-    let is_google = |at: &usize| is_google_folder(parts[*at].as_os_str());
-    let whole =
-        (from..parts.len().saturating_sub(1)).find(|at| is_takeout(at) && is_google(&(at + 1)));
-    let google = (from..parts.len()).find(is_google);
-    let alone = || (google.map_or(from, |google| google + 1)..parts.len()).find(is_takeout);
-    whole
-        .or_else(alone)
+    let is_takeout = |at: usize| is_takeout_folder(parts[at].as_os_str());
+    let is_google = |at: usize| is_google_folder(parts[at].as_os_str());
+    let is_album = |at: usize| at + 1 == parts.len() && at > 0 && is_google(at - 1);
+    let mut below = (from..parts.len()).filter(|at| !is_album(*at));
+    let google = below.clone().rfind(|at| is_google(*at));
+    let takeout = match google {
+        Some(google) if google > 0 && is_takeout(google - 1) => Some(google - 1),
+        _ => below.find(|at| google.is_none_or(|google| *at > google) && is_takeout(*at)),
+    };
+    takeout
         .map(|at| (at, Mark::Takeout))
         .or_else(|| google.map(|at| (at, Mark::Google)))
 }
@@ -202,13 +208,7 @@ impl Layout {
             above.find_map(|(at, part)| Some((at, PartName::parse(Path::new(part))?)))
         };
         // What is inside the source says more than what the user keeps it in.
-        let found = match mark(&parts, source.components().count()) {
-            Some((at, Mark::Google)) if at > 0 && is_takeout_folder(parts[at - 1].as_os_str()) => {
-                Some((at - 1, Mark::Takeout))
-            }
-            Some(found) => Some(found),
-            None => mark(&parts, 0),
-        };
+        let found = mark(&parts, source.components().count()).or_else(|| mark(&parts, 0));
         let (root, mark, inside, export) = match (found, named(parts.len())) {
             (Some((at, Mark::Takeout)), _) => {
                 (upto(at + 1), Mark::Takeout, below(at + 1), named(at))
