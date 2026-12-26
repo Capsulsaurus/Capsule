@@ -880,8 +880,8 @@ fn export_inner(
 /// [`WRAP_PARAMS`] cost.
 ///
 /// The whole artifact is returned as one buffer, so this suits a caller that needs the bytes
-/// themselves (a peer delta it content-addresses). Exporting a library goes through
-/// [`export_to`], which streams.
+/// themselves. Exporting a library, or a peer's delta of one, goes through [`export_to`], which
+/// streams.
 pub fn export(
     input: &BackupInput,
     passphrase: &[u8],

@@ -141,7 +141,7 @@ Artifact formats are versioned by [](/design/backup-recovery/#backup-artifact).
 Sync adds no engine and no format. It moves a backup artifact ([](/design/backup-recovery/#backup-artifact)) cut to what the receiver lacks and ingests it through the restore path.
 
 1. The receiver opens with its offer: the head record hash of every asset it holds, and its cursor. The offer is padded, so record sizes reveal only a coarse bucket.
-2. The sender cuts the artifact to the rest, within the receiver's synchronization scope, seals it and lists it.
+2. The sender cuts the artifact to the rest, within the receiver's synchronization scope, seals it and lists it. It writes the artifact to a file in the library's staging directory, a chunk at a time, serves it from there, and removes it when the session ends, so a large original is never whole in memory.
 3. The receiver pulls it in ranges and checks it against its address. A severed transfer resumes on the next channel. A session dials again at most three times, spaced as bulk transfer is ([](/design/networking-adverse/#retry-policy-classes)), so two devices cut off by one fault do not return in step.
 4. The receiver ingests it, and later reconciles with the server, which deduplicates ([](/design/transfer/upload/)).
 
@@ -174,6 +174,8 @@ A vanished peer equals no peer. A ranged transfer resumes, and the order of tran
 Channel: `peering/tests.rs::mtls_handshake_rejects_a_revoked_device`, `peering/tests.rs::mtls_handshake_rejects_a_foreign_ik`, `peering/tests.rs::a_reflected_own_hello_is_refused`, `peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`, `peering/tests.rs::peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantined`, `peering/tests.rs::handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out` and `peering/tests.rs::only_local_network_addresses_are_lan`. Discovery: `peering/tests.rs::mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots`, over a mock, and over real multicast on one machine `capsule-sdk/src/peering/discovery/mdns/tests.rs::one_device_finds_another_and_forgets_it_when_it_leaves`. What is said and accepted: `a_record_says_the_opaque_name_and_nothing_of_the_machine` and `an_answer_is_a_peer_only_with_an_opaque_name_and_a_local_address` in the same file. Sync: `peering/tests.rs::tombstoned_asset_is_not_resurrected`, `peering/tests.rs::partial_asset_is_not_applied`, `peering/tests.rs::stale_revival_is_quarantined_not_overwritten`, `peering/tests.rs::ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes` and `sync/tests.rs::an_unreadable_tombstone_store_refuses_the_pull`. The floor: `peering_state/tests.rs::peer_state_that_outlives_its_floor_is_refused_not_started_at_zero`. `peering/tests.rs::e2e_lan_sync_then_server_reconciliation` runs two devices and a server.
 
 The wire format: `peering/channel/tests.rs::the_wire_format_matches_its_fixtures` and `peering/channel/tests.rs::every_fixture_decodes_and_encodes_to_the_same_bytes`.
+
+What a session holds: `peering/tests.rs::a_large_original_is_sent_without_being_held_whole` sends an original larger than the largest range, and `capsule-cli/src/peer/sync/tests.rs::a_pull_leaves_no_staged_artifact` finds neither side's file afterwards.
 
 Nothing tests an advertisement between two machines.
 
