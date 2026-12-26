@@ -268,7 +268,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up convco (via mise)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # The fully-qualified backend name matching the mise.toml pin — the bare
           # short name stopped resolving in the mise 2026.7.0 registry.
@@ -305,17 +305,17 @@ jobs:
       # (#1320) and links no system codec library, so neither libdav1d nor nasm is installed.
       # check-rust runs the verify-examples smoke via nextest.
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       # check-rust runs the dependency-licence gate via cargo-deny. mise is set up with
       # install: false, so the [tools] pin does not put it on PATH here.
       - name: Install cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-deny
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check (fmt + clippy + build)
@@ -341,11 +341,11 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install
       - name: Install cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-deny
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check advisories, bans and sources
@@ -368,7 +368,7 @@ jobs:
           bun-version: "1.4.3" # as in `web` and `docs`
       # Built from the commit mise.toml pins; the action caches the binary.
       - name: Set up mise (task runner + dependable)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: "cargo:https://github.com/getkono/dependable"
       - name: Check advisories
@@ -413,11 +413,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       # After the restored cargo cache and the apt packages, so it is the space the build has.
@@ -462,11 +462,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Test
@@ -496,11 +496,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Test (Postgres containers)
@@ -531,7 +531,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       - name: Kill anywhere
@@ -577,7 +577,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: nextest
       - name: Start dex
@@ -721,7 +721,7 @@ jobs:
         with:
           key: cross-check
       - name: Set up mise (task runner + zig)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: zig
       - name: Check Tier 1 targets
@@ -786,12 +786,12 @@ jobs:
         run: echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
       - name: Install cargo-ndk
         if: matrix.name == 'android'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-ndk@4.1.2 # matches the mise.toml pin
       - name: Install cross
         if: matrix.name == 'linux-arm64'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cross@0.2.5 # matches the mise.toml pin
       - name: Cache cargo
@@ -799,7 +799,7 @@ jobs:
         with:
           key: cross-${{ matrix.name }}
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Build target
@@ -846,7 +846,7 @@ jobs:
       # After the rustup step, never before: cargo-built mise tools race the
       # toolchain bootstrap (see the note at the top of build-ios.yml).
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: "cargo:wasm-bindgen-cli"
       - name: Check (format + lint + test + build)
@@ -875,7 +875,7 @@ jobs:
         working-directory: capsule-docs
         run: bun install --frozen-lockfile
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check (format + lint + test + build)
@@ -897,7 +897,7 @@ jobs:
         with:
           bun-version: "1.4.3" # pinned: a newer bun rewrites bun.lock and fails --frozen-lockfile
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check (every file, route, and anchor the docs name)
@@ -917,7 +917,7 @@ jobs:
         with:
           bun-version: "1.4.3" # pinned: a newer bun rewrites bun.lock and fails --frozen-lockfile
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check (markdown lint)
@@ -936,7 +936,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up mise (task runner + shellcheck + actionlint + zizmor)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: shellcheck actionlint zizmor
       - name: Check (shellcheck + actionlint + zizmor)
@@ -959,7 +959,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Build
@@ -981,7 +981,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up mise (task runner + kubectl + kubeconform)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: kubectl kubeconform
       - name: Check
@@ -1013,9 +1013,9 @@ jobs:
       - name: Install Android platform
         run: sdkmanager "platforms;android-37.1"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
       - name: Check (ktlint + detekt)
@@ -1042,7 +1042,7 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           working_directory: capsule-swift
           install_args: tuist swiftlint swiftformat xcbeautify

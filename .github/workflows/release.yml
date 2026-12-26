@@ -103,7 +103,7 @@ jobs:
           key: release-${{ matrix.target }}
       # Writes the list of a binary's own dependencies into it, which the SBOM is then read from.
       - name: Install cargo-auditable
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-auditable@0.7.8
       # The CLI enables capsule-core's `media-linked-codecs` (#437): libjxl's build needs cmake
@@ -175,7 +175,7 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
       - name: Set up mise (task runner + wasm-bindgen)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: "cargo:wasm-bindgen-cli"
           cache: false
@@ -235,7 +235,7 @@ jobs:
           sbom: false
           outputs: type=image,name=ghcr.io/capsulsaurus/capsule-server,push-by-digest=true,name-canonical=true,push=true
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
           cache: false
@@ -299,7 +299,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up convco (via mise)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: convco
       - name: Download build artifacts
