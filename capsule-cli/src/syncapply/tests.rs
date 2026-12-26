@@ -310,6 +310,34 @@ async fn an_outage_stops_the_run_and_the_next_one_goes_on() {
     assert_eq!(world.apply().await.applied, 3);
 }
 
+/// A disk that takes no photo stops the run at the first one, so the originals of the others are not
+/// downloaded only to fail. The next run brings all of them in.
+#[tokio::test]
+async fn a_disk_that_takes_no_photo_stops_the_run() {
+    let mut world = World::new().await;
+    let mut originals = Vec::new();
+    for name in ["one.jpg", "two.jpg", "three.jpg"] {
+        let asset = world.import(name);
+        world.relay(asset).await;
+        let bundle = world.a.upload_bundle(&asset).expect("a bundle");
+        originals.push(bundle.ciphertext_hash.to_hex());
+    }
+    // A file where the library keeps its photos: no photo can be written there.
+    let media = world.b.root().join("media");
+    std::fs::remove_dir_all(&media).expect("an empty folder");
+    std::fs::write(&media, b"").expect("a file");
+    let cut = world.apply().await;
+    assert_eq!(reasons(&cut.failed), ["write"], "{cut:?}");
+    assert_eq!((cut.applied, cut.not_tried), (0, 2));
+    let asked = world.server.asked();
+    let fetched = originals.iter().filter(|hash| asked.contains(hash));
+    assert_eq!(fetched.count(), 1, "one original was downloaded");
+
+    std::fs::remove_file(&media).expect("the file");
+    std::fs::create_dir(&media).expect("the folder");
+    assert_eq!(world.apply().await.applied, 3);
+}
+
 /// Nothing is left of a deleted photo the server purged, so it is passed once and not asked for
 /// again. A live photo the server says it does not have is a failure each time.
 #[tokio::test]

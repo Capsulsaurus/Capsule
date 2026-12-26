@@ -32,8 +32,10 @@ use std::path::{Path, PathBuf};
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{Unreadable, held_plaintext};
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::AlbumStoreError;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_core::crypto::verify_asset::PendingReason;
+use capsule_library::library::LibraryError;
 /// The staging directory under the output directory: originals not yet complete.
 pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 use capsule_library::lifecycle::{
@@ -930,13 +932,18 @@ fn storage_fault(error: &io::Error) -> AssetRestoreFailure {
     AssetRestoreFailure::new("local_storage", error.to_string()).for_now()
 }
 
+/// What a failure of the library itself says of the asset. One of its files, of its index or of its
+/// keystore is this device's disk, and the next asset would meet it too.
 pub(crate) fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
-    let kind = if matches!(error, LifecycleError::Io(_)) {
-        "write"
-    } else {
-        "workspace"
+    let (kind, disk) = match error {
+        LifecycleError::Io(_) => ("write", true),
+        LifecycleError::Db(_)
+        | LifecycleError::AlbumStore(AlbumStoreError::Io(_))
+        | LifecycleError::Library(LibraryError::Io(_) | LibraryError::Db(_)) => ("workspace", true),
+        _ => ("workspace", false),
     };
-    AssetRestoreFailure::new(kind, error.to_string())
+    let failure = AssetRestoreFailure::new(kind, error.to_string());
+    if disk { failure.for_now() } else { failure }
 }
 
 /// The failure for an original the library did not open.
