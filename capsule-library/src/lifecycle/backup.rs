@@ -111,7 +111,9 @@ pub enum RestoreVerdict {
     Held,
     /// The library knows it with another history, which stays as it is.
     SetAside(SetAside),
-    /// Not written: its original does not open, or its history does not verify.
+    /// Not written: its original does not open, its history does not verify, or a newer version of
+    /// Capsule wrote something of it that this one cannot read. Only the last leaves the copy in the
+    /// artifact sound.
     Refused {
         /// English detail.
         reason: String,
@@ -136,7 +138,8 @@ pub enum SetAside {
 pub struct RefusedAsset {
     /// The asset.
     pub asset_id: Uuid,
-    /// English detail: what did not decrypt, or which record did not verify and why.
+    /// English detail: what did not decrypt, which record did not verify and why, or what a newer
+    /// version of Capsule wrote.
     pub reason: String,
 }
 
@@ -1448,10 +1451,9 @@ fn passes_through(records: &[ProvenanceRecord], record: Option<&ProvenanceRecord
     let Some(sought) = record.map(ProvenanceRecord::record_hash) else {
         return false;
     };
-    records.iter().any(|held| {
-        let checkpoint = held.manifest.core.checkpoint.as_ref();
-        held.record_hash() == sought || checkpoint.is_some_and(|c| c.replaced.contains(&sought))
-    })
+    records
+        .iter()
+        .any(|held| held.record_hash() == sought || held.manifest.core.follows(&sought))
 }
 
 /// Merge one album's escrowed AMK `rows` and the authority the artifact `carried` into `store`.

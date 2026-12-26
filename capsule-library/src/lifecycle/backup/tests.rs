@@ -2095,3 +2095,55 @@ fn a_label_added_after_a_restore_takes_no_id_of_a_restored_one() {
     ws.tag_add(&asset, "dusk").unwrap();
     assert!(highest(&ws) > restored);
 }
+
+/// B9: a history that lost the records a checkpoint stands for still goes on from them. Neither
+/// side of the two reads as a conflict.
+#[test]
+fn a_checkpoint_past_the_other_head_is_later_and_no_conflict() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let asset = import_originals(&mut a, dirs[2].path(), 1, 64)[0];
+    // Two edits, so the earlier head is inside the run and is not what the checkpoint follows.
+    a.set_caption(&asset, "first").unwrap();
+    a.set_caption(&asset, "second").unwrap();
+    let early = dirs[2].path().join("early.tar");
+    a.export_backup_with_params(&early, b"pw", FAST_PARAMS)
+        .unwrap();
+    let last = |ws: &Workspace| {
+        let records = ws.asset(&asset).unwrap().chain.records();
+        records.last().unwrap().clone()
+    };
+    let early_head = last(&a).record_hash();
+    while last(&a).manifest.core.checkpoint.is_none() {
+        let written = a.asset(&asset).unwrap().chain.records().len();
+        assert!(written < 70, "no checkpoint after {written} records");
+        a.set_caption(&asset, &format!("caption {written}"))
+            .unwrap();
+    }
+
+    // The file of a library that never saw the replaced records.
+    let mut input = a.backup_input().unwrap();
+    let provenance = &mut input.assets[0].provenance;
+    provenance.retain(|record| !record.is_replaceable());
+    assert_eq!(provenance.len(), 2, "the create and the checkpoint");
+    assert!(provenance.iter().all(|r| r.record_hash() != early_head));
+    let late = dirs[2].path().join("late.tar");
+    let bytes =
+        backup::export_with_params(&input, b"pw", FAST_PARAMS, a.device_signer.as_ref()).unwrap();
+    fs::write(&late, bytes).unwrap();
+
+    for (name, held, carried, differs) in [
+        ("behind", &early, &late, SetAside::Newer),
+        ("ahead", &late, &early, SetAside::Older),
+    ] {
+        let mut b = same_account_device(&a, &dirs[1].path().join(name));
+        assert_eq!(b.import_backup(held, b"pw").unwrap().added, 1, "{name}");
+        let check = b.check_backup(carried, b"pw").unwrap();
+        assert_eq!(
+            check.verdicts,
+            [(asset, RestoreVerdict::SetAside(differs))],
+            "{name}"
+        );
+        assert_eq!(b.import_backup(carried, b"pw").unwrap(), check, "{name}");
+    }
+}
