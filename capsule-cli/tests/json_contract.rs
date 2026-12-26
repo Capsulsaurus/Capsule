@@ -509,6 +509,11 @@ fn sync_forget_json_drops_the_named_entry() {
     let two = capsule_core::crypto::hash::hash_bytes(b"two").to_hex();
     let named = ["sync", "forget", asset, "--entry", &two, "--json"];
     insta::assert_snapshot!(run(&scratch, &named));
+    // The last newer version's entry goes, so the photo is open again and the command says so.
+    insta::assert_snapshot!(
+        "sync_forget_says_that_the_photo_is_open_again",
+        run(&scratch, &["sync", "forget", asset])
+    );
 }
 
 #[test]

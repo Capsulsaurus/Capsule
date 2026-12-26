@@ -584,7 +584,9 @@ pub(crate) enum TrashCommands {
 pub(crate) enum SyncCommands {
     /// Drop an entry of the feed that is held because nothing can verify it, such as one that
     /// claims to be from a newer version of Capsule and that no version reads. Local only: what
-    /// verified is never dropped, and an entry the server serves again is held again
+    /// verified is never dropped, and an entry the server serves again is held again. While an entry
+    /// from a newer version is held, its photo cannot be edited or purged here. Dropping the last
+    /// one allows both again
     Forget {
         /// The asset the entry is of, as `capsule sync` and `capsule list` print it
         #[arg(value_name = "ASSET")]
@@ -594,7 +596,8 @@ pub(crate) enum SyncCommands {
         #[arg(long, value_name = "HASH")]
         entry: Option<String>,
         /// Print the dropped entry as one JSON document on stdout: its asset, hash, reason and
-        /// detail, and how many entries of the asset are still held
+        /// detail, how many entries of the asset are still held, and how many of those a newer
+        /// version made
         #[arg(long)]
         json: bool,
     },

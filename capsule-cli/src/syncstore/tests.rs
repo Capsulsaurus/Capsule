@@ -1042,9 +1042,17 @@ async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
     ));
     let last = hash_bytes(&second.manifest_cbor).to_hex();
     let forgotten = forget(&db, &asset, Some(&last)).await.unwrap();
+    // The newer version's entry is still there, so the photo stays closed and nothing says that it
+    // opened.
+    assert!(!forgotten.newer_version && forgotten.newer_left == 1);
+    assert_eq!(forgotten.opened(), None);
     assert_eq!((forgotten.entry, forgotten.left), (last, 1));
     assert_eq!(held_records(&db).await, [first.manifest_cbor]);
-    assert_eq!(forget(&db, &asset, None).await.unwrap().reason, Hold::NEWER);
+    let last_newer = forget(&db, &asset, None).await.unwrap();
+    assert_eq!(last_newer.reason, Hold::NEWER);
+    assert!(last_newer.newer_version && last_newer.newer_left == 0);
+    let opened = last_newer.opened().expect("the photo is open again");
+    assert!(opened.contains("edited, deleted and purged"), "{opened}");
 
     assert!(held_records(&db).await.is_empty());
     let rows = synced_rows(&db).await;
@@ -1052,6 +1060,39 @@ async fn a_held_entry_is_dropped_by_name_and_nothing_else_is() {
     // The position of a dropped entry is still a floor.
     let state = load_sync_state(&db).await.unwrap();
     assert_eq!(state.high_water(b"album"), Some(3));
+    let _ = std::fs::remove_file(path);
+}
+
+/// Of two entries a newer version made, dropping the first opens nothing. It is the newer entries
+/// left that keep the photo closed: one that waits for something else does not.
+#[tokio::test]
+async fn the_warning_of_a_drop_counts_only_what_a_newer_version_made() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(0x57);
+    let held = |seq, at: &str| {
+        let mut core = core(asset, Action::MetadataUpdate, None);
+        core.timestamp = at.to_owned();
+        FeedEntry {
+            manifest_cbor: capsule_core::cbor::to_canonical_vec(&signed(core)).unwrap(),
+            ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+        }
+    };
+    let entries = [held(1, "one"), held(2, "two"), held(3, "three")];
+    let newer = || Hold::pending(Hold::NEWER, "a newer version made it");
+    let landings = [newer(), newer(), Hold::no_library()].map(|hold| Landing {
+        kept: false,
+        hold: Some(hold),
+    });
+    persist_page(&db, &page(entries.to_vec(), 0x45), &landings)
+        .await
+        .unwrap();
+    let named = String::from_utf8_lossy(asset.as_bytes()).into_owned();
+    for (at, left, opens) in [(0, (2, 1), false), (1, (1, 0), true), (2, (0, 0), false)] {
+        let entry = hash_bytes(&entries[at].manifest_cbor).to_hex();
+        let forgotten = forget(&db, &named, Some(&entry)).await.unwrap();
+        assert_eq!((forgotten.left, forgotten.newer_left), left);
+        assert_eq!(forgotten.opened().is_some(), opens, "entry {at}");
+    }
     let _ = std::fs::remove_file(path);
 }
 

@@ -223,7 +223,10 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
   `--library` nothing can be verified, so new entries wait for a sync that has it.
 - `capsule sync forget <asset>` drops an entry that waits and that nothing can verify, such as one
   that claims to be from a version of Capsule that does not exist. What verified stays. Update
-  Capsule and sync first: an entry from a real newer version is worth keeping.
+  Capsule and sync first: an entry from a real newer version is worth keeping. While one is held, the
+  photo cannot be edited or purged here. Once you drop the last one it can, unless the library itself
+  holds files of the photo from a newer version, and an edit you then make does not include what the
+  dropped entry said.
 - `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
   the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
   compare them on the two screens before you confirm. Then `capsule sync` fills the new library.

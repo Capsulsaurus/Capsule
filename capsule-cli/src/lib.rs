@@ -3003,6 +3003,9 @@ async fn sync_forget(asset: &str, entry: Option<&str>, json: bool) -> Result<()>
             )
             .yellow()
         );
+        if let Some(opened) = forgotten.opened() {
+            println!("{}", opened.yellow());
+        }
     }
     Ok(())
 }
