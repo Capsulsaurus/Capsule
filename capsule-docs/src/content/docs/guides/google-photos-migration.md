@@ -104,10 +104,16 @@ the import, which is why the verification below is not optional.
   Pairing looks only in the photo's own folder of the export, and tries the exact name, then the
   JSON's recorded title, then a shared name prefix of at least 16 characters that the title agrees
   with, so a renamed file or a shorter truncated name can leave its sidecar unpaired.
-- **A sidecar is never given to a photo on a guess.** One that fits two photos, or a photo that may
-  be of another export, is reported and not used. This can happen when you import several exports at
-  once from parts that were renamed. Import them one at a time, or give each part the name it was
-  downloaded with (`takeout-20260101T000000Z-001.zip`).
+- **A sidecar that fits two photos is not used.** It is reported, and so is one of a photo that may
+  be of another export. This can happen when you import several exports at once from parts that were
+  renamed. Give each part the name it was downloaded with (`takeout-20260101T000000Z-001.zip`).
+- **Import the exports of different people separately.** Folders and renamed parts do not say whose
+  export they are. When two people's exports hold no two different files under the same folder and
+  name, Capsule reads them as one export. A photo whose own sidecar is missing can then get the
+  caption, time or place of the other person's photo, and no report names it.
+- **A part that is there twice is imported once.** A part you downloaded twice, or a ZIP beside its
+  extracted folder, brings each photo again. The second copy is reported as a duplicate, with the
+  file it is a copy of. Copies that differ in any byte are both imported.
 - **Edited copies are recognized by a fixed set of localized suffixes** (`-edited`, `-bearbeitet`,
   `-modifié` and a few others). An edited copy in a language outside that set imports as its own
   asset instead of stacking with its original.

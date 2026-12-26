@@ -1063,6 +1063,25 @@ fn an_export_in_a_google_drive_folder_keeps_its_records() {
     }
 }
 
+/// The limit of rule A3: two people's exports that contradict each other nowhere are taken for parts
+/// of one, so a photo without a record takes the record the other has for that name, unreported. The
+/// migration guide says so, and to import them apart.
+#[test]
+fn exports_that_contradict_each_other_nowhere_are_read_as_one() {
+    let tmp = TempDir::new().unwrap();
+    let anna = theirs("anna", "Trip", "IMG_0001.jpg");
+    let ben = theirs("ben", "Trip", "IMG_0001.jpg");
+    tree(&tmp.path().join("anna"), &anna[..1]);
+    tree(&tmp.path().join("ben"), &ben[1..]);
+    let (taken, notes) = captions(&[tmp.path().to_path_buf()]);
+    let caption = taken["anna/Trip/IMG_0001.jpg"].as_deref();
+    assert_eq!(caption, Some("ben/Trip/IMG_0001.jpg"));
+    assert_eq!(notes, []);
+
+    let (apart, _) = captions(&[tmp.path().join("anna")]);
+    assert_eq!(apart["anna/Trip/IMG_0001.jpg"], None);
+}
+
 #[test]
 fn a_source_named_twice_or_within_another_is_read_once() {
     let tmp = TempDir::new().unwrap();
