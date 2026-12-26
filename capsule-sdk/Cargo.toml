@@ -46,7 +46,7 @@ mdns = ["dep:mdns-sd"]
 
 [dependencies]
 # Peer discovery on the local network, behind `mdns`. See capsule-cli's pin for why this crate.
-mdns-sd = { version = "0.21.7", default-features = false, optional = true }
+mdns-sd = { version = "0.23.0", default-features = false, optional = true }
 # capsule-i18n gives the SDK the canonical `error.*` code constants it switches
 # on (clients localize codes, never bare HTTP statuses — see .claude/rules/i18n.md).
 capsule-i18n = { path = "../capsule-i18n" }
