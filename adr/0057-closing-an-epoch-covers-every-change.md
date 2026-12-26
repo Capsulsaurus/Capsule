@@ -32,6 +32,9 @@ for the user, who admits an asset and with it every late record of its chain.
 **4. The author signs again.** A device that finds unsent records of its own under a closed epoch makes them again under
 the current one, on the record the server holds. The records it replaces leave the open epoch's set.
 
+**5. Sets that are missing.** A device that lacks a set builds it from the records it holds and keeps it only if it has
+the digest the epoch was closed with. It asks nobody for it.
+
 ## Consequences
 
 - An album closed before this has a set of creates alone. The set still matches its digest, so the album opens. The
@@ -41,6 +44,9 @@ the current one, on the record the server holds. The records it replaces leave t
 - The library that holds such an edit keeps it and shows it. A backup made by a live device restores it, still late.
 - A set grows with each edit and not only with each photo. An escrow has room for about 5 000 records, and leaves out
   the oldest sets first. A device recovered without a set accepts what it cannot judge until it has rebuilt the set.
+- Some sets cannot be rebuilt: a purged photo's records are gone, and so are those a checkpoint replaced. An epoch
+  closed before this, over creates alone, is not rebuilt either once its photos were edited. The sync names how many
+  epochs that is, and their records go on being accepted.
 - Derivatives stay outside a closing. A removed writer that works with the server can put another thumbnail beside a
   photo, and cannot change the photo.
 

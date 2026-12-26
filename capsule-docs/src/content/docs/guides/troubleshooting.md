@@ -147,6 +147,12 @@ could be checked.
   ([](/guides/user-guide/#check-who-you-share-with)).
 - **The server no longer has your recovery backup.** Sign in again, then run
   `capsule auth recovery --library PATH --restore`. It stores this library's copy.
+- **A sync holds a photo as `not_admitted`.** A device you removed since signed it, and it came after the
+  album had moved on to new keys. `capsule album late --library PATH` shows who signed it and when, and
+  `--admit <asset-id>` lets it in.
+- **A sync says it cannot tell which changes came late.** This library was recovered, and some of what an
+  album held back then is gone for good. Nothing of yours is lost. An edit signed by a device you removed
+  is not held for those earlier keys.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was

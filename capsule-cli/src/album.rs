@@ -1,5 +1,7 @@
 //! `capsule album`: making albums and putting photos in them.
 
+pub mod late;
+
 use capsule_library::lifecycle::{AddedEntry, LifecycleError, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumError, AlbumTransport};
 use capsule_sdk::auth::Session;
@@ -163,6 +165,7 @@ pub(crate) async fn run(command: AlbumCommands) -> Result<()> {
             let mut ws = open(&args)?;
             finish(args.json, &relocate(&mut ws, album, &asset), show)
         }
+        AlbumCommands::Late { admit, args } => late::run(&args, admit).await,
         AlbumCommands::Default { set, args } => {
             let ws = open(&args)?;
             if let Some(album) = set {

@@ -19,6 +19,9 @@ governs:
   - capsule-core/src/crypto/authority/admission/**
   - capsule-library/src/lifecycle/admission.rs
   - capsule-library/src/lifecycle/admission/**
+  - capsule-library/src/lifecycle/late.rs
+  - capsule-library/src/lifecycle/late/**
+  - capsule-cli/src/album/late.rs
   - capsule-core/src/crypto/membership.rs
   - capsule-core/src/crypto/membership/**
 ---
@@ -29,7 +32,7 @@ A server tells a client that an album has a new photo. The client must decide wh
 
 The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Limits of what is built:
 
-- **A recovered device may not know what an old epoch admitted.** It then accepts a record of that epoch from a removed writer ([#1784](https://github.com/Capsulsaurus/Capsule/issues/1784)).
+- **A recovered device may not know what an old epoch admitted.** An escrow leaves out the oldest sets when they do not fit. The device rebuilds a set from the photos it holds (:rule[C11]), and cannot when a photo of that epoch was purged or a checkpoint replaced one of its records. It then accepts a record of that epoch from a removed writer, and the sync says for how many epochs.
 - **A derivative is not covered by a closing.** A removed writer with a server's help can put another thumbnail beside a photo, signed under an epoch the writer was in. It cannot change the photo, its metadata or its place.
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** A client judges by the ledger, which states the keys of the album's MLS group. No client judges by the group itself yet ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
@@ -162,6 +165,10 @@ C9. A record of the account's own that arrives while an epoch is being closed is
 
 C10. A device never sends a record it signed under a closed epoch. It makes its unsent edits, deletes and restores again under the current epoch, on the record the server holds, and a delete keeps the window it asked for. The records this replaces are taken out of what the open epoch admitted, because nobody else will ever have them.
 
+C11. After a sync has brought a library up to the feed, the device builds each set it lacks from the records it holds: those of the epoch, and then those with the late ones of earlier epochs that no other set names. It keeps a set only by :rule[C7], and reports each epoch whose set it still lacks.
+
+C12. The late records that wait for the user are listed with who signed them, and the user admits a photo by its id. That admits every late record of it. A photo whose chain or metadata does not verify in every other respect is not admitted.
+
 :::
 
 The sets are stored beside the epochs they belong to and travel with them, in the album store, a backup and an escrow. An escrow has a limit of size, so it leaves out the oldest sets when they take too much of it.
@@ -174,7 +181,7 @@ The sets are stored beside the epochs they belong to and travel with them, in th
 | A fabricated future epoch                       | Terminal reject: above the ceiling                                            |
 | An old version served as new                    | Terminal reject: not the chain head                                           |
 | A derivative of another asset                   | Terminal reject: `source_asset_id` is another                                 |
-| A record came after its epoch closed            | Pending, until it is admitted                                                 |
+| A record came after its epoch closed            | Pending, until it is admitted (`capsule album late`)                          |
 | The feed cannot be read when an epoch is due    | The epoch stays open, and the next push tries again                           |
 | The AMK is late                                 | Pending, and reported after 7 days                                            |
 | The album was recovered with no authority       | A typed refusal: its assets are readable and cannot be verified as authorized |
@@ -193,9 +200,10 @@ The negative cases are the point of this page, and each rejection has a test.
 - Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`, `a_rotation_admits_the_create_of_a_purged_asset`, `a_rotation_admits_a_late_create_the_feed_holds`, `a_rotation_admits_every_change_the_library_holds`, `a_change_a_removed_writer_signs_on_the_current_head_is_held`, `a_late_change_of_an_own_device_is_admitted_as_it_is_adopted`, `a_rotation_admits_a_change_only_the_feed_holds`, `an_edit_from_before_every_change_was_covered_waits_only_for_a_revoked_device`; and `backup/tests.rs::a_backup_with_a_late_record_restores_and_the_record_still_waits`.
 - :rule[C10]: `capsule-library/src/lifecycle/rebase/tests.rs::unsent_edits_of_a_closed_epoch_are_signed_again`, `an_unsent_delete_keeps_its_window_when_it_is_signed_again` and `only_the_authors_own_unsent_records_are_signed_again`.
 - What a closing admits: `capsule-library/src/lifecycle/rotation/tests.rs::a_rotation_admits_what_only_the_feed_holds`, `an_album_waits_while_the_feed_holds_a_create_that_may_still_verify`, `capsule-library/src/lifecycle/newer/tests.rs::an_epoch_stays_open_over_a_create_only_a_newer_version_reads`; `capsule-cli/src/remote/tests.rs::an_album_waits_until_the_whole_feed_is_settled` and `an_unreadable_photo_of_an_unknown_album_is_settled_by_the_feed`; and over a real server `capsule-e2e/tests/case_06_backup_restore.rs::e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device`.
+- :rule[C11]: `capsule-library/src/lifecycle/late/tests.rs::a_set_is_rebuilt_from_what_the_library_holds`, `a_set_with_a_late_record_tells_the_one_before_it` and `a_set_that_cannot_be_rebuilt_is_reported_and_not_made_up`.
+- :rule[C12]: over a real server `capsule-e2e/tests/case_06_backup_restore.rs::e2e_case_6_a_late_photo_of_a_revoked_device_waits_for_the_user`; `capsule-library/src/lifecycle/late/tests.rs::a_held_photo_with_a_late_change_is_listed_until_the_user_admits_it`; `capsule-cli/tests/json_contract.rs::album_late_json_lists_what_waits_and_refuses_a_photo_with_nothing_late`.
 - An escrow's limit: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_escrow_leaves_out_the_oldest_records_and_keeps_every_key`.
 
 ## Gaps
 
-- [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create of a device revoked since, and rebuilding the sets a recovery lost.
 - [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): an album judged by its MLS group.

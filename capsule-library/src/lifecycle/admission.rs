@@ -249,7 +249,10 @@ impl Workspace {
     }
 
     /// The records of `asset`'s chain that came after their epoch closed and nothing admitted.
-    fn late_of<'a>(&'a self, asset: &'a AssetState) -> impl Iterator<Item = &'a AssetManifest> {
+    pub(super) fn late_of<'a>(
+        &'a self,
+        asset: &'a AssetState,
+    ) -> impl Iterator<Item = &'a AssetManifest> {
         let authority = self.authority(&asset.album_id).ok();
         asset
             .chain
@@ -361,7 +364,7 @@ impl Workspace {
     }
 
     /// Sign the admission of each of `late`, and take them in one write of the keystore.
-    fn admit(&mut self, album_id: Uuid, late: Vec<(Uuid, Hash32)>) -> Result<()> {
+    pub(super) fn admit(&mut self, album_id: Uuid, late: Vec<(Uuid, Hash32)>) -> Result<()> {
         let amk_version = self.authority(&album_id)?.epoch_ceiling().0;
         let write_key = self.album(&album_id)?.write_tier_signer()?;
         let admissions = late

@@ -102,6 +102,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
 - `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
   30 days. It cannot be changed later.
+- `capsule album late --library ./photos` lists photos and edits that reached your account after their album
+  had moved on to new keys, signed by a device you have since removed. Capsule holds them, because
+  whoever has that device could have made them later. If you know a photo, `--admit <asset-id>` lets it in,
+  and the next `capsule sync --library ./photos` brings it into the library.
 - `capsule duplicates list` finds files that were imported more than once, and `capsule duplicates merge --keep <id>`
   keeps one in every album the copies were in. The others go to the trash. It names each copy whose caption, place or
   regions were not taken because the kept photo says something else: write down what you still want of it before the

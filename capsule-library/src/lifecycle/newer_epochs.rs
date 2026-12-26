@@ -108,7 +108,7 @@ impl Workspace {
 
     /// Admit the records of the account's own in `album_id` that this device holds and the epochs
     /// closed without.
-    fn admit_held_records(&mut self, album_id: &Uuid) -> Result<()> {
+    pub(super) fn admit_held_records(&mut self, album_id: &Uuid) -> Result<()> {
         let late = self
             .assets
             .values()

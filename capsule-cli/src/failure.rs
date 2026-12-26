@@ -33,6 +33,7 @@ use capsule_sdk::upload::UploadError;
 use capsule_sdk::verify::VerifyError;
 use serde_json::{Value, json};
 
+use crate::album::late::LateError;
 use crate::cull::CullError;
 use crate::drop_links::DropLinkCommandError;
 use crate::edit::EditError;
@@ -431,6 +432,17 @@ impl Classify for VerifyError {
             Self::UpgradeRequired(_) => Kind::Refused,
         };
         (kind, owned(self.error_code()))
+    }
+}
+
+impl Classify for LateError {
+    fn classify(&self) -> Class {
+        match self {
+            Self::NothingWaits(_) => (Kind::Usage, None),
+            Self::Refused { .. } => (Kind::Integrity, None),
+            Self::Fetch { source, .. } => source.classify(),
+            Self::Remote(error) => error.classify(),
+        }
     }
 }
 

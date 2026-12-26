@@ -2048,6 +2048,21 @@ async fn refresh_directory(
     Ok(None)
 }
 
+/// Judge every held entry again after `library` admitted some.
+pub(crate) async fn judge_held_again(
+    remote: &RemoteConfig,
+    session: Session,
+    library: &Workspace,
+    db: &LocalDb,
+) -> Result<(), RemoteError> {
+    let judge = Judge {
+        library: Some(library),
+        chains: &blob_source(remote, session),
+        fetcher: &RangedFetcher::new(ConnectionClass::Unmetered),
+    };
+    judge_again(db, &judge, Which::All).await
+}
+
 /// Judge again what no earlier run verified, now that the library is open.
 async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<(), RemoteError> {
     syncstore::judge_held(db, which, async |claim, head| {
@@ -2783,7 +2798,7 @@ pub async fn export(
     outcome
 }
 
-fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
+pub(crate) fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
     // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
     HttpBlobSource::new(
         session,
