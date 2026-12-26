@@ -85,6 +85,7 @@ fn server(args: &[&str]) -> Command {
         "QUOTA_SOFT_LIMIT",
         "QUOTA_GRACE_DAYS",
         "CLOCK_ACKNOWLEDGE_RECORDED",
+        "CLOCK_ACKNOWLEDGE_PURGE",
         "UPLOAD_DIR",
         "DATABASE_URL",
         // Retired (ADR-0015), but still read for the warning that it is ignored: a developer's
@@ -1253,6 +1254,61 @@ mod postgres_conformance {
         }
         let (code, stdout, stderr) = durable(&["doctor"]);
         assert_eq!(code, Some(0), "{stdout}{stderr}");
+    }
+
+    /// The clock is moved by moving what the last purge recorded of it, as this host's own clock is
+    /// not the test's to set.
+    #[tokio::test]
+    async fn a_purge_refuses_a_clock_that_jumped_since_the_last_one() {
+        use sea_orm::{ConnectionTrait as _, DbBackend, Statement};
+
+        let Some(backends) = backends("the purge clock").await else {
+            return;
+        };
+        let root = tempfile::tempdir().expect("a scratch directory");
+        let path = root.path().display().to_string();
+        let purge = |acknowledged: Option<&str>| {
+            let mut command = server(&["purge", "--apply", "--blob-root", &path]);
+            command.envs(backends.environment());
+            if let Some(acknowledged) = acknowledged {
+                command.env("CLOCK_ACKNOWLEDGE_PURGE", acknowledged);
+            }
+            run(&mut command)
+        };
+        let connection = capsule_server::postgres::connect(&backends.database_url)
+            .await
+            .expect("the container accepts a connection");
+        let execute = async |statement: &str| {
+            connection
+                .execute_raw(Statement::from_string(DbBackend::Postgres, statement))
+                .await
+                .expect("the statement runs")
+        };
+
+        let (code, stdout, stderr) = purge(None);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        assert!(stderr.contains("no earlier purge"), "{stderr}");
+        let (code, stdout, stderr) = purge(None);
+        assert_eq!(code, Some(0), "both clocks moved alike: {stdout}{stderr}");
+
+        execute("UPDATE purge_clock SET wall_at = 1700000000000000").await;
+        let (code, stdout, stderr) = purge(Some("2023-11-14T22:13:21Z"));
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
+        assert!(
+            stderr.contains("CLOCK_ACKNOWLEDGE_PURGE=2023-11-14T22:13:20Z"),
+            "{stderr}"
+        );
+
+        let (code, stdout, stderr) = purge(Some("2023-11-14T22:13:20Z"));
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        let (code, stdout, stderr) = purge(None);
+        assert_eq!(code, Some(0), "the clock agrees again: {stdout}{stderr}");
+
+        execute("UPDATE purge_clock SET wall_at = 1700000000000000, boot_id = 'another'").await;
+        let (code, stdout, stderr) = purge(None);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        assert!(stderr.contains("booted since the last purge"), "{stderr}");
     }
 
     /// `gc --apply` in the durable profile, with no grace window, over `root`.

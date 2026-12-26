@@ -5,7 +5,8 @@
 //! that is behind what it has already recorded is wrong now or was wrong then. At boot
 //! [`check_recorded`] refuses it (CK3) until an operator names the recorded instant that is wrong
 //! (CK4). While the server runs, [`StepWatch`] reports a step backward (CK5). A clock that is
-//! ahead cannot be told from a server that was stopped for a while.
+//! ahead cannot be told from a server that was stopped for a while, except by a retention purge,
+//! which compares it with the last one (CK6, [`crate::gc::purge_clock`]).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

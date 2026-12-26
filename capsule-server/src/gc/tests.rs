@@ -68,6 +68,24 @@ impl crate::store::Clock for StepClock {
     }
 }
 
+/// The host counts as this clock goes, so no pass sees a jump.
+impl purge_clock::BootClock for StepClock {
+    fn boot_time(&self) -> std::io::Result<Option<purge_clock::BootTime>> {
+        Ok(Some(purge_clock::BootTime {
+            boot_id: "gc.test".to_owned(),
+            elapsed: self.now().duration_since(Timestamp::UNIX_EPOCH),
+        }))
+    }
+}
+
+/// A purge clock over a host that counts as `clock` goes.
+fn purge_clock_of(clock: &Arc<StepClock>) -> PurgeClock {
+    PurgeClock::new(
+        Arc::new(purge_clock::InMemoryPurgeReadings::default()),
+        clock.clone(),
+    )
+}
+
 /// The four collaborators plus the clock, assembled.
 pub(super) struct Harness {
     pub(super) context: CollectionContext,
@@ -111,7 +129,8 @@ impl Harness {
             clock.clone(),
             DEFAULT_GRACE_WINDOW,
         )
-        .with_attestation(attestation.clone());
+        .with_attestation(attestation.clone())
+        .with_purge_clock(purge_clock_of(&clock));
         Self {
             context,
             index,
@@ -145,7 +164,8 @@ impl Harness {
             self.quotas.clone(),
             self.clock.clone(),
             DEFAULT_GRACE_WINDOW,
-        );
+        )
+        .with_purge_clock(purge_clock_of(&self.clock));
         match attestation {
             Some(attestation) => context.with_attestation(attestation),
             None => context,
@@ -589,6 +609,79 @@ async fn the_purge_honours_the_signed_retention_floor() {
 
     let report = collect(&h.context, Mode::Apply).await.expect("a pass");
     assert!(report.marked.contains(&held));
+}
+
+/// A host for which no time passes, whatever the clock says.
+#[derive(Debug)]
+struct StoppedBootClock;
+
+impl purge_clock::BootClock for StoppedBootClock {
+    fn boot_time(&self) -> std::io::Result<Option<purge_clock::BootTime>> {
+        Ok(Some(purge_clock::BootTime {
+            boot_id: "gc.test".to_owned(),
+            elapsed: SignedDuration::from_secs(1),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_clock_that_jumped_past_the_retention_floor_purges_nothing() {
+    let h = Harness::new();
+    let context = h.context.clone().with_purge_clock(PurgeClock::new(
+        Arc::new(purge_clock::InMemoryPurgeReadings::default()),
+        Arc::new(StoppedBootClock),
+    ));
+    let held = h.publish("jumped", b"a photo still in the trash").await;
+    h.delete("jumped", Some(Timestamp::UNIX_EPOCH + days(30)), 1)
+        .await;
+    purge_expired(&context, Mode::Apply, 10)
+        .await
+        .expect("the first pass runs");
+
+    // The clock says the window is over, and the host says no time passed.
+    h.clock.advance(days(31));
+    for mode in [Mode::DryRun, Mode::Apply] {
+        let refused = purge_expired(&context, mode, 10).await;
+        assert!(
+            matches!(refused, Err(PurgeError::ClockJumped { .. })),
+            "{refused:?}"
+        );
+    }
+    let blobs = || async {
+        h.index
+            .read(&AssetId::new("jumped"))
+            .await
+            .expect("read")
+            .expect("the row exists")
+            .blobs
+    };
+    assert!(blobs().await.iter().any(|blob| blob.address == held));
+    assert!(h.ledger_entries().await.is_empty(), "nothing was ledgered");
+
+    // The operator says the clock is right.
+    let report = purge_expired(
+        &context.acknowledging(Some(Timestamp::UNIX_EPOCH)),
+        Mode::Apply,
+        10,
+    )
+    .await
+    .expect("an acknowledged pass runs");
+    assert_eq!(report.purged, vec![AssetId::new("jumped")]);
+    assert!(blobs().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_applied_purge_without_a_purge_clock_is_refused() {
+    let h = Harness::new();
+    let mut context = h.context.clone();
+    context.purge_clock = None;
+    let error = purge_expired(&context, Mode::Apply, 10)
+        .await
+        .expect_err("nothing checks the clock");
+    assert!(error.to_string().contains("purge clock"), "{error}");
+    purge_expired(&context, Mode::DryRun, 10)
+        .await
+        .expect("a dry run deletes nothing");
 }
 
 #[tokio::test]

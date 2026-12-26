@@ -114,7 +114,11 @@ use crate::federation::{
 };
 use crate::gc::memory::InMemoryCollection;
 use crate::gc::postgres::PostgresCollection;
-use crate::gc::{ClaimedBlobs, CollectionContext, CollectionStore, HeldBlobs, References};
+use crate::gc::purge_clock::postgres::PostgresPurgeReadings;
+use crate::gc::purge_clock::{InMemoryPurgeReadings, PurgeReadings, SystemBootClock};
+use crate::gc::{
+    ClaimedBlobs, CollectionContext, CollectionStore, HeldBlobs, PurgeClock, References,
+};
 use crate::health::{BlobRootReady, DatabaseReady, HealthContext, ReadinessCheck};
 use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
@@ -738,6 +742,8 @@ struct Stores {
     receipts: Arc<dyn ReceiptLog>,
     uploads: Arc<dyn UploadSessionStore>,
     marks: Arc<dyn CollectionStore>,
+    /// Both clocks as the last retention purge read them.
+    purge_readings: Arc<dyn PurgeReadings>,
     /// Where the deep scrub stopped.
     positions: Arc<dyn ScrubPositions>,
     /// When each scheduled job last succeeded.
@@ -835,7 +841,12 @@ impl Stores {
         .with_activity_sweep(self.activity.clone())
         // A rebuild restores nothing past a break in a ledger, so what looks like an orphan then
         // may be a healthy blob.
-        .with_ledger(self.ledger.clone(), keys.clone());
+        .with_ledger(self.ledger.clone(), keys.clone())
+        // A purge is irreparable, so a clock that jumped since the last one stops it (#1739).
+        .with_purge_clock(PurgeClock::new(
+            self.purge_readings.clone(),
+            Arc::new(SystemBootClock),
+        ));
         let act_signer = purge_signer.as_ref().map(AttestationContext::shared_signer);
         if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
@@ -1036,6 +1047,7 @@ impl Base {
             index,
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
+            purge_readings: Arc::new(InMemoryPurgeReadings::default()),
             positions: Arc::new(InMemoryScrubPositions::default()),
             jobs: Arc::new(InMemoryJobRuns::default()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
@@ -1072,6 +1084,7 @@ impl Base {
             index: Arc::new(PostgresAssetIndex::new(connection.clone())),
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),
+            purge_readings: Arc::new(PostgresPurgeReadings::new(connection.clone())),
             positions: Arc::new(PostgresScrubPositions::new(connection.clone())),
             jobs: Arc::new(PostgresJobRuns::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),

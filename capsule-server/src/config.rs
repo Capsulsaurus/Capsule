@@ -391,6 +391,10 @@ pub struct Config {
     /// (`CLOCK_ACKNOWLEDGE_RECORDED`, #1480). Works for exactly that instant, once
     /// ([`crate::clock`]).
     pub clock_acknowledge_recorded: Option<Timestamp>,
+    /// The last retention purge, which an operator says the clock was rightly changed after
+    /// (`CLOCK_ACKNOWLEDGE_PURGE`, #1739). Works for exactly that instant, once
+    /// ([`crate::gc::purge_clock`]).
+    pub clock_acknowledge_purge: Option<Timestamp>,
     /// How long a blob sits at zero references before the collector may sweep it.
     pub grace_window: SignedDuration,
     /// A session's sliding inactivity window (`SESSION_TTL_DAYS`): how long it survives without
@@ -597,6 +601,7 @@ impl fmt::Debug for Config {
             protocol_max,
             min_client_build,
             clock_acknowledge_recorded,
+            clock_acknowledge_purge,
             grace_window,
             session_ttl,
             session_hard_cap,
@@ -649,6 +654,7 @@ impl fmt::Debug for Config {
             .field("protocol_max", protocol_max)
             .field("min_client_build", min_client_build)
             .field("clock_acknowledge_recorded", clock_acknowledge_recorded)
+            .field("clock_acknowledge_purge", clock_acknowledge_purge)
             .field("grace_window", grace_window)
             .field("session_ttl", session_ttl)
             .field("session_hard_cap", session_hard_cap)
@@ -819,6 +825,11 @@ impl Config {
 
         let clock_acknowledge_recorded =
             parse_number::<Timestamp>(env, crate::clock::ACKNOWLEDGE_KEY, &mut faults);
+        let clock_acknowledge_purge = parse_number::<Timestamp>(
+            env,
+            crate::gc::purge_clock::ACKNOWLEDGE_PURGE_KEY,
+            &mut faults,
+        );
 
         // ── Backend family ──────────────────────────────────────────────────────────────
         // Only the flag selects the in-memory family. The environment is where a deployment's
@@ -1194,6 +1205,7 @@ impl Config {
                 protocol_max,
                 min_client_build,
                 clock_acknowledge_recorded,
+                clock_acknowledge_purge,
                 grace_window,
                 session_ttl,
                 session_hard_cap,

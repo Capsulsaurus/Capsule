@@ -1049,10 +1049,15 @@ async fn collect(config: &Config, mode: Mode, accepted: Vec<AcceptedBreak>) -> R
 /// An interrupted pass reports nothing, for the reason [`collect`] records. An applied pass
 /// needs `ATTESTATION_KEY_SEED`, because every purge is appended to the owner ledger before it
 /// is applied (#767), and exits non-zero when the ledger could not take an entry: those assets
-/// were left unpurged, and that is a fault for an operator rather than a quiet pass.
+/// were left unpurged, and that is a fault for an operator rather than a quiet pass. A clock that
+/// jumped since the last pass stops this one before it starts, dry run or not (#1739).
 async fn purge(config: &Config, mode: Mode, limit: usize) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    let report = crate::gc::purge_expired(&maintenance.collection, mode, limit)
+    let collection = maintenance
+        .collection
+        .clone()
+        .acknowledging(config.clock_acknowledge_purge);
+    let report = crate::gc::purge_expired(&collection, mode, limit)
         .await
         .map_err(|error| eyre!("the retention purge could not finish: {error}"))?;
     if mode == Mode::Apply && report.unrecorded.is_empty() {

@@ -1004,6 +1004,8 @@ design/filesystem/operations	CK2	bc4fba5f2c4a6c51
 design/filesystem/operations	CK3	1b8467a49d02af72
 design/filesystem/operations	CK4	ba74b0e0e76b5266
 design/filesystem/operations	CK5	204ecfca792e3e50
+design/filesystem/operations	CK6	aabc80c80048ac29
+design/filesystem/operations	CK7	5e3f8ad47b5a3a9b
 design/filesystem/operations	G1	1845109a4e81bbd2
 design/filesystem/operations	G2	82ae79eb9d74b3bf
 design/filesystem/operations	K1	623a2b8ad5aa5db2
@@ -2032,7 +2034,7 @@ design/threat-model/risks	R5.1	408db5cd56fea072
 design/threat-model/risks	R6	6696f325b184e97c
 design/threat-model/risks	R7	95cd8d03a9faf1b5
 design/threat-model/risks	R8	0b71c4426af8ebac
-design/threat-model/risks	R9	bea9b95953793826
+design/threat-model/risks	R9	4e4e9cae09fa0944
 design/threat-model/risks	R10	a7cc9da62349a4d7
 design/threat-model/risks	R11	0e3af6754d907ea2
 design/threat-model/risks	R12	df9618018ad1d68e

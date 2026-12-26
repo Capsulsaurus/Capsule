@@ -221,15 +221,15 @@ R8. The constant is exported over UniFFI and wasm, every literal is deleted, and
 
 **Critical.** A restored VM snapshot or a broken time source steps the clock. Ahead, trash is purged before its retention ends, which is irreparable. Behind, sessions, links and counters outlive their bounds.
 
-**Why the checks miss it.** Retention is judged on the wall clock alone, and nothing compares it with anything. **What would show it:** The purge compares the wall-clock and monotonic time elapsed since its previous run.
+**Why the checks miss it.** Retention is judged on the wall clock, and one reading of a clock ahead looks like a server that was stopped. **What shows it:** The purge compares the wall-clock time elapsed since its previous run with the time the host counted since boot.
 
 :::rules[Mitigation]{complete}
 
-R9 (planned #1739). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
+R9. A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement (:rule[design/filesystem/operations#CK6]).
 
 :::
 
-**Status.** Open: a clock behind is refused at boot (:rule[design/filesystem/operations#CK3]), a clock ahead is not detected. **Owner:** [](/design/filesystem/operations/#server-clock).
+**Status.** Partly: a clock behind is refused at boot (:rule[design/filesystem/operations#CK3]), and a purge refuses a clock that jumped since the last one (`capsule-server/src/gc/tests.rs::a_clock_that_jumped_past_the_retention_floor_purges_nothing`). The first purge after a boot has nothing to compare with and runs with a warning (:rule[design/filesystem/operations#CK7]), and no fault test steps a real clock yet (:rule[T5]). **Owner:** [](/design/filesystem/operations/#server-clock).
 
 ### What fsync means
 
@@ -445,6 +445,8 @@ R24. Every kind of object a hybrid key signs has its own signature context, in b
 
 Each risk's status says what runs today. Nothing proves that the register is complete: a class of fault nobody has
 thought of has no section.
+
+- :rule[R9]: `capsule-server/src/gc/tests.rs::a_clock_that_jumped_past_the_retention_floor_purges_nothing`, and through the binary `capsule-server/tests/binary.rs::a_purge_refuses_a_clock_that_jumped_since_the_last_one`.
 
 ## Gaps
 

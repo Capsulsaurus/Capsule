@@ -347,6 +347,16 @@ impl SteppedClock {
     }
 }
 
+/// The host counts as this clock goes, so no pass sees a jump.
+impl super::purge_clock::BootClock for SteppedClock {
+    fn boot_time(&self) -> std::io::Result<Option<super::purge_clock::BootTime>> {
+        Ok(Some(super::purge_clock::BootTime {
+            boot_id: "gc.conformance".to_owned(),
+            elapsed: crate::store::Clock::now(self).duration_since(at(0)),
+        }))
+    }
+}
+
 /// Two assets hold one blob; purging one and collecting past the window leaves the other's
 /// bytes in the store, byte-equal.
 ///
@@ -392,6 +402,10 @@ pub async fn a_shared_blob_survives_purging_one_holder(
             capsule_core::crypto::keys::HybridSigningKey::from_seed64(&[7; 64]),
         )),
         jiff::Timestamp::UNIX_EPOCH,
+    ))
+    .with_purge_clock(super::PurgeClock::new(
+        Arc::new(super::purge_clock::InMemoryPurgeReadings::default()),
+        clock.clone(),
     ));
     let owner = OwnerId::new("gc-shared-owner");
     let album = AlbumId::new("gc-shared-album");
@@ -499,10 +513,9 @@ pub async fn a_shared_blob_survives_purging_one_holder(
     );
     assert!(matches!(deleted, OpOutcome::Applied { .. }), "{deleted:?}");
     clock.advance(SignedDuration::from_secs(10));
-    let purged = ok(
-        super::purge_expired(&context, super::Mode::Apply, 64).await,
-        "purge",
-    );
+    let purged = super::purge_expired(&context, super::Mode::Apply, 64)
+        .await
+        .expect("purge");
     assert!(purged.purged.contains(&first), "{purged:?}");
     assert_eq!(
         ok(index.reference_count(&shared).await, "count references"),

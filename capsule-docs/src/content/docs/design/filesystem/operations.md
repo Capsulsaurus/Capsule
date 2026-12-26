@@ -20,7 +20,7 @@ A self-hosted server is run by someone who is not watching it. It must refuse to
 
 ## Risk
 
-A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. One limit matters: a clock that is behind is refused, and one that ran ahead is not detected (:rule[CK3]).
+A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. One limit matters: a clock that is behind is refused (:rule[CK3]), and one that ran ahead is found only by a purge that has an earlier one of the same boot to compare with (:rule[CK6], :rule[CK7]).
 
 ## Required Services
 
@@ -42,7 +42,9 @@ Availability comes from PostgreSQL's own standby and failover, and from the blob
 
 ## Server Clock
 
-The server's clock is the trusted one. It stamps receipts and ledger entries and decides retention windows and expiry. A clock that jumps forward can close a retention window early.
+The server's clock is the trusted one. It stamps receipts and ledger entries and decides retention windows and expiry. A clock that jumps forward can close a retention window early, and what a purge then removes cannot be brought back.
+
+A clock ahead looks the same as a server that was stopped for a while, so one reading of it proves nothing. The host also counts the time since it booted, asleep or not, and changing the wall clock does not move that count. A purge therefore keeps both, and the next one compares how far each has moved.
 
 :::rules[Clock]{complete}
 
@@ -55,6 +57,10 @@ CK3. At boot, a clock more than five minutes behind the newest recorded receipt 
 CK4. An operator acknowledges a recorded future instant by naming exactly that instant, once. The acknowledgement is logged and stored, and a value that is not the instant read is refused, so a setting left in place cannot hide a later fault.
 
 CK5. A backward step of more than one second at runtime is logged at `ERROR` with its size.
+
+CK6. A retention purge does not run when the wall clock and the host's time since boot moved more than one minute apart, in either direction, since the last purge that was applied. It logs `ERROR` with both, exits non-zero, and keeps the reading it was refused against, so the next one is refused too. It runs once the two agree again, or once an operator names exactly the instant of that last purge. The purge it admits replaces that instant, so a setting left in place cannot hide a later jump.
+
+CK7. The first purge of all, and the first after the host booted, have nothing to compare with. They run and log a warning, because a refusal would stop every purge after a restart until someone answered it. A purge that moved to another host counts as after a boot. A clock that jumped before such a purge is not detected. Where the count should be there and cannot be read, no purge runs.
 
 :::
 
@@ -140,6 +146,8 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 - Old replays: `capsule-server/src/index/postgres/tests.rs::a_replay_older_than_its_row_is_answered_from_the_chain`.
 - Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
 - Clock: `capsule-server/src/openapi/tests.rs::no_deadline_crosses_the_wire_as_an_instant`, `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`, `capsule-server/src/attestation/postgres/tests.rs::an_append_beside_the_upgrade_keeps_its_newer_instant`.
+- :rule[CK6]: `capsule-server/src/gc/tests.rs::a_clock_that_jumped_past_the_retention_floor_purges_nothing`, `capsule-server/src/gc/purge_clock/tests.rs::a_clock_that_jumped_admits_no_pass_until_it_agrees_or_is_acknowledged`, and through the binary on PostgreSQL `capsule-server/tests/binary.rs::a_purge_refuses_a_clock_that_jumped_since_the_last_one`.
+- :rule[CK7]: `capsule-server/tests/binary.rs::a_purge_refuses_a_clock_that_jumped_since_the_last_one` reads both warnings, `capsule-server/src/gc/purge_clock/tests.rs::a_count_that_cannot_be_read_refuses_and_a_platform_without_one_does_not`.
 - Outage: `capsule-server/tests/conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route`.
 - Not tested: a disk that returns different bytes from its cache.
 

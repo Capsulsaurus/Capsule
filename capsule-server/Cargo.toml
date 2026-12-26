@@ -175,9 +175,11 @@ sea-orm = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 # `access(2)`, which the standard library does not expose: the readiness check asks whether the
-# blob root is writable without writing in it. Already in the lock file through `tempfile`.
+# blob root is writable without writing in it. `time` for `CLOCK_BOOTTIME`, which a retention purge
+# checks the wall clock against and `std` does not expose either: its `Instant` stops while the host
+# sleeps. Already in the lock file through `tempfile`.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "time"] }
 
 # `geteuid`, so the read-only blob root case can say it proves nothing when run as root.
 [target.'cfg(unix)'.dev-dependencies]

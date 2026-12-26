@@ -82,6 +82,7 @@
 //! - `000057` (#1578): `assets.created_by`, the account that made each asset.
 //! - `000058` (#1456): the signed entry of each moderation action, and its number.
 //! - `000059` (#1457): the accounts a user blocks.
+//! - `000060` (#1739): `purge_clock`, both clocks as the last retention purge read them.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -243,6 +244,7 @@ migrations![
     m20260902_000057_asset_creator,
     m20260902_000058_moderation_entries,
     m20260902_000059_user_blocks,
+    m20260902_000060_purge_clock,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

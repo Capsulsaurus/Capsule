@@ -105,6 +105,14 @@ was given. The server then refuses new uploads (`503 error.upload.unavailable`) 
 reads until it restarts. Check the disk and the kernel log and replace the disk if it is failing,
 then restart the server and run `capsule-server scrub`. Clients send the interrupted files again.
 
+### The purge refuses to run
+
+- **The clock moved further than the host counted.** `purge` found that the clock was changed since the last
+  purge, or that the machine was paused or restored, and purged nothing. Check the clock. If it is wrong,
+  correct it and run the purge again. If it is right, run the purge once with `CLOCK_ACKNOWLEDGE_PURGE` set to
+  exactly the instant that the message names ([](/guides/self-hosting/#clock)).
+- **The time since boot could not be read.** `purge` reads `/proc/sys/kernel/random/boot_id`. Let the job read it.
+
 ### Find out what is wrong with a server
 
 `capsule-server doctor` runs every cheap check, changes nothing, and prints for each finding whether

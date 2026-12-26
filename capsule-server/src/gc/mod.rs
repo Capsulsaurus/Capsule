@@ -141,6 +141,12 @@
 //! *after* the purge entry but the index *before* the purge. The confirmation is best-effort:
 //! a lost one keeps references to blobs this collector may since have swept, which a rebuild
 //! reports as dangling or purged rather than losing, the bias the module asks for.
+//!
+//! # A purge checks its clock first (#1739)
+//!
+//! Retention ends by the wall clock, and nothing brings back what a clock that jumped forward
+//! purged. So a pass compares how far the wall clock moved since the last one with how far the
+//! host's time since boot did, and does not run when they disagree: see [`purge_clock`].
 
 use std::sync::Arc;
 
@@ -447,6 +453,10 @@ pub struct CollectionContext {
     progress: Option<Arc<dyn ProgressSweep>>,
     /// Set by [`Self::with_attestation`]; `None` refuses an applied purge.
     attestation: Option<AttestationContext>,
+    /// Set by [`Self::with_purge_clock`]; `None` refuses an applied purge.
+    purge_clock: Option<PurgeClock>,
+    /// Set by [`Self::acknowledging`]: the last purge an operator says the clock was changed after.
+    acknowledged_purge: Option<Timestamp>,
     /// Set by [`Self::with_activity_sweep`]; `None` sweeps no activity events.
     activity: Option<Arc<dyn ActivityStore>>,
     /// Set by [`Self::with_ledger`]; `None` collects without asking the ledgers.
@@ -474,6 +484,8 @@ impl CollectionContext {
             grace_window,
             progress: None,
             attestation: None,
+            purge_clock: None,
+            acknowledged_purge: None,
             activity: None,
             ledger: None,
             accepted: Vec::new(),
@@ -488,6 +500,22 @@ impl CollectionContext {
     #[must_use]
     pub fn with_attestation(mut self, attestation: AttestationContext) -> Self {
         self.attestation = Some(attestation);
+        self
+    }
+
+    /// The same collector, checking the clock of every purge with `purge_clock` (#1739).
+    #[must_use]
+    pub fn with_purge_clock(mut self, purge_clock: PurgeClock) -> Self {
+        self.purge_clock = Some(purge_clock);
+        self
+    }
+
+    /// The same collector, purging although the clock was changed since the purge at `last`.
+    ///
+    /// Any other instant than that of the last purge acknowledges nothing.
+    #[must_use]
+    pub fn acknowledging(mut self, last: Option<Timestamp>) -> Self {
+        self.acknowledged_purge = last;
         self
     }
 
@@ -936,7 +964,9 @@ pub async fn dangling(
 /// # Errors
 ///
 /// Propagates the first store failure, and refuses an applied pass on a collector given no
-/// [attestation context](CollectionContext::with_attestation) before it lists anything. A
+/// [attestation context](CollectionContext::with_attestation) or no
+/// [purge clock](CollectionContext::with_purge_clock) before it lists anything. A pass whose clock
+/// jumped since the last one, applied or not, is [`PurgeError::ClockJumped`] and purges nothing. A
 /// ledger append that fails is not an error: that asset is skipped and reported as
 /// [`PurgeReport::unrecorded`].
 #[tracing::instrument(skip(context), fields(mode = ?mode))]
@@ -944,7 +974,7 @@ pub async fn purge_expired(
     context: &CollectionContext,
     mode: Mode,
     limit: usize,
-) -> Result<PurgeReport, StoreError> {
+) -> Result<PurgeReport, PurgeError> {
     let attestation = match (&context.attestation, mode.applies()) {
         (Some(attestation), _) => Some(attestation),
         (None, false) => None,
@@ -957,10 +987,27 @@ pub async fn purge_expired(
                 detail: "an applied retention purge is signed into the owner ledger, and this \
                          host holds no attestation key (ATTESTATION_KEY_SEED)"
                     .to_owned(),
-            });
+            }
+            .into());
         }
     };
     let now = context.clock.now();
+    match &context.purge_clock {
+        Some(clock) => {
+            clock.admit(now, context.acknowledged_purge, mode).await?;
+        }
+        None if mode.applies() => {
+            tracing::error!("an applied retention purge has nothing to check its clock with");
+            return Err(StoreError::Unavailable {
+                store: "purge clock",
+                detail: "an applied retention purge checks its clock against the last one, and \
+                         this collector was given nothing to check it with"
+                    .to_owned(),
+            }
+            .into());
+        }
+        None => tracing::debug!("a dry run without a purge clock does not check its clock"),
+    }
     let mut report = PurgeReport::default();
 
     for row in context.references.index().tombstoned(limit).await? {
@@ -1130,11 +1177,13 @@ pub mod claimed;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
+pub mod purge_clock;
 pub mod quarantine;
 pub mod references;
 
 pub use self::claimed::ClaimedBlobs;
 pub use self::postgres::PostgresCollection;
+pub use self::purge_clock::{PurgeClock, PurgeError};
 pub use self::references::{Reference, References};
 
 #[cfg(test)]

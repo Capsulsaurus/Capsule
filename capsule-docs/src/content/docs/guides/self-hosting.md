@@ -168,6 +168,21 @@ starts. `makestep` steps only in the first three updates, so restart chrony afte
 recorded, and names both. It cannot detect a clock that is ahead, which looks the same as a server that
 was stopped. While it runs, a backward step of more than a second is logged at `ERROR`.
 
+**Purge only on a synchronized clock.** What `purge --apply` removes cannot be brought back. Order the
+job after `time-sync.target` as well: a timer that catches up on a missed run starts it right after
+boot, when the clock may still be wrong. After a long shutdown, check the clock yourself before the
+first purge (`chronyc tracking`).
+
+`purge` compares how far the clock moved since the last `purge --apply` with how long the host was up.
+When they differ by more than a minute, it purges nothing, says so at `ERROR` and exits non-zero. A
+corrected clock, a paused virtual machine and a restored snapshot can all cause it:
+
+1. Check the clock. If it is wrong, correct it and run the purge again.
+2. If the clock is right now, run the purge once with `CLOCK_ACKNOWLEDGE_PURGE` set to the instant that the message
+   names. It works for that instant only.
+
+The first purge after a boot, or on another host, has nothing to compare with: it runs and logs a warning.
+
 ## Hardware
 
 These figures are for one node running the server and PostgreSQL together. They are sizing
@@ -473,7 +488,8 @@ default to a dry run:
 - `capsule-server purge --apply`: hard-purges soft-deleted assets whose retention has elapsed. It
   also needs the server's `ATTESTATION_KEY_SEED`, because each purge is signed into the
   owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first, and refuses without it. It
-  exits non-zero when the ledger could not record a purge; that asset is kept for the next run.
+  exits non-zero when the ledger could not record a purge; that asset is kept for the next run. It
+  purges nothing and exits non-zero when the clock jumped since the last run ([](#clock)).
 - `capsule-server scrub [--deep]`: checks the index against the blob store. It **exits non-zero on
   any finding**, so alert on that ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
   With `--deep` it also reads stored bytes back from the disk. Run it daily: each run goes on where

@@ -294,6 +294,10 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000059_user_blocks",
         checksum: "c7db4b14d03eaea2232bae57034160aec389fe490a85f20c16488f5904f38e40",
     },
+    ExpectedMigration {
+        name: "m20260902_000060_purge_clock",
+        checksum: "8c6ab4db2a93024ac65fcb949c8a6a7dfdb184bde78b9d9ca25718e34a06c5a9",
+    },
 ];
 
 /// The command an operator runs to apply them.
