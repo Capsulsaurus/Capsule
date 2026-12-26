@@ -1369,7 +1369,7 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     }
     let assets = ws.asset_ids();
     if run.rotate {
-        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
+        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedRecords::default())
             .unwrap();
     }
 
@@ -2901,6 +2901,52 @@ async fn a_push_sends_a_live_assets_records_after_its_indexed_create() {
         .expect("the run completes");
     assert!(again.live_records.is_empty(), "{again:#?}");
     assert_eq!(posted_ops(&seen), 0, "level with the server: nothing sent");
+}
+
+/// A record the album's epoch closed before it was sent is signed again under the new epoch, which
+/// is the only one the server takes, and is then sent.
+#[tokio::test]
+async fn a_push_signs_the_unsent_records_of_a_closed_epoch_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        full_album,
+        held_back,
+        ..
+    } = escrow_run().await;
+    let at_create = listed(&ws, &held_back, 0);
+    ws.soft_delete(&held_back, 30).expect("deleted");
+    ws.restore(&held_back).expect("restored");
+    ws.set_caption(&held_back, "kept").expect("edited");
+    let album = ws.asset(&held_back).expect("held").album_id;
+    let rotated = ws.rotate_albums(
+        &[album],
+        &capsule_library::lifecycle::FeedRecords::default(),
+    );
+    assert_eq!(rotated.expect("rotates").rotated, [album]);
+    let (remote, session, seen) = live_records_mock(held_back, full_album, vec![at_create]).await;
+    let only = PushRun {
+        assets: Some(vec![held_back]),
+        ..PushRun::default()
+    };
+
+    let summary = push_with(&remote, &mut ws, session, PushOptions::default(), only)
+        .await
+        .expect("the run completes");
+
+    let live: Vec<_> = summary.live_records.iter().map(|o| o.status).collect();
+    assert_eq!(live, [TrashStatus::Applied], "{summary:#?}");
+    assert_eq!(
+        posted_ops(&seen),
+        1,
+        "one edit is left of the three records"
+    );
+    let records = ws.asset(&held_back).expect("held").chain.records();
+    let epochs: Vec<u32> = records
+        .iter()
+        .map(|record| record.manifest.core.amk_version.0)
+        .collect();
+    assert_eq!(epochs, [1, 2]);
 }
 
 /// Until the server indexes the create, a live asset's later records are held in the library:

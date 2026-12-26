@@ -1294,20 +1294,28 @@ async fn a_released_stretch_the_server_could_not_take_is_kept_for_the_next_run()
     assert_eq!(pending.len(), 2, "the delete and the restore");
     let (remote, session) = unreachable_server();
 
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
+    let (kept, views) = send_deletes(
+        &remote,
+        &session,
+        &mut ws,
+        Err("unreachable"),
+        pending.clone(),
+    )
+    .await;
     assert_eq!(kept, pending, "both are kept, in order");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "one line for the asset");
 
     let unlisted = remote::held::ServerChains::default();
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&unlisted), pending.clone()).await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &mut ws, Ok(&unlisted), pending.clone()).await;
     assert_eq!(kept, pending);
     assert_eq!(views[0].outcome, "held", "the feed does not list it yet");
 
     let at_create =
         remote::held::ServerChains::from_feed(&[listed(&ws, &deleted, 0, "2026-10-01T00:00:00Z")]);
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &mut ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "the server could not be reached");
     assert_eq!(views[0].outcome, "failed");
 }
@@ -1329,7 +1337,7 @@ async fn a_released_restore_of_a_delete_with_no_window_is_withheld() {
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 0, "2999-01-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
+    let (kept, views) = send_deletes(&remote, &session, &mut ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty(), "withheld for good");
     assert_eq!(views.len(), 1);
@@ -1358,7 +1366,7 @@ async fn a_released_stretch_the_server_already_holds_is_not_sent_again() {
         remote::held::ServerChains::from_feed(&[listed(&ws, &asset, 1, "2026-10-01T00:00:00Z")]);
     let (remote, session) = unreachable_server();
 
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
+    let (kept, views) = send_deletes(&remote, &session, &mut ws, Ok(&chains), pending).await;
 
     assert!(kept.is_empty());
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
@@ -1394,7 +1402,7 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
     let (kept, views) = send_deletes(
         &remote,
         &session,
-        &ws,
+        &mut ws,
         Ok(&at_tombstone_head),
         pending.clone(),
     )
@@ -1409,7 +1417,8 @@ async fn a_purged_assets_released_stretch_is_judged_level_against_its_tombstone(
         &tombstone[0],
         "2026-10-01T00:00:00Z",
     )]);
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&at_create), pending.clone()).await;
+    let (kept, views) =
+        send_deletes(&remote, &session, &mut ws, Ok(&at_create), pending.clone()).await;
     assert_eq!(kept, pending, "not level: sent, unreachable, kept whole");
     let outcomes: Vec<&str> = views.iter().map(|v| v.outcome).collect();
     assert_eq!(outcomes, vec!["failed"], "{views:?}");
@@ -1459,7 +1468,7 @@ async fn a_stretch_refused_for_good_is_dropped_and_one_with_no_chain_is_kept() {
             .await;
     let (remote, session) = remote::tests::remote_at(&origin);
 
-    let (kept, views) = send_deletes(&remote, &session, &ws, Ok(&chains), pending).await;
+    let (kept, views) = send_deletes(&remote, &session, &mut ws, Ok(&chains), pending).await;
 
     assert_eq!(
         kept, chainless,
@@ -1510,15 +1519,21 @@ fn the_feed_is_needed_only_for_an_entry_with_a_chain() {
 #[tokio::test]
 async fn a_chainless_entry_is_kept_even_when_the_feed_is_unreadable() {
     let scratch = Scratch::new();
-    let (ws, _, _) = two_assets(&scratch);
+    let (mut ws, _, _) = two_assets(&scratch);
     let gone = Uuid::now_v7();
     let pending = vec![PendingDelete {
         asset_id: gone,
         op: b"op".to_vec(),
     }];
     let (remote, session) = remote::tests::remote_at("http://127.0.0.1:9");
-    let (kept, views) =
-        send_deletes(&remote, &session, &ws, Err("unreachable"), pending.clone()).await;
+    let (kept, views) = send_deletes(
+        &remote,
+        &session,
+        &mut ws,
+        Err("unreachable"),
+        pending.clone(),
+    )
+    .await;
     assert_eq!(kept, pending);
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].outcome, "failed");

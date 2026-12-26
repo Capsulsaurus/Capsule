@@ -63,7 +63,7 @@ impl Workspace {
         store.save(&self.root, &self.account)?;
         self.apply_album_store(&store);
         for album_id in &taken {
-            self.admit_held_creates(album_id)?;
+            self.admit_held_records(album_id)?;
         }
         Ok(taken)
     }
@@ -94,11 +94,11 @@ impl Workspace {
             return Ok(None);
         }
         // What this device has seen admitted stays known where the escrow left it out.
-        for (epoch, creates) in &own.creates {
+        for (epoch, records) in &own.records {
             ledger
-                .creates
+                .records
                 .entry(*epoch)
-                .or_insert_with(|| creates.clone());
+                .or_insert_with(|| records.clone());
         }
         newer.name.clone_from(&held.name);
         // The group is this device's own. The next rotation finds it behind and lets it go.
@@ -106,18 +106,16 @@ impl Workspace {
         Ok(Some(newer))
     }
 
-    /// Admit the creates of `album_id` this device holds and the epochs closed without.
-    fn admit_held_creates(&mut self, album_id: &Uuid) -> Result<()> {
-        let held: Vec<Uuid> = self
+    /// Admit the records of the account's own in `album_id` that this device holds and the epochs
+    /// closed without.
+    fn admit_held_records(&mut self, album_id: &Uuid) -> Result<()> {
+        let late = self
             .assets
             .values()
             .filter(|asset| asset.album_id == *album_id)
-            .map(|asset| asset.asset_id)
+            .flat_map(|asset| self.own_late_of(asset))
             .collect();
-        for asset_id in &held {
-            self.admit_if_late(asset_id)?;
-        }
-        Ok(())
+        self.admit_own(*album_id, late)
     }
 }
 

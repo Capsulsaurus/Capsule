@@ -50,7 +50,7 @@ use capsule_core::crypto::provenance::ProvenanceChain;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::{Device, FAST_KDF, PASSPHRASE, PASSWORD, PROTOCOL_VERSION, Server};
-use capsule_library::lifecycle::{FeedCreates, LifecycleError, Workspace, fetch_staging_name};
+use capsule_library::lifecycle::{FeedRecords, LifecycleError, Workspace, fetch_staging_name};
 use capsule_sdk::auth::{AuthClient, Session};
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
@@ -895,7 +895,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     assert_eq!(pushed.verified_assets, sources.len(), "{pushed:#?}");
     for (epoch, seed) in [(2_u8, 3_u8), (3, 4)] {
         a.workspace
-            .rotate_epoch(trip, &FeedCreates::default())
+            .rotate_epoch(trip, &FeedRecords::default())
             .expect("the album rotates");
         import_into(
             &mut a,
@@ -1040,7 +1040,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
     let stranded = b.import_asset(trip, &staged).expect("B imports");
     a.workspace
-        .rotate_epoch(trip, &FeedCreates::default())
+        .rotate_epoch(trip, &FeedRecords::default())
         .expect("the album rotates");
     let staged = home_b.path().join("ahead.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
@@ -1062,12 +1062,12 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     // Both then rotate on their own: B's epoch 5 is not A's. The escrow is left as A wrote it, and
     // B's asset in that album is held back rather than sent under a key no recovery could find.
     a.workspace
-        .rotate_epoch(trip, &FeedCreates::default())
+        .rotate_epoch(trip, &FeedRecords::default())
         .expect("A rotates");
     remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("A escrows its epoch");
-    b.rotate_epoch(trip, &FeedCreates::default())
+    b.rotate_epoch(trip, &FeedRecords::default())
         .expect("B rotates on its own");
     let staged = home_b.path().join("diverged.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");

@@ -2500,7 +2500,7 @@ pub async fn held_blobs(
 async fn deliver_held_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     assets: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -2509,6 +2509,7 @@ async fn deliver_held_records(
         let Some(asset) = workspace.asset(asset_id) else {
             continue;
         };
+        let until = trashed_until(asset);
         if chains.is_level(asset_id, asset.chain.records()) {
             tracing::debug!(%asset_id, "push: the server holds this asset's head; nothing to send");
             continue;
@@ -2516,8 +2517,8 @@ async fn deliver_held_records(
         let trashed = workspace.is_trashed(asset_id);
         let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
         let outcome = TrashOutcome {
-            retention_until: trashed.then(|| trashed_until(asset)).flatten(),
-            ..trash_outcome(*asset_id, delivered, trashed_until(asset))
+            retention_until: trashed.then(|| until.clone()).flatten(),
+            ..trash_outcome(*asset_id, delivered, until)
         };
         tracing::info!(%asset_id, trashed, status = ?outcome.status, "push: an asset's held records");
         outcomes.push(outcome);
@@ -2532,7 +2533,7 @@ async fn deliver_held_records(
 async fn deliver_live_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     live: &[Uuid],
 ) -> Vec<TrashOutcome> {
     if live.is_empty() {
@@ -2579,7 +2580,7 @@ async fn deliver_live_records(
 async fn deliver_purged_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     purged: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -4403,11 +4404,14 @@ pub(crate) enum Delivered {
 /// the re-issue an early purge appended are sent from the tombstone. A library holding neither
 /// is a failure that is not [`permanent`](OpFailure::permanent): nothing shows the records
 /// cannot be delivered by a later run.
+///
+/// Records this device signed under an epoch that closed before they were sent are signed again
+/// first ([`Workspace::sign_unsent_again`]): the server takes nothing below an album's newest epoch.
 #[instrument(skip(remote, session, workspace, chains))]
 pub(crate) async fn deliver_chain(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     asset_id: &Uuid,
     chains: &held::ServerChains,
 ) -> Delivered {
@@ -4419,6 +4423,18 @@ pub(crate) async fn deliver_chain(
             permanent: true,
         })
     };
+    if let Some(Some(head)) = chains.head(asset_id)
+        && let Err(error) = workspace.sign_unsent_again(asset_id, head)
+    {
+        tracing::warn!(%asset_id, %error, "held records: records of a closed epoch could not be signed again; nothing sent");
+        return Delivered::Failed(OpFailure {
+            kind: "library",
+            code: None,
+            message: error.to_string(),
+            permanent: false,
+        });
+    }
+    let workspace: &Workspace = workspace;
     // A purged asset's chain is the one its purge kept, so its held records outlive the purge.
     // A library that holds neither the asset nor its tombstone (one this build could not read,
     // say) has nothing to send now, but the records it owes the server are not shown to be

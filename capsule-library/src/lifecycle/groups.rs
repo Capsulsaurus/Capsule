@@ -11,7 +11,7 @@ use capsule_core::sidecar::Merged;
 use uuid::Uuid;
 
 use super::{
-    AuthorRefusal, FeedCreates, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339,
+    AuthorRefusal, FeedRecords, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339,
 };
 
 impl Workspace {
@@ -190,7 +190,7 @@ impl Workspace {
     pub fn leave_album_group(
         &mut self,
         album_id: Uuid,
-        unshare: Option<&FeedCreates>,
+        unshare: Option<&FeedRecords>,
     ) -> Result<bool> {
         if let Some(feed) = unshare {
             self.rotate_epoch(album_id, feed)?;

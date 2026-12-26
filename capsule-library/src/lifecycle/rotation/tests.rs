@@ -30,7 +30,7 @@ fn opened(ws: &Workspace, album: Uuid) -> i64 {
 /// Rotate what is due at `now`, for a library that holds all the feed does.
 fn rotate_due(ws: &mut Workspace, now: Timestamp, unsettled: &HashSet<Uuid>) -> Vec<Uuid> {
     let due = ws.albums_due(now, unsettled).unwrap();
-    let done = ws.rotate_albums(&due, &FeedCreates::default()).unwrap();
+    let done = ws.rotate_albums(&due, &FeedRecords::default()).unwrap();
     assert!(done.waiting.is_empty(), "{done:?}");
     done.rotated
 }
@@ -89,11 +89,16 @@ fn a_rotation_admits_what_only_the_feed_holds() {
     let mut pair = pair();
     revoke(&mut pair.b, pair.a.device_id());
     let wire = head_wire(&pair.a, pair.asset);
-    let mut feed = FeedCreates::default();
+    let mut feed = FeedRecords::default();
     pair.b
-        .note_feed_create(&mut feed, pair.album, pair.asset, &wire.manifest_cbor)
+        .note_feed_chain(
+            &mut feed,
+            pair.album,
+            pair.asset,
+            std::slice::from_ref(&wire.manifest_cbor),
+        )
         .unwrap();
-    assert!(feed.holds(&pair.asset));
+    assert!(feed.settles(&pair.asset));
     let done = pair.b.rotate_albums(&[pair.album], &feed).unwrap();
     assert_eq!(done.rotated, [pair.album]);
     let applied = pair.b.apply_remote_entry(entry(pair.album, &wire, None));
@@ -113,11 +118,12 @@ fn an_album_waits_while_the_feed_holds_a_create_that_may_still_verify() {
     alone.devices.retain(|device| device.device_id != maker);
     pair.b.directory = alone.sign(&pair.b.account.user_ik);
 
-    let mut unread = FeedCreates::default();
+    let mut unread = FeedRecords::default();
     unread.unsettle(album, asset);
-    let mut unknown = FeedCreates::default();
-    let note = |b: &Workspace, feed: &mut FeedCreates, create: &[u8]| {
-        b.note_feed_create(feed, album, asset, create).unwrap();
+    let mut unknown = FeedRecords::default();
+    let note = |b: &Workspace, feed: &mut FeedRecords, create: &[u8]| {
+        b.note_feed_chain(feed, album, asset, &[create.to_vec()])
+            .unwrap();
     };
     note(&pair.b, &mut unknown, &wire.manifest_cbor);
     for feed in [&unread, &unknown] {
@@ -147,9 +153,14 @@ fn a_rotation_that_is_not_written_leaves_the_album_at_its_epoch() {
     revoke(&mut pair.b, pair.a.device_id());
     let (album, asset) = (pair.album, pair.asset);
     let wire = head_wire(&pair.a, asset);
-    let mut feed = FeedCreates::default();
+    let mut feed = FeedRecords::default();
     pair.b
-        .note_feed_create(&mut feed, album, asset, &wire.manifest_cbor)
+        .note_feed_chain(
+            &mut feed,
+            album,
+            asset,
+            std::slice::from_ref(&wire.manifest_cbor),
+        )
         .unwrap();
 
     // A directory that is not empty takes the keystore's place, so nothing can be renamed over it.
@@ -178,7 +189,7 @@ fn a_rotation_that_is_not_written_leaves_the_album_at_its_epoch() {
     revoke(&mut b, pair.a.device_id());
     assert_eq!(b.verify(&after).unwrap(), VerifyOutcome::Accept);
     assert_eq!(b.rotate_albums(&[album], &feed).unwrap().rotated, [album]);
-    let admitted = b.authority(&album).unwrap().creates_of(AmkVersion(1));
+    let admitted = b.authority(&album).unwrap().records_of(AmkVersion(1));
     assert_eq!(admitted.unwrap().len(), 2);
 }
 

@@ -147,7 +147,7 @@ fn tampered_ledger_is_rejected_on_reload() {
     assert!(ReferenceAuthority::from_ledger(&ledger, &BTreeSet::from([1])).is_none());
 }
 
-/// The admin key signs what the epoch before admitted, and the ledger carries the creates beside
+/// The admin key signs what the epoch before admitted, and the ledger carries the records beside
 /// it. Neither can be changed, and neither travels without the other being checked.
 #[test]
 fn a_ledger_carries_what_each_epoch_admitted() {
@@ -159,9 +159,9 @@ fn a_ledger_carries_what_each_epoch_admitted() {
         &w1.verifying_key(),
         true,
     );
-    auth.record_creates([create(1), create(2)]);
+    auth.record_admitted([create(1), create(2)]);
     auth.attest_epoch(&admin, AmkVersion(2), &w2.verifying_key(), true);
-    auth.record_creates([create(3)]);
+    auth.record_admitted([create(3)]);
 
     let held = BTreeSet::from([1, 2]);
     let ledger = auth.to_ledger();
@@ -177,17 +177,17 @@ fn a_ledger_carries_what_each_epoch_admitted() {
     assert_eq!(judge(&ledger, 4), Some(Admission::Late));
 
     let mut without = ledger.clone();
-    without.creates.clear();
+    without.records.clear();
     assert_eq!(judge(&without, 4), Some(Admission::Unknown));
 
     let mut more = ledger.clone();
-    more.creates
+    more.records
         .get_mut(&1)
         .unwrap()
         .insert(create(4).0, create(4).1);
     assert_eq!(judge(&more, 4), None);
     let mut closed_otherwise = more;
-    closed_otherwise.entries[1].closes = Some(closed_otherwise.creates[&1].closing());
+    closed_otherwise.entries[1].closes = Some(closed_otherwise.records[&1].closing());
     assert_eq!(judge(&closed_otherwise, 4), None);
 }
 

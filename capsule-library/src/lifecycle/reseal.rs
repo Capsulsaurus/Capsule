@@ -383,7 +383,10 @@ impl Workspace {
         self.persist_derivatives(&resealed, derivatives);
         self.write_signed_artifacts(&resealed)?;
         self.index_asset_row(&resealed)?;
-        self.assets.insert(asset_id, resealed);
+        let before = self.assets.insert(asset_id, resealed);
+        if let Some(before) = before {
+            self.withdraw_replaced(&asset_id, before.chain.records())?;
+        }
 
         tracing::info!(
             album_id = %album_id,

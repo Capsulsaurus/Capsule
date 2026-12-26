@@ -101,7 +101,7 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-pub use self::admission::FeedCreates;
+pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
@@ -156,13 +156,13 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
-    /// The album did not take this device's admission of a late create.
+    /// The album did not take this device's admission of a late record.
     #[error(transparent)]
     Admission(#[from] capsule_core::crypto::authority::AdmissionRefused),
     /// The album's MLS group could not be founded, read or moved on.
     #[error(transparent)]
     Group(#[from] capsule_core::crypto::authority::OpenMlsAuthorityError),
-    /// The account's feed holds creates that this device could not verify yet, so closing the
+    /// The account's feed holds records that this device could not verify yet, so closing the
     /// album's epoch could leave out honest ones. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) on the server could not be verified yet"
@@ -174,7 +174,7 @@ pub enum LifecycleError {
         creates: usize,
     },
     /// A newer version wrote photos of this library that this build cannot read, and the feed does
-    /// not hold their creates, so closing the album's epoch could leave them out. Nothing changed.
+    /// not hold their records, so closing the album's epoch could leave them out. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) in this library were made by a newer version of Capsule"
     )]

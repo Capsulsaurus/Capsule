@@ -12,7 +12,7 @@ use capsule_core::backup::{
     VerifyOutcome as RecoveryVerdict,
 };
 use capsule_core::content_type::extension_for;
-use capsule_core::crypto::authority::Authority;
+use capsule_core::crypto::authority::{AlbumAuthority as _, Authority};
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
@@ -757,7 +757,15 @@ impl Workspace {
             }));
         }
         let authority = keys.authorities.get(&restored.album_id);
-        if let Err(error) = self.restored_stands_under(&restored, &self.directory, authority) {
+        // What a live device of the account held and exported is not refused for a record that came
+        // late: that record stays late here, and waits for the user as it did there.
+        let late = if self.revoked_exporter(artifact).is_none() {
+            LateRecords::Stand
+        } else {
+            LateRecords::Wait
+        };
+        if let Err(error) = self.restored_stands_under(&restored, &self.directory, authority, late)
+        {
             return Ok(Judged::refused(&error));
         }
         let metadata = match Self::sealed_metadata(&restored, &self.directory, |epoch| {
@@ -866,7 +874,7 @@ impl Workspace {
         directory: &DeviceDirectory,
     ) -> Result<()> {
         let authority = self.authorities.get(&restored.album_id);
-        self.restored_stands_under(restored, directory, authority)
+        self.restored_stands_under(restored, directory, authority, LateRecords::Wait)
     }
 
     /// As [`restored_stands`](Self::restored_stands), under the `authority` the album has once the
@@ -876,6 +884,7 @@ impl Workspace {
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
         authority: Option<&Authority>,
+        late: LateRecords,
     ) -> Result<()> {
         // Before anything of the asset is written, its evidence logs included.
         self.ensure_replaceable(&restored.asset_id)?;
@@ -886,6 +895,7 @@ impl Workspace {
                 restored.asset_id,
                 &restored.provenance,
                 directory,
+                late,
             ),
             None => Err(ChainFault {
                 why: format!("nothing says who may write to album {album_id}"),
@@ -918,7 +928,7 @@ impl Workspace {
             why: error.to_string(),
             pending: true,
         })?;
-        chain_stands_under(authority, asset_id, records, directory)
+        chain_stands_under(authority, asset_id, records, directory, LateRecords::Wait)
     }
 
     /// Write one asset a peer's delta artifact restored (`capsule_sdk::peering::PeerRestore`'s
@@ -1573,6 +1583,15 @@ fn restore_evidence_log(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// What a chain is worth that holds a record its closed epoch did not admit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LateRecords {
+    /// It waits, as on the feed.
+    Wait,
+    /// It stands, with the record still late.
+    Stand,
+}
+
 /// Whether `records` are the whole verified chain of `asset_id`, in an album `authority` speaks for
 /// ([`Workspace::restored_stands`]).
 fn chain_stands_under(
@@ -1580,6 +1599,7 @@ fn chain_stands_under(
     asset_id: Uuid,
     records: &[ProvenanceRecord],
     directory: &DeviceDirectory,
+    late: LateRecords,
 ) -> std::result::Result<(), ChainFault> {
     let refuse = |why: String| ChainFault {
         why,
@@ -1607,6 +1627,11 @@ fn chain_stands_under(
         );
         match outcome {
             VerifyOutcome::Accept => {}
+            VerifyOutcome::Pending(PendingReason::NotAdmitted)
+                if late == LateRecords::Stand && authority.has_amk(core.amk_version) =>
+            {
+                tracing::warn!(%asset_id, position, "restore: a record came after its epoch closed; it is restored and waits for the user");
+            }
             // Reached only once every signature and the placement have verified, so all that
             // is missing is the content key of an epoch the album has moved past. Every other
             // pending outcome is one the checks did not finish, and refuses the asset.

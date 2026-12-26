@@ -356,11 +356,11 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "Admission of a late create",
+        object: "Admission of a late record",
         kinds: &[SignedKind::LateCreateAdmission],
         cells: &[
             "Admitting device **and** current epoch's write key",
-            "Album, asset id, create hash, epoch, account and device",
+            "Album, asset id, statement hash, epoch, account and device",
             "Both, the epoch current and the device unrevoked",
             "Not sent",
             "Built on clients",

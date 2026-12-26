@@ -121,3 +121,26 @@ fn a_region_moved_on_both_sides_takes_the_shape_made_again_and_a_delete_stands()
     let deleted = written(None, 2, B).with_unaccepted(&mine, FORK);
     assert_eq!(shape(&deleted), None);
 }
+
+/// Edits nobody was sent are signed again as one: every register keeps its value, though a draft
+/// of the same device would win the tie at one depth, and no write is deeper than the new record.
+#[test]
+fn unsent_edits_move_to_the_next_record_and_keep_their_values() {
+    for last in ["one", "two", "three"] {
+        let mut mine = base();
+        for (depth, caption) in [(2, "zero"), (3, "draft"), (4, last)] {
+            mine.caption.set(caption.into(), Stamp::new(depth, TS, A));
+        }
+        mine.rating.set(4, Stamp::new(3, TS, A));
+        let register = mine.regions.entry(REGION).or_default();
+        write_region(register, region(0.3), Stamp::new(4, TS, A));
+        let sealed = mine.sealed_after(1);
+        assert_eq!(sealed.deepest_write(), 2);
+        assert_eq!(sealed.caption.get().unwrap(), last);
+        assert_eq!(sealed.caption.superseded[0].value, "base");
+        assert_eq!(sealed.caption.superseded.len(), 1);
+        assert_eq!(sealed.rating.get(), Some(&4));
+        assert!(live_region(&sealed.regions[&REGION]).is_some());
+    }
+    assert_eq!(base().sealed_after(1), base());
+}

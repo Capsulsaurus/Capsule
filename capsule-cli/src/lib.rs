@@ -1413,8 +1413,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 passphrase_stdin,
                 json,
             } => {
-                let ws = open_workspace(&library, passphrase_stdin)?;
-                peer_status(&ws, &ack, json).await?;
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                peer_status(&mut ws, &ack, json).await?;
             }
             PeerCommands::Discard {
                 library,
@@ -4850,7 +4850,7 @@ async fn peer_accept(
 }
 
 /// `capsule peer status`: one line per handed-off asset.
-async fn peer_status(workspace: &Workspace, acks: &[PathBuf], json: bool) -> Result<()> {
+async fn peer_status(workspace: &mut Workspace, acks: &[PathBuf], json: bool) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let state = peer::PeerState::for_device(workspace.device_id())

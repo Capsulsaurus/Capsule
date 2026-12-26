@@ -24,7 +24,7 @@ use capsule_core::sidecar::SIDECAR_SCHEMA_V1;
 use capsule_core::sidecar::shape::newer_schema;
 use uuid::Uuid;
 
-use super::{FeedCreates, LifecycleError, Result, Workspace};
+use super::{FeedRecords, LifecycleError, Result, Workspace};
 
 /// The first of `records` signed under a protocol date this build does not implement.
 pub(super) fn newer_record(records: &[ProvenanceRecord]) -> Option<NewerVersion> {
@@ -82,7 +82,7 @@ impl Workspace {
     /// How many creates that closing the epoch of `album_id` might leave out: this library has the
     /// chain and cannot read it, and `feed` does not settle it. An album that is not known counts
     /// as `album_id`.
-    pub(super) fn unread_creates(&self, album_id: &Uuid, feed: &FeedCreates) -> usize {
+    pub(super) fn unread_records(&self, album_id: &Uuid, feed: &FeedRecords) -> usize {
         self.newer_unread
             .iter()
             .filter(|(_, album)| album.is_none_or(|album| album == *album_id))

@@ -13,7 +13,7 @@ use super::*;
 use crate::lifecycle::derivatives::tests::jpeg;
 use crate::lifecycle::sync_apply::Adoption;
 use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
-use crate::lifecycle::{FAST_PARAMS, FeedCreates, fast_workspace};
+use crate::lifecycle::{FAST_PARAMS, FeedRecords, fast_workspace};
 
 struct Fixture {
     lib: TempDir,
@@ -33,8 +33,8 @@ fn photo() -> Fixture {
     let mut ws = fast_workspace(lib.path());
     let trip = ws.create_album("Trip").unwrap();
     let family = ws.create_album("Family").unwrap();
-    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
-    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
+    ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let asset = ws.import_asset(trip, &file).unwrap();
     Fixture {
         lib,
@@ -332,7 +332,7 @@ fn a_refused_entry_is_wrapped_again_at_the_new_epoch() {
     } = photo();
     let entry = ws.add_to_album(&asset, family).unwrap().asset_id;
     let before = head(&ws, &entry);
-    let epoch = ws.rotate_epoch(family, &FeedCreates::default()).unwrap();
+    let epoch = ws.rotate_epoch(family, &FeedRecords::default()).unwrap();
     assert_eq!(ws.reseal_create(&entry).unwrap().to_epoch, epoch);
     let after = head(&ws, &entry);
     assert_eq!(after.amk_version, AmkVersion(epoch));

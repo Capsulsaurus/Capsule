@@ -216,8 +216,8 @@ fn a_history_the_album_does_not_commit_to_is_refused_whole() {
             h[1].amk_bytes = None;
             h[1].amk_commitment = Hash32::from_bytes([7; 32]);
         }),
-        ("another count of creates", |h| h[0].closing.count += 1),
-        ("another set of creates", |h| {
+        ("another count of records", |h| h[0].closing.count += 1),
+        ("another set of records", |h| {
             h[1].closing.digest = Hash32::from_bytes([7; 32]);
         }),
         ("the first epoch left out", |h| drop(h.remove(0))),

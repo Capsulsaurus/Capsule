@@ -2205,7 +2205,7 @@ fn sealed_head(
 async fn send_deletes(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     chains: Result<&remote::held::ServerChains, &str>,
     outbox: Vec<PendingDelete>,
 ) -> (Vec<PendingDelete>, Vec<DeleteView>) {
@@ -2331,7 +2331,7 @@ fn needs_feed(workspace: &Workspace, outbox: &[PendingDelete]) -> bool {
 pub async fn status(
     remote: &RemoteConfig,
     store: &SessionStore,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     state: &PeerState,
     versions: &DbDirectoryVersions,
     clock: &dyn BootClock,
@@ -2382,7 +2382,7 @@ async fn take_standings(
 
 async fn status_with(
     remote: &RemoteConfig,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     session: Session,
     state: &PeerState,
     versions: &DbDirectoryVersions,
