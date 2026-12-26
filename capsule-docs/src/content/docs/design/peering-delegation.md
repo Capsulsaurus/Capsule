@@ -146,7 +146,7 @@ Q3. Any other failure, such as the network, an outage, quota, a rate limit or th
 | Uploaded without naming the hand-off               | Nothing: any device of the account may upload the same signed bytes                              | Wasted upload, resolved by deduplication                          |
 | Courier revoked                                    | Refused at its next request on the channel, and the origin takes the upload back                 | Members already finalized are the origin's signed bytes and stand |
 | Origin revoked                                     | The server refuses a revoked signer                                                              | The courier quarantines what may be the last copy                 |
-| Account ended                                      | The server refuses every statement and create, and a started hand-off is forfeited              | Members already finalized stand; the rest is exported by hand     |
+| Account ended                                      | The server refuses every statement and create, and a started hand-off is forfeited               | Members already finalized stand; the rest is exported by hand     |
 
 An edit the origin makes after the hand-off is a new manifest it uploads itself, and the delegated create stays valid.
 
