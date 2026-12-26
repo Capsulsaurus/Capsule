@@ -130,6 +130,39 @@ K7 (planned #1778). Re-deriving them from the original is a `metadata-update` th
 
 :::
 
+### Embedded Text
+
+Lightroom, digiKam and other programs write captions, keywords and ratings into the photo itself. Import takes them, so
+years of sorting are not lost with a change of program.
+
+:::rules[Embedded text]{complete}
+
+T1. Import reads a still's caption, keywords and rating:
+
+| In the file                                                                                | In the sidecar | Kept as                                                           |
+| ------------------------------------------------------------------------------------------ | -------------- | ----------------------------------------------------------------- |
+| XMP `dc:description`, its `x-default` text or else its first; else EXIF `ImageDescription` | `caption`      | Trimmed, and cut at the bound of :rule[L7]                        |
+| XMP `dc:subject`                                                                           | `tags_user`    | A label each, by the label rule ([](/design/organization/#labels)) |
+| XMP `xmp:Rating`                                                                           | `rating`       | 0 to 5, whole                                                     |
+
+T2. They are first values and no more: the user edits them like any other. An exporter's record of the same photo comes
+first for the caption and the rating, because the user typed it there later. Labels of both are kept.
+
+T3. The XMP packet is read from a JPEG, a TIFF, and the RAW formats that are a TIFF inside. It is refused whole when it is
+over 1 MiB, more than 64 elements deep, or has an element with more than 1,024 attributes, since the file is untrusted.
+
+T4. What is in these fields and is not taken is named in the report of the import, and the original keeps it: the end of a
+long caption, a caption that is not UTF-8, a keyword over the bound of a label, a rating outside 0 to 5 (some programs
+write -1 for a reject), and a packet that is refused or is in another format, such as a PNG or a HEIC.
+
+T5. Everything else is not read, and no report names it: IPTC fields, the EXIF rating and the Windows title and keyword tags,
+keyword hierarchies, `dc:title`, extended XMP, and `.xmp` files beside a photo.
+
+:::
+
+Some cameras write their own name as the `ImageDescription`, and it becomes the caption like any other. These values leave
+with a share as the ones a user types do ([](/design/metadata/privacy/)).
+
 ### Video Info
 
 `video` records what a container says about its main video track, for the info page.
@@ -419,7 +452,7 @@ L4. A register's `ts` and `by` record who wrote it and when they said they did, 
 compares them for order. `by` only breaks a tie of depth.
 
 L7. A caption is at most 4,096 bytes. A longer edit is refused whole, because a cut would lose words somebody typed. An
-imported description is cut at a character boundary, because the export still holds it.
+imported description is cut at a character boundary, because the export or the original still holds it.
 
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
 
@@ -512,6 +545,7 @@ as-imported fix only, never a pin the user set.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
 - Capture times: `capsule-core/src/exif/timezone/tests.rs::the_offset_the_camera_wrote_makes_an_instant_and_is_kept`, `the_zone_at_the_fix_gives_the_offset_it_had_that_day`, `a_time_the_zone_showed_twice_or_never_stays_floating` and `a_time_with_neither_stays_what_the_clock_showed`; `capsule-library/src/import/enrichment/archive_tests.rs::a_capture_time_without_an_offset_is_kept_as_the_clock_showed_it`; `capsule-cli/src/repair/tests.rs::a_floating_time_an_earlier_import_lost_is_recovered`.
 - Capture facts: `capsule-core/src/exif/camera/tests.rs::the_body_the_lens_and_the_exposure_are_read_as_stored`, `a_value_the_original_does_not_know_is_absent` and `only_the_comment_a_phone_writes_marks_a_screenshot`; `capsule-core/src/sidecar/capture_facts/tests.rs::a_file_name_keeps_its_extension_and_no_separator`; `capsule-library/src/lifecycle/import/stream_tests.rs::an_import_records_the_camera_and_the_file_name`.
+- Embedded text: :rule[T1]: `capsule-core/src/exif/embedded/tests.rs::each_field_is_read_from_a_jpeg_that_has_no_exif`, `capsule-core/src/exif/embedded/tests.rs::the_exif_description_stands_in_for_a_missing_one`, `capsule-library/src/lifecycle/import/tests.rs::the_text_embedded_in_a_file_becomes_its_caption_tags_and_rating`. :rule[T2]: `capsule-library/src/lifecycle/import/tests.rs::an_exporters_caption_and_rating_come_before_the_embedded_ones`. :rule[T3]: `capsule-core/src/exif/embedded/tests.rs::a_hostile_packet_is_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::a_tiff_gives_the_packet_in_its_own_tag`. :rule[T4]: `capsule-core/src/exif/embedded/tests.rs::a_rating_outside_the_scale_is_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::what_is_too_long_is_cut_or_left_out_and_named`, `capsule-core/src/exif/embedded/tests.rs::a_packet_in_another_format_is_named`, `capsule-cli/src/import_report/tests.rs::the_report_names_the_embedded_text_that_was_not_taken`. :rule[T5]: `capsule-core/src/exif/embedded/tests.rs::fields_outside_the_mapping_are_neither_taken_nor_named`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`.

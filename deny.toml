@@ -89,7 +89,9 @@ ignore = [
     # quick-xml 0.40.1 is required (`0.40`) by gamut-xmp 1.0.0, which the pinned rawshift
     # revision reaches through gamut-metadata on capsule-core's `media` metadata path. Both
     # advisories are denial of service on a crafted document; the key-free server decodes
-    # no media. Remove when a rawshift bump takes gamut-xmp 2.x off quick-xml 0.40.
+    # no media, and `capsule_core::exif::embedded` bounds a packet's size and each element's
+    # attributes before it is parsed, which bounds both. Remove when a rawshift bump takes
+    # gamut-xmp 2.x off quick-xml 0.40.
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.40 via gamut-xmp 1.0.0 at the pinned rawshift rev: no reachable fix; client-side DoS only" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.40 via gamut-xmp 1.0.0 at the pinned rawshift rev: no reachable fix; client-side DoS only" },
 

@@ -4,8 +4,13 @@ use exif::{DateTime as ExifDateTime, In, Reader, Tag, Value};
 use jiff::civil;
 
 use super::camera::{camera_id, capture_settings, is_screenshot};
+use super::embedded::{EmbeddedText, embedded_text};
 use super::gps::{ExifLocation, read_location};
+use crate::media::StillFormat;
 use crate::sidecar::{CameraId, CaptureSettings, MediaSubtype};
+
+/// How much of a file is read to tell whether it is a still image.
+const SNIFFED_BYTES: u64 = 512;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExifExtract {
@@ -19,6 +24,8 @@ pub struct ExifExtract {
     pub capture_settings: Option<CaptureSettings>,
     /// The kind of capture the file marks itself as; `None` for an ordinary one.
     pub media_subtype: Option<MediaSubtype>,
+    /// The caption, keywords and rating another program wrote in the file, its XMP included.
+    pub embedded: EmbeddedText,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration_ms: Option<u64>, // For video; not from EXIF — always None from this extractor
@@ -35,15 +42,25 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 /// Extract the EXIF fields Capsule indexes from a seekable reader over a file's contents.
 ///
 /// Generic over the reader so opening the file stays the caller's business (`capsule-library`
-/// hands a buffered file handle here). Contents that are not an EXIF container yield an
-/// all-`None` extract rather than an error — a file without EXIF is ordinary, not a failure — and
-/// are read only as far as the container sniff needs, so a large non-EXIF original is never held
-/// whole. Only an EXIF container is rewound and read to its end, for the Live Photo content
-/// identifier; a read failure there leaves that one field `None`.
+/// hands a buffered file handle here). Contents that are not an EXIF container yield no EXIF
+/// rather than an error — a file without it is ordinary, not a failure. An EXIF container and a
+/// still are rewound and read to their end, for the text a program embedded and the Live Photo
+/// content identifier; a read failure there leaves those empty. Anything else is read only as far
+/// as the sniffs need, so a large original that is neither is never held whole.
 pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtract {
-    let Ok(exif) = Reader::new().read_from_container(reader) else {
-        // Not a valid EXIF container — return all-None result
-        return ExifExtract::default();
+    let exif = Reader::new().read_from_container(reader).ok();
+    let whole = (exif.is_some() || is_still(reader))
+        .then(|| read_whole(reader))
+        .flatten();
+    let embedded = whole
+        .as_deref()
+        .map(|bytes| embedded_text(bytes, exif.as_ref()))
+        .unwrap_or_default();
+    let Some(exif) = exif else {
+        return ExifExtract {
+            embedded,
+            ..ExifExtract::default()
+        };
     };
 
     // DateTimeOriginal.
@@ -114,8 +131,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         });
 
     // content_identifier — Apple Live Photo UUID (byte search)
-    let content_identifier =
-        read_whole(reader).and_then(|bytes| extract_content_identifier(&bytes));
+    let content_identifier = whole.as_deref().and_then(extract_content_identifier);
 
     ExifExtract {
         date_time_original,
@@ -124,11 +140,21 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         camera_id: camera_id(&exif),
         capture_settings: capture_settings(&exif),
         media_subtype: is_screenshot(&exif).then_some(MediaSubtype::Screenshot),
+        embedded,
         width,
         height,
         duration_ms: None,
         content_identifier,
     }
+}
+
+/// Whether the reader's contents start as a still image does.
+fn is_still<R: Read + Seek>(reader: &mut R) -> bool {
+    let mut head = Vec::new();
+    let read = reader
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| reader.by_ref().take(SNIFFED_BYTES).read_to_end(&mut head));
+    read.is_ok() && StillFormat::from_bytes(&head).is_some()
 }
 
 /// The reader's whole contents from the start, or `None` if rewinding or reading fails.

@@ -78,6 +78,9 @@ pub struct StreamFileOutcome {
     pub asset_id: Option<String>,
     /// Why it was kept, paused or failed.
     pub reason: Option<String>,
+    /// What the file carries and the library did not take, named as in the report of an import
+    /// without `--stream`.
+    pub not_taken: Vec<&'static str>,
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -118,6 +121,8 @@ pub struct StreamImportReport {
     pub errors: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
+    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    pub text_not_taken: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
     /// One entry per source file the run reached, sorted by path.
@@ -163,6 +168,7 @@ impl StreamImportReport {
                     status,
                     asset_id,
                     reason,
+                    not_taken: Vec::new(),
                 }
             })
             .collect();
@@ -187,6 +193,7 @@ impl StreamImportReport {
                 status,
                 asset_id: o.asset_id.map(|id| id.to_string()),
                 reason,
+                not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
             })
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -200,6 +207,7 @@ impl StreamImportReport {
             duplicates: count(StreamFileStatus::Duplicate),
             errors: count(StreamFileStatus::Failed),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
+            text_not_taken: outcomes.iter().filter(|o| !o.not_taken.is_empty()).count(),
             paused: run.halted.as_ref().map(StreamPause::from),
             outcomes,
             moved_duplicates: None,
@@ -252,6 +260,9 @@ pub fn summary_line(report: &StreamImportReport) -> String {
             " Of an earlier run's originals, {} released, {} still kept.",
             report.released_earlier, report.kept_earlier
         );
+    }
+    if let Some(text) = crate::import_report::text_not_taken(report.text_not_taken) {
+        let _ = write!(line, " {text}");
     }
     line
 }

@@ -70,7 +70,10 @@ pub struct FileImportOutcome {
     pub derivatives: Option<DerivativeReport>,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
-    /// For a failed or skipped file, why.
+    /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
+    /// `rating` or `xmp`, once for each. The original keeps it.
+    pub not_taken: Vec<&'static str>,
+    /// For a failed or skipped file or a second copy, why.
     pub error: Option<String>,
 }
 
@@ -100,6 +103,8 @@ pub struct ImportReport {
     pub derivatives_decode_failed: usize,
     /// `(tier, format)` variants across the run this build cannot encode.
     pub formats_deferred: usize,
+    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    pub text_not_taken: usize,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -134,6 +139,7 @@ impl ImportReport {
             derivatives_deferred: summary.deferred_derivative_count(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
+            text_not_taken: summary.text_left_out_count(),
             outcomes,
         }
     }
@@ -160,6 +166,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         asset_id: None,
         derivatives: None,
         deferred_formats: 0,
+        not_taken: Vec::new(),
         error: None,
     };
     match outcome {
@@ -167,11 +174,13 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             asset_id,
             derivatives,
             deferred_formats,
+            left_out,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
             line.derivatives = Some((*derivatives).into());
             line.deferred_formats = *deferred_formats;
+            line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
             line.status = FileImportStatus::Duplicate;
@@ -249,7 +258,18 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.derivatives_decode_failed
         ));
     }
+    parts.extend(text_not_taken(report.text_not_taken));
     parts.join(" ")
+}
+
+/// The sentence on `files` files whose own caption, keywords or rating were not all taken.
+pub(crate) fn text_not_taken(files: usize) -> Option<String> {
+    (files > 0).then(|| {
+        format!(
+            "{files} with a caption, keyword or rating that was not all taken; their originals \
+             keep it."
+        )
+    })
 }
 
 #[cfg(test)]

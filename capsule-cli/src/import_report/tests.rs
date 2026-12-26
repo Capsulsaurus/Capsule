@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use capsule_core::exif::LeftOut;
 use uuid::Uuid;
 
 use super::*;
@@ -15,8 +16,34 @@ fn imported(
             asset_id: Uuid::from_u128(name.len() as u128),
             derivatives,
             deferred_formats,
+            left_out: Vec::new(),
         },
     )
+}
+
+/// What a file says of itself and the library did not take is counted, named by file, and said.
+#[test]
+fn the_report_names_the_embedded_text_that_was_not_taken() {
+    let (path, mut outcome) = imported("/src/photo.jpg", DerivativeStatus::Decoded, 0);
+    if let ImportOutcome::Imported { left_out, .. } = &mut outcome {
+        *left_out = vec![LeftOut::Rating, LeftOut::Keyword, LeftOut::Keyword];
+    }
+    let plain = imported("/src/plain.jpg", DerivativeStatus::Decoded, 0);
+    let outcomes = vec![(path, outcome), plain];
+    let report = ImportReport::new(2, 2, &counts(), &ImportExecutionSummary { outcomes });
+
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    assert_eq!(json["text_not_taken"], 1);
+    assert_eq!(
+        json["outcomes"][0]["not_taken"],
+        serde_json::json!(["rating", "keyword", "keyword"])
+    );
+    assert_eq!(json["outcomes"][1]["not_taken"], serde_json::json!([]));
+    assert_eq!(
+        summary_line(&report),
+        "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with a caption, keyword or rating that \
+         was not all taken; their originals keep it."
+    );
 }
 
 fn summary() -> ImportExecutionSummary {

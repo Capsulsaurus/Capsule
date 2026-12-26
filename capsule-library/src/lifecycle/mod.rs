@@ -93,6 +93,7 @@ use capsule_core::crypto::registration::RegistrationProof;
 use capsule_core::crypto::verify_asset::{MetadataBinding, VerifyOutcome};
 pub use capsule_core::derivative_format::DerivativeStatus;
 use capsule_core::drop::{DropId, UploadLinkId};
+use capsule_core::exif::LeftOut;
 use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
@@ -578,8 +579,10 @@ impl StackPlacement {
 ///   without EXIF gets here is the capture time of the photo it is an edit of, floating where
 ///   that is, before the exporter's record.
 /// - [`caption`](Self::caption), [`rating`](Self::rating) and [`tags`](Self::tags) are
-///   **exporter-authoritative** — constructs the file bytes never carried — so they are written
-///   unconditionally, stamped `(now, device_id)` like any other register write.
+///   **exporter-authoritative** — the user typed them there last — so they are written
+///   unconditionally, stamped `(now, device_id)` like any other register write. A caption or
+///   rating [embedded in the file](capsule_core::exif::EmbeddedText) is taken only where the
+///   exporter has none, and embedded keywords are added to the tags.
 ///
 /// Every field left empty writes nothing, so an import carrying no exporter record produces a
 /// sidecar byte-identical to a plain filesystem import's. The provider-specific mapping that
@@ -640,7 +643,7 @@ pub struct SignedImportOptions {
 /// without re-deriving it from the file extension.
 /// [`import_asset`](Workspace::import_asset) keeps returning the bare [`Uuid`] for the many
 /// callers that only need the id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedImport {
     /// The imported asset's id.
     pub asset_id: Uuid,
@@ -651,6 +654,9 @@ pub struct SignedImport {
     /// [`derivatives`](Self::derivatives): a `Decoded` asset can still carry deferred formats.
     /// Zero when the still did not decode at all, because nothing was attempted.
     pub deferred_formats: u32,
+    /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
+    /// original keeps it.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// A streamed import: everything the [streaming window](crate::import::execute_streaming) needs
@@ -665,6 +671,8 @@ pub struct StreamedImport {
     pub asset_id: Uuid,
     /// The external Move-mode source path, if any — deleted only on a `durable` verdict.
     pub move_source: Option<PathBuf>,
+    /// What the file's embedded text has and the sidecar does not.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// An offline Capsule workspace over a client library directory.

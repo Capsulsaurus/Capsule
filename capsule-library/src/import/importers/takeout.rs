@@ -238,7 +238,7 @@ fn fold(
         taken_time_source,
         gps,
         gps_source,
-        // Exporter-authoritative constructs (never carried in the file bytes).
+        // Exporter-authoritative constructs (they come before the file's own).
         description: sidecar.and_then(TakeoutSidecar::description),
         favorite: sidecar.is_some_and(|s| s.favorited),
         albums,

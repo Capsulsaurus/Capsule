@@ -760,6 +760,92 @@ fn enrichment_tags_follow_the_label_rule() {
     );
 }
 
+// ── Text embedded in the file ────────────────────────────────────────────────
+
+/// A JPEG whose XMP packet has this rating, this description and these keywords.
+fn jpeg_with_text(rating: &str, description: &str, keywords: &[&str]) -> Vec<u8> {
+    let keywords: String = keywords
+        .iter()
+        .map(|keyword| format!("<rdf:li>{keyword}</rdf:li>"))
+        .collect();
+    let segment = format!(
+        "http://ns.adobe.com/xap/1.0/\0\
+         <x:xmpmeta xmlns:x='adobe:ns:meta/'>\
+         <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+         <rdf:Description rdf:about='' xmlns:dc='http://purl.org/dc/elements/1.1/' \
+         xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='{rating}'>\
+         <dc:description><rdf:Alt><rdf:li xml:lang='x-default'>{description}</rdf:li></rdf:Alt></dc:description>\
+         <dc:subject><rdf:Bag>{keywords}</rdf:Bag></dc:subject>\
+         </rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    let len = u16::try_from(segment.len() + 2).unwrap().to_be_bytes();
+    let head = [0xFF, 0xD8, 0xFF, 0xE1, len[0], len[1]];
+    [&head, segment.as_bytes(), &[0xFF, 0xD9]].concat()
+}
+
+/// The caption, the keywords and the rating another program wrote in the file are the photo's,
+/// signed and in the index, and what could not be taken is said.
+#[test]
+fn the_text_embedded_in_a_file_becomes_its_caption_tags_and_rating() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let mut import = |rating: &str, keywords: &[&str]| {
+        let file = src.path().join("photo.jpg");
+        fs::write(&file, jpeg_with_text(rating, "By the lake", keywords)).unwrap();
+        ws.import_asset_with(album, &file, &SignedImportOptions::default())
+            .unwrap()
+    };
+    let taken = import("4", &["water", "Alps"]);
+    let long = "x".repeat(257);
+    let partly = import("-1", &["water", &long]);
+
+    assert_eq!(taken.left_out, []);
+    let sidecar = &ws.asset(&taken.asset_id).unwrap().sidecar;
+    assert_eq!(sidecar.caption.get().unwrap(), "By the lake");
+    assert_eq!(sidecar.rating.get(), Some(&4));
+    let mut tags = ws.db().tags_for(&taken.asset_id.to_string()).unwrap();
+    tags.sort();
+    assert_eq!(tags, ["Alps", "water"]);
+
+    assert_eq!(partly.left_out, [LeftOut::Keyword, LeftOut::Rating]);
+    let sidecar = &ws.asset(&partly.asset_id).unwrap().sidecar;
+    assert_eq!(sidecar.rating.get(), None);
+    assert!(sidecar.tags_user.value().contains("water"));
+}
+
+/// An exporter's caption and rating come before the file's, and a rating of the file that is not
+/// used is then nothing lost. Tags of both are kept, each once.
+#[test]
+fn an_exporters_caption_and_rating_come_before_the_embedded_ones() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let file = src.path().join("photo.jpg");
+    fs::write(
+        &file,
+        jpeg_with_text("-1", "By the lake", &["water", "Trip"]),
+    )
+    .unwrap();
+    let opts = SignedImportOptions {
+        enrichment: Some(SidecarEnrichment {
+            caption: Some("As I typed it".to_owned()),
+            rating: Some(5),
+            tags: vec!["Trip".to_owned()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let imported = ws.import_asset_with(album, &file, &opts).unwrap();
+
+    assert_eq!(imported.left_out, []);
+    let sidecar = &ws.asset(&imported.asset_id).unwrap().sidecar;
+    assert_eq!(sidecar.caption.get().unwrap(), "As I typed it");
+    assert_eq!(sidecar.rating.get(), Some(&5));
+    let tags: Vec<String> = sidecar.tags_user.value().into_iter().collect();
+    assert_eq!(tags.len(), 2, "{tags:?}");
+}
+
 // ── The index projection of capture time ─────────────────────────────────────
 
 /// The live `assets` row is projected from the **signed sidecar's** capture timestamp, as

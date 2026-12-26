@@ -79,6 +79,7 @@ hash.
 | Description          | Caption                                                                             |
 | Favorite             | 5-star rating (Capsule has no separate favorite flag)                               |
 | Album                | A user tag with the album title; assets land in the library's default album         |
+| Text in the photo    | Its own caption and star rating fill gaps; its keywords become user tags            |
 
 A location taken from the JSON is recorded as **manual**, not EXIF, because it did not come from
 the file's bytes.

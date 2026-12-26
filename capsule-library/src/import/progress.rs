@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ScanNote;
 use uuid::Uuid;
 
@@ -22,6 +23,9 @@ pub enum ImportOutcome {
         /// thumbnail still reports the AVIF delivery variant and WebP as deferred, and that
         /// count is how the gap shrinks visibly as codecs land rather than silently.
         deferred_formats: u32,
+        /// What the caption, keywords and rating embedded in the file have and the sidecar does
+        /// not. The original keeps it.
+        left_out: Vec<LeftOut>,
     },
     DuplicateSkipped {
         existing_uuid: String,
@@ -143,6 +147,16 @@ impl ImportExecutionSummary {
                 _ => 0,
             })
             .sum()
+    }
+
+    /// How many imported files carry a caption, keyword or rating that was not all taken.
+    pub fn text_left_out_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(
+                |(_, o)| matches!(o, ImportOutcome::Imported { left_out, .. } if !left_out.is_empty()),
+            )
+            .count()
     }
 
     /// How many imported assets are in a format this build *does* support but whose bytes did
