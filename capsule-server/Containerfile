@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && install -D -m 0644 "$(readlink -f "$lib")" \
         "/out/usr/lib/$(gcc -print-multiarch)/libgcc_s.so.1"
 
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
 
 # Release builds set these; an unset one is an empty label on a local build.
 ARG VERSION=""
