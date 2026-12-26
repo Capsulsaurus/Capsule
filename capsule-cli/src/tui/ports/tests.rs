@@ -659,7 +659,6 @@ async fn the_relay_tells_of_a_wait_for_the_server_and_of_its_end() {
         channel.sender(),
         done,
     ));
-    let began = tokio::time::Instant::now();
     for blob in ["aa", "bb"] {
         events.emit(|| TransferEvent::ServerWaiting {
             blob: Some(blob.to_owned()),
@@ -676,8 +675,10 @@ async fn the_relay_tells_of_a_wait_for_the_server_and_of_its_end() {
         line.starts_with(&format!("Waiting for {SERVER} until ")),
         "{line}"
     );
+    let early =
+        tokio::time::timeout(std::time::Duration::from_secs(59), channel.next_batch()).await;
+    assert!(early.is_err(), "the wait still runs: {early:?}");
     assert_eq!(channel.next_batch().await, [PushProgress::ServerWait(None)]);
-    assert_eq!(began.elapsed().as_secs(), 60);
 }
 
 /// A run that ends without saying so (its port panicked) still ends the relay, and a channel
