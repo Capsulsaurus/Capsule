@@ -777,10 +777,14 @@ fn loses(
     let Some(before) = row(covered) else {
         return false;
     };
+    // An upload's record may name metadata that never landed. An op's is pointed at all the same.
+    let has_metadata = |decided: &Decided<'_>, row: &AssetRow| {
+        row.address_for(BlobRole::Metadata).is_some() && !decided.lacks_metadata()
+    };
     let after = replayed.and_then(|replayed| Some((replayed, row(replayed)?)));
     after.is_none_or(|(replayed, after)| {
         before.original_held() && !after.original_held()
-            || replayed.lacks_metadata() && !covered.lacks_metadata()
+            || has_metadata(covered, &before) && !has_metadata(replayed, &after)
     })
 }
 

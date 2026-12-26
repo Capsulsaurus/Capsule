@@ -2324,12 +2324,17 @@ enum Forged {
 /// the owner moves epoch.
 #[tokio::test]
 async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
-    for forged in [
-        Forged::LostRecord,
-        Forged::Unverified,
-        Forged::WithoutMetadata,
-        Forged::WithoutOriginal,
-        Forged::EditWithoutMetadata,
+    // In the trash, a lost record leaves the row as it is.
+    for (forged, is_trashed) in [
+        (Forged::LostRecord, false),
+        (Forged::Unverified, false),
+        (Forged::Unverified, true),
+        (Forged::WithoutMetadata, false),
+        (Forged::WithoutMetadata, true),
+        (Forged::WithoutOriginal, false),
+        (Forged::WithoutOriginal, true),
+        (Forged::EditWithoutMetadata, false),
+        (Forged::EditWithoutMetadata, true),
     ] {
         let server = Server::new();
         let alice = owner("alice");
@@ -2337,6 +2342,9 @@ async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
         server
             .finalize(&alice, &id, BlobRole::Original, b"original", false)
             .await;
+        if is_trashed {
+            server.delete(&alice, &id, false, None).await;
+        }
         server.sign(&alice).await;
         let live = server.index.read(&id).await.expect("read").expect("a row");
         let head = live.chain_head.expect("a head");
@@ -2396,20 +2404,21 @@ async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
         let context = server.rebuild_into(index.clone());
         let report = rebuild(&context, Mode::Apply).await.expect("a pass");
         let rebuilt = index.read(&id).await.expect("read").expect("a row");
-        assert_eq!(rebuilt.state, AssetState::Visible, "{forged:?}");
-        assert_eq!(rebuilt.chain_head, live.chain_head, "{forged:?}");
-        assert_eq!(rebuilt.blobs, live.blobs, "{forged:?}");
+        let case = format!("{forged:?}, in the trash: {is_trashed}");
+        assert_eq!(rebuilt.state, live.state, "{case}");
+        assert_eq!(rebuilt.chain_head, live.chain_head, "{case}");
+        assert_eq!(rebuilt.blobs, live.blobs, "{case}");
         assert!(rebuilt.original_held());
         let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
-        assert!(holds(&edited), "{forged:?}: the edit stays referenced");
+        assert!(holds(&edited), "{case}: the edit stays referenced");
 
         // The record itself stays too, but for one that is lost or that nobody listed signed.
         let forged_at = address_of(key).expect("an address");
         let is_unusable = matches!(forged, Forged::LostRecord | Forged::Unverified);
-        assert_eq!(holds(&forged_at), !is_unusable, "{forged:?}");
+        assert_eq!(holds(&forged_at), !is_unusable, "{case}");
         let report = &report.owners[0];
-        assert_eq!(report.restored, std::slice::from_ref(&id), "{forged:?}");
-        assert_eq!(report.epoch, Some(1), "{forged:?}");
+        assert_eq!(report.restored, std::slice::from_ref(&id), "{case}");
+        assert_eq!(report.epoch, Some(1), "{case}");
         assert!(report.unvouched.iter().all(|entry| !entry.applied));
         let unverified = report.unverified_manifests.iter();
         let unverified: Vec<_> = unverified.map(|(_, address, _)| address).collect();
