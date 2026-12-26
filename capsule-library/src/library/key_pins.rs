@@ -456,6 +456,29 @@ pub fn restore_attestation_key_pins(
     root: &Path,
     carried: &[u8],
 ) -> Result<KeyPinRestoreOutcome, KeyPinError> {
+    let (outcome, pin) = folded_pin(root, carried)?;
+    if let Some(pin) = pin {
+        store_pin_bytes(root, &pin)?;
+    }
+    Ok(outcome)
+}
+
+/// Whether [`restore_attestation_key_pins`] would take the pin file a backup `carried`. Nothing is
+/// written.
+///
+/// # Errors
+///
+/// What that refuses it for.
+pub fn check_attestation_key_pins(root: &Path, carried: &[u8]) -> Result<(), KeyPinError> {
+    folded_pin(root, carried).map(drop)
+}
+
+/// This library's pin file with the one a backup `carried` folded in, or `None` when that changes
+/// nothing.
+fn folded_pin(
+    root: &Path,
+    carried: &[u8],
+) -> Result<(KeyPinRestoreOutcome, Option<Vec<u8>>), KeyPinError> {
     use std::collections::btree_map::Entry;
 
     let PinFileVersion { version } = cbor::from_slice(carried)?;
@@ -465,22 +488,23 @@ pub fn restore_attestation_key_pins(
             supported = PIN_FILE_VERSION,
             "attestation-key pin restore: the backup's pin has a newer schema; skipping it"
         );
-        return Ok(KeyPinRestoreOutcome::SkippedNewerSchema { found: version });
+        return Ok((
+            KeyPinRestoreOutcome::SkippedNewerSchema { found: version },
+            None,
+        ));
     }
     let carried_file = decode_pin_file(carried)?;
     check_pin_keys(&carried_file)?;
     if carried_file.servers.is_empty() {
         tracing::debug!("attestation-key pin restore: the backup pins no origin");
-        return Ok(KeyPinRestoreOutcome::Unchanged);
+        return Ok((KeyPinRestoreOutcome::Unchanged, None));
     }
     let Some(local_bytes) = read_pin_bytes(root)? else {
-        store_pin_bytes(root, carried)?;
         let origins = carried_file.servers.len();
-        tracing::info!(
-            origins,
-            "attestation-key pin restore: pin restored from the backup"
-        );
-        return Ok(KeyPinRestoreOutcome::Restored { origins });
+        return Ok((
+            KeyPinRestoreOutcome::Restored { origins },
+            Some(carried.to_vec()),
+        ));
     };
 
     let mut local = decode_pin_file(&local_bytes)?;
@@ -519,18 +543,13 @@ pub fn restore_attestation_key_pins(
 
     if origins_added == 0 && keys_added == 0 {
         tracing::debug!("attestation-key pin restore: the backup's pin is already held");
-        return Ok(KeyPinRestoreOutcome::Unchanged);
+        return Ok((KeyPinRestoreOutcome::Unchanged, None));
     }
-    store_pin_file(root, &local)?;
-    tracing::info!(
+    let outcome = KeyPinRestoreOutcome::Merged {
         origins_added,
         keys_added,
-        "attestation-key pin restore: the backup's pin merged into this library's"
-    );
-    Ok(KeyPinRestoreOutcome::Merged {
-        origins_added,
-        keys_added,
-    })
+    };
+    Ok((outcome, Some(cbor::to_canonical_vec(&local)?)))
 }
 
 #[cfg(test)]

@@ -158,6 +158,10 @@ async fn status_raises_each_condition_and_exits_nine() {
 
         age_the_recovery_check(root);
         assert_eq!(raised(), ["recovery_check_due", "quota_soft"]);
+        // A sync says so as well.
+        let out = machine.run(&with_library(&["sync"], root), PASS);
+        let synced: Value = serde_json::from_slice(&out.stdout).expect("the sync's document");
+        assert_eq!(synced["recovery"]["checks"]["secret"], "due", "{synced}");
 
         let list = with_library(&["library", "list"], root);
         let out = machine.run(&list, PASS);

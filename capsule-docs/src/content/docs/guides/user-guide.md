@@ -82,9 +82,11 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   It opens with your recovery secret and nothing else, so set recovery up first. It needs every original
   on this device: it names the ones that are not, and writes nothing until you fetch them.
 - `capsule backup verify --library ./photos backup.tar` reads the file through and tells you whether every
-  original in it opens.
+  original in it opens, and whether the history and metadata of the photos you do not have verify.
 - `capsule backup restore --library ./photos backup.tar` says what the file would add, and with `--commit`
-  adds it. It never changes a photo you already have. On a new machine run `capsule auth recover` first.
+  adds it, with captions, labels, ratings and dates. It never changes a photo you already have. It names each
+  photo it leaves as it is, refuses, or can restore only without its metadata, and says why. `--json` lists
+  every photo. On a new machine run `capsule auth recover` first.
 
 ## Organize
 
