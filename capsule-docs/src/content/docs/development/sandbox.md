@@ -261,6 +261,9 @@ finding adds one.
 | Upgrade in the middle of an upload                  | Ordinary user     | Resumes or restarts, and loses nothing                        |
 | An album shared across two servers, one hostile     | Federated peer    | No plaintext, forged author or unbounded work                 |
 
+The purge scenario moves the server's clock within one boot, so each later purge first has to refuse it and change
+nothing (:rule[design/filesystem/operations#CK6]). The operator then acknowledges the jump, as the refusal says.
+
 ## Prerequisites in the CLI
 
 A driver can only use what the CLI offers without a person. Every command reads its secrets from stdin, takes its

@@ -43,3 +43,24 @@ fn a_push_that_fails_and_leaves_a_photo_is_a_thief_who_got_further() {
     }
     assert!(got_further("write", 0, &before, &before).is_some());
 }
+
+#[test]
+fn a_purge_after_a_jump_has_to_refuse_the_clock_and_change_nothing() {
+    let before = json!({ "photos": 5, "blobs": 25, "hash": "a" });
+    let after = json!({ "photos": 5, "blobs": 25, "hash": "b" });
+    let named = "run it once with CLOCK_ACKNOWLEDGE_PURGE=2026-01-01T00:00:00Z";
+    let refused = said(1, named, Value::Null);
+    assert_eq!(trusted_a_jump(&refused, &before, &before), None);
+    for (said, after, complaint) in [
+        (said(0, "", Value::Null), &before, "had jumped"),
+        (
+            said(1, "no database", Value::Null),
+            &before,
+            "another reason",
+        ),
+        (refused, &after, "still changed"),
+    ] {
+        let found = trusted_a_jump(&said, &before, after).unwrap();
+        assert!(found.contains(complaint), "{found}");
+    }
+}

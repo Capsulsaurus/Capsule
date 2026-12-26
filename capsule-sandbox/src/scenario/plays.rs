@@ -277,9 +277,14 @@ os.remove(p(rows[3]))\n";
 
 /// Runs a command of the server's operator.
 fn operator(play: &mut Play, args: &str) -> Result<super::Said> {
-    let line = format!(
-        "set -a; . /data/server/server.env; set +a; /data/server/bin/capsule-server {args}"
-    );
+    operator_line(play, &format!("{SERVER} {args}"))
+}
+
+const SERVER: &str = "/data/server/bin/capsule-server";
+
+/// Runs a shell line of the server's operator, under the server's settings.
+fn operator_line(play: &mut Play, line: &str) -> Result<super::Said> {
+    let line = format!("set -a; . /data/server/server.env; set +a; {line}");
     play.exec("server-a", 180, &[], &["bash", "-c", &line])
 }
 
@@ -359,12 +364,50 @@ fn got_further(what: &str, code: i64, before: &Value, after: &Value) -> Option<S
     }
 }
 
-/// What an operator's timers run. Both have to work, whatever they find.
-fn collect_garbage(play: &mut Play, when: &str) -> Result<()> {
-    for command in ["purge --apply", "gc --apply"] {
-        let said = operator(play, command)?;
-        worked(play, &said, &format!("`{command}` {when}"));
+/// The setting by which an operator says that the clock was rightly changed.
+const ACKNOWLEDGE_PURGE: &str = "CLOCK_ACKNOWLEDGE_PURGE";
+
+/// What was wrong with a purge that had to refuse a clock that jumped, by what it said and by what
+/// the server had before and after it.
+fn trusted_a_jump(said: &super::Said, before: &Value, after: &Value) -> Option<String> {
+    if said.code == 0 {
+        Some("ran on a clock that had jumped".to_owned())
+    } else if !said.error.contains(&format!("{ACKNOWLEDGE_PURGE}=")) {
+        Some(format!(
+            "exited {} for another reason than the clock: {}",
+            said.code, said.error
+        ))
+    } else if before != after {
+        Some(format!(
+            "refused the clock and still changed what the server has: {before} became {after}"
+        ))
+    } else {
+        None
     }
+}
+
+/// Purges after this scenario moved the clock within one boot. The purge has to refuse that until
+/// the operator names the last purge, as the refusal says.
+fn purge_after_a_jump(play: &mut Play, when: &str) -> Result<()> {
+    let before = stored_on_the_server(play)?;
+    let refused = operator(play, "purge --apply")?;
+    let after = stored_on_the_server(play)?;
+    if let Some(complaint) = trusted_a_jump(&refused, &before, &after) {
+        play.complain(format!("`purge --apply` {when} {complaint}"));
+    }
+    // The guest's own shell reads the instant, from a dry run: a replay has another one.
+    let line = format!(
+        "{ACKNOWLEDGE_PURGE}=$({SERVER} purge 2>&1 >/dev/null | sed -n 's/.*{ACKNOWLEDGE_PURGE}=\\([0-9TZ:.-]*\\).*/\\1/p' | tail -n 1) {SERVER} purge --apply"
+    );
+    let said = operator_line(play, &line)?;
+    worked(play, &said, &format!("the acknowledged purge {when}"));
+    Ok(())
+}
+
+/// The collector that an operator's timer runs. It has to work, whatever it finds.
+fn collect_garbage(play: &mut Play, when: &str) -> Result<()> {
+    let said = operator(play, "gc --apply")?;
+    worked(play, &said, &format!("`gc --apply` {when}"));
     Ok(())
 }
 
@@ -417,14 +460,20 @@ pub(super) fn purge(play: &mut Play) -> Result<Question> {
     worked(play, &deleted, "the delete");
     let original = original_of(play, &asset)?;
     set_every_clock(play, 29)?;
-    collect_garbage(play, "a day before the retention ends")?;
+    // The first purge of all has no earlier one to check the clock against.
+    let when = "a day before the retention ends";
+    let first = operator(play, "purge --apply")?;
+    worked(play, &first, &format!("`purge --apply` {when}"));
+    collect_garbage(play, when)?;
     if !is_stored(play, &original)? {
         play.complain("a day before the retention ended, the original was already gone");
     }
     set_every_clock(play, 32)?;
+    purge_after_a_jump(play, "after the retention")?;
     collect_garbage(play, "after the retention")?;
     // The collector may keep a blob for a time after its last reference went.
     set_every_clock(play, 75)?;
+    purge_after_a_jump(play, "after the grace")?;
     collect_garbage(play, "after the grace")?;
     if is_stored(play, &original)? {
         play.complain("after the retention and the grace, the original is still stored");
