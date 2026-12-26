@@ -926,7 +926,7 @@
           "name": "export"
         },
         {
-          "about": "Say what restoring a backup file would add to a library, and with --commit add it. A photo the library already holds is never changed",
+          "about": "Say what restoring a backup file would do with each photo in it, and with --commit do it. A photo the library already holds is never changed",
           "args": [
             {
               "help": "The backup file",
@@ -988,10 +988,11 @@
               "takes_value": false
             }
           ],
+          "long_about": "Say what restoring a backup file would do with each photo in it, and with --commit do it. A photo the library already holds is never changed\n\nEach photo left as it is, refused, or restored without its metadata is named with the reason. With --json, `photos` has every photo and its `outcome`: `added`, `added_without_metadata`, `held`, `older`, `newer`, `divergent`, `purged` or `refused`. `older` and `newer` say how the copy in the file compares with the one in the library.",
           "name": "restore"
         },
         {
-          "about": "Check that a backup file is whole and that every original in it decrypts. Changes nothing",
+          "about": "Check that a backup file is whole, that every original in it decrypts, and that the metadata and history of each photo not in the library verify. Changes nothing",
           "args": [
             {
               "help": "The backup file",

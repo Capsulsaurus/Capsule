@@ -8,7 +8,9 @@
 use std::path::Path;
 
 use capsule_core::backup::BackupError;
-use capsule_library::lifecycle::{BackupImport, LifecycleError, Workspace};
+use capsule_library::lifecycle::{
+    BackupImport, LifecycleError, RestoreVerdict, SetAside, Workspace,
+};
 use colored::Colorize as _;
 use eyre::{Result, WrapErr as _};
 use serde::Serialize;
@@ -139,12 +141,77 @@ fn not_exported(workspace: &Workspace, error: &LifecycleError) -> String {
     lines.join("\n")
 }
 
-/// One photo a backup carries that did not verify.
+/// One photo a backup carries that is not restored: it does not open or verify, or it needs a newer
+/// version of Capsule.
 #[derive(Debug, Serialize)]
 struct Refused {
     asset_id: Uuid,
     /// English detail.
     reason: String,
+}
+
+/// What became of one photo of a backup, or would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    /// Added, with its caption, labels, rating and the rest of its metadata.
+    Added,
+    /// Added, and its metadata did not come with it.
+    AddedWithoutMetadata,
+    /// The library holds it as the file does.
+    Held,
+    /// The library holds a later version, which stays.
+    Older,
+    /// The library holds an earlier version, which stays.
+    Newer,
+    /// The library and the file each hold a change the other lacks. The library's stays.
+    Divergent,
+    /// It was removed from the library for good, and stays removed.
+    Purged,
+    /// Not added: it does not open, its history does not verify, or a newer version of Capsule wrote
+    /// something of it that this one cannot read.
+    Refused,
+}
+
+/// One photo of a backup.
+#[derive(Debug, Serialize)]
+struct Photo {
+    asset_id: Uuid,
+    outcome: Outcome,
+    /// English detail, for every outcome but `added` and `held`.
+    reason: Option<String>,
+}
+
+impl Photo {
+    fn new(asset_id: Uuid, verdict: RestoreVerdict) -> Self {
+        let set_aside = |outcome, reason: &str| (outcome, Some(reason.to_owned()));
+        let (outcome, reason) = match verdict {
+            RestoreVerdict::Added => (Outcome::Added, None),
+            RestoreVerdict::AddedBare { reason } => (Outcome::AddedWithoutMetadata, Some(reason)),
+            RestoreVerdict::Held => (Outcome::Held, None),
+            RestoreVerdict::SetAside(SetAside::Older) => set_aside(
+                Outcome::Older,
+                "the library holds a later version of it than the backup",
+            ),
+            RestoreVerdict::SetAside(SetAside::Newer) => set_aside(
+                Outcome::Newer,
+                "the backup holds a later version of it than the library",
+            ),
+            RestoreVerdict::SetAside(SetAside::Divergent) => set_aside(
+                Outcome::Divergent,
+                "it was changed both in the library and in the backup",
+            ),
+            RestoreVerdict::SetAside(SetAside::Purged) => {
+                set_aside(Outcome::Purged, "it was deleted from the library for good")
+            }
+            RestoreVerdict::Refused { reason } => (Outcome::Refused, Some(reason)),
+        };
+        Self {
+            asset_id,
+            outcome,
+            reason,
+        }
+    }
 }
 
 /// What `capsule backup verify --json` and `restore --json` print.
@@ -155,12 +222,16 @@ struct Checked<'a> {
     committed: bool,
     /// How many assets the file carries.
     assets: usize,
-    /// How many were added, or would be.
+    /// How many were added, or would be, those without their metadata included.
     added: usize,
+    /// How many were added, or would be, without their metadata.
+    without_metadata: usize,
     /// How many the library already holds as the file has them.
     held: usize,
-    /// How many the library holds with another history. They stay as they are.
+    /// How many the library holds with another history, or has purged. They stay as they are.
     differing: usize,
+    /// Every photo of the file, with what was done with it, or would be.
+    photos: Vec<Photo>,
     refused: Vec<Refused>,
     /// The device that wrote the file, when it was removed from the account since.
     revoked_exporter: Option<Uuid>,
@@ -173,8 +244,14 @@ impl<'a> Checked<'a> {
             committed,
             assets: import.carried,
             added: import.added,
+            without_metadata: import.stand_ins,
             held: import.held,
             differing: import.differing,
+            photos: import
+                .verdicts
+                .into_iter()
+                .map(|(asset_id, verdict)| Photo::new(asset_id, verdict))
+                .collect(),
             refused: import
                 .refused
                 .into_iter()
@@ -190,19 +267,33 @@ impl<'a> Checked<'a> {
 
 impl Report for Checked<'_> {
     fn shortfall(&self) -> Option<Failure> {
-        let refused = self.refused.len();
-        (refused > 0).then(|| {
-            if self.committed {
-                Failure::partial(format!(
-                    "{refused} photo(s) of the backup were not restored."
-                ))
-            } else {
-                // A file with a photo that does not open is a damaged one.
-                Failure::new(
-                    Kind::Integrity,
-                    format!("{refused} photo(s) of the backup do not open."),
-                )
+        let mut lines = Vec::new();
+        for (count, done, would) in [
+            (
+                self.refused.len(),
+                "were not restored",
+                "do not open, do not verify, or need a newer version of Capsule",
+            ),
+            (
+                self.without_metadata,
+                "were restored without their metadata",
+                "have no metadata that can be restored",
+            ),
+        ] {
+            if count > 0 {
+                let what = if self.committed { done } else { would };
+                lines.push(format!("{count} photo(s) of the backup {what}."));
             }
+        }
+        // This version cannot restore the file whole, because it is damaged or because a newer
+        // version wrote it. The reason beside each photo says which.
+        (!lines.is_empty()).then(|| {
+            let kind = if self.committed {
+                Kind::Partial
+            } else {
+                Kind::Integrity
+            };
+            Failure::new(kind, lines.join(" "))
         })
     }
 }
@@ -243,8 +334,8 @@ fn verify(args: &BackupArgs) -> Result<()> {
     let checked = Checked::new(&args.file, false, checked);
     finish(args.json, &checked, |checked| {
         println!("The backup holds {} photo(s).", checked.assets);
-        notes(checked);
-        if checked.refused.is_empty() {
+        notes(checked, &[Outcome::AddedWithoutMetadata, Outcome::Refused]);
+        if checked.shortfall().is_none() {
             println!("{}", "The file is whole and every original opens.".green());
         }
     })
@@ -271,7 +362,17 @@ fn restore(args: &BackupArgs, commit: bool) -> Result<()> {
             restored.held,
             restored.differing
         );
-        notes(restored);
+        notes(
+            restored,
+            &[
+                Outcome::AddedWithoutMetadata,
+                Outcome::Older,
+                Outcome::Newer,
+                Outcome::Divergent,
+                Outcome::Purged,
+                Outcome::Refused,
+            ],
+        );
         if !commit {
             println!(
                 "{}",
@@ -281,8 +382,8 @@ fn restore(args: &BackupArgs, commit: bool) -> Result<()> {
     })
 }
 
-/// The lines about a removed exporter and each refused photo.
-fn notes(checked: &Checked<'_>) {
+/// The lines about a removed exporter and each photo that came to one of `outcomes`.
+fn notes(checked: &Checked<'_>, outcomes: &[Outcome]) {
     if let Some(device) = checked.revoked_exporter {
         println!(
             "{}",
@@ -293,7 +394,25 @@ fn notes(checked: &Checked<'_>) {
             .yellow()
         );
     }
-    for refused in &checked.refused {
-        println!("{}  {}", refused.asset_id, refused.reason.red());
+    for photo in &checked.photos {
+        let Some(reason) = photo
+            .reason
+            .as_deref()
+            .filter(|_| outcomes.contains(&photo.outcome))
+        else {
+            continue;
+        };
+        match photo.outcome {
+            Outcome::Refused => println!("{}  {}", photo.asset_id, reason.red()),
+            Outcome::AddedWithoutMetadata => println!(
+                "{}  {}",
+                photo.asset_id,
+                format!("without its metadata: {reason}").yellow()
+            ),
+            _ => println!("{}  left as it is: {reason}", photo.asset_id),
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

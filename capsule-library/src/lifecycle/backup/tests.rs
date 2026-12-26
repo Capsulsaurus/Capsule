@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use capsule_core::backup::RestoreMode;
 use capsule_core::crypto::attestation_keys::{
     AttestationKeyEntry, AttestationKeyHistory, sign_succession,
 };
@@ -12,7 +13,10 @@ use capsule_core::crypto::verify_asset::VerifyOutcome;
 use tempfile::TempDir;
 
 use super::*;
-use crate::lifecycle::{FAST_PARAMS, FeedCreates, fast_workspace};
+use crate::lifecycle::{
+    FAST_PARAMS, FeedCreates, ResolvedCapture, SidecarEnrichment, SignedImportOptions,
+    fast_workspace,
+};
 
 /// The device key a ledger authority ignores.
 fn any_dsk() -> Arc<dyn Signer> {
@@ -322,19 +326,23 @@ fn a_diverging_pin_refuses_the_restore_and_writes_nothing() {
     crate::library::pin_attestation_keys(lib_b.path(), SERVER, &server_history(&[1, 9])).unwrap();
     let pin_before = fs::read(crate::library::attestation_key_pins_path(lib_b.path())).unwrap();
 
-    let error = b.import_backup(&archive, b"pw").unwrap_err();
-
-    assert!(
-        matches!(
-            &error,
-            LifecycleError::Backup(backup::BackupError::AttestationKeyPinsDiverge {
-                origin,
-                only_carried: 1,
-                only_local: 1,
-            }) if origin == SERVER
-        ),
-        "{error:?}"
-    );
+    // The check says so too, rather than promise a photo.
+    for error in [
+        b.check_backup(&archive, b"pw").unwrap_err(),
+        b.import_backup(&archive, b"pw").unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                &error,
+                LifecycleError::Backup(backup::BackupError::AttestationKeyPinsDiverge {
+                    origin,
+                    only_carried: 1,
+                    only_local: 1,
+                }) if origin == SERVER
+            ),
+            "{error:?}"
+        );
+    }
     assert_eq!(
         fs::read(crate::library::attestation_key_pins_path(lib_b.path())).unwrap(),
         pin_before,
@@ -1409,7 +1417,9 @@ fn an_asset_its_own_provenance_refuses_is_not_restored() {
     );
     let (a, sound, forged, archive) = artifact_with_an_unpublished_signer(lib_a.path(), src.path());
     let mut b = same_account_device(&a, lib_b.path());
+    let check = b.check_backup(&archive, b"pw").unwrap();
     let import = b.import_backup(&archive, b"pw").unwrap();
+    assert_eq!(check, import, "the check judges the history too");
     assert_eq!(import.added, 1);
     assert_eq!(import.refused.len(), 1);
     assert_eq!(import.refused[0].asset_id, forged);
@@ -1869,4 +1879,271 @@ fn a_check_counts_what_a_restore_would_add_and_adds_nothing() {
     assert_eq!(check.refused, []);
     assert!(b.asset(&second).is_none() && !b.has_album(&album));
     assert_eq!(b.import_backup(&archive, b"pw").unwrap(), check);
+}
+
+/// A photo of `a` taken in 2019, with a caption, a label and a rating.
+fn described_photo(a: &mut Workspace, album: Uuid, src: &Path) -> Uuid {
+    let photo = src.join("old.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF taken long ago").unwrap();
+    let taken: Timestamp = "2019-03-04T05:06:07Z".parse().unwrap();
+    let options = SignedImportOptions {
+        enrichment: Some(SidecarEnrichment {
+            capture_time: Some(ResolvedCapture::outside(taken)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let asset = a
+        .import_asset_with(album, &photo, &options)
+        .unwrap()
+        .asset_id;
+    a.set_caption(&asset, "Low tide").unwrap();
+    a.tag_add(&asset, "coast").unwrap();
+    a.set_rating(&asset, 4).unwrap();
+    asset
+}
+
+/// B11: a restored photo has the caption, the label, the rating and the capture date it was backed
+/// up with, is filed under that date, and still is after a reopen.
+#[test]
+fn a_restored_photo_keeps_its_metadata_and_its_folder() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let album = a.create_album("Trip").unwrap();
+    let asset = described_photo(&mut a, album, dirs[2].path());
+    let archive = dirs[2].path().join("backup.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+
+    let mut b = same_account_device(&a, dirs[1].path());
+    let check = b.check_backup(&archive, b"pw").unwrap();
+    let import = b.import_backup(&archive, b"pw").unwrap();
+    assert_eq!(check, import);
+    assert_eq!(import.verdicts, [(asset, RestoreVerdict::Added)]);
+    assert_eq!((import.added, import.stand_ins), (1, 0));
+
+    drop(b);
+    let b = Workspace::open(dirs[1].path(), b"device b", FAST_PARAMS).unwrap();
+    let restored = b.asset(&asset).unwrap();
+    let sidecar = &restored.sidecar;
+    assert_eq!(*sidecar, a.asset(&asset).unwrap().sidecar);
+    assert_eq!(sidecar.caption.get().map(String::as_str), Some("Low tide"));
+    assert!(sidecar.tags_user.value().contains("coast"));
+    assert_eq!(sidecar.rating.get(), Some(&4));
+    assert!(sidecar.capture_timestamp.starts_with("2019-03-04"));
+    let original = b.original_path(&asset).unwrap();
+    let folder = dirs[1].path().join("media/2019/2019-03");
+    assert_eq!(original.parent(), Some(folder.as_path()));
+    assert_eq!(original.extension().unwrap(), "jpeg");
+    assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+}
+
+/// B11: metadata that does not stand costs the photo its metadata and nothing else, and the report
+/// names it. The check says so beforehand.
+#[test]
+fn a_photo_whose_metadata_does_not_stand_is_restored_and_named() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let album = a.create_album("Trip").unwrap();
+    let asset = described_photo(&mut a, album, dirs[2].path());
+    let plain = dirs[2].path().join("plain.jpg");
+    fs::write(&plain, b"\xFF\xD8\xFF plain").unwrap();
+    let sound = a.import_asset(album, &plain).unwrap();
+    for (case, change, why) in [
+        (
+            "altered",
+            (|blob: &mut Vec<u8>| *blob.last_mut().unwrap() ^= 1) as fn(&mut Vec<u8>),
+            "not the one its chain commits to",
+        ),
+        ("missing", Vec::clear, "no sealed metadata"),
+    ] {
+        let mut input = a.backup_input().unwrap();
+        let carried = input.assets.iter_mut().find(|c| c.asset_id == asset);
+        change(&mut carried.unwrap().metadata_blob);
+        let bytes =
+            backup::export_with_params(&input, b"pw", FAST_PARAMS, a.device_signer.as_ref())
+                .unwrap();
+        let archive = dirs[2].path().join("backup.tar");
+        fs::write(&archive, bytes).unwrap();
+
+        let root = dirs[1].path().join(case);
+        let mut b = same_account_device(&a, &root);
+        let before = files_under(&root);
+        let check = b.check_backup(&archive, b"pw").unwrap();
+        assert_eq!(files_under(&root), before, "a check writes nothing");
+        let import = b.import_backup(&archive, b"pw").unwrap();
+        assert_eq!(check, import);
+        assert_eq!((import.added, import.stand_ins), (2, 1));
+        for (id, verdict) in &import.verdicts {
+            match verdict {
+                RestoreVerdict::Added => assert_eq!(*id, sound),
+                RestoreVerdict::AddedBare { reason } => {
+                    assert_eq!(*id, asset);
+                    assert!(reason.contains(why), "{reason}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        drop(b);
+        let b = Workspace::open(&root, b"device b", FAST_PARAMS).unwrap();
+        assert!(b.asset(&asset).unwrap().sidecar.caption.get().is_none());
+        assert_eq!(
+            b.read_plaintext(&asset).unwrap(),
+            a.read_plaintext(&asset).unwrap()
+        );
+    }
+}
+
+/// B11: metadata a newer version wrote is not replaced by a stand-in, which would be signed over
+/// what this version cannot read. The photo stays in the file until the app is updated.
+#[test]
+fn a_photo_whose_metadata_a_newer_version_wrote_is_refused() {
+    use capsule_core::crypto::provenance::Action;
+
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let album = a.create_album("Trip").unwrap();
+    let asset = described_photo(&mut a, album, dirs[2].path());
+    a.append_lifecycle(&asset, Action::MetadataUpdate, None, |sidecar, _| {
+        sidecar.sidecar_schema = SIDECAR_SCHEMA_V1 + 1;
+    })
+    .unwrap();
+    let archive = dirs[2].path().join("backup.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+
+    let mut b = same_account_device(&a, dirs[1].path());
+    let check = b.check_backup(&archive, b"pw").unwrap();
+    let import = b.import_backup(&archive, b"pw").unwrap();
+    assert_eq!(check, import);
+    assert_eq!((import.added, import.refused.len()), (0, 1));
+    assert!(import.refused[0].reason.contains("newer version"));
+    assert!(b.asset(&asset).is_none());
+}
+
+/// B9: each photo left as it is is named, with how the two histories differ.
+#[test]
+fn a_photo_set_aside_is_named_with_how_its_history_differs() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let [here, there] = ["here", "there"].map(|name| dirs[0].path().join(name));
+    let mut ws = fast_workspace(&here);
+    let ids = import_originals(&mut ws, dirs[1].path(), 5, 64);
+    let [same, older, newer, both, purged] = ids[..] else {
+        unreachable!()
+    };
+    drop(ws);
+    // The same library, taken further in two places.
+    for file in files_under(&here) {
+        let copy = there.join(file.strip_prefix(&here).unwrap());
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(&file, copy).unwrap();
+    }
+    let open = |root: &Path| Workspace::open(root, b"passphrase", FAST_PARAMS).unwrap();
+    let mut other = open(&there);
+    other.tag_add(&newer, "there").unwrap();
+    other.tag_add(&both, "there").unwrap();
+    let archive = dirs[2].path().join("backup.tar");
+    other
+        .export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    let mut ws = open(&here);
+    ws.tag_add(&older, "here").unwrap();
+    ws.tag_add(&both, "here").unwrap();
+    ws.soft_delete(&purged, 30).unwrap();
+    ws.purge(&purged).unwrap();
+
+    let heads = ws.local_heads();
+    let check = ws.check_backup(&archive, b"pw").unwrap();
+    let import = ws.import_backup(&archive, b"pw").unwrap();
+    assert_eq!(check, import);
+    assert_eq!((import.held, import.differing), (1, 4));
+    assert_eq!(
+        import.verdicts.into_iter().collect::<BTreeMap<_, _>>(),
+        BTreeMap::from([
+            (same, RestoreVerdict::Held),
+            (older, RestoreVerdict::SetAside(SetAside::Older)),
+            (newer, RestoreVerdict::SetAside(SetAside::Newer)),
+            (both, RestoreVerdict::SetAside(SetAside::Divergent)),
+            (purged, RestoreVerdict::SetAside(SetAside::Purged)),
+        ])
+    );
+    assert_eq!(ws.local_heads(), heads, "each stays as it was");
+}
+
+/// A photo restored on the device that labelled it brings back ids this device issued. A new label
+/// gets one of its own.
+#[test]
+fn a_label_added_after_a_restore_takes_no_id_of_a_restored_one() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let asset = described_photo(&mut ws, album, src.path());
+    let archive = src.path().join("backup.tar");
+    ws.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    drop(ws);
+    fs::remove_dir_all(lib.path().join("media")).unwrap();
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.import_backup(&archive, b"pw").unwrap().added, 1);
+    let device = ws.device_id();
+    let highest = |ws: &Workspace| {
+        let sidecar = &ws.asset(&asset).unwrap().sidecar;
+        sidecar.max_add_counter_for(&device).unwrap()
+    };
+    let restored = highest(&ws);
+    ws.tag_add(&asset, "dusk").unwrap();
+    assert!(highest(&ws) > restored);
+}
+
+/// B9: a history that lost the records a checkpoint stands for still goes on from them. Neither
+/// side of the two reads as a conflict.
+#[test]
+fn a_checkpoint_past_the_other_head_is_later_and_no_conflict() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let asset = import_originals(&mut a, dirs[2].path(), 1, 64)[0];
+    // Two edits, so the earlier head is inside the run and is not what the checkpoint follows.
+    a.set_caption(&asset, "first").unwrap();
+    a.set_caption(&asset, "second").unwrap();
+    let early = dirs[2].path().join("early.tar");
+    a.export_backup_with_params(&early, b"pw", FAST_PARAMS)
+        .unwrap();
+    let last = |ws: &Workspace| {
+        let records = ws.asset(&asset).unwrap().chain.records();
+        records.last().unwrap().clone()
+    };
+    let early_head = last(&a).record_hash();
+    while last(&a).manifest.core.checkpoint.is_none() {
+        let written = a.asset(&asset).unwrap().chain.records().len();
+        assert!(written < 70, "no checkpoint after {written} records");
+        a.set_caption(&asset, &format!("caption {written}"))
+            .unwrap();
+    }
+
+    // The file of a library that never saw the replaced records.
+    let mut input = a.backup_input().unwrap();
+    let provenance = &mut input.assets[0].provenance;
+    provenance.retain(|record| !record.is_replaceable());
+    assert_eq!(provenance.len(), 2, "the create and the checkpoint");
+    assert!(provenance.iter().all(|r| r.record_hash() != early_head));
+    let late = dirs[2].path().join("late.tar");
+    let bytes =
+        backup::export_with_params(&input, b"pw", FAST_PARAMS, a.device_signer.as_ref()).unwrap();
+    fs::write(&late, bytes).unwrap();
+
+    for (name, held, carried, differs) in [
+        ("behind", &early, &late, SetAside::Newer),
+        ("ahead", &late, &early, SetAside::Older),
+    ] {
+        let mut b = same_account_device(&a, &dirs[1].path().join(name));
+        assert_eq!(b.import_backup(held, b"pw").unwrap().added, 1, "{name}");
+        let check = b.check_backup(carried, b"pw").unwrap();
+        assert_eq!(
+            check.verdicts,
+            [(asset, RestoreVerdict::SetAside(differs))],
+            "{name}"
+        );
+        assert_eq!(b.import_backup(carried, b"pw").unwrap(), check, "{name}");
+    }
 }

@@ -104,7 +104,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub use self::admission::FeedCreates;
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
-pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
+pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{
