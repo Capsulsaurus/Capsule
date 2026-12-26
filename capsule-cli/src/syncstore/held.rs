@@ -18,7 +18,8 @@
 //! | A resync begins | stays, with no position until it is served again | the same | the same |
 //! | A sync judges it: it verifies | becomes the head | cannot | becomes the head |
 //! | A sync judges it: a key, an admission or the library is missing | stays, waiting for that | cannot | the same |
-//! | A sync judges it: its history cannot be had | stays, or is dropped if `passed` | cannot | the same |
+//! | A sync judges it: the server says its history is gone | stays, or is dropped if `passed` | cannot | the same |
+//! | A sync judges it: its history cannot be had now | stays | cannot | the same |
 //! | A sync judges it: refused | refused, or dropped if `passed` | cannot | the same |
 //! | The app is updated | judged by the next sync | judged by the next sync, `newer` still set | the same |
 //! | The user names it to [`forget`] | dropped | dropped | dropped |

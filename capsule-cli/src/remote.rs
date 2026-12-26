@@ -2094,7 +2094,7 @@ async fn held_against(
                 let descends = descends(&fetcher, chains, held, entry)
                     .await
                     .unwrap_or_else(|error| {
-                        let hold = Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string());
+                        let hold = Hold::unwalked(&error);
                         unwalked.insert(entry.asset_id.clone(), hold);
                         false
                     });

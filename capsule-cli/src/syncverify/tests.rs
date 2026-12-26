@@ -13,6 +13,59 @@ fn an_epoch_not_known_here_waits_and_a_bad_signature_does_not() {
     assert!(!forged.waits_for_a_key());
 }
 
+/// Only the server's word that a record is gone lets an entry give way. One it refused for now, or
+/// that could not be asked for, may be served to the next sync. A newer version's record on the way
+/// makes the entry that version's, and a damaged one refuses it.
+#[test]
+fn only_a_history_that_is_gone_gives_way() {
+    use capsule_sdk::fetch::FetchError;
+
+    let fetch = |source| {
+        Hold::unwalked(&HistoryError::Fetch {
+            hash: "a record".to_owned(),
+            source,
+        })
+    };
+    let gone = fetch(FetchError::Gone);
+    assert_eq!(
+        (gone.state, gone.reason),
+        (HoldState::Pending, "history_gone")
+    );
+    assert!(gone.gives_way() && gone.judged_nothing());
+    for passing in [
+        FetchError::Transient("the connection dropped".to_owned()),
+        FetchError::AuthorizationChanged { code: None },
+        FetchError::PendingUpload,
+        FetchError::ServerFailed {
+            status: 500,
+            code: None,
+        },
+        FetchError::Rejected {
+            status: 429,
+            code: None,
+        },
+    ] {
+        let hold = fetch(passing);
+        assert_eq!(hold.reason, "history_unavailable", "{hold:?}");
+        assert!(!hold.gives_way() && hold.judged_nothing(), "{hold:?}");
+    }
+
+    let newer = Hold::unwalked(&HistoryError::Newer {
+        hash: "a record".to_owned(),
+        newer: NewerVersion::Record(99),
+    });
+    assert_eq!(newer.reason, Hold::NEWER);
+    assert!(!newer.gives_way());
+    let damaged = Hold::unwalked(&HistoryError::Malformed {
+        hash: "a record".to_owned(),
+        detail: "not a record".to_owned(),
+    });
+    assert_eq!(
+        (damaged.state, damaged.reason),
+        (HoldState::Quarantined, "malformed_manifest")
+    );
+}
+
 /// Judged from the head before it, a checkpoint would go unchecked for who signed it. So the whole
 /// chain is judged, whether the verified head is still served or is one the checkpoint stands for,
 /// and a chain without that head stays stale.

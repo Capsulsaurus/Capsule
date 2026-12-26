@@ -1053,6 +1053,15 @@ pub enum HistoryError {
         /// English detail (developer/log message).
         detail: String,
     },
+    /// A record is of a newer version of Capsule than this build reads. Nothing is wrong with it:
+    /// it is kept as it is until an update can read it.
+    #[error("the provenance record {hash} is of a newer version of Capsule: {newer}")]
+    Newer {
+        /// The record's content address, or `head`.
+        hash: String,
+        /// What of it is newer.
+        newer: capsule_core::crypto::provenance::NewerVersion,
+    },
     /// The record a link names could not be fetched: the server refused it (an asset the caller
     /// may not read, a deleted one past its retention window, or a purged one), it did not hash
     /// to its address, or the transport failed.
@@ -1075,6 +1084,42 @@ pub enum HistoryError {
     /// reaches its create never answers this.
     #[error("no record of the chain binds a metadata blob")]
     Unbound,
+}
+
+impl HistoryError {
+    /// Why the record at `hash` could not be read.
+    fn undecoded(
+        hash: impl Into<String>,
+        error: &capsule_core::crypto::provenance::RecordDecodeError,
+    ) -> Self {
+        use capsule_core::crypto::provenance::RecordDecodeError;
+
+        let hash = hash.into();
+        match error {
+            RecordDecodeError::Newer(newer) => Self::Newer {
+                hash,
+                newer: *newer,
+            },
+            RecordDecodeError::Malformed(_) => Self::Malformed {
+                hash,
+                detail: error.to_string(),
+            },
+        }
+    }
+
+    /// Whether the server said that it no longer has a record of the chain, a `404` or a `410`.
+    /// Every other failure may pass: the connection, the server's load, or a membership that comes
+    /// back.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::Fetch {
+                source: crate::fetch::FetchError::Gone,
+                ..
+            }
+        )
+    }
 }
 
 /// The blobs adopting an asset from its fetched history needs beyond its records, by content
@@ -1106,7 +1151,8 @@ pub struct HistorySources {
 ///
 /// # Errors
 ///
-/// [`HistoryError::Malformed`] when the head or a history record does not decode (`hash` is
+/// [`HistoryError::Malformed`], or [`HistoryError::Newer`] for one of a newer version of Capsule,
+/// when the head or a history record does not decode (`hash` is
 /// `head` or the record's position), and [`HistoryError::Unbound`] when no record binds a
 /// metadata blob.
 #[instrument(skip_all, fields(head_bytes = head_record.len(), records = history.len()))]
@@ -1117,10 +1163,7 @@ pub fn history_sources(
     use capsule_core::crypto::provenance::ProvenanceRecord;
 
     let decode = |bytes: &[u8], at: String| {
-        ProvenanceRecord::decode(bytes).map_err(|error| HistoryError::Malformed {
-            hash: at,
-            detail: error.to_string(),
-        })
+        ProvenanceRecord::decode(bytes).map_err(|error| HistoryError::undecoded(at, &error))
     };
     let head = decode(head_record, "head".to_owned())?;
     let mut metadata_blob_hash = head.manifest.core.metadata_blob_hash;
@@ -1172,15 +1215,14 @@ pub fn history_sources(
 ///
 /// # Errors
 ///
-/// [`HistoryError::Malformed`] (`hash` is `head`) when `head_record` does not decode.
+/// [`HistoryError::Malformed`] or [`HistoryError::Newer`] (`hash` is `head`) when `head_record`
+/// does not decode.
 #[instrument(skip_all, fields(head_bytes = head_record.len(), %at))]
 pub fn retention_closed(head_record: &[u8], at: jiff::Timestamp) -> Result<bool, HistoryError> {
     use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 
-    let head = ProvenanceRecord::decode(head_record).map_err(|error| HistoryError::Malformed {
-        hash: "head".to_owned(),
-        detail: error.to_string(),
-    })?;
+    let head = ProvenanceRecord::decode(head_record)
+        .map_err(|error| HistoryError::undecoded("head", &error))?;
     let core = &head.manifest.core;
     if core.action != Action::Delete {
         tracing::trace!(action = ?core.action, "sync-retention: not a delete; no window");
@@ -1263,10 +1305,7 @@ fn prior_of(
 ) -> Result<Option<capsule_core::crypto::hash::Hash32>, HistoryError> {
     capsule_core::crypto::provenance::ProvenanceRecord::decode(bytes)
         .map(|record| record.manifest.core.kept_prior())
-        .map_err(|error| HistoryError::Malformed {
-            hash: hash.to_owned(),
-            detail: error.to_string(),
-        })
+        .map_err(|error| HistoryError::undecoded(hash, &error))
 }
 
 /// Lossy UTF-8 of an id byte string, for error display only.
