@@ -318,6 +318,38 @@ fn a_blob_root_has_one_serving_process() {
     assert_eq!(code, Some(0), "a stopped server lets go: {stderr}");
 }
 
+/// A server that keeps a deleted photo for less than seven days says so at every start, and one that
+/// keeps it for seven says nothing. Each start here ends at the blob root another server holds,
+/// which is after the warning.
+#[test]
+fn a_low_minimum_for_deleted_photos_is_warned_of_at_every_start() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let serving = Serving::spawn(root.path());
+    let path = root.path().display().to_string();
+    for (days, warned) in [("0", true), ("6", true), ("7", false)] {
+        let mut start = server(&[
+            "serve",
+            "--listen",
+            EPHEMERAL,
+            "--blob-root",
+            &path,
+            "--memory",
+        ]);
+        start
+            .env("JWT_ED25519_DER", EXAMPLE_DER)
+            .env("MIN_DELETE_RETENTION_DAYS", days);
+        let (code, _, stderr) = run(&mut start);
+        assert_eq!(code, Some(1), "{days}: {stderr}");
+        assert!(
+            stderr.contains("another capsule-server process"),
+            "{days}: {stderr}"
+        );
+        let warning = "MIN_DELETE_RETENTION_DAYS is under seven days";
+        assert_eq!(stderr.contains(warning), warned, "{days}: {stderr}");
+    }
+    assert_eq!(serving.terminate(), Some(0));
+}
+
 #[tokio::test]
 async fn an_account_registers_and_signs_in_against_the_running_binary() {
     // The whole reason the development profile ships a real account adapter rather than a
