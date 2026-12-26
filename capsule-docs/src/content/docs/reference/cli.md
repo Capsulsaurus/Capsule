@@ -85,7 +85,7 @@ list is closed for this `schema`:
 | 4           | `refused`           | The server answered and refused                                                |
 | 5           | `not_authenticated` | There is no session, or it has ended                                           |
 | 6           | `integrity`         | Bytes, a signature or a history did not verify                                 |
-| 7           | `unreachable`       | The server was not reached or could not answer; try again later                |
+| 7           | `unreachable`       | The server or camera was not reached or unable to answer; try again later      |
 | 8           | `partial`           | The command ran to its end and part of it failed; the document names the parts |
 | 9           | `attention`         | The command did its work, and something needs your attention                   |
 

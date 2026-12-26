@@ -65,7 +65,8 @@ pub(crate) enum Kind {
     NotAuthenticated,
     /// Bytes, a signature or a history did not verify.
     Integrity,
-    /// The server was not reached, or could not answer. The same command may work later.
+    /// The server or the camera was not reached, or was unable to answer. The same command may
+    /// work later.
     Unreachable,
     /// The command ran to its end, and part of it failed. The document names the parts.
     Partial,
