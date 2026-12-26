@@ -33,8 +33,10 @@ impl Workspace {
         let mut store = self.album_store_snapshot()?;
         let mut taken = Vec::new();
         for (album_id, blob) in escrowed {
-            // Bytes this build could not read are kept for one that can.
-            if self.refused_capabilities.contains_key(album_id) {
+            // Bytes this build could not read are kept for one that can. A ledger that was put back
+            // to an earlier epoch is what the escrow brings up again.
+            let refused = self.refused_capabilities.get(album_id);
+            if refused.is_some_and(|refused| !refused.needs_later_epochs()) {
                 continue;
             }
             let Some(held) = store.get(album_id) else {

@@ -65,6 +65,7 @@ mod reseal;
 mod root_escrow;
 mod rotation;
 mod search;
+mod seen_albums;
 mod sharing;
 mod streamed;
 mod superseded;
@@ -292,11 +293,12 @@ pub enum LifecycleError {
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]
     AlbumStore(#[from] AlbumStoreError),
-    /// The album holds AMKs but no write capability — it was recovered from a backup artifact,
-    /// which escrows content keys (read access) but never the write-tier / admin signing keys or
-    /// the admin-signed epoch ledger. Its assets decrypt and re-export; authoring a *new* write
+    /// The album holds AMKs but no write capability: it came without its write-tier or admin
+    /// signing key, or its epoch ledger was refused. Its assets decrypt and re-export; authoring a *new* write
     /// into it needs its authority re-established first.
-    #[error("album {0} is read-only: recovered without write-tier/admin key material")]
+    #[error(
+        "album {0} is read-only: this library has no write keys or no usable epoch ledger of it"
+    )]
     AlbumReadOnly(Uuid),
     /// The ciphertext re-derived from a manifest's recorded `nonce_prefix` does not
     /// content-address to that manifest's `ciphertext_hash` — the library's bytes and its own

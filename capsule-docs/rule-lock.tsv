@@ -234,7 +234,7 @@ design/backup-recovery	C3	bbcd834b97273a8c
 design/backup-recovery	C4	9218189212341b9a
 design/backup-recovery	C5	9ab57fdd8295fb77
 design/backup-recovery	C6	29cbe529452cc7f8
-design/backup-recovery	C7	0f9c4f8db7d1453a
+design/backup-recovery	C7	3b2e2f9713be5c31
 design/backup-recovery	C8	0de8573407491d9f
 design/backup-recovery	C9	7de24cd1cff9e178
 design/backup-recovery	C10	ee11ce8e5e092ddd
@@ -701,7 +701,7 @@ design/cryptography/provenance	W3	540129ab66196461
 design/cryptography/write-authorization	A1	301d05a96bf02ed0
 design/cryptography/write-authorization	A2	275035f4d5b2df1a
 design/cryptography/write-authorization	A3	9257ef1afa514720
-design/cryptography/write-authorization	A4	04e9e306080c3e7b
+design/cryptography/write-authorization	A4	e6a6c72a767229c5
 design/cryptography/write-authorization	C1	dbc8a4a1c75aa82f
 design/cryptography/write-authorization	C2	61937c22fad9841a
 design/cryptography/write-authorization	C3	d84d4e02e88480e7

@@ -24,6 +24,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::mls_group::OpenedEpoch;
+use super::seen_albums::LedgerRefused;
 use super::{AlbumKeys, FeedRecords, LifecycleError, Result, Workspace};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
@@ -35,8 +36,11 @@ use crate::utils::paths::write_durable;
 /// carries it on instead of erasing what another build can still read.
 #[derive(Debug, Default)]
 pub(super) struct RefusedCapabilities {
-    /// An authority that did not restore.
+    /// An authority that did not restore, or that is not the one this library has seen.
     authority: Option<PersistedAuthority>,
+    /// Whether `authority` is refused only because it ends before an epoch this library has seen.
+    /// The album's escrow may bring the newest one.
+    rewound: bool,
     /// A write-tier signing seed that did not decode.
     write_tier_seed: Option<Zeroizing<Vec<u8>>>,
     /// An admin signing seed that did not decode.
@@ -46,6 +50,11 @@ pub(super) struct RefusedCapabilities {
 impl RefusedCapabilities {
     fn holds_a_seed(&self) -> bool {
         self.write_tier_seed.is_some() || self.admin_seed.is_some()
+    }
+
+    /// Whether an escrow with later epochs puts right all that was refused.
+    pub(super) fn needs_later_epochs(&self) -> bool {
+        self.rewound && !self.holds_a_seed()
     }
 
     fn any(&self) -> bool {
@@ -639,6 +648,7 @@ impl Workspace {
     pub(super) fn persist_albums(&self) -> Result<()> {
         self.album_store_snapshot()?
             .save(&self.root, &self.account)?;
+        self.note_albums();
         Ok(())
     }
 
@@ -650,11 +660,15 @@ impl Workspace {
     /// an unusable authority costs verification and new writes, never read access — so a warn here
     /// is a degraded album, not a lost one. The authority itself is kept as it was read, and every
     /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it. A signing seed that
-    /// does not decode is kept the same way, and the other seed stays in use.
+    /// does not decode is kept the same way, and the other seed stays in use. A ledger that verifies
+    /// and is not the one this library has seen is refused like one that does not.
+    ///
+    /// `store` is on disk already: what it holds is remembered from here on.
     pub(super) fn apply_album_store(&mut self, store: &AlbumStore) {
         let mut albums = HashMap::new();
         let mut authorities = HashMap::new();
         let mut refused_capabilities = HashMap::new();
+        let seen = self.seen_albums();
         for persisted in store.albums() {
             let album_id = persisted.album_id;
             let mut refused = RefusedCapabilities::default();
@@ -678,9 +692,16 @@ impl Workspace {
                     &persisted.held_epochs(),
                     &self.device_signer,
                 ) {
-                    Ok(authority) => {
-                        authorities.insert(album_id, authority);
-                    }
+                    Ok(authority) => match seen.judge(&album_id, &authority) {
+                        Ok(()) => {
+                            authorities.insert(album_id, authority);
+                        }
+                        Err(why) => {
+                            tracing::error!(%album_id, %why, "album store: the album's ledger is not the one this library has seen; it is kept as it is, and the album is readable but takes no write");
+                            refused.rewound = matches!(why, LedgerRefused::Rewound { .. });
+                            refused.authority = Some(persisted_authority.clone());
+                        }
+                    },
                     Err(e) => {
                         tracing::warn!(
                             album_id = %album_id,
@@ -724,6 +745,7 @@ impl Workspace {
         self.albums = albums;
         self.authorities = authorities;
         self.refused_capabilities = refused_capabilities;
+        self.note_albums();
     }
 
     pub(super) fn album(&self, album_id: &Uuid) -> Result<&AlbumKeys> {

@@ -22,6 +22,8 @@ governs:
   - capsule-library/src/lifecycle/late.rs
   - capsule-library/src/lifecycle/late/**
   - capsule-cli/src/album/late.rs
+  - capsule-library/src/lifecycle/seen_albums.rs
+  - capsule-library/src/lifecycle/seen_albums/**
   - capsule-core/src/crypto/membership.rs
   - capsule-core/src/crypto/membership/**
 ---
@@ -36,6 +38,7 @@ The server may surface a photo that a reader signed, one that a removed writer s
 - **A derivative is not covered by a closing.** A removed writer with a server's help can put another thumbnail beside a photo, signed under an epoch the writer was in. It cannot change the photo, its metadata or its place.
 - **The time in a record is the signer's word.** No client compares it with anything, so a wrong or backdated one passes (:rule[design/cryptography/devices#J2]).
 - **"The album attests" means the owner's signed ledger.** A client judges by the ledger, which states the keys of the album's MLS group. No client judges by the group itself yet ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
+- **A device compares a ledger only with what it has seen itself.** Whoever can put the whole of `.library/` back to an earlier state also puts back what the device remembers, and the older ledger loads. A device that recovered the account, or that is new to an album, has nothing to compare with and takes the ledger it is given.
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
 - **A server that works with a revoked device can get its records in until the epoch closes.** A photo or a change signed after the revocation, under the epoch that is still open, verifies on every client. The next closing admits it if the server has put it on the feed by then. One that comes later is held (:rule[C3]).
 
@@ -128,7 +131,7 @@ A2. The ceiling never falls.
 
 A3. Membership on the server comes from a roster signed by an unrevoked device of the owner, with a version that rises. It decides what the server serves and takes, and no client relies on it to accept a manifest.
 
-A4 (planned #1805). A ledger that was rewound to an earlier valid state, or signed again under another admin key, is not loaded either. Today both load, because the admin key travels inside the ledger.
+A4. A ledger that verifies is still not used when it is signed under another admin key than the album's, or ends before an epoch this library has seen. The library remembers both of each album outside the keystore, and compares when it opens, adopts an escrow, takes later epochs or restores a backup. A refused ledger is treated as in :rule[A1]. One that was only rewound is replaced when the album's escrow brings an epoch at least as late.
 
 :::
 
@@ -185,6 +188,7 @@ The sets are stored beside the epochs they belong to and travel with them, in th
 | A record came after its epoch closed            | Pending, until it is admitted (`capsule album late`)                          |
 | The feed cannot be read when an epoch is due    | The epoch stays open, and the next push tries again                           |
 | The AMK is late                                 | Pending, and reported after 7 days                                            |
+| The ledger was rewound or signed again          | Kept and not used: the album is readable and takes no write                   |
 | The album was recovered with no authority       | A typed refusal: its assets are readable and cannot be verified as authorized |
 
 ## Validation
@@ -197,6 +201,7 @@ The negative cases are the point of this page, and each rejection has a test.
 - A synced entry before it is listed: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies` and `an_entry_that_does_not_verify_replaces_nothing`.
 - A key that does not come: `capsule-cli/src/remote/tests.rs::an_asset_whose_key_does_not_come_is_reported_after_a_week`, `a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason` and `capsule-cli/src/syncverify/tests.rs::an_epoch_not_known_here_waits_and_a_bad_signature_does_not`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
+- :rule[A4]: `capsule-library/src/lifecycle/seen_albums/tests.rs::a_rewound_ledger_is_kept_and_not_used_until_the_escrow_brings_the_newest`, `a_ledger_signed_under_another_admin_key_is_kept_and_not_used`, `an_older_escrow_or_backup_gives_its_keys_and_photos_and_not_its_ledger`, `a_damaged_record_is_no_first_contact_and_a_missing_one_is` and `a_record_left_behind_by_a_crash_is_brought_up_by_the_next_open`.
 - Closed epochs, in the core: `verify_asset/tests.rs::a_create_signed_after_its_epoch_closed_is_held`, `an_admitted_create_cannot_be_exchanged_for_another_of_the_asset`, `a_later_action_on_the_current_head_is_held_once_its_epoch_closed`; `authority/admission/tests.rs::a_record_is_judged_by_every_epoch_closed_since`, `a_set_from_before_every_change_was_covered_keeps_its_closing`, `an_admission_needs_the_current_write_key_and_a_live_device`; `authority/reference/tests.rs::a_ledger_carries_what_each_epoch_admitted`; `authority/openmls_authority/accept/tests.rs::a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw`.
 - Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`, `a_rotation_admits_the_create_of_a_purged_asset`, `a_rotation_admits_a_late_create_the_feed_holds`, `a_rotation_admits_every_change_the_library_holds`, `a_change_a_removed_writer_signs_on_the_current_head_is_held`, `a_late_change_of_an_own_device_is_admitted_as_it_is_adopted`, `a_rotation_admits_a_change_only_the_feed_holds`, `an_edit_from_before_every_change_was_covered_waits_only_for_a_revoked_device`; and `backup/tests.rs::a_backup_with_a_late_record_restores_and_the_record_still_waits`.
 - :rule[C10]: `capsule-library/src/lifecycle/rebase/tests.rs::unsent_edits_of_a_closed_epoch_are_signed_again`, `an_unsent_delete_keeps_its_window_when_it_is_signed_again` and `only_the_authors_own_unsent_records_are_signed_again`.

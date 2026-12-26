@@ -190,7 +190,7 @@ C5. Export is deterministic once opened: sorted entries and normalized headers, 
 
 C6. Only format 3 is read. Any other is refused by name, and an unknown suite is refused. Optional entries are additive: a reader that does not know one verifies and skips it.
 
-C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An MLS album exports none.
+C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An older ledger than the library has seen gives the album's keys and photos and is not put in force (:rule[design/cryptography/write-authorization#A4]). An MLS album exports none.
 
 C8. Receipts, attestations and key pins are restored byte for byte, so a restored library keeps its evidence and does not trust whatever key the server next publishes. Pinned histories that each hold a key the other lacks refuse the restore before anything is written.
 

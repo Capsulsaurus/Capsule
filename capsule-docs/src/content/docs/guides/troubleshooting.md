@@ -153,6 +153,9 @@ could be checked.
 - **A sync says it cannot tell which changes came late.** This library was recovered, and some of what an
   album held back then is gone for good. Nothing of yours is lost. An edit signed by a device you removed
   is not held for those earlier keys.
+- **An album can be read and takes no edits.** Its keys file may have been put back from an older copy, so
+  Capsule does not trust its list of keys. Run `capsule sync --library PATH`: your account's own copy of
+  the album's keys puts it right.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
