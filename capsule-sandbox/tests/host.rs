@@ -1,5 +1,6 @@
 //! What the host script does before any container starts: it takes only a directory of its own, and
-//! follows no link in it (development/sandbox, rules B4 and I8). These need neither KVM nor podman.
+//! follows no link in it (development/sandbox, rules B4 and I8). It takes one rule out of podman's
+//! seccomp profile, and no other. These need neither KVM nor podman.
 
 #![cfg(target_os = "linux")]
 
@@ -8,7 +9,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The exit code and the reason of `mise run sandbox -- status` on a state directory.
 fn status(state: &Path) -> (i32, String) {
@@ -75,4 +76,90 @@ fn an_empty_directory_becomes_the_sandboxs_and_a_link_in_it_is_refused() {
     }
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "precious");
     assert_ne!(status(&state).0, 11);
+}
+
+/// A profile with `vsock` among rules that look like it and must stay.
+fn profile(vsock: &[Value]) -> Value {
+    let mut rules = vec![
+        json!({"names": ["bpf"], "action": "SCMP_ACT_ERRNO", "args": [], "errnoRet": 1}),
+        json!({"names": ["personality"], "action": "SCMP_ACT_ERRNO",
+            "args": [{"index": 0, "value": 40, "valueTwo": 0, "op": "SCMP_CMP_EQ"}]}),
+        // The audit socket: another family, and a second argument.
+        json!({"names": ["socket"], "action": "SCMP_ACT_ERRNO", "args": [
+            {"index": 0, "value": 0xFFFF_FFFF_u32, "valueTwo": 16, "op": "SCMP_CMP_MASKED_EQ"},
+            {"index": 2, "value": 0xFFFF_FFFF_u32, "valueTwo": 9, "op": "SCMP_CMP_MASKED_EQ"}]}),
+        json!({"names": ["socket"], "action": "SCMP_ACT_ALLOW",
+            "args": [{"index": 0, "value": 40, "valueTwo": 0, "op": "SCMP_CMP_NE"}]}),
+    ];
+    rules.splice(2..2, vsock.iter().cloned());
+    json!({"defaultAction": "SCMP_ACT_ERRNO", "defaultErrnoRet": 38, "syscalls": rules})
+}
+
+/// A rule that refuses a socket when `op` holds of its family.
+fn refusal(op: &str, value: u64, value_two: u64) -> Value {
+    json!({"names": ["socket"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1,
+        "args": [{"index": 0, "value": value, "valueTwo": value_two, "op": op}]})
+}
+
+/// What the script makes of a packaged profile, or its complaint when it makes nothing.
+fn without_vsock_rule(packaged: &Value) -> Result<Value, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("packaged"), dir.path().join("made"));
+    fs::write(&from, packaged.to_string()).unwrap();
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/seccomp.py"))
+        .args([&from, &to])
+        .output()
+        .expect("python3 starts");
+    if output.status.success() {
+        return Ok(serde_json::from_slice(&fs::read(&to).unwrap()).unwrap());
+    }
+    assert!(!to.exists(), "a profile was written and refused");
+    Err(String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+#[test]
+fn the_one_vsock_rule_is_taken_out_in_either_form_and_no_other_rule_is() {
+    for rule in [
+        refusal("SCMP_CMP_EQ", 40, 0),
+        refusal("SCMP_CMP_MASKED_EQ", 0xFFFF_FFFF, 40),
+    ] {
+        let made = without_vsock_rule(&profile(std::slice::from_ref(&rule)));
+        assert_eq!(made, Ok(profile(&[])), "{rule}");
+    }
+}
+
+#[test]
+fn a_profile_without_exactly_one_known_vsock_rule_is_refused() {
+    let plain = refusal("SCMP_CMP_EQ", 40, 0);
+    let masked = refusal("SCMP_CMP_MASKED_EQ", 0xFFFF_FFFF, 40);
+    let mut with_another_call = plain.clone();
+    with_another_call["names"] = json!(["socket", "socketpair"]);
+    let mut of_the_type = plain.clone();
+    of_the_type["args"][0]["index"] = json!(1);
+    let mut narrower = plain.clone();
+    narrower["args"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"index": 1, "value": 1, "valueTwo": 0, "op": "SCMP_CMP_EQ"}));
+    for (rules, found) in [
+        (vec![], 0),
+        (vec![plain.clone(), masked], 2),
+        (vec![plain.clone(), plain], 2),
+        (vec![with_another_call], 0),
+        (vec![of_the_type], 0),
+        (vec![narrower], 0),
+        // A mask that takes other families in, and comparisons that mean something else.
+        (vec![refusal("SCMP_CMP_MASKED_EQ", 0xF8, 40)], 0),
+        (vec![refusal("SCMP_CMP_MASKED_EQ", 40, 40)], 0),
+        (vec![refusal("SCMP_CMP_GE", 40, 0)], 0),
+        (vec![refusal("SCMP_CMP_EQ", 0xFFFF_FFFF, 40)], 0),
+    ] {
+        let complaint = without_vsock_rule(&profile(&rules)).unwrap_err();
+        assert!(
+            complaint.contains(&format!("in a known form, found {found}\n")),
+            "{rules:?}: {complaint}"
+        );
+    }
 }

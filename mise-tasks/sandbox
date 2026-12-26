@@ -126,24 +126,12 @@ build_revision() {
 }
 
 ready() {
+    local packaged=/usr/share/containers/seccomp.json
+    # First, since it takes no time and the images and the tool take many minutes.
+    python3 -I "$root/capsule-sandbox/seccomp.py" "$packaged" "$state/build/seccomp.json" \
+        || fail 12 seccomp_unfamiliar "$packaged does not hold exactly one AF_VSOCK rule in a known form, so no guest could be reached"
     [ -f "$state/build/guest.tar" ] || build_images
     [ -x "$state/tool/capsule-sandbox" ] || build_tool
-    python3 -I - "$state/build/seccomp.json" <<'PY'
-import json, sys
-
-profile = json.load(open("/usr/share/containers/seccomp.json"))
-AF_VSOCK = 40
-profile["syscalls"] = [
-    rule
-    for rule in profile["syscalls"]
-    if not (
-        rule["names"] == ["socket"]
-        and rule["action"] == "SCMP_ACT_ERRNO"
-        and [arg["value"] for arg in rule.get("args") or []] == [AF_VSOCK]
-    )
-]
-json.dump(profile, open(sys.argv[1], "w"))
-PY
 }
 
 # podman would give a read-only container some tmpfs of half the machine's memory each, and keep

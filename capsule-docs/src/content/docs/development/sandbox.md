@@ -57,6 +57,11 @@ defaults, each because the design cannot work without it:
 
 The tool refuses to start a guest in a namespace that shares its vsock with the host.
 
+`capsule-sandbox/seccomp.py` takes that rule out. Releases of `containers-common` write it in two forms: the address
+family compared as it is, or under a mask of all its bits, as 0.70.0 does. It knows both. When the packaged profile does
+not hold exactly one such rule, the script starts nothing and fails with `seccomp_unfamiliar`, since its guests could not
+be reached.
+
 podman also limits each container's memory and processes, and that needs a systemd session of the user. With
 `CAPSULE_SANDBOX_CGROUPS=cgroupfs`, for a machine without one, those two limits do not bind. A server's data that is
 judged there can take the machine's memory for up to fifteen minutes for each server. The limits on disk and on
@@ -288,7 +293,9 @@ take effect by a program that does not use Capsule, a guest has been shown unabl
 agent with only the context file has finished the first scenario.
 
 `mise run test-sandbox` runs the tests in `capsule-sandbox/tests/machines.rs`. They need KVM, so CI does not run them, and
-whoever changes the sandbox does. The rest are unit tests, which CI runs.
+whoever changes the sandbox does. The rest are unit tests, which CI runs. The seccomp profile's are
+`capsule-sandbox/tests/host.rs::the_one_vsock_rule_is_taken_out_in_either_form_and_no_other_rule_is` and
+`capsule-sandbox/tests/host.rs::a_profile_without_exactly_one_known_vsock_rule_is_refused`.
 
 - :rule[I1]: `capsule-sandbox/tests/machines.rs::a_guest_reaches_its_neighbours_and_neither_the_host_nor_the_internet`.
 - :rule[I2]: `capsule-sandbox/src/guest/tests.rs::no_host_directory_is_mounted_in_a_guest`, `capsule-sandbox/src/guest/tests.rs::no_guest_has_a_network_that_leads_out`.
