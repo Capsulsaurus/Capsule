@@ -100,14 +100,21 @@ enum Mark {
     Nothing,
 }
 
-/// The place in `parts[from..]` that shows the root, and what it is. An album may be called
-/// `Takeout` too, so the last one before the folder of the photos counts.
+/// The place in `parts[from..]` that shows the root, and what it is.
+///
+/// A `Takeout` folder right above the folder of the photos is the exporter's own. One further above
+/// is somewhere the user keeps exports: taken for the root, it would leave each part's own name in
+/// the folders below it, and no folder would be the same in two parts. One with no folder of photos
+/// below it counts, since the user may have named a few folders of an export only.
 fn mark(parts: &[Component<'_>], from: usize) -> Option<(usize, Mark)> {
-    let takeouts = || (from..parts.len()).filter(|at| is_takeout_folder(parts[*at].as_os_str()));
-    let google = (from..parts.len()).find(|at| is_google_folder(parts[*at].as_os_str()));
-    let above = google.and_then(|google| takeouts().take_while(|at| *at < google).last());
-    above
-        .or_else(|| takeouts().next())
+    let is_takeout = |at: &usize| is_takeout_folder(parts[*at].as_os_str());
+    let is_google = |at: &usize| is_google_folder(parts[*at].as_os_str());
+    let whole =
+        (from..parts.len().saturating_sub(1)).find(|at| is_takeout(at) && is_google(&(at + 1)));
+    let google = (from..parts.len()).find(is_google);
+    let alone = || (google.map_or(from, |google| google + 1)..parts.len()).find(is_takeout);
+    whole
+        .or_else(alone)
         .map(|at| (at, Mark::Takeout))
         .or_else(|| google.map(|at| (at, Mark::Google)))
 }
@@ -196,9 +203,9 @@ impl Layout {
         };
         // What is inside the source says more than what the user keeps it in.
         let found = match mark(&parts, source.components().count()) {
-            Some((at, Mark::Google)) => mark(&parts, 0)
-                .filter(|(_, mark)| *mark == Mark::Takeout)
-                .or(Some((at, Mark::Google))),
+            Some((at, Mark::Google)) if at > 0 && is_takeout_folder(parts[at - 1].as_os_str()) => {
+                Some((at - 1, Mark::Takeout))
+            }
             Some(found) => Some(found),
             None => mark(&parts, 0),
         };

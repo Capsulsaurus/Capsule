@@ -1014,6 +1014,55 @@ fn exports_below_one_source_keep_their_own_records_and_albums() {
     }
 }
 
+/// A folder of the user's own that is called `Takeout`, or like one of Google's, is not the export's:
+/// the photo in one part has its record in the other, whichever folder is named as the source.
+#[test]
+fn a_folder_named_as_the_exporters_own_above_the_parts_is_not_the_root() {
+    let [image, json] = theirs("me", "Trip", "a.jpg");
+    let bare = |(path, bytes): &ExportFile| (path.replacen("Takeout/", "", 1), bytes.clone());
+    for (above, parts) in [
+        ("Downloads", [bare(&image), bare(&json)]),
+        ("Takeout", [bare(&image), bare(&json)]),
+        ("Takeout/older/Takeout", [bare(&image), bare(&json)]),
+        ("Takeout", [image.clone(), json.clone()]),
+        ("Google Drive", [image.clone(), json.clone()]),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let above = tmp.path().join(above);
+        for (part, file) in ["part1", "part2"].iter().zip(parts) {
+            tree(&above.join(part), &[file]);
+        }
+        let apart = vec![above.join("part1"), above.join("part2")];
+        for roots in [vec![above.clone()], vec![tmp.path().to_path_buf()], apart] {
+            let (captions, notes) = captions(&roots);
+            let caption = captions["me/Trip/a.jpg"].as_deref();
+            assert_eq!(caption, Some("me/Trip/a.jpg"), "{roots:?}");
+            assert_eq!(notes, [], "{roots:?}");
+        }
+    }
+}
+
+/// `Google Drive` is not the folder of the photos, and the export in it is found from above.
+#[test]
+fn an_export_in_a_google_drive_folder_keeps_its_records() {
+    let tmp = TempDir::new().unwrap();
+    let drive = tmp.path().join("Google Drive");
+    let [image, json] = theirs("me", "Trip", "a.jpg");
+    // Unpacked beside each other, which only the `Takeout` folders show.
+    tree(&drive, &[image]);
+    let second = json.0.replacen("Takeout", "Takeout 2", 1);
+    tree(&drive, &[(second, json.1)]);
+    for root in [tmp.path(), &drive] {
+        let mut layout = Layout::default();
+        let folder = drive.join("Takeout/Google Photos/Trip");
+        let folder = layout.folder(root, &folder);
+        assert_eq!(layout.of(folder).path, Path::new("Google Photos/Trip"));
+        let (captions, notes) = captions(&[root.to_path_buf()]);
+        assert_eq!(captions["me/Trip/a.jpg"].as_deref(), Some("me/Trip/a.jpg"));
+        assert_eq!(notes, []);
+    }
+}
+
 #[test]
 fn a_source_named_twice_or_within_another_is_read_once() {
     let tmp = TempDir::new().unwrap();
