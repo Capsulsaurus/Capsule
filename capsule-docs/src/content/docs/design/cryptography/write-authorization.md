@@ -34,9 +34,10 @@ The server may surface a photo that a reader signed, one that a removed writer s
 
 - **A recovered device may not know what an old epoch admitted.** An escrow leaves out the oldest sets when they do not fit. The device rebuilds a set from the photos it holds (:rule[C11]), and cannot when a photo of that epoch was purged or a checkpoint replaced one of its records. It then accepts a record of that epoch from a removed writer, and the sync says for how many epochs.
 - **A derivative is not covered by a closing.** A removed writer with a server's help can put another thumbnail beside a photo, signed under an epoch the writer was in. It cannot change the photo, its metadata or its place.
-- **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
+- **The time in a record is the signer's word.** No client compares it with anything, so a wrong or backdated one passes (:rule[design/cryptography/devices#J2]).
 - **"The album attests" means the owner's signed ledger.** A client judges by the ledger, which states the keys of the album's MLS group. No client judges by the group itself yet ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
+- **A server that works with a revoked device can get its records in until the epoch closes.** A photo or a change signed after the revocation, under the epoch that is still open, verifies on every client. The next closing admits it if the server has put it on the feed by then. One that comes later is held (:rule[C3]).
 
 ## Design
 
