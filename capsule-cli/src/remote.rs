@@ -4904,6 +4904,15 @@ pub fn kept_source_line(outcome: &MoveReleaseOutcome) -> String {
     )
 }
 
+/// Why a Move release that kept `count` sources is not a success.
+#[must_use]
+pub fn kept_sources_line(count: usize) -> String {
+    format!(
+        "{count} source file(s) were kept, because it could not be confirmed that deleting them is \
+         safe; the same command tries again"
+    )
+}
+
 /// The line `capsule import --move` prints when it keeps every source because no server was
 /// asked: without `--push` the import stays offline, and the local copy is not custody.
 #[must_use]

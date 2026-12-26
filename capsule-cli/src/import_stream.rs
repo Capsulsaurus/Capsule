@@ -233,9 +233,9 @@ impl StreamImportReport {
         }
     }
 
-    /// Why the command exits non-zero: the run paused, a file failed, or the sources already
-    /// held were not looked at. A file merely kept is none of them, because the next run
-    /// releases it.
+    /// Why the command exits non-zero: the run paused, a file failed, the sources already held
+    /// were not looked at, or something the run was to release was kept. The next run releases
+    /// what was kept.
     #[must_use]
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(pause) = &self.paused {
@@ -248,9 +248,22 @@ impl StreamImportReport {
         if self.errors > 0 {
             return Some(format!("{} file(s) could not be imported", self.errors));
         }
-        self.moved_duplicates_error
+        if let Some(error) = &self.moved_duplicates_error {
+            return Some(format!(
+                "the sources the library already held were kept, because {error}"
+            ));
+        }
+        let kept = self.retained + self.kept_earlier;
+        if kept > 0 {
+            return Some(format!(
+                "{kept} original(s) were kept on this device, because it could not be confirmed that \
+                 releasing them is safe; the same command tries again"
+            ));
+        }
+        self.moved_duplicates
             .as_ref()
-            .map(|error| format!("the sources the library already held were kept, because {error}"))
+            .filter(|moved| moved.kept > 0)
+            .map(|moved| remote::kept_sources_line(moved.kept))
     }
 }
 

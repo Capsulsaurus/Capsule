@@ -60,7 +60,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only
   after its asset is verified. Without `--push`, `--move` keeps every source and says so, and a
-  later `import --move --push` over the same files releases them.
+  later `import --move --push` over the same files releases them. A run that asked the server and
+  still kept a source names it and exits with 8.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
 - `capsule export run --library ./photos --out ./leaving` writes photos as ordinary files in a ZIP, for

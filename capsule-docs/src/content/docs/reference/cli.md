@@ -90,7 +90,9 @@ list is closed for this `schema`:
 | 9           | `attention`         | The command did its work, and something needs your attention                   |
 
 A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
-an original that could not be read, an upload the server refused. What a command leaves alone on
+an original that could not be read, an upload the server refused, a source that `import --move --push`
+kept because the server does not hold it yet, or an original that `import --stream` could not release.
+Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An export that a second Ctrl-C cuts
 off before it can stop is also `partial`, without its document; its message names the command that goes
 on with it.

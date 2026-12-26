@@ -320,6 +320,9 @@ async fn import_streaming(
         println!("{}", import_stream::summary_line(report).green());
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
+            for outcome in moved.outcomes.iter().filter(|o| !o.released) {
+                println!("{}", remote::kept_source_line(outcome).yellow());
+            }
         }
     })
 }
@@ -3960,8 +3963,8 @@ fn push_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// and report every source kept.
 ///
 /// A failure of the whole release (no session, no attestation keys) keeps every source, says
-/// so, and fails the command; a source kept because its asset is not confirmed yet is reported
-/// and does not, since a re-run releases it.
+/// so, and fails the command. A source kept because its asset is not confirmed yet is reported,
+/// and the run is partial: the person asked for it to go, and a re-run releases it.
 async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> Result<()> {
     if moved.is_empty() {
         return Ok(());
@@ -3969,13 +3972,12 @@ async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> 
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     match remote::release_moved_sources(&remote, &store, workspace, moved).await {
-        Ok(summary) => {
-            println!("{}", remote::move_release_line(&summary).green());
+        Ok(summary) => finish(false, &summary, |summary| {
+            println!("{}", remote::move_release_line(summary).green());
             for outcome in summary.outcomes.iter().filter(|o| !o.released) {
                 println!("{}", remote::kept_source_line(outcome).yellow());
             }
-            Ok(())
-        }
+        }),
         Err(error) => {
             let line = format!(
                 "Kept {} source files: the server's custody could not be checked: {error}",

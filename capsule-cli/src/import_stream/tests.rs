@@ -80,3 +80,30 @@ fn a_failure_after_the_window_keeps_the_report() {
     assert!(clean.moved_duplicates.is_some());
     assert_eq!(clean.failed_run_reason(), None);
 }
+
+/// What a run was to release and kept is work not done, whichever part of the run kept it.
+#[test]
+fn a_run_that_kept_what_it_was_to_release_is_not_a_success() {
+    let moved = StreamImportReport {
+        moved_duplicates: Some(MoveReleaseSummary {
+            released: 2,
+            kept: 1,
+            ..MoveReleaseSummary::default()
+        }),
+        ..StreamImportReport::default()
+    };
+    let retained = StreamImportReport {
+        released: 2,
+        retained: 1,
+        ..StreamImportReport::default()
+    };
+    let earlier = StreamImportReport {
+        kept_earlier: 1,
+        ..StreamImportReport::default()
+    };
+    for report in [moved, retained, earlier] {
+        let reason = report.failed_run_reason().expect("the run fell short");
+        assert!(reason.starts_with("1 "), "{reason}");
+        assert!(reason.contains("again"), "{reason}");
+    }
+}
