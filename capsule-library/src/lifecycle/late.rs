@@ -79,7 +79,7 @@ impl Workspace {
             .values()
             .filter_map(|asset| {
                 let records: Vec<LateRecord> = self.late_of(asset).map(LateRecord::from).collect();
-                (!records.is_empty()).then(|| LateAsset {
+                (!records.is_empty()).then_some(LateAsset {
                     asset_id: asset.asset_id,
                     album_id: asset.album_id,
                     records,

@@ -167,7 +167,7 @@ C8. Whoever closes an epoch has read the account's feed to its head, and admits 
 
 C9. A record of the account's own that arrives while an epoch is being closed is late. A client accepts it while the device that made it is not revoked, and the next closing admits it for good. If that device is revoked before then, it waits for the user (:rule[C6]).
 
-C10. A device never sends a record it signed under a closed epoch. It makes its unsent edits, deletes and restores again under the current epoch, on the record the server holds, and a delete keeps the window it asked for. The records this replaces are taken out of what the open epoch admitted, because nobody else will ever have them.
+C10. A device does not send its record of a closed epoch as it is, because the server and every other device would refuse or hold it. It makes its unsent edits, deletes and restores of a photo it holds again under the current epoch, on the record the server holds, and a delete keeps the window it asked for. The records this replaces are taken out of what the open epoch admitted, because nobody else will ever have them.
 
 C11. After a sync has brought a library up to the feed, the device builds each set it lacks from the records it holds: those of the epoch, and then those with the late ones of earlier epochs that no other set names. It keeps a set only by :rule[C7], and reports each epoch whose set it still lacks.
 
@@ -213,3 +213,4 @@ The negative cases are the point of this page, and each rejection has a test.
 ## Gaps
 
 - [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): an album judged by its MLS group.
+- [#1889](https://github.com/Capsulsaurus/Capsule/issues/1889): a delete that was not sent before its epoch closed is not signed again once the photo is purged, and the server refuses it.
