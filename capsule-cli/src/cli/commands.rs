@@ -174,7 +174,15 @@ pub(crate) enum Commands {
         #[command(flatten)]
         path: PathArgs,
     },
-    /// Download originals from the server and verify them byte for byte
+    /// Download originals from the server into a folder and verify them byte for byte
+    ///
+    /// Before: sign in with 'capsule auth login', and have a library of the account. On a new
+    /// machine 'capsule auth recover' makes one. After: nothing. The files are complete, and the
+    /// library is left as it was; 'capsule sync --library' is what fills the library itself.
+    ///
+    /// Each file is named by its asset id and the usual extension of its type, so a '.jpg' comes
+    /// back as '.jpeg'. For the name a photo was imported under, run 'capsule sync --library' and
+    /// then 'capsule export', which uses that name where one was recorded.
     Restore {
         /// Path to the Capsule library whose album keys open the originals
         #[arg(long, value_name = "PATH")]
@@ -848,6 +856,10 @@ pub(crate) enum PlacesCommands {
 #[derive(Subcommand, Debug)]
 pub(crate) enum LibraryCommands {
     /// Create a new Capsule library
+    ///
+    /// This asks for no passphrase. The first command that opens the library's keys, such as
+    /// 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new
+    /// one. Every later command needs the same one.
     Init {
         /// Directory for the new library
         path: PathBuf,
@@ -2028,6 +2040,9 @@ pub(crate) enum AuthCommands {
     ///
     /// The library's identity key signs the registration, and the account belongs to that key
     /// from then on. Keep the library: until recovery is set up, nothing else holds the key.
+    ///
+    /// Before: make the library with 'capsule library init'. After: set recovery up with 'capsule
+    /// auth escrow'.
     Register {
         /// Path to the Capsule library the account is for
         #[arg(long, value_name = "PATH")]
@@ -2039,7 +2054,8 @@ pub(crate) enum AuthCommands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         password_stdin: bool,
-        /// Read the library passphrase from the next line of stdin instead of prompting
+        /// Read the library passphrase from the next line of stdin instead of prompting. A library
+        /// that no command has opened yet has none, and takes this one
         #[arg(long)]
         passphrase_stdin: bool,
         /// Print the outcome as one JSON document on stdout; prompts and progress go to stderr
@@ -2079,10 +2095,18 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Set up recovery for a library: bind it to the signed-in account and store its recovery
-    /// backup under a new recovery secret
+    /// Set up recovery for a library: tie it to the signed-in account and store the account's
+    /// recovery backup under a new recovery secret. A library that already holds photos can only be
+    /// tied to an account that nothing uses yet
+    ///
+    /// Before: create the account for this library with 'capsule auth register', or sign in with
+    /// 'capsule auth login'. An account that another library set up is refused. One that was
+    /// registered for this library fits, with photos in it or without.
+    ///
+    /// After: keep the secret away from this machine, and run 'capsule push' to back your photos
+    /// up. On a new machine the secret is what 'capsule auth recover' asks for.
     Escrow {
-        /// Path to the Capsule library; it must not hold any assets yet
+        /// Path to the Capsule library
         #[arg(long, value_name = "PATH")]
         library: PathBuf,
         /// Read the library passphrase from stdin instead of prompting
@@ -2198,6 +2222,13 @@ pub(crate) enum AuthCommands {
         json: bool,
     },
     /// Recover the signed-in account onto this machine from its recovery backup
+    ///
+    /// Before: sign in with 'capsule auth login'. This makes a new library that has your keys and
+    /// albums, and no photos yet. With --kit, sign in afterwards instead, and run 'capsule push'
+    /// first, which adds this device to the account.
+    ///
+    /// After: 'capsule sync --library' brings your photos into the new library. 'capsule restore'
+    /// writes only the originals to a folder instead.
     Recover {
         /// Directory for the recovered library; it must not hold a library yet
         #[arg(long, value_name = "PATH")]
