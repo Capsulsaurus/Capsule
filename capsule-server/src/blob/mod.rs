@@ -62,12 +62,11 @@
 //! reference**, which design/filesystem/server.md says is a loud integrity error and never
 //! auto-deleted, rather than the benign orphan the GC sweep reclaims.
 //!
-//! So the filesystem adapter fsyncs directories, and does it in the only order that helps:
-//! create the shard directories, fsync the parent of each one it actually created (top down), do
-//! the rename, then fsync the directory the rename landed in — and only then may the caller
-//! commit its index row. The cost is up to three extra directory fsyncs the first time a shard
-//! is touched and exactly one per commit after that, which is the honest price of the atomicity
-//! the design already claims. It is not a tuning knob; there is one code path.
+//! So the filesystem adapter creates the shard directories that are missing, does the rename, and
+//! then fsyncs the shard directory, its parent and `blobs/`, in that order. Only then may the
+//! caller commit its index row. All three are fsynced on every commit, not only by the one that
+//! created them: a directory that is already there may have been made by a write that has not
+//! fsynced its parent, or never did. It is not a tuning knob; there is one code path.
 //!
 //! ## 3. What else shards
 //!

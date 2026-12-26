@@ -18,8 +18,13 @@
 //!
 //! [`run_collector`] drives a whole collection pass over the mark store under test, with the
 //! clock stepped back, with the disk failing the removal, and with a claim committing between
-//! the collector's last question and the removal. An **asset row** committing at that last point
-//! is not a case yet: nothing excludes it today, and the lock that will is #1367's.
+//! the collector's last question and the removal.
+//!
+//! An **asset row** cannot commit at that last point. [`CollectionStore::sweep`] holds the
+//! address's mark from before it asks `keep` until the removal is done, and
+//! [`ClaimedBlobs`](super::ClaimedBlobs) unmarks an address before anything is placed there or
+//! claimed. So a write either unmarks first, and the sweep finds no mark to act on, or waits for
+//! the whole sweep and then finds the blob gone. [`an_unmark_waits_for_the_sweep`] is the case.
 //!
 //! # Reusing a harness
 //!
