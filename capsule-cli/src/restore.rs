@@ -32,8 +32,10 @@ use std::path::{Path, PathBuf};
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{Unreadable, held_plaintext};
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::AlbumStoreError;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_core::crypto::verify_asset::PendingReason;
+use capsule_library::library::LibraryError;
 /// The staging directory under the output directory: originals not yet complete.
 pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 use capsule_library::lifecycle::{
@@ -86,16 +88,6 @@ pub struct RestoreOptions {
     pub range_window: u64,
 }
 
-impl RestoreOptions {
-    /// The window every blob request of this run asks for. Never open-ended.
-    fn window(&self) -> u64 {
-        let window = self.range_window.max(1);
-        self.connection
-            .range_window()
-            .map_or(window, |class| class.min(window))
-    }
-}
-
 /// Where one asset ended up after a restore run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,16 +118,20 @@ pub struct AssetRestoreFailure {
     /// asset would fail too.
     #[serde(skip)]
     pub for_now: bool,
+    /// Whether the server says that it does not have what was asked for, and never will.
+    #[serde(skip)]
+    pub gone: bool,
 }
 
 impl AssetRestoreFailure {
-    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
             state: None,
             code: None,
             message: message.into(),
             for_now: false,
+            gone: false,
         }
     }
 
@@ -144,9 +140,14 @@ impl AssetRestoreFailure {
         self
     }
 
-    fn fetch(what: &str, error: &FetchError) -> Self {
+    pub(crate) fn fetch(what: &str, error: &FetchError) -> Self {
         Self {
-            kind: "fetch",
+            // No failure: the original is on another device and comes later.
+            kind: if matches!(error, FetchError::PendingUpload) {
+                "awaiting_original"
+            } else {
+                "fetch"
+            },
             state: matches!(error, FetchError::IntegrityFailed { .. })
                 .then_some(Unreadable::Corrupt),
             code: error.error_code().map(str::to_owned),
@@ -158,6 +159,7 @@ impl AssetRestoreFailure {
                     | FetchError::Unauthenticated { .. }
                     | FetchError::Rejected { status: 429, .. }
             ),
+            gone: error.is_permanent(),
         }
     }
 
@@ -178,6 +180,64 @@ impl AssetRestoreFailure {
     }
 }
 
+/// Fetch the original of `remote`, a head of `asset` that verifies, into `workspace`'s fetch
+/// directory, going on from what an earlier fetch of it left there. The caller takes the file into
+/// the library and removes it.
+///
+/// # Errors
+///
+/// Why it was not fetched, as a restore says it.
+pub(crate) async fn fetch_original<B: BlobSource + Sync>(
+    workspace: &Workspace,
+    source: &B,
+    fetcher: &RangedFetcher,
+    asset: Uuid,
+    remote: RemoteHead<'_>,
+    size: u64,
+) -> Result<PathBuf, AssetRestoreFailure> {
+    let out = workspace.fetch_dir();
+    let staging = out.join(STAGING_DIR);
+    std::fs::create_dir_all(&staging).map_err(|error| write_failure(&error))?;
+    let run = AssetRestore {
+        workspace,
+        source,
+        fetcher,
+        staging: &staging,
+        out: &out,
+        flush: &File::sync_all,
+    };
+    let mut outcome = AssetRestoreOutcome::new(remote.album_id, asset);
+    let path = run.fetch(asset, remote, size, &mut outcome).await?;
+    tracing::info!(
+        %asset,
+        fetched_bytes = outcome.fetched_bytes,
+        resumed_bytes = outcome.resumed_bytes,
+        "restore: an original fetched for the library"
+    );
+    Ok(path)
+}
+
+/// The window every blob request asks for. Never open-ended.
+fn bounded_window(connection: ConnectionClass, window: u64) -> u64 {
+    let window = window.max(1);
+    connection
+        .range_window()
+        .map_or(window, |class| class.min(window))
+}
+
+/// The fetcher originals are downloaded with. Each request asks for `window` bytes, or for fewer
+/// where `connection` has a smaller window.
+pub(crate) fn fetcher(connection: ConnectionClass, window: u64) -> RangedFetcher {
+    let window = bounded_window(connection, window);
+    RangedFetcher::from_parts(
+        connection,
+        StallConfig::default(),
+        Some(window),
+        TokioSleeper,
+        SystemClock::new(),
+    )
+}
+
 /// What a restore run did for one asset — one line of the `--json` report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AssetRestoreOutcome {
@@ -195,6 +255,21 @@ pub struct AssetRestoreOutcome {
     pub resumed_bytes: u64,
     /// Why the asset failed, for a [`AssetRestoreStatus::Failed`] asset only.
     pub error: Option<AssetRestoreFailure>,
+}
+
+impl AssetRestoreOutcome {
+    /// `asset` of `album`, before anything of it is fetched.
+    fn new(album: Uuid, asset: Uuid) -> Self {
+        Self {
+            asset_id: asset.to_string(),
+            album_id: album.to_string(),
+            status: AssetRestoreStatus::Restored,
+            path: None,
+            fetched_bytes: 0,
+            resumed_bytes: 0,
+            error: None,
+        }
+    }
 }
 
 /// The outcome of a `capsule restore` run.
@@ -395,13 +470,7 @@ async fn restore_entries_on<B: BlobSource + Sync>(
     let staging = options.out.join(STAGING_DIR);
     std::fs::create_dir_all(&staging)?;
     let present = present_stems(&options.out)?;
-    let fetcher = RangedFetcher::from_parts(
-        options.connection,
-        StallConfig::default(),
-        Some(options.window()),
-        TokioSleeper,
-        SystemClock::new(),
-    );
+    let fetcher = fetcher(options.connection, options.range_window);
     let mut summary = RestoreSummary {
         out: options.out.display().to_string(),
         ..Default::default()
@@ -419,15 +488,7 @@ async fn restore_entries_on<B: BlobSource + Sync>(
             continue;
         }
         summary.assets += 1;
-        let mut outcome = AssetRestoreOutcome {
-            asset_id: head.asset.to_string(),
-            album_id: head.album.to_string(),
-            status: AssetRestoreStatus::Restored,
-            path: None,
-            fetched_bytes: 0,
-            resumed_bytes: 0,
-            error: None,
-        };
+        let mut outcome = AssetRestoreOutcome::new(head.album, head.asset);
         if let Some(existing) = present.iter().find(|(stem, _)| *stem == head.asset) {
             tracing::info!(asset = %head.asset, path = %existing.1.display(), "restore: already present");
             outcome.status = AssetRestoreStatus::AlreadyPresent;
@@ -554,27 +615,32 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             original_ciphertext_hash: address,
             local_chain_head,
         };
-        let staged = self.staging.join(fetch_staging_name(&head.asset, hash));
+        self.fetch(head.asset, remote, original.size, outcome).await
+    }
+
+    /// Fetch the original of `remote`, `size` bytes of ciphertext, and write it under its asset's
+    /// name, returning the path written.
+    async fn fetch(
+        &self,
+        asset: Uuid,
+        remote: RemoteHead<'_>,
+        size: u64,
+        outcome: &mut AssetRestoreOutcome,
+    ) -> Result<PathBuf, AssetRestoreFailure> {
+        let hash = remote.original_ciphertext_hash.to_hex();
+        let hash = hash.as_str();
+        let staged = self.staging.join(fetch_staging_name(&asset, hash));
         let mut restarted = false;
         loop {
             // Boxed: the attempt holds the whole fetch, which every caller up to the CLI's
             // dispatch would otherwise carry inline.
-            match Box::pin(self.open_original(
-                head.asset,
-                remote,
-                hash,
-                original.size,
-                &staged,
-                outcome,
-            ))
-            .await?
-            {
+            match Box::pin(self.open_original(asset, remote, hash, size, &staged, outcome)).await? {
                 Attempt::Opened { facts, file } => {
                     let ext = facts
                         .sidecar
                         .as_ref()
                         .map_or("bin", |sidecar| extension_for(&sidecar.content_type));
-                    let target = self.out.join(format!("{}.{ext}", head.asset));
+                    let target = self.out.join(format!("{asset}.{ext}"));
                     match commit_staged(file, &staged, &target, self.flush) {
                         Ok(()) => return Ok(target),
                         // The staging file is whole, or cut at its last whole chunk by the next
@@ -587,7 +653,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
                             return Err(storage_fault(&error));
                         }
                         Err(error) => {
-                            tracing::warn!(asset = %head.asset, %error, "restore: the original could not be flushed; starting it over once");
+                            tracing::warn!(%asset, %error, "restore: the original could not be flushed; starting it over once");
                         }
                     }
                 }
@@ -596,7 +662,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
                     return Err(failure);
                 }
                 Attempt::StartOver(failure) => {
-                    tracing::warn!(asset = %head.asset, error = %failure.message, "restore: starting the original over once");
+                    tracing::warn!(%asset, error = %failure.message, "restore: starting the original over once");
                 }
             }
             discard_staged(&staged);
@@ -866,13 +932,18 @@ fn storage_fault(error: &io::Error) -> AssetRestoreFailure {
     AssetRestoreFailure::new("local_storage", error.to_string()).for_now()
 }
 
-fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
-    let kind = if matches!(error, LifecycleError::Io(_)) {
-        "write"
-    } else {
-        "workspace"
+/// What a failure of the library itself says of the asset. One of its files, of its index or of its
+/// keystore is this device's disk, and the next asset would meet it too.
+pub(crate) fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
+    let (kind, disk) = match error {
+        LifecycleError::Io(_) => ("write", true),
+        LifecycleError::Db(_)
+        | LifecycleError::AlbumStore(AlbumStoreError::Io(_))
+        | LifecycleError::Library(LibraryError::Io(_) | LibraryError::Db(_)) => ("workspace", true),
+        _ => ("workspace", false),
     };
-    AssetRestoreFailure::new(kind, error.to_string())
+    let failure = AssetRestoreFailure::new(kind, error.to_string());
+    if disk { failure.for_now() } else { failure }
 }
 
 /// The failure for an original the library did not open.
@@ -906,7 +977,7 @@ fn is_content_address(hash: &str) -> bool {
 }
 
 /// The failure for an entry the library refused to open.
-fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
+pub(crate) fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
     match verdict {
         SyncApplyOutcome::Quarantined(QuarantineReason::UnknownAlbum(album)) => {
             AssetRestoreFailure::new(

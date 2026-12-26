@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -301,6 +301,18 @@ const STEP_6_TO_7: Step = Step {
     ddl: &[Ddl::Always(HELD_DEADLINE)],
 };
 
+/// The head of an asset the server had purged before a library took it in, so nothing of it is left
+/// to fetch. Another head is tried again.
+const PASSED_HEAD: &str = "ALTER TABLE synced_assets ADD COLUMN passed_head BLOB;";
+
+/// v7 → v8: a delete that leads nowhere is not fetched again.
+const STEP_7_TO_8: Step = Step {
+    from: 7,
+    to: 8,
+    name: "v7_to_v8_passed_head",
+    ddl: &[Ddl::Always(PASSED_HEAD)],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_0_TO_1,
@@ -310,6 +322,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_4_TO_5,
     STEP_5_TO_6,
     STEP_6_TO_7,
+    STEP_7_TO_8,
 ];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that

@@ -40,7 +40,7 @@ use crate::syncverify::{Hold, HoldState};
 mod held;
 use held::HeldRow;
 pub use held::{ForgetError, Forgotten, forget};
-pub(crate) use held::{Which, judge_held, newer_held};
+pub(crate) use held::{Which, judge_held, newer_assets, newer_held};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;
@@ -332,6 +332,24 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
         .max()
 }
 
+/// How one entry of a page lands. By default it applies.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Landing {
+    /// In a resync, it does not descend from what is held for its asset, or nothing says whether it
+    /// does: what is held stands.
+    pub kept: bool,
+    /// Why it is not settled, when it is not.
+    pub hold: Option<Hold>,
+}
+
+impl Landing {
+    /// Whether the entry is applied: it verified, or it is a purge.
+    #[must_use]
+    pub fn applies(&self) -> bool {
+        !self.kept && self.hold.is_none()
+    }
+}
+
 /// Land a validated page: upsert every asset and advance the stored cursor, in one transaction.
 /// Returns the number of entries applied.
 ///
@@ -340,23 +358,33 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 /// `trash-restore` reverses until that deadline, so the delete alone is not a peering tombstone.
 /// A tombstone carrying the server's purge signal stores a deadline that has always passed.
 /// Any other entry clears the deadline, which is how a restore takes the asset out of the sweep.
-/// An entry whose asset is in `kept` moves only the asset's position: what is held for it stands,
-/// because the entry does not descend from it ([`continuity`](capsule_sdk::sync::continuity)).
-/// An entry in `held` is not settled: it is kept with its reason beside what is held already, and
-/// moves only the position too. It may be in `kept` as well, when whether it descends could not be
+/// `landings` says how each entry lands, in the order of the page. The entries of one asset land one
+/// after the other, each by its own verdict. One that is `kept` out moves only the asset's position:
+/// what is held for it stands, because the entry does not descend from it
+/// ([`continuity`](capsule_sdk::sync::continuity)). One with a hold is not settled: it is kept with
+/// its reason beside what is held already, and moves only the position too. It may be both, when
+/// whether it descends could not be
 /// told. Every other entry that serves a record becomes the asset's head, verified. A purge serves
 /// none: it tombstones the asset and leaves whether it was verified as it was. What either does to
 /// the entries held for the asset is the table in `syncstore::held`.
 ///
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
+///
+/// # Panics
+///
+/// When `landings` has not one for each entry.
 #[instrument(level = "debug", skip_all, fields(entries = page.entries.len()), err)]
-pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
+pub async fn persist_page(
     db: &LocalDb,
     page: &SyncPage,
-    kept: &HashSet<Vec<u8>, S>,
-    held: &HashMap<Vec<u8>, Hold, H>,
+    landings: &[Landing],
 ) -> Result<usize, SyncStoreError> {
+    assert_eq!(
+        page.entries.len(),
+        landings.len(),
+        "each entry of a page has a verdict"
+    );
     let rows: Vec<SyncedAssetRow> = page
         .entries
         .iter()
@@ -380,19 +408,9 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
         .collect();
     let cursor = page.next_cursor.as_bytes().to_vec();
     let epoch = page.sync_epoch as i64;
-    let kept: HashSet<String> = kept.iter().map(|asset| encode_id(asset)).collect();
-    let held: HashMap<String, (HeldRow, Hold)> = page
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            let hold = held.get(&entry.asset_id)?.clone();
-            Some((encode_id(&entry.asset_id), (HeldRow::new(entry), hold)))
-        })
-        .collect();
-    let applied = rows
-        .iter()
-        .filter(|row| !kept.contains(&row.asset_id) && !held.contains_key(&row.asset_id))
-        .count();
+    let held: Vec<HeldRow> = page.entries.iter().map(HeldRow::new).collect();
+    let applied = landings.iter().filter(|landing| landing.applies()).count();
+    let landings = landings.to_vec();
 
     db.call(move |conn| {
         let txn = conn.transaction()?;
@@ -407,14 +425,15 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
             )?;
             // An entry that lands outside a resync was served after everything held.
             let after_all = !resyncing(&txn)?;
-            for (row, prior) in rows.iter().zip(priors) {
+            let entries = rows.iter().zip(priors).zip(held).zip(landings);
+            for (((row, prior), entry), Landing { kept, hold }) in entries {
                 mark.execute(rusqlite::params![row.album_id, row.sync_seq])?;
-                if kept.contains(&row.asset_id) {
+                if kept {
                     keep.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
                 }
-                if let Some((entry, hold)) = held.get(&row.asset_id) {
-                    entry.land(&txn, &row.asset_id, hold)?;
-                } else if kept.contains(&row.asset_id) {
+                if let Some(hold) = hold {
+                    entry.land(&txn, &row.asset_id, &hold)?;
+                } else if kept {
                     held::drop_refused(&txn, &row.asset_id)?;
                 } else {
                     if row.verified {
@@ -892,6 +911,86 @@ pub(crate) async fn verified_heads(
             Ok((decode_id(&asset)?, head))
         })
         .collect()
+}
+
+/// The verified head of an asset, as a library is brought up to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SyncedHead {
+    pub(crate) asset: Uuid,
+    pub(crate) album: Uuid,
+    /// The hash of the head's record, which is its address on the server.
+    pub(crate) record: Hash32,
+    /// Whether the asset is deleted.
+    pub(crate) deleted: bool,
+    /// Whether the server holds the original.
+    pub(crate) original_held: bool,
+    /// Whether nothing of this head was left on the server when a library asked for it
+    /// ([`pass_head`]).
+    pub(crate) passed: bool,
+}
+
+/// Every verified head, in the order the feed served them. One whose ids are not UUIDs is left out:
+/// no library can hold it.
+///
+/// # Errors
+///
+/// [`SyncStoreError`] when the store cannot be read or holds an id that does not decode.
+pub(crate) async fn synced_heads(db: &LocalDb) -> Result<Vec<SyncedHead>, SyncStoreError> {
+    type Row = (String, String, [u8; 32], bool, bool, bool);
+    let rows: Vec<Row> = db
+        .call(|conn| {
+            conn.prepare(
+                "SELECT asset_id, album_id, head, tombstoned, original_held, \
+                 COALESCE(passed_head = head, 0) FROM synced_assets \
+                 WHERE verified = 1 AND head IS NOT NULL ORDER BY sync_seq, rowid",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })?
+            .collect()
+        })
+        .await?;
+    let mut heads = Vec::with_capacity(rows.len());
+    for (asset, album, record, deleted, original_held, passed) in rows {
+        let ids = feed_asset_uuid(&decode_id(&asset)?).zip(feed_asset_uuid(&decode_id(&album)?));
+        let Some((asset, album)) = ids else {
+            tracing::debug!(%asset, %album, "sync: an asset with an id that is no UUID is in no library");
+            continue;
+        };
+        heads.push(SyncedHead {
+            asset,
+            album,
+            record: Hash32::from_bytes(record),
+            deleted,
+            original_held,
+            passed,
+        });
+    }
+    Ok(heads)
+}
+
+/// Remember that the server has nothing left of `head`, the delete of an asset it purged, so that no
+/// later sync asks for it. The asset's next head is asked for again.
+///
+/// # Errors
+///
+/// [`SyncStoreError::Db`] when the store cannot be written.
+pub(crate) async fn pass_head(db: &LocalDb, head: Hash32) -> Result<(), SyncStoreError> {
+    db.call(move |conn| {
+        conn.execute(
+            "UPDATE synced_assets SET passed_head = head WHERE head = ?1",
+            [head.as_bytes()],
+        )
+    })
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

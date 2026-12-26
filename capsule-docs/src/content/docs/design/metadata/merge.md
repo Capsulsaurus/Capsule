@@ -53,8 +53,8 @@ sequenceDiagram
 
 The server refuses the stale write, so nothing is overwritten. Device B then cuts its own unaccepted records off the
 chain, puts the accepted ones in their place, merges the two sidecars and signs the result as the next record
-(:rule[design/metadata#L3]). The library does this when it is handed the accepted record. The apps hand it over; the CLI
-does not apply other devices' records to its library yet ([](/design/sync/)).
+(:rule[design/metadata#L3]). The library does this when it is handed the accepted record. The apps hand it over as
+they read the feed, and `capsule sync --library` does after it has drained the feed ([](/design/sync/)).
 
 ## Add ids
 
@@ -257,12 +257,13 @@ device's own edit, delete or restore; or the original was replaced.
 - Two devices: `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `a_fast_clock_wins_nothing`, `a_device_several_records_behind_catches_up_from_the_history`, `a_write_deeper_than_its_record_is_quarantined`, `a_write_deeper_than_its_record_is_not_rebased_onto`.
 - A write deeper than its record, on the other paths: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_history_holding_a_write_deeper_than_its_record_adopts_nothing`, `capsule-library/src/lifecycle/backup/tests.rs::a_peer_update_holding_a_write_deeper_than_its_record_is_refused_unwritten`.
 
-There is no law test for a set whose add id is issued twice, and none that drives two devices through a running server to
-one sidecar: the two-device tests hand the records over themselves.
+- Two devices and a running server: `capsule-cli/tests/with_server/library_sync.rs::two_libraries_converge_through_push_and_sync`.
+
+There is no law test for a set whose add id is issued twice, and none that drives edits made apart through a running
+server: the tests of those hand the records over themselves.
 
 ## Gaps
 
 - Album members over MLS ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).
-- The CLI applies no other device's record to its library ([#1775](https://github.com/Capsulsaurus/Capsule/issues/1775)).

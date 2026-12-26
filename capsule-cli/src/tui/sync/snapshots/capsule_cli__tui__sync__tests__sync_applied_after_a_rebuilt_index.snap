@@ -4,14 +4,17 @@ expression: draw(&state)
 ---
 Capsule · Sync · Signed in
 ┌Sync──────────────────────────────────────────────────────────────────────────┐
-│Bring the albums and assets the server lists into this device's local store.  │
+│Bring what your other devices changed into a library, originals included.     │
+│                                                                              │
+│  Library                                                                     │
+│  Library passphrase                                                          │
 │                                                                              │
 │Sync complete: applied 7 change(s) across 2 album(s) in 1 page(s).            │
 │The server rebuilt this library's index; resynced from the start.             │
 │Run `capsule sync reannounce --library PATH` to give it back what your library│
 │holds.                                                                        │
 │                                                                              │
-│Scriptable: `capsule sync --json` (add `--force` to start over).              │
+│Scriptable: `capsule sync --library PATH --json` (`--force` to start over).   │
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘

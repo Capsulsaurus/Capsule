@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"sync\", \"forget\", asset])"
+---
+status: 0
+--- stdout ---
+01234567-89ab-7def-8123-456789abcdef: dropped the held entry 7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed (newer_version). 0 more held. What verified stays as it was.
+This photo can be edited, deleted and purged again, unless the library itself holds files of it from a newer version. An edit made now does not include what the dropped entry said.
+--- stderr ---

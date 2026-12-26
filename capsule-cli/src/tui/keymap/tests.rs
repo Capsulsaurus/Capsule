@@ -198,12 +198,12 @@ fn each_feature_screen_binds_its_own_keys() {
         (
             Screen::Sync,
             's',
-            Action::Sync(SyncAction::Run { from_start: false }),
+            Action::Sync(SyncAction::Edit { from_start: false }),
         ),
         (
             Screen::Sync,
             'f',
-            Action::Sync(SyncAction::Run { from_start: true }),
+            Action::Sync(SyncAction::Edit { from_start: true }),
         ),
         (Screen::Restore, 'e', Action::Restore(RestoreAction::Edit)),
         (Screen::Share, 'c', Action::Share(ShareAction::BeginCreate)),

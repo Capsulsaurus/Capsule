@@ -1,5 +1,5 @@
 {
-  "commit": "19e7561d6ddd23b02aede352c52725295b5046bf",
+  "commit": "d6dcf6cfc8c512dbc6db2fea872fd735f90680b0",
   "screens": [
     {
       "name": "home",
@@ -29,7 +29,7 @@
     {
       "name": "sync",
       "file": "sync.svg",
-      "caption": "A sync that drained the server's feed into the local store."
+      "caption": "A sync that brought another device's photos into the library."
     },
     {
       "name": "transfers",

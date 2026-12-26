@@ -1177,7 +1177,8 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
     };
     let seen = sync_into("before.sqlite", &mut b).await;
     assert!(seen.unverified.is_empty() && seen.applied == 2, "{seen:#?}");
-    assert!(b.asset_ids().is_empty(), "a sync adopts nothing");
+    let library = seen.library.expect("a sync brings the library up to date");
+    assert_eq!((library.applied, library.originals), (2, 2), "{library:#?}");
     let staged = home.path().join("own.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
     let own = b.import_asset(album, &staged).expect("B imports");

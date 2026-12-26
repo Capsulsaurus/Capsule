@@ -136,6 +136,7 @@ fn outcome(n: usize, status: AssetRestoreStatus) -> AssetRestoreOutcome {
             code: None,
             message: "the original does not match its manifest".to_owned(),
             for_now: false,
+            gone: false,
         }),
     }
 }

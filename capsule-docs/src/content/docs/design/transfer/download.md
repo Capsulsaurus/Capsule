@@ -28,7 +28,7 @@ Each asset has four rungs: the **LQIP** inside its metadata, the **thumbnail**, 
 
 :::rules[What is fetched]{complete}
 
-T1. Anything above the eager scope is fetched only when a surface needs it, and an original only on explicit demand: a full-fidelity view, an export, a share.
+T1. Anything above the eager scope is fetched only when a surface needs it, and an original only on explicit demand: a full-fidelity view, an export, a share, or `capsule sync --library`, which brings a whole library up to date.
 
 T2 (planned #1387). The cache is looked up by content hash before any request, so a representation shared between assets is fetched once. Today only an unwired planner checks the cache.
 
@@ -169,7 +169,7 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 
 ## Validation
 
-- :rule[T1]: a sync asks for no original, and an export fetches the ones this device lacks. `capsule-cli/src/remote/tests.rs::a_sync_lists_an_asset_and_never_asks_for_its_original`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`.
+- :rule[T1]: reading the feed asks for no original, a sync that has a library fetches those it lacks, and an export fetches the ones this device lacks. `capsule-cli/src/remote/tests.rs::a_sync_lists_an_asset_and_never_asks_for_its_original`, `capsule-cli/src/restore/tests.rs::an_export_fetches_what_this_device_does_not_hold`, `capsule-cli/src/syncapply/tests.rs::a_photo_and_what_follows_it_come_into_the_library`.
 - :rule[L1]: the iOS app and the terminal library both take their answer from the one ladder. `capsule-swift/Modules/CapsuleCatalogFFI/Tests/FFIRenderLadderTests.swift::upgradesInPlace`, `capsule-swift/App/Tests/ManagedRenderLadderTests.swift::viewerUpgradesInPlace`, `capsule-cli/src/tui/library/tests.rs::the_ladder_picks_an_embedded_preview_that_covers_the_pane`.
 - :rule[L2]: the rungs are in order, and an embedded preview fills one only when it is large enough. `capsule-sdk/src/fetch/ladder/tests.rs::renditions_order_by_rung_then_encoded_above_embedded`, `capsule-sdk/src/fetch/ladder/tests.rs::an_embedded_preview_fills_thumbnail_from_the_tier_long_edge`, `capsule-sdk/src/fetch/ladder/tests.rs::an_embedded_preview_fills_preview_only_when_it_covers_the_surface`.
 - :rule[L3]: a view shows the best rung held at or below its intent and asks for that intent. `capsule-sdk/src/fetch/ladder/tests.rs::the_best_rung_at_or_below_the_intent_is_shown`, `capsule-sdk/src/fetch/ladder/tests.rs::with_nothing_held_the_lqip_shows_and_the_intent_is_fetched`.

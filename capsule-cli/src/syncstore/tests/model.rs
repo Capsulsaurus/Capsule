@@ -13,20 +13,43 @@ const NEWER: [usize; 2] = [2, 4];
 /// Of an epoch whose key comes later.
 const SEALED: usize = 3;
 
+/// What the server answers for the earlier records of the chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum History {
+    Served,
+    /// It answers that it has none.
+    Gone,
+    /// It does not answer, or refuses for now.
+    Unreachable,
+}
+
+impl History {
+    /// The hold of an entry whose history is not served.
+    fn hold(self) -> Option<Hold> {
+        let reason = match self {
+            Self::Served => return None,
+            Self::Gone => Hold::HISTORY_GONE,
+            Self::Unreachable => Hold::HISTORY_UNAVAILABLE,
+        };
+        Some(Hold::pending(reason, ""))
+    }
+}
+
 /// What the verdicts depend on.
 #[derive(Debug, Clone, Copy)]
 struct World {
     updated: bool,
     has_key: bool,
-    serves_history: bool,
+    history: History,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Event {
-    /// The feed serves a record, by a sync with the library or without. The server may be hostile,
-    /// so it is any record.
+    /// The feed serves the first `count` of these records on one page, by a sync with the library or
+    /// without. The server may be hostile, so they are any records, in any order.
     Page {
-        record: usize,
+        records: [usize; 3],
+        count: usize,
         library: bool,
     },
     /// A resync begins.
@@ -35,21 +58,22 @@ enum Event {
     Finish,
     Update,
     KeyArrives,
-    /// The server loses the earlier records, or has them again.
-    History(bool),
+    /// The server loses the earlier records, cannot be asked for them, or has them again.
+    History(History),
     /// A sync with the library that is served nothing.
     Judge,
 }
 
 fn event() -> impl Strategy<Value = Event> {
     prop_oneof![
-        6 => (0..RECORDS, any::<bool>())
-            .prop_map(|(record, library)| Event::Page { record, library }),
+        6 => (prop::array::uniform3(0..RECORDS), 1..=3usize, any::<bool>())
+            .prop_map(|(records, count, library)| Event::Page { records, count, library }),
         1 => Just(Event::Resync),
         1 => Just(Event::Finish),
         1 => Just(Event::Update),
         1 => Just(Event::KeyArrives),
-        2 => any::<bool>().prop_map(Event::History),
+        3 => prop_oneof![Just(History::Served), Just(History::Gone), Just(History::Unreachable)]
+            .prop_map(Event::History),
         2 => Just(Event::Judge),
     ]
 }
@@ -92,8 +116,10 @@ impl Chain {
             return Ok(());
         }
         let after = from.map_or(0, |from| from + 1);
-        if at != after && !world.serves_history {
-            return Err(Hold::pending(Hold::HISTORY_UNAVAILABLE, ""));
+        if at != after
+            && let Some(hold) = world.history.hold()
+        {
+            return Err(hold);
         }
         if at < after {
             return Err(Hold {
@@ -138,40 +164,43 @@ impl Chain {
         .unwrap();
     }
 
-    /// A sync that is served `at` at `seq`, as `remote::sync_with` does it.
-    async fn page(&self, db: &LocalDb, world: World, at: usize, seq: u64, library: bool) {
+    /// A sync that is served `records` on one page, the first at `seq`, as `remote::sync_with` does
+    /// it.
+    async fn page(&self, db: &LocalDb, world: World, records: &[usize], seq: u64, library: bool) {
         if library {
             self.judge_held(db, world, Which::All).await;
         }
-        let head = self.head(db).await;
-        let entry = FeedEntry {
-            manifest_cbor: self.records[at].clone(),
-            ..entry(b"album", self.asset.as_bytes(), seq, ChangeKind::Updated)
-        };
-        let id = entry.asset_id.clone();
-        let (mut kept, mut held) = (HashSet::new(), HashMap::new());
-        let unread = NEWER.contains(&at) && !world.updated;
-        // What `held_against` answers in a resync.
-        let unproven = head.is_some_and(|head| at != head && at != head + 1) && !unread;
-        if is_resyncing(db).await.unwrap() && unproven {
-            if !world.serves_history {
-                kept.insert(id.clone());
-                held.insert(id.clone(), Hold::pending(Hold::HISTORY_UNAVAILABLE, ""));
-            } else if head.is_some_and(|head| at < head) {
-                kept.insert(id.clone());
+        let resyncing = is_resyncing(db).await.unwrap();
+        let mut head = self.head(db).await;
+        let (mut entries, mut landings) = (Vec::new(), Vec::new());
+        for (&at, seq) in records.iter().zip(seq..) {
+            entries.push(FeedEntry {
+                manifest_cbor: self.records[at].clone(),
+                ..entry(b"album", self.asset.as_bytes(), seq, ChangeKind::Updated)
+            });
+            let mut landing = Landing::default();
+            let unread = NEWER.contains(&at) && !world.updated;
+            // What `against_the_held` answers in a resync.
+            let unproven = head.is_some_and(|head| at != head && at != head + 1) && !unread;
+            if resyncing && unproven {
+                landing.hold = world.history.hold();
+                landing.kept = landing.hold.is_some() || head.is_some_and(|head| at < head);
             }
-        }
-        if !kept.contains(&id) {
-            let verdict = if library || unread {
-                self.judge(world, at, head)
-            } else {
-                Err(Hold::no_library())
-            };
-            if let Err(hold) = verdict {
-                held.insert(id, hold);
+            if !landing.kept {
+                let verdict = if library || unread {
+                    self.judge(world, at, head)
+                } else {
+                    Err(Hold::no_library())
+                };
+                landing.hold = verdict.err();
             }
+            if landing.applies() {
+                head = Some(at);
+            }
+            landings.push(landing);
         }
-        persist_page(db, &page(vec![entry], seq as u8), &kept, &held)
+        let last = (seq + records.len() as u64 - 1) as u8;
+        persist_page(db, &page(entries, last), &landings)
             .await
             .unwrap();
         if library {
@@ -185,10 +214,10 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
     let mut world = World {
         updated: false,
         has_key: false,
-        serves_history: true,
+        history: History::Served,
     };
     let mut seq = 0;
-    // Whether an entry was dropped because the server no longer shows what it follows.
+    // Whether an entry was dropped because the server said it no longer has what it follows.
     let mut unprovable = false;
     let mut furthest = None;
     // When each record was last served: in which numbering, and where. And whether the head moved
@@ -197,14 +226,23 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
     let mut passed = [false; RECORDS];
     let mut numbering = 0;
     for event in &events {
-        let (before, waiting) = (chain.head(&db).await, chain.waiting(&db).await);
+        let (before, mut waiting) = (chain.head(&db).await, chain.waiting(&db).await);
         match *event {
-            Event::Page { record, library } => {
-                seq += 1;
-                furthest = furthest.max(Some(record));
-                served[record] = Some((numbering, seq));
-                passed[record] = false;
-                chain.page(&db, world, record, seq, library).await;
+            Event::Page {
+                records,
+                count,
+                library,
+            } => {
+                let records = &records[..count];
+                // An entry may be let go on the page that serves it, once a later one verified.
+                waiting.extend(records);
+                chain.page(&db, world, records, seq + 1, library).await;
+                for &record in records {
+                    seq += 1;
+                    furthest = furthest.max(Some(record));
+                    served[record] = Some((numbering, seq));
+                    passed[record] = false;
+                }
             }
             Event::Resync => {
                 begin_resync(&db, seq).await.unwrap();
@@ -214,7 +252,7 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
             Event::Finish => finish_resync(&db).await.unwrap(),
             Event::Update => world.updated = true,
             Event::KeyArrives => world.has_key = true,
-            Event::History(serves) => world.serves_history = serves,
+            Event::History(history) => world.history = history,
             Event::Judge => chain.judge_held(&db, world, Which::All).await,
         }
         let (head, now) = (chain.head(&db).await, chain.waiting(&db).await);
@@ -237,7 +275,7 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
             }
             let read = world.updated || !NEWER.contains(&record);
             assert!(
-                read && !world.serves_history && passed[record],
+                read && world.history == History::Gone && passed[record],
                 "record {record} was dropped by {event:?}: {events:?}"
             );
             unprovable = true;
@@ -254,7 +292,7 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
     let world = World {
         updated: true,
         has_key: true,
-        serves_history: true,
+        history: History::Served,
     };
     chain.judge_held(&db, world, Which::All).await;
     chain.judge_held(&db, world, Which::All).await;
@@ -289,12 +327,16 @@ fn no_order_of_events_loses_an_entry_or_takes_the_head_back() {
 #[tokio::test]
 async fn a_resync_passes_nothing_it_has_not_served_again() {
     let chain = Chain::new();
-    let page = |record, library| Event::Page { record, library };
+    let page = |record, library| Event::Page {
+        records: [record; 3],
+        count: 1,
+        library,
+    };
     let held = [
         page(0, true),
         Event::Update,
         Event::KeyArrives,
-        Event::History(false),
+        Event::History(History::Gone),
         page(5, true),
         Event::Resync,
     ];
