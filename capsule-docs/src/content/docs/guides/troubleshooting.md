@@ -46,6 +46,9 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
 check of your recovery secret, storage that is filling up, a quarantine, or files that guests sent. It
 names the command that settles each one.
 
+A transfer that says `Waiting for` a server is not stuck. The server answered that it cannot take
+files for now, the line says why and until when, and the transfer goes on by itself.
+
 `capsule diagnostics --ask-server` prints what the client sees of your connection, which uploads wait on
 it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
 names your server and no photo.

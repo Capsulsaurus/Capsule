@@ -8,6 +8,7 @@ expression: render(&first)
 {"blob":"b10b","event":"chunk_sent","len":262144,"offset":0,"session_id":"sess-1"}
 {"acked_offset":262144,"blob":"b10b","event":"chunk_acked","len":262144,"offset":0,"session_id":"sess-1"}
 {"blob":"b10b","event":"chunk_sent","len":262144,"offset":262144,"session_id":"sess-1"}
+{"blob":"b10b","code":"error.upload.rate_limited","event":"server_waiting","status":429,"wait_ms":0}
 {"blob":"b10b","event":"chunk_retried","len":262144,"offset":262144,"reason":"server_wait","session_id":"sess-1","wait_ms":0}
 {"blob":"b10b","event":"chunk_sent","len":262144,"offset":262144,"session_id":"sess-1"}
 {"acked_offset":393216,"blob":"b10b","event":"chunk_acked","len":262144,"offset":262144,"session_id":"sess-1"}

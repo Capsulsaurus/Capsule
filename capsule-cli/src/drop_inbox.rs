@@ -271,6 +271,7 @@ async fn adopt(
     if !made.is_empty() {
         let run = remote::PushRun {
             assets: Some(made),
+            tell: Some(server_wait::on_stderr),
             ..remote::PushRun::default()
         };
         let options = push_options(false, false, false, crate::PathArgs::default())?;

@@ -992,6 +992,13 @@ async fn custody_a_busy_server_puts_off_is_confirmed_in_the_same_run() {
     assert_eq!(custody.receipts.len(), bundle_blobs(&bundle).len());
     let asked = std::time::Duration::from_secs(40);
     assert_eq!(run.waits, [asked, asked], "the verdict, then the receipts");
+    let told = TransferEvent::ServerWaiting {
+        blob: None,
+        status: 503,
+        code: None,
+        wait_ms: 40_000,
+    };
+    assert_eq!(run.events.iter().filter(|event| **event == told).count(), 2);
 }
 
 /// **An unpinned signer.** Receipts signed by a key the server never published are refused.

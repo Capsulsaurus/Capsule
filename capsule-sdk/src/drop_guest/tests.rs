@@ -10,6 +10,9 @@ use serde_json::json;
 use super::*;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
+/// A wait a guest was told of, and the code behind it.
+type Told = (Duration, Option<String>);
+
 const LINK: UploadLinkId = UploadLinkId([0xA5; 16]);
 
 fn url(root: &str, gate: &str) -> String {
@@ -283,7 +286,7 @@ async fn a_chunk_waits_as_long_as_an_undeclared_answer_asks() {
 #[tokio::test]
 async fn a_wait_over_thirty_seconds_is_announced_with_its_reason() {
     for (asked, announced) in [("30", None), ("31", Some(31)), ("86400", Some(300))] {
-        let told: Arc<Mutex<Vec<(Duration, Option<String>)>>> = Arc::default();
+        let told: Arc<Mutex<Vec<Told>>> = Arc::default();
         let sink = told.clone();
         let (_, outcome, waits) = send_announcing(
             b"a photo",

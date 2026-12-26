@@ -15,6 +15,7 @@
 //! disk) — lives in that crate's `tests/sdk_client.rs`, which dev-depends on
 //! `capsule-sdk`.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -2258,6 +2259,87 @@ async fn a_finalization_that_failed_for_now_is_tried_again() {
         assert!(matches!(outcome, UploadOutcome::Completed { .. }), "{code}");
         assert_eq!(creates.load(Ordering::SeqCst), 2, "{code}: re-created once");
     }
+}
+
+/// **No wait is silent.** A server with a full disk puts off the create, a chunk, a `HEAD` and the
+/// finalization, then has room again. Each wait is published once as it begins, with the answer
+/// behind it, and the blob lands.
+#[tokio::test(start_paused = true)]
+async fn every_wait_for_the_server_is_published_once() {
+    let full = |retry_after: &str| {
+        MockResponse::api_error(
+            507,
+            "Insufficient Storage",
+            error_codes::UPLOAD_STORAGE_FULL,
+            "no space left",
+        )
+        .header("Retry-After", retry_after)
+    };
+    let seen: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+    let server = MockServer::start(move |req: &MockRequest| {
+        let nth = {
+            let mut seen = seen.lock().unwrap();
+            let count = seen.entry(req.method.clone()).or_default();
+            *count += 1;
+            *count
+        };
+        match (req.method.as_str(), nth) {
+            ("POST", 1) => full("45"),
+            ("POST", _) => created("sess-full", CHUNK_SIZE_256KB),
+            ("PATCH", 1) => full("300"),
+            ("PATCH", _) => MockResponse::new(204, "No Content")
+                .header("X-Capsule-Offset", "8192")
+                .header("X-Capsule-Upload-Status", "waiting_for_processing"),
+            ("HEAD", 1) => MockResponse::new(503, "Busy").header("Retry-After", "2"),
+            ("HEAD", 2) => MockResponse::new(200, "OK")
+                .header("X-Capsule-Offset", "0")
+                .header("X-Capsule-Content-Length", "8192")
+                .header("X-Capsule-Upload-Status", "uploading"),
+            ("HEAD", 3) => {
+                head_at_size("failed_processing", Some(error_codes::UPLOAD_STORAGE_FULL))
+            }
+            ("HEAD", _) => head_at_size("completed", None),
+            other => panic!("unexpected {other:?}"),
+        }
+    })
+    .await;
+    let events = TransferEvents::channel(256);
+    let mut subscriber = events.subscribe().unwrap();
+
+    let request = request(8192);
+    let outcome = server
+        .client()
+        .with_events(events)
+        .upload(&request, &vec![2u8; 8192])
+        .await
+        .expect("the server has room again");
+    assert!(matches!(outcome, UploadOutcome::Completed { .. }));
+
+    let mut waits = Vec::new();
+    while let Ok(event) = subscriber.try_recv() {
+        if let TransferEvent::ServerWaiting {
+            blob,
+            status,
+            code,
+            wait_ms,
+        } = event
+        {
+            assert_eq!(blob.as_ref(), Some(&request.hash));
+            waits.push((status, code, wait_ms));
+        }
+    }
+    let code = Some(error_codes::UPLOAD_STORAGE_FULL.to_owned());
+    assert_eq!(
+        waits[..3],
+        [
+            (507, code.clone(), 45_000),
+            (507, code.clone(), 300_000),
+            (503, None, 2_000),
+        ]
+    );
+    // The finalization names no wait, so the client's own backoff sets it.
+    assert_eq!(waits.len(), 4, "{waits:?}");
+    assert_eq!((waits[3].0, &waits[3].1), (200, &code));
 }
 
 /// A server that never recovers ends the transfer with its own code, inside the budget.

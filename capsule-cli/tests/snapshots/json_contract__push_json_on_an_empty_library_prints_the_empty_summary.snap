@@ -24,6 +24,7 @@ status: 0
   "receipts": 0,
   "rotated_albums": 0,
   "schema": 1,
+  "server_waits": [],
   "trashed_assets": 0,
   "uploaded_blobs": 0,
   "verified_assets": 0,

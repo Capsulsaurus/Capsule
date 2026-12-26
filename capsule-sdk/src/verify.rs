@@ -47,6 +47,7 @@ use uuid::Uuid;
 use crate::auth::AuthError;
 use crate::client::absent_unless;
 use crate::client::wire::{Caller, Failed, Screening, Wire, root_of};
+use crate::events::{TransferEvent, TransferEvents, millis};
 use crate::net::{LaneRetries, RetryClass, RetryDecision, RetryVerdict};
 use crate::rest;
 use crate::rest::types::{
@@ -271,6 +272,8 @@ pub struct StorageVerifyClient {
     /// answered, so a server that is down costs a run of many assets one patience and not one each.
     lane: LaneRetries,
     pause: Pause,
+    /// Where each wait for the server is published.
+    events: TransferEvents,
 }
 
 /// Waits between two requests.
@@ -284,6 +287,8 @@ const CUSTODY_RETRIES: u32 = 16;
 /// asked for.
 fn retry_of(failed: &Failed) -> (RetryVerdict, Option<Duration>) {
     match failed {
+        // The server says it does not know the question, so it will not know it later either.
+        Failed::Refused(refusal) if refusal.status == 501 => (RetryVerdict::Terminal, None),
         Failed::Refused(refusal) => (
             RetryVerdict::of_status(refusal.status, false),
             refusal.retry_after().map(Duration::from_secs),
@@ -304,7 +309,16 @@ impl StorageVerifyClient {
             transport,
             lane: LaneRetries::new(CUSTODY_RETRIES),
             pause: Arc::new(|wait| Box::pin(tokio::time::sleep(wait))),
+            events: TransferEvents::disabled(),
         }
+    }
+
+    /// Publish each wait a custody check takes because the server asked for one
+    /// ([`TransferEvent::ServerWaiting`]) to `events`.
+    #[must_use]
+    pub fn with_events(mut self, events: TransferEvents) -> Self {
+        self.events = events;
+        self
     }
 
     /// Hand each wait to `waited` instead of taking it.
@@ -352,6 +366,14 @@ impl StorageVerifyClient {
                 ?after,
                 "custody: the server did not answer the check; asking again"
             );
+            if let VerifyError::Status { status, code } = &error {
+                self.events.emit(|| TransferEvent::ServerWaiting {
+                    blob: None,
+                    status: *status,
+                    code: code.clone(),
+                    wait_ms: millis(after),
+                });
+            }
             (self.pause)(after).await;
         }
     }

@@ -1740,9 +1740,8 @@ impl UploadClient {
                     return Ok(outcome);
                 }
                 Err(asked) => {
-                    let wait = recovery.server_wait(asked, "session create")?;
-                    tracing::debug!(?wait, "waiting as the server asked, then creating again");
-                    self.sleeper.sleep(wait).await;
+                    self.wait_out(&request.hash, asked, "session create", recovery)
+                        .await?;
                 }
             }
         }
@@ -1753,6 +1752,7 @@ impl UploadClient {
     async fn head_waiting(
         &self,
         session_id: &str,
+        blob: &str,
         recovery: &mut Recovery<'_>,
     ) -> Result<Option<HeadInfo>, UploadError> {
         loop {
@@ -1767,12 +1767,52 @@ impl UploadClient {
                     return Ok(info);
                 }
                 Err(asked) => {
-                    let wait = recovery.server_wait(asked, "progress query")?;
-                    tracing::debug!(?wait, "waiting as the server asked, then asking HEAD again");
-                    self.sleeper.sleep(wait).await;
+                    self.wait_out(blob, asked, "progress query", recovery)
+                        .await?;
                 }
             }
         }
+    }
+
+    /// Charge the wait an answer about `blob` asks for, publish it and take it.
+    async fn wait_out(
+        &self,
+        blob: &str,
+        asked: WaitAsked,
+        action: &str,
+        recovery: &mut Recovery<'_>,
+    ) -> Result<(), UploadError> {
+        let wait = self.charge_wait(blob, asked, action, recovery)?;
+        self.sleeper.sleep(wait).await;
+        Ok(())
+    }
+
+    /// Charge the wait an answer about `blob` asks for and publish it: every wait for the server
+    /// goes through here, so none is silent.
+    fn charge_wait(
+        &self,
+        blob: &str,
+        asked: WaitAsked,
+        action: &str,
+        recovery: &mut Recovery<'_>,
+    ) -> Result<Duration, UploadError> {
+        let (status, code) = (asked.status, asked.code.clone());
+        let wait = recovery.server_wait(asked, action)?;
+        tracing::info!(
+            blob,
+            action,
+            status,
+            ?code,
+            ?wait,
+            "waiting for the server, then asking again"
+        );
+        self.events.emit(|| TransferEvent::ServerWaiting {
+            blob: Some(blob.to_owned()),
+            status,
+            code,
+            wait_ms: millis(wait),
+        });
+        Ok(wait)
     }
 
     /// Cancel a session (`DELETE /upload/{id}`). Idempotent for the caller: a
@@ -2043,7 +2083,10 @@ impl UploadClient {
         // The session predates this transfer, so any byte of the blob may already have been
         // sent: every read is a re-send, from a source that must affirm it is unchanged.
         recovery.sent = CommittedSet::prefix(request.size);
-        if let Some(info) = self.head_waiting(session_id, &mut recovery).await? {
+        if let Some(info) = self
+            .head_waiting(session_id, &request.hash, &mut recovery)
+            .await?
+        {
             let mut strategy = AdaptiveChunkSizeStrategy::for_file_size(request.size);
             if let Some(chunk) = info.advice.chunk(Duration::ZERO) {
                 strategy = strategy.seeded_from_suggested(chunk);
@@ -2115,7 +2158,12 @@ impl UploadClient {
                 size,
             });
             match self
-                .settle(&session_id, size, cursor.state.as_deref(), recovery)
+                .settle(
+                    &session_id,
+                    (&request.hash, size),
+                    cursor.state.as_deref(),
+                    recovery,
+                )
                 .await?
             {
                 Settled::Done(outcome) => return Ok(outcome),
@@ -2139,12 +2187,14 @@ impl UploadClient {
                     }
                 }
                 Settled::FailedForNow(refusal) => {
-                    let wait = recovery.server_wait(
+                    tracing::warn!(%session_id, "the server failed the session for now; waiting, then sending the blob again");
+                    self.wait_out(
+                        &request.hash,
                         refusal,
                         "re-create after a finalization that failed for now",
-                    )?;
-                    tracing::warn!(%session_id, ?wait, "the server failed the session for now; waiting, then sending the blob again");
-                    self.sleeper.sleep(wait).await;
+                        recovery,
+                    )
+                    .await?;
                     cursor.step.cause(0, size);
                     cursor.step.recreate = true;
                     if let StepTaken::Merged(asset_ref) = self
@@ -2551,7 +2601,9 @@ impl UploadClient {
                 // One wait per step: the ranges refused alongside this one are waited out by
                 // the same wait, so P ranges refused together charge the budgets once.
                 let wait = match cursor.step.wait {
-                    None => recovery.server_wait(asked, "server-requested wait")?,
+                    None => {
+                        self.charge_wait(&request.hash, asked, "server-requested wait", recovery)?
+                    }
                     Some(_) => asked.after.unwrap_or_default().min(MAX_SERVER_BACKOFF),
                 };
                 cursor.step.cause(offset, len);
@@ -2607,7 +2659,10 @@ impl UploadClient {
             self.sleeper.sleep(wait).await;
         }
         if step.head && !step.recreate {
-            match self.head_waiting(&cursor.session_id, recovery).await? {
+            match self
+                .head_waiting(&cursor.session_id, &request.hash, recovery)
+                .await?
+            {
                 Some(info) => {
                     let held = info
                         .committed
@@ -2692,7 +2747,7 @@ impl UploadClient {
     async fn settle(
         &self,
         session_id: &str,
-        size: u64,
+        (blob, size): (&str, u64),
         state: Option<&str>,
         recovery: &mut Recovery<'_>,
     ) -> Result<Settled, UploadError> {
@@ -2709,7 +2764,7 @@ impl UploadClient {
         let mut finalizing = matches!(state, Some(STATUS_WAITING | STATUS_FAILED));
         loop {
             polls += 1;
-            let Some(info) = self.head_waiting(session_id, recovery).await? else {
+            let Some(info) = self.head_waiting(session_id, blob, recovery).await? else {
                 if !finalizing {
                     tracing::info!(%session_id, polls, "the session went away before it finalized; re-creating");
                     return Ok(Settled::Lost);

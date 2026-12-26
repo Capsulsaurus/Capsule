@@ -150,6 +150,19 @@ pub enum TransferEvent {
         /// The chunk's length.
         len: u64,
     },
+    /// The server answered that it cannot take a request now, and the transfer waits before it
+    /// asks again: a create, a `HEAD`, a chunk, a finalization that failed for now, or a custody
+    /// check. Published once for each wait, as it begins. Ranges refused together share one wait.
+    ServerWaiting {
+        /// The blob's content address; `None` for a custody check, which is about an asset.
+        blob: Option<String>,
+        /// The HTTP status of the answer; `200` for a finalization `HEAD` reported as failed.
+        status: u16,
+        /// The answer's stable `error.*` code, when it had one.
+        code: Option<String>,
+        /// The wait, in milliseconds.
+        wait_ms: u64,
+    },
     /// Every declared byte reached the server; it is finalizing the blob.
     Finalize {
         /// The blob's content address.

@@ -3862,6 +3862,7 @@ async fn push_workspace(
     let run = || remote::PushRun {
         assets: only.clone(),
         delegated: delegated.clone(),
+        tell: Some(server_wait::on_stderr),
         ..remote::PushRun::default()
     };
 

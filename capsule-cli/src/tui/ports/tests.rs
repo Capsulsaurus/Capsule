@@ -600,6 +600,9 @@ async fn local_import_reports_a_library_that_does_not_open() {
     );
 }
 
+/// The server the relayed runs push to.
+const SERVER: &str = "https://photos.example.org";
+
 /// The relay passes the custody steps on in order, drops chunk traffic, and ends once the run
 /// is done — though the shared channel stays open — with everything the run published passed
 /// on first.
@@ -609,6 +612,7 @@ async fn the_relay_passes_only_custody_steps_and_ends_with_the_run() {
     let channel = ProgressChannel::new();
     let (run_done, done) = oneshot::channel();
     let relay = tokio::spawn(forward_custody_events(
+        SERVER,
         events.subscribe().expect("a channel handle"),
         channel.sender(),
         done,
@@ -643,6 +647,39 @@ async fn the_relay_passes_only_custody_steps_and_ends_with_the_run() {
     );
 }
 
+/// A wait for the server reaches the push screen as one sentence, and is taken back when it ends.
+#[tokio::test(start_paused = true)]
+async fn the_relay_tells_of_a_wait_for_the_server_and_of_its_end() {
+    let events = TransferEvents::default_channel();
+    let channel = ProgressChannel::new();
+    let (_run_done, done) = oneshot::channel();
+    tokio::spawn(forward_custody_events(
+        SERVER,
+        events.subscribe().expect("a channel handle"),
+        channel.sender(),
+        done,
+    ));
+    let began = tokio::time::Instant::now();
+    for blob in ["aa", "bb"] {
+        events.emit(|| TransferEvent::ServerWaiting {
+            blob: Some(blob.to_owned()),
+            status: 503,
+            code: None,
+            wait_ms: 60_000,
+        });
+    }
+    let told = channel.next_batch().await;
+    let [PushProgress::ServerWait(Some(line))] = &told[..] else {
+        panic!("one sentence for both: {told:?}");
+    };
+    assert!(
+        line.starts_with(&format!("Waiting for {SERVER} until ")),
+        "{line}"
+    );
+    assert_eq!(channel.next_batch().await, [PushProgress::ServerWait(None)]);
+    assert_eq!(began.elapsed().as_secs(), 60);
+}
+
 /// A run that ends without saying so (its port panicked) still ends the relay, and a channel
 /// that closes ends it too.
 #[tokio::test]
@@ -651,6 +688,7 @@ async fn the_relay_ends_when_the_run_is_gone_or_the_channel_closes() {
     let channel = ProgressChannel::new();
     let (run_done, done) = oneshot::channel::<()>();
     let relay = tokio::spawn(forward_custody_events(
+        SERVER,
         events.subscribe().expect("a channel handle"),
         channel.sender(),
         done,
@@ -660,6 +698,7 @@ async fn the_relay_ends_when_the_run_is_gone_or_the_channel_closes() {
 
     let (_run_done, done) = oneshot::channel::<()>();
     let relay = tokio::spawn(forward_custody_events(
+        SERVER,
         events.subscribe().expect("a channel handle"),
         channel.sender(),
         done,
@@ -686,7 +725,7 @@ async fn the_relay_says_how_many_events_it_missed() {
     let channel = ProgressChannel::new();
     let (run_done, done) = oneshot::channel();
     run_done.send(()).expect("the receiver is held");
-    forward_custody_events(subscriber, channel.sender(), done).await;
+    forward_custody_events(SERVER, subscriber, channel.sender(), done).await;
     assert_eq!(
         channel.next_batch().await,
         vec![

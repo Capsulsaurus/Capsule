@@ -65,6 +65,7 @@ use capsule_library::import::UploadPolicy;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::Session;
 use capsule_sdk::directory::DirectoryClient;
+use capsule_sdk::events::TransferEvents;
 use capsule_sdk::net::{
     ConnectionClass, RetryClass, RetryDecision, RetryEngine, Sleeper, TokioSleeper,
 };
@@ -92,6 +93,7 @@ use uuid::Uuid;
 
 use crate::peering_state::DbDirectoryVersions;
 use crate::remote::{self, RemoteConfig, RemoteError};
+use crate::server_wait;
 use crate::session::SessionStore;
 
 pub mod discover;
@@ -1454,16 +1456,19 @@ async fn accept_with(
     }
 
     let hand_offs = HandOffClient::new(session.clone(), &remote.auth_endpoint);
+    let events = TransferEvents::default_channel();
     let upload = UploadClient::new(UploadTransport::with_session(
         session.clone(),
         &remote.upload_endpoint,
     ))
-    .with_connection_class(options.connection);
+    .with_connection_class(options.connection)
+    .with_events(events.clone());
     let scheduler = StagedScheduler::new(options.policy, options.connection);
     let verify = StorageVerifyClient::new(VerifyTransport::with_session(
         session,
         format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    ));
+    ))
+    .with_events(events.clone());
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, keys);
     let leg = CourierLeg {
@@ -1479,7 +1484,14 @@ async fn accept_with(
 
     let addresses = inbox.addresses().map_err(state_error("list the inbox"))?;
     for address in addresses {
-        summary.uploads.push(leg.run(&address).await);
+        let (uploaded, _) = server_wait::watch(
+            &remote.upload_endpoint,
+            &events,
+            Some(server_wait::on_stderr),
+            Box::pin(leg.run(&address)),
+        )
+        .await;
+        summary.uploads.push(uploaded);
     }
     tracing::info!(
         accepted = summary.accepted.len(),
@@ -2441,10 +2453,12 @@ async fn status_with(
 
     // The origin's own custody check of its own hashes, with its own session: nothing the
     // delegate relays is consulted.
+    let events = TransferEvents::default_channel();
     let verify = StorageVerifyClient::new(VerifyTransport::with_session(
         session.clone(),
         format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    ));
+    ))
+    .with_events(events.clone());
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, keys);
     let pending: Vec<HeldRelease> = ledger
@@ -2467,7 +2481,13 @@ async fn status_with(
                 )
             })
             .collect();
-        let verifier = coordinator.resolve_custody(&batch).await;
+        let (verifier, _) = server_wait::watch(
+            &remote.sync_endpoint,
+            &events,
+            Some(server_wait::on_stderr),
+            coordinator.resolve_custody(&batch),
+        )
+        .await;
         for (release, (accepted, read_back)) in batch.iter().zip(local) {
             let asset_id = release.asset_id;
             match ledger.release(asset_id, &verifier, accepted, read_back)? {

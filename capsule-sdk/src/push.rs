@@ -1291,8 +1291,9 @@ pub async fn verify_custody(
     .await
 }
 
-/// [`verify_custody`], publishing the verdict ([`TransferEvent::Verify`]) and each verified
-/// receipt ([`TransferEvent::Receipt`]) to `events`.
+/// [`verify_custody`], publishing the verdict ([`TransferEvent::Verify`]), each verified receipt
+/// ([`TransferEvent::Receipt`]) and each wait for the server ([`TransferEvent::ServerWaiting`]) to
+/// `events`.
 #[instrument(skip_all, fields(asset_id = %bundle.asset_id, blobs = report.custody_hashes.len()))]
 pub async fn verify_custody_with_events(
     client: &StorageVerifyClient,
@@ -1302,6 +1303,7 @@ pub async fn verify_custody_with_events(
     now_unix: i64,
     events: &TransferEvents,
 ) -> Result<VerifiedCustody, PushError> {
+    let client = client.clone().with_events(events.clone());
     let asset_id = bundle.asset_id.to_string();
     let blobs = bundle_blobs(bundle);
     let mut declared = Vec::with_capacity(report.custody_hashes.len());

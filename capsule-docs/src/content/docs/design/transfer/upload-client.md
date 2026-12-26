@@ -83,6 +83,8 @@ R8. A courier answered `error.upload.handoff_closed` stops, and keeps its copy u
 
 R9. An original refused with `error.upload.nonce_reused` fails, and the client does not seal it again. Nothing is lost: the server keeps the version it had, and the refused one stays on the device that made it. A writer draws again over every prefix its asset has used (:rule[design/cryptography/encryption#Q2]), so this answer means a broken random source or a faulty client, and sealing again with either could repeat it. The person keeps the device's copy and reports the fault, because each later push gets the same answer.
 
+R10. No wait for a server is silent, because a transfer that waits five minutes for a full disk looks like one that hangs. Each wait an answer asks for is published as it begins, with the status, the code and its length, a custody check's as well. The command line and the terminal UI name the server, the reason and the time it ends. Time that several transfers wait together is told once, and shorter pauses are told once they add up to five seconds.
+
 :::
 
 ### Source Guards
@@ -188,6 +190,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - :rule[R7]: a session lost to the server's storage is made again and the blob sent whole, and a server that keeps failing ends the transfer. `capsule-sdk/src/upload/tests.rs::a_session_lost_to_a_storage_failure_is_recreated_and_sent_again`, `capsule-sdk/src/upload/tests.rs::a_server_that_keeps_failing_to_store_ends_the_transfer`.
 - :rule[R8]: a courier whose hand-off is closed sends nothing more and keeps its copy. `capsule-sdk/src/peering/delegation/tests.rs::an_upload_the_server_closed_is_told_from_one_it_refused`, `capsule-e2e/tests/case_15_upload_delegation.rs::e2e_case_15_handing_off_again_withdraws_the_first_hand_off`.
 - :rule[R9]: a refused nonce is sent once, fails with its code and is offered to nobody for sealing again. `capsule-sdk/src/push/tests.rs::a_refused_nonce_fails_the_blob_and_is_not_sealed_again`, `capsule-server/tests/replace.rs::a_replace_that_reuses_a_nonce_prefix_is_refused`.
+- :rule[R10]: a create, a chunk, a `HEAD`, a finalization and a custody check that wait are each published once, and a push tells the person once which server, why and until when. `capsule-sdk/src/upload/tests.rs::every_wait_for_the_server_is_published_once`, `capsule-sdk/src/push/tests.rs::custody_a_busy_server_puts_off_is_confirmed_in_the_same_run`, `capsule-cli/src/remote/tests.rs::a_push_a_full_server_holds_up_says_so_and_goes_on`, `capsule-cli/src/server_wait/tests.rs::transfers_that_wait_together_give_one_line`, `capsule-cli/src/server_wait/tests.rs::short_waits_are_told_once_they_add_up`, `capsule-cli/src/tui/ports/tests.rs::the_relay_tells_of_a_wait_for_the_server_and_of_its_end`.
 - :rule[G1]: a file that changes between windows or under a window ends the blob and cancels its session. `capsule-sdk/src/upload/tests.rs::a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_session`, `capsule-sdk/src/push/tests.rs::a_push_whose_original_changes_mid_upload_ends_as_a_source_change`.
 - :rule[G2]: a chunk whose tag is not the recorded one refuses its read. `capsule-sdk/src/push/tests.rs::an_originals_changed_chunk_refuses_its_read_as_a_source_change`.
 - :rule[G3]: a range is sent again from an unchanged source, and never from one that changed or cannot say. `capsule-sdk/src/upload/tests.rs::a_lost_answer_re_sends_from_a_source_that_affirms_it_is_unchanged`, `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_that_cannot_affirm_its_identity_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
@@ -215,5 +218,4 @@ The lanes are tested in one process against mock servers. No test pushes several
 
 ## Gaps
 
-Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), and a wait that
-says nothing to the person [#1855](https://github.com/Capsulsaurus/Capsule/issues/1855).
+Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

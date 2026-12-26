@@ -1153,16 +1153,18 @@ async fn a_custody_check_the_server_could_not_answer_is_asked_again() {
 /// V9: a refusal that a later request cannot change is asked once and keeps the bytes.
 #[tokio::test]
 async fn a_custody_check_refused_for_good_is_asked_once() {
-    let (key, receipt) = signed_receipt();
-    let refused = MockResponse::json(403, "Forbidden", "{}");
-    let (server, asked) = faltering_server(vec![refused; 9], receipt).await;
-    let (decision, waits) = resolved(&server, key, 1).await;
-    assert_eq!(
-        decision,
-        ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
-    );
-    assert!(waits.is_empty(), "{waits:?}");
-    assert!(asked.lock().unwrap().values().all(|asked| *asked == 1));
+    for (status, reason) in [(403, "Forbidden"), (501, "Not Implemented")] {
+        let (key, receipt) = signed_receipt();
+        let refused = MockResponse::json(status, reason, "{}");
+        let (server, asked) = faltering_server(vec![refused; 9], receipt).await;
+        let (decision, waits) = resolved(&server, key, 1).await;
+        assert_eq!(
+            decision,
+            ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
+        );
+        assert!(waits.is_empty(), "{status}: {waits:?}");
+        assert!(asked.lock().unwrap().values().all(|asked| *asked == 1));
+    }
 }
 
 /// V9 and V6: a server that stays down keeps the bytes, and costs a run of many assets one bounded

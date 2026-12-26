@@ -19,6 +19,7 @@ use capsule_library::import::{
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
 use capsule_library::lifecycle::{LifecycleError, StreamedImport, Workspace};
 use capsule_sdk::auth::Session;
+use capsule_sdk::events::TransferEvents;
 use capsule_sdk::verify::{CustodyVerifier, HeldRelease, ReleaseCoordinator};
 use serde::Serialize;
 use thiserror::Error;
@@ -30,6 +31,7 @@ use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
 };
+use crate::server_wait;
 use crate::session::SessionStore;
 
 /// Free space a streaming import leaves alone, beyond the file in flight: its derivatives, its
@@ -285,6 +287,8 @@ struct ServerLink<'a> {
     session: Session,
     options: PushOptions,
     coordinator: ReleaseCoordinator,
+    /// Where the custody checks publish their waits.
+    events: TransferEvents,
     custody: RefCell<Option<CustodyVerifier>>,
 }
 
@@ -304,6 +308,7 @@ impl AssetUploader for ServerLink<'_> {
             };
             let run = PushRun {
                 assets: Some(vec![imported.asset_id]),
+                tell: Some(server_wait::on_stderr),
                 ..PushRun::default()
             };
             let pushed =
@@ -340,8 +345,14 @@ impl ServerLink<'_> {
         self.custody.replace(None);
         if let Some(asset) = workspace.asset(asset_id) {
             let held = [HeldRelease::for_head(asset)];
-            self.custody
-                .replace(Some(self.coordinator.resolve_custody(&held).await));
+            let (custody, _) = server_wait::watch(
+                &self.remote.sync_endpoint,
+                &self.events,
+                Some(server_wait::on_stderr),
+                self.coordinator.resolve_custody(&held),
+            )
+            .await;
+            self.custody.replace(Some(custody));
         }
     }
 
@@ -440,14 +451,18 @@ async fn stream_with(
     run: &StreamRun<'_>,
     on_event: impl Fn(StreamingEvent),
 ) -> Result<StreamImportReport, StreamImportError> {
-    let verify = remote::storage_verify_client(remote, session.clone());
+    let events = TransferEvents::default_channel();
+    let verify = remote::storage_verify_client(remote, session.clone()).with_events(events.clone());
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let left_over = remote::push_with(
         remote,
         workspace,
         session.clone(),
         run.options,
-        PushRun::default(),
+        PushRun {
+            tell: Some(server_wait::on_stderr),
+            ..PushRun::default()
+        },
     )
     .await?;
     tracing::info!(
@@ -464,6 +479,7 @@ async fn stream_with(
         session: session.clone(),
         options: run.options,
         coordinator: ReleaseCoordinator::new(verify, keys),
+        events,
         custody: RefCell::new(None),
     };
     // First, because they take up the room this run needs.
