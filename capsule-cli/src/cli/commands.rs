@@ -587,7 +587,8 @@ pub(crate) enum SyncCommands {
     /// claims to be from a newer version of Capsule and that no version reads. Local only: what
     /// verified is never dropped, and an entry the server serves again is held again. While an entry
     /// from a newer version is held, its photo cannot be edited or purged here. Dropping the last
-    /// one allows both again
+    /// one allows both again, unless the library itself holds files of the photo from a newer
+    /// version
     Forget {
         /// The asset the entry is of, as `capsule sync` and `capsule list` print it
         #[arg(value_name = "ASSET")]

@@ -7372,7 +7372,7 @@
       "name": "sync",
       "subcommands": [
         {
-          "about": "Drop an entry of the feed that is held because nothing can verify it, such as one that claims to be from a newer version of Capsule and that no version reads. Local only: what verified is never dropped, and an entry the server serves again is held again. While an entry from a newer version is held, its photo cannot be edited or purged here. Dropping the last one allows both again",
+          "about": "Drop an entry of the feed that is held because nothing can verify it, such as one that claims to be from a newer version of Capsule and that no version reads. Local only: what verified is never dropped, and an entry the server serves again is held again. While an entry from a newer version is held, its photo cannot be edited or purged here. Dropping the last one allows both again, unless the library itself holds files of the photo from a newer version",
           "args": [
             {
               "help": "The asset the entry is of, as `capsule sync` and `capsule list` print it",
