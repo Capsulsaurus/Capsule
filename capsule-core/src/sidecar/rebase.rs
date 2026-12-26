@@ -78,6 +78,49 @@ impl Fork {
             accepted.set(write.value, again);
         }
     }
+
+    /// As [`join_latest`](Self::join_latest), for the rating of an entry that follows another. One
+    /// side took a rating from the source (written by `link`) while the other had the user's own
+    /// written on the entry. As in [`SidecarV1::take_from`] the higher stands and is the user's, or
+    /// the entry would follow the source below what they wrote. Where the user's side had taken
+    /// everything the other did (`saw_all`), they wrote it knowing the source's, and it stands.
+    fn join_rating(
+        &self,
+        accepted: &mut LwwLatest<u8>,
+        mine: &LwwLatest<u8>,
+        link: Option<Uuid>,
+        saw_all: impl Fn(Side) -> bool,
+    ) {
+        let after = |register: &LwwLatest<u8>| {
+            let write = register.current.clone();
+            write.filter(|write| write.depth > self.shared)
+        };
+        let (user, taken, side) = match (after(accepted), after(mine)) {
+            (Some(theirs), Some(own)) if Some(own.by) == link && Some(theirs.by) != link => {
+                (theirs, own, Side::Accepted)
+            }
+            (Some(theirs), Some(own)) if Some(theirs.by) == link && Some(own.by) != link => {
+                (own, theirs, Side::Mine)
+            }
+            _ => return self.join_latest(accepted, mine),
+        };
+        let value = if saw_all(side) {
+            user.value
+        } else {
+            user.value.max(taken.value)
+        };
+        accepted.unknown.merge(&mine.unknown);
+        if side == Side::Mine || value != user.value {
+            accepted.set(value, Stamp::new(self.next(), user.ts, user.by));
+        }
+    }
+}
+
+/// One of the two histories of a [`Fork`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Accepted,
+    Mine,
 }
 
 impl SidecarV1 {
@@ -96,7 +139,20 @@ impl SidecarV1 {
             &mine.capture_timestamp_user,
         );
         fork.join(&mut out.caption, &mine.caption);
-        fork.join_latest(&mut out.rating, &mine.rating);
+        let (theirs, own) = (&self.copied_from, &mine.copied_from);
+        let taken = theirs.as_ref().zip(own.as_ref());
+        let taken = taken.filter(|(theirs, own)| theirs.link == own.link);
+        fork.join_rating(
+            &mut out.rating,
+            &mine.rating,
+            taken.map(|(theirs, _)| theirs.link),
+            |side| {
+                taken.is_some_and(|(theirs, own)| match side {
+                    Side::Accepted => own.taken.is_subset(&theirs.taken),
+                    Side::Mine => theirs.taken.is_subset(&own.taken),
+                })
+            },
+        );
         fork.join(&mut out.stack_membership, &mine.stack_membership);
         fork.join(&mut out.cull, &mine.cull);
         fork.join(&mut out.hidden, &mine.hidden);

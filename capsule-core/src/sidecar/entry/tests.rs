@@ -148,3 +148,89 @@ fn a_taken_value_never_ends_on_top_of_the_entrys_own() {
         assert_eq!(again, apart);
     }
 }
+
+/// Rate `source`, one record later than its last.
+fn rate(source: &mut SidecarV1, stars: u8) {
+    let depth = source.rating.deepest() + 1;
+    source.rating.set(stars, at(depth, THERE));
+}
+
+/// Of the user's rating and the source's the higher stands, and what the source raises it to stays
+/// when the source goes down again: there is no log to find the user's own in.
+#[test]
+fn a_later_rating_of_the_source_never_takes_the_entrys_own_down() {
+    let mut source = source();
+    let mut entry = source.copied_to(ENTRY);
+    entry.rating.set(3, at(2, HERE));
+    let before = entry.clone();
+
+    rate(&mut source, 5);
+    assert!(entry.take_from(&source, 3));
+    assert_eq!(entry.rating.get(), Some(&5));
+    rate(&mut source, 1);
+    entry.take_from(&source, 4);
+    assert_eq!(entry.rating.get(), Some(&5));
+
+    // A device that only ever saw the source's last rating.
+    let mut late = before;
+    late.take_from(&source, 3);
+    assert_eq!(late.rating.get(), Some(&3));
+
+    // What the user writes after that is still the last word.
+    entry.rating.set(2, at(5, HERE));
+    assert!(!entry.take_from(&source, 6));
+    assert_eq!(entry.rating.get(), Some(&2));
+}
+
+/// The user rates the entry while another device takes the source's rating. Whichever record is
+/// accepted first and however the two writes sort, the higher stands, and as the user's own.
+#[test]
+fn a_rating_taken_apart_from_the_entrys_own_does_not_replace_it() {
+    let fork = Fork {
+        shared: 1,
+        accepted: 2,
+        device: HERE,
+    };
+    for user in [Uuid::nil(), HERE, Uuid::max()] {
+        for (own, stands) in [(3, 5), (5, 5)] {
+            let mut source = source();
+            let entry = source.copied_to(ENTRY);
+            let mut rated = entry.clone();
+            rated.rating.set(own, at(2, user));
+            rate(&mut source, 5);
+            let mut took = entry.clone();
+            assert!(took.take_from(&source, 2));
+            rate(&mut source, 1);
+
+            for (accepted, mine) in [(&rated, &took), (&took, &rated)] {
+                let mut merged = accepted.with_unaccepted(mine, fork);
+                assert_eq!(merged.rating.get(), Some(&stands), "{user}: {own}");
+                assert!(merged.deepest_write() <= fork.next());
+                merged.take_from(&source, fork.next() + 1);
+                assert_eq!(merged.rating.get(), Some(&stands), "{user}: {own}");
+            }
+        }
+    }
+}
+
+/// A user who lowers the rating the entry took knew it, so the same rating taken apart on another
+/// device does not come back over theirs.
+#[test]
+fn a_rating_lowered_after_the_source_was_taken_stands() {
+    let mut source = source();
+    let entry = source.copied_to(ENTRY);
+    rate(&mut source, 5);
+    let mut took = entry.clone();
+    assert!(took.take_from(&source, 2));
+    let mut lowered = took.clone();
+    lowered.rating.set(2, at(3, THERE));
+    let fork = |accepted| Fork {
+        shared: 1,
+        accepted,
+        device: HERE,
+    };
+    let merged = lowered.with_unaccepted(&took, fork(3));
+    assert_eq!(merged.rating.get(), Some(&2));
+    let merged = took.with_unaccepted(&lowered, fork(2));
+    assert_eq!(merged.rating.get(), Some(&2));
+}

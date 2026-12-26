@@ -11,7 +11,8 @@
 //!   stands, and a removal there finds what it removes and nothing else.
 //! - **Registers** go under a stamp whose device is the link. A value that still has it was never
 //!   changed on the entry, and follows the source. For one that was changed, `taken` says which of
-//!   the source's values the entry has had.
+//!   the source's values the entry has had. A rating keeps no log to find the user's own in, so one
+//!   the source raises keeps the user's stamp: it stands as if they had given it.
 //!
 //! Everything taken is a function of the two states, so devices that take it apart write the same.
 //!
@@ -119,7 +120,8 @@ impl SidecarV1 {
     /// result is unsigned. An entry that was not made from `source` takes nothing.
     ///
     /// A value nobody changed on this entry follows the source. One that was changed here stays,
-    /// and the source's goes to its log; of two ratings, which have none, the higher stands.
+    /// and the source's goes to its log. Of two ratings, which have none, the higher stands, and is
+    /// the entry's own from then on: no later one of the source takes it down again.
     pub fn take_from(&mut self, source: &Self, depth: u64) -> bool {
         if !self.is_copy_of(&source.uuid) {
             return false;
@@ -195,9 +197,13 @@ impl<T: Clone + PartialOrd + Serialize + OpenValue> Register<T> for LwwLatest<T>
         None
     }
 
-    fn offer(&mut self, value: T, _: u64, depth: u64, (link, ts): (Uuid, &str)) {
-        if self.get().is_none_or(|own| value > *own) {
-            self.set(value, Stamp::new(depth, ts, link));
+    fn offer(&mut self, value: T, _: u64, depth: u64, (_, ts): (Uuid, &str)) {
+        // Under the link it would follow the source, down past what the user wrote too.
+        if let Some(own) = &self.current
+            && value > own.value
+        {
+            let by = own.by;
+            self.set(value, Stamp::new(depth, ts, by));
         }
     }
 }
