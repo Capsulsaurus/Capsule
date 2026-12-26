@@ -16,16 +16,19 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::escrow_write::RootEscrow;
+use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{
     DeviceDirectory, HybridSigningKey, HybridVerifyingKey, MasterKey,
 };
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
+use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::recovery_key::RecoveryAnchor;
 use capsule_library::import::UploadPolicy;
 use capsule_library::library::{KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier};
 use capsule_library::lifecycle::{
-    EscrowChange, LifecycleError, ReadBackSource, ResealRefusal, SeenEscrow, Workspace,
+    EscrowChange, LifecycleError, ReadBackSource, ResealRefusal, SeenEscrow, VerifiedHead,
+    Workspace,
 };
 use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
@@ -46,8 +49,8 @@ use capsule_sdk::recovery::{
 };
 use capsule_sdk::staged::{HeldBlobs, StagedScheduler, TierSessionOutcome};
 use capsule_sdk::sync::{
-    Continuity, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState, continuity,
-    descends,
+    ChangeKind, Continuity, FeedEntry, HeldHead, SyncConsumer, SyncCursor, SyncError, SyncPage,
+    SyncState, continuity, descends,
 };
 use capsule_sdk::upload::queue::{LaneWindows, MAX_SESSIONS_WINDOW, ServerKey};
 use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
@@ -65,7 +68,7 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
-use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified, Which};
+use crate::syncstore::{self, Landing, SyncStoreError, SyncedAssetView, Unverified, Which};
 use crate::syncverify::{Claim, Hold, Judge, newer_version};
 use crate::verify::{self, VerifyOptions, VerifySummary};
 
@@ -1860,6 +1863,7 @@ async fn sync_with(
     if library.is_some() && !dry_run {
         judge_again(db, &judge, Which::All).await?;
     }
+    let mut heads = Heads::load(db).await?;
     let mut albums = std::collections::HashSet::new();
     let mut resynced = false;
     // The latest server clock reading among the landed entries: the only instant the retention
@@ -1897,26 +1901,23 @@ async fn sync_with(
         for entry in &page.entries {
             albums.insert(entry.album_id.clone());
         }
-        let (kept, unwalked) = if resyncing {
-            held_against(db, &chains, &page).await?
-        } else {
-            (HashSet::new(), HashMap::new())
-        };
-        summary.held.extend(
-            kept.iter()
-                .map(|asset| String::from_utf8_lossy(asset).into_owned()),
-        );
-        let mut unverified = judge_page(db, &judge, &page, &kept).await?;
-        if dry_run {
-            summary.applied += page.entries.len() - kept.len() - unverified.len();
-            summary.unverified.extend(
-                unverified
-                    .iter()
-                    .map(|(asset, hold)| Unverified::new(asset, hold)),
-            );
-        } else {
-            unverified.extend(unwalked);
-            summary.applied += syncstore::persist_page(db, &page, &kept, &unverified).await?;
+        let landings = judge_page(&judge, &page, resyncing, &mut heads).await;
+        for (entry, landing) in page.entries.iter().zip(&landings) {
+            if landing.kept {
+                summary
+                    .held
+                    .push(String::from_utf8_lossy(&entry.asset_id).into_owned());
+            }
+            if dry_run {
+                summary.applied += usize::from(landing.applies());
+                let unverified = landing.hold.as_ref();
+                summary
+                    .unverified
+                    .extend(unverified.map(|hold| Unverified::new(&entry.asset_id, hold)));
+            }
+        }
+        if !dry_run {
+            summary.applied += syncstore::persist_page(db, &page, &landings).await?;
             server_clock = server_clock.max(syncstore::latest_changed_at(&page));
         }
         summary.pages += 1;
@@ -1945,6 +1946,7 @@ async fn sync_with(
         summary.unverified = syncstore::unverified(db).await?;
     }
     summary.held.sort();
+    summary.held.dedup();
     summary.albums = albums.len();
     summary.resynced = resynced;
     tracing::info!(
@@ -2033,84 +2035,119 @@ async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<()
     Ok(())
 }
 
-/// The entries of `page` that do not verify, with why. One in `kept` is not applied, and a purge
-/// serves no record, so neither is judged.
+/// The heads of the store as a drain moves them on, so that each entry is judged from what the
+/// entries before it left, on its own page too.
+struct Heads {
+    /// What is held of each asset, for a resync to be judged by.
+    held: HashMap<Vec<u8>, HeldHead>,
+    /// The heads that verified.
+    verified: HashMap<Vec<u8>, VerifiedHead>,
+}
+
+impl Heads {
+    async fn load(db: &LocalDb) -> Result<Self, RemoteError> {
+        Ok(Self {
+            held: syncstore::held_heads(db).await?,
+            verified: syncstore::verified_heads(db).await?,
+        })
+    }
+
+    /// Move on past `entry`, as [`syncstore::persist_page`] stores it.
+    fn pass(&mut self, entry: &FeedEntry, landing: &Landing) {
+        let asset = &entry.asset_id;
+        if !landing.applies() {
+            // What was never verified does not stand beside an entry that is held.
+            if landing.hold.is_some() && !self.verified.contains_key(asset) {
+                self.held.remove(asset);
+            }
+            return;
+        }
+        let deleted = entry.kind == ChangeKind::Deleted;
+        if let Ok(record) = ProvenanceRecord::decode(&entry.manifest_cbor) {
+            let hash = hash_bytes(&entry.manifest_cbor);
+            self.held.insert(asset.clone(), HeldHead { hash, deleted });
+            self.verified
+                .insert(asset.clone(), VerifiedHead::of(&record));
+        } else if let Some(held) = self.held.get_mut(asset) {
+            held.deleted = deleted;
+        }
+    }
+}
+
+/// How each entry of `page` lands, in the order the feed serves them. An asset may have several, and
+/// each is judged by itself: what one waits for says nothing about the next. In a resync one that
+/// does not descend from what is held is `kept` out. A purge serves no record, so it is not judged.
 async fn judge_page(
-    db: &LocalDb,
     judge: &Judge<'_>,
     page: &SyncPage,
-    kept: &HashSet<Vec<u8>>,
-) -> Result<HashMap<Vec<u8>, crate::syncverify::Hold>, RemoteError> {
-    let verified = syncstore::verified_heads(db).await?;
-    let mut held = HashMap::new();
+    resyncing: bool,
+    heads: &mut Heads,
+) -> Vec<Landing> {
+    let mut landings = Vec::with_capacity(page.entries.len());
     for entry in &page.entries {
-        if kept.contains(&entry.asset_id) || syncstore::is_bare_purge(entry) {
-            continue;
+        let mut landing = if resyncing {
+            against_the_held(judge, heads.held.get(&entry.asset_id), entry).await
+        } else {
+            Landing::default()
+        };
+        if !landing.kept && !syncstore::is_bare_purge(entry) {
+            let from = heads.verified.get(&entry.asset_id).copied();
+            landing.hold = judge.judge(&Claim::of(entry), from).await.err();
         }
-        let from = verified.get(&entry.asset_id).copied();
-        if let Err(hold) = judge.judge(&Claim::of(entry), from).await {
+        if let Some(hold) = &landing.hold {
             tracing::warn!(
                 asset = %String::from_utf8_lossy(&entry.asset_id),
+                sync_seq = entry.sync_seq,
                 state = hold.state.as_str(),
                 reason = hold.reason,
                 detail = %hold.detail,
                 "sync: an entry did not verify; it is kept and not listed"
             );
-            held.insert(entry.asset_id.clone(), hold);
         }
+        heads.pass(entry, &landing);
+        landings.push(landing);
     }
-    Ok(held)
+    landings
 }
 
-/// The assets of `page`, a page of a resync, whose entry does not stand: it neither is nor
-/// descends from the head this device holds for its asset.
+/// Whether `entry` of a resync stands against `held`, what this device holds for its asset: it is
+/// that head or descends from it.
 ///
 /// An entry that is the held head is applied, which changes nothing but its position and whether
 /// its original is held. One whose record names the held head applies. Any other is applied only
 /// once its chain, walked back through the server's own records, is found to hold the held head.
 ///
-/// One a newer version of Capsule wrote is not among them: this build cannot say what it descends
+/// One a newer version of Capsule wrote is not kept out: this build cannot say what it descends
 /// from. It is judged like any other, which holds it, and what was verified stands beside it.
 ///
-/// The second answer holds those whose chain could not be read, so that nothing says whether they
-/// descend. Each is kept to be judged again, though what is held stands for now.
-async fn held_against(
-    db: &LocalDb,
-    chains: &HttpBlobSource,
-    page: &SyncPage,
-) -> Result<(HashSet<Vec<u8>>, HashMap<Vec<u8>, Hold>), RemoteError> {
-    let heads = syncstore::held_heads(db).await?;
-    let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
-    let mut kept = HashSet::new();
-    let mut unwalked = HashMap::new();
-    for entry in &page.entries {
-        if newer_version(&entry.manifest_cbor).is_some() {
-            continue;
-        }
-        let held = heads.get(&entry.asset_id);
-        match (continuity(held, entry), held) {
-            (Continuity::New | Continuity::Same | Continuity::Extends, _) | (_, None) => {}
-            (Continuity::Unproven, Some(held)) => {
-                let descends = descends(&fetcher, chains, held, entry)
-                    .await
-                    .unwrap_or_else(|error| {
-                        let hold = Hold::unwalked(&error);
-                        unwalked.insert(entry.asset_id.clone(), hold);
-                        false
-                    });
-                if !descends {
-                    tracing::warn!(
-                        asset = %String::from_utf8_lossy(&entry.asset_id),
-                        held = %held.hash.to_hex(),
-                        deleted = held.deleted,
-                        "a resynced entry does not descend from what is held; what is held stands"
-                    );
-                    kept.insert(entry.asset_id.clone());
-                }
-            }
-        }
+/// One whose chain could not be read is kept out and held too: nothing says whether it descends, so
+/// it is judged again, though what is held stands for now.
+async fn against_the_held(
+    judge: &Judge<'_>,
+    held: Option<&HeldHead>,
+    entry: &FeedEntry,
+) -> Landing {
+    let applies = Landing::default();
+    let Some(held) = held else {
+        return applies;
+    };
+    if newer_version(&entry.manifest_cbor).is_some()
+        || continuity(Some(held), entry) != Continuity::Unproven
+    {
+        return applies;
     }
-    Ok((kept, unwalked))
+    let hold = match descends(judge.fetcher, judge.chains, held, entry).await {
+        Ok(true) => return applies,
+        Ok(false) => None,
+        Err(error) => Some(Hold::unwalked(&error)),
+    };
+    tracing::warn!(
+        asset = %String::from_utf8_lossy(&entry.asset_id),
+        held = %held.hash.to_hex(),
+        deleted = held.deleted,
+        "a resynced entry does not descend from what is held; what is held stands"
+    );
+    Landing { kept: true, hold }
 }
 
 // ─── Push ────────────────────────────────────────────────────────────

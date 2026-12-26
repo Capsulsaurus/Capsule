@@ -45,10 +45,11 @@ struct World {
 
 #[derive(Debug, Clone, Copy)]
 enum Event {
-    /// The feed serves a record, by a sync with the library or without. The server may be hostile,
-    /// so it is any record.
+    /// The feed serves the first `count` of these records on one page, by a sync with the library or
+    /// without. The server may be hostile, so they are any records, in any order.
     Page {
-        record: usize,
+        records: [usize; 3],
+        count: usize,
         library: bool,
     },
     /// A resync begins.
@@ -65,8 +66,8 @@ enum Event {
 
 fn event() -> impl Strategy<Value = Event> {
     prop_oneof![
-        6 => (0..RECORDS, any::<bool>())
-            .prop_map(|(record, library)| Event::Page { record, library }),
+        6 => (prop::array::uniform3(0..RECORDS), 1..=3usize, any::<bool>())
+            .prop_map(|(records, count, library)| Event::Page { records, count, library }),
         1 => Just(Event::Resync),
         1 => Just(Event::Finish),
         1 => Just(Event::Update),
@@ -163,40 +164,43 @@ impl Chain {
         .unwrap();
     }
 
-    /// A sync that is served `at` at `seq`, as `remote::sync_with` does it.
-    async fn page(&self, db: &LocalDb, world: World, at: usize, seq: u64, library: bool) {
+    /// A sync that is served `records` on one page, the first at `seq`, as `remote::sync_with` does
+    /// it.
+    async fn page(&self, db: &LocalDb, world: World, records: &[usize], seq: u64, library: bool) {
         if library {
             self.judge_held(db, world, Which::All).await;
         }
-        let head = self.head(db).await;
-        let entry = FeedEntry {
-            manifest_cbor: self.records[at].clone(),
-            ..entry(b"album", self.asset.as_bytes(), seq, ChangeKind::Updated)
-        };
-        let id = entry.asset_id.clone();
-        let (mut kept, mut held) = (HashSet::new(), HashMap::new());
-        let unread = NEWER.contains(&at) && !world.updated;
-        // What `held_against` answers in a resync.
-        let unproven = head.is_some_and(|head| at != head && at != head + 1) && !unread;
-        if is_resyncing(db).await.unwrap() && unproven {
-            if let Some(hold) = world.history.hold() {
-                kept.insert(id.clone());
-                held.insert(id.clone(), hold);
-            } else if head.is_some_and(|head| at < head) {
-                kept.insert(id.clone());
+        let resyncing = is_resyncing(db).await.unwrap();
+        let mut head = self.head(db).await;
+        let (mut entries, mut landings) = (Vec::new(), Vec::new());
+        for (&at, seq) in records.iter().zip(seq..) {
+            entries.push(FeedEntry {
+                manifest_cbor: self.records[at].clone(),
+                ..entry(b"album", self.asset.as_bytes(), seq, ChangeKind::Updated)
+            });
+            let mut landing = Landing::default();
+            let unread = NEWER.contains(&at) && !world.updated;
+            // What `against_the_held` answers in a resync.
+            let unproven = head.is_some_and(|head| at != head && at != head + 1) && !unread;
+            if resyncing && unproven {
+                landing.hold = world.history.hold();
+                landing.kept = landing.hold.is_some() || head.is_some_and(|head| at < head);
             }
-        }
-        if !kept.contains(&id) {
-            let verdict = if library || unread {
-                self.judge(world, at, head)
-            } else {
-                Err(Hold::no_library())
-            };
-            if let Err(hold) = verdict {
-                held.insert(id, hold);
+            if !landing.kept {
+                let verdict = if library || unread {
+                    self.judge(world, at, head)
+                } else {
+                    Err(Hold::no_library())
+                };
+                landing.hold = verdict.err();
             }
+            if landing.applies() {
+                head = Some(at);
+            }
+            landings.push(landing);
         }
-        persist_page(db, &page(vec![entry], seq as u8), &kept, &held)
+        let last = (seq + records.len() as u64 - 1) as u8;
+        persist_page(db, &page(entries, last), &landings)
             .await
             .unwrap();
         if library {
@@ -222,14 +226,23 @@ async fn walk(chain: &Chain, events: Vec<Event>) {
     let mut passed = [false; RECORDS];
     let mut numbering = 0;
     for event in &events {
-        let (before, waiting) = (chain.head(&db).await, chain.waiting(&db).await);
+        let (before, mut waiting) = (chain.head(&db).await, chain.waiting(&db).await);
         match *event {
-            Event::Page { record, library } => {
-                seq += 1;
-                furthest = furthest.max(Some(record));
-                served[record] = Some((numbering, seq));
-                passed[record] = false;
-                chain.page(&db, world, record, seq, library).await;
+            Event::Page {
+                records,
+                count,
+                library,
+            } => {
+                let records = &records[..count];
+                // An entry may be let go on the page that serves it, once a later one verified.
+                waiting.extend(records);
+                chain.page(&db, world, records, seq + 1, library).await;
+                for &record in records {
+                    seq += 1;
+                    furthest = furthest.max(Some(record));
+                    served[record] = Some((numbering, seq));
+                    passed[record] = false;
+                }
             }
             Event::Resync => {
                 begin_resync(&db, seq).await.unwrap();
@@ -314,7 +327,11 @@ fn no_order_of_events_loses_an_entry_or_takes_the_head_back() {
 #[tokio::test]
 async fn a_resync_passes_nothing_it_has_not_served_again() {
     let chain = Chain::new();
-    let page = |record, library| Event::Page { record, library };
+    let page = |record, library| Event::Page {
+        records: [record; 3],
+        count: 1,
+        library,
+    };
     let held = [
         page(0, true),
         Event::Update,
