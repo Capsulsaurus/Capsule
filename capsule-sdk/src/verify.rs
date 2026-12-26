@@ -283,21 +283,58 @@ type Pause = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + 
 /// question's own cap binds first.
 const CUSTODY_RETRIES: u32 = 16;
 
-/// What failed, as one more request sees it: whether one may fare better, and the wait the server
-/// asked for.
-fn retry_of(failed: &Failed) -> (RetryVerdict, Option<Duration>) {
-    match failed {
-        // The server says it does not know the question, so it will not know it later either.
-        Failed::Refused(refusal) if refusal.status == 501 => (RetryVerdict::Terminal, None),
-        Failed::Refused(refusal) => (
-            RetryVerdict::of_status(refusal.status, false),
-            refusal.retry_after().map(Duration::from_secs),
-        ),
-        Failed::Cut(_) | Failed::Transport(_) | Failed::Session(AuthError::Network { .. }) => {
-            (RetryVerdict::of_transport(), None)
+/// What a failed custody question means for asking it again.
+struct Faltered {
+    /// Whether one more request may fare better.
+    verdict: RetryVerdict,
+    /// The wait the server asked for.
+    asked: Option<Duration>,
+    /// The status and code the server answered with, when it answered.
+    answer: Option<(u16, Option<String>)>,
+}
+
+impl Faltered {
+    fn of(failed: &Failed) -> Self {
+        match failed {
+            Failed::Refused(refusal) => {
+                Self::answered(refusal.status, refusal.code(), refusal.retry_after())
+            }
+            // The session refreshes its token before the question is sent, and the server may be
+            // no more able to answer that.
+            Failed::Session(AuthError::RateLimited {
+                retry_after_secs,
+                code,
+            }) => Self::answered(429, code.clone(), Some(*retry_after_secs)),
+            Failed::Session(AuthError::Unexpected { status, code, .. }) => {
+                Self::answered(*status, code.clone(), None)
+            }
+            Failed::Cut(_) | Failed::Transport(_) | Failed::Session(AuthError::Network { .. }) => {
+                Self::unanswered(RetryVerdict::of_transport())
+            }
+            Failed::Session(_) | Failed::Upgrade(_) | Failed::Malformed(_) => {
+                Self::unanswered(RetryVerdict::Terminal)
+            }
         }
-        Failed::Session(_) | Failed::Upgrade(_) | Failed::Malformed(_) => {
-            (RetryVerdict::Terminal, None)
+    }
+
+    fn answered(status: u16, code: Option<String>, retry_after: Option<u64>) -> Self {
+        Self {
+            // The server says it does not know the question, so it will not know it later either.
+            verdict: if status == 501 {
+                RetryVerdict::Terminal
+            } else {
+                RetryVerdict::of_status(status, false)
+            },
+            asked: retry_after.map(Duration::from_secs),
+            answer: Some((status, code)),
+        }
+    }
+
+    const fn unanswered(verdict: RetryVerdict) -> Self {
+        Self {
+            verdict,
+            asked: None,
+            answer: None,
         }
     }
 }
@@ -348,7 +385,11 @@ impl StorageVerifyClient {
                 }
                 Err(failed) => failed,
             };
-            let (verdict, asked) = retry_of(&failed);
+            let Faltered {
+                verdict,
+                asked,
+                answer,
+            } = Faltered::of(&failed);
             let error = VerifyError::from(failed);
             if !verdict.permits_retry() {
                 return Err(error);
@@ -366,11 +407,11 @@ impl StorageVerifyClient {
                 ?after,
                 "custody: the server did not answer the check; asking again"
             );
-            if let VerifyError::Status { status, code } = &error {
+            if let Some((status, code)) = answer {
                 self.events.emit(|| TransferEvent::ServerWaiting {
                     blob: None,
-                    status: *status,
-                    code: code.clone(),
+                    status,
+                    code,
                     wait_ms: millis(after),
                 });
             }

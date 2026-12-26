@@ -1096,11 +1096,18 @@ async fn resolved(
     key: HybridVerifyingKey,
     releases: usize,
 ) -> (ReleaseDecision, Vec<Duration>) {
+    resolved_by(server.client(), key, releases).await
+}
+
+/// [`resolved`], asked through `client`.
+async fn resolved_by(
+    client: StorageVerifyClient,
+    key: HybridVerifyingKey,
+    releases: usize,
+) -> (ReleaseDecision, Vec<Duration>) {
     let waits: Arc<Mutex<Vec<Duration>>> = Arc::default();
     let waited = waits.clone();
-    let client = server
-        .client()
-        .pausing(move |wait| waited.lock().unwrap().push(wait));
+    let client = client.pausing(move |wait| waited.lock().unwrap().push(wait));
     let coordinator = ReleaseCoordinator::with_clock(
         client,
         vec![key],
@@ -1164,6 +1171,68 @@ async fn a_custody_check_refused_for_good_is_asked_once() {
         );
         assert!(waits.is_empty(), "{status}: {waits:?}");
         assert!(asked.lock().unwrap().values().all(|asked| *asked == 1));
+    }
+}
+
+/// V9: a check waits for the session's token to be refreshed first, and a refresh the server could
+/// not answer is asked again and told of like the check itself. One refused for good is not.
+#[tokio::test]
+async fn a_token_refresh_the_server_could_not_answer_is_asked_again() {
+    let page = |status| MockResponse::json(status, "answer", "<html>busy</html>");
+    for (first, at_least, passes) in [
+        (page(503), 0, true),
+        (page(429).after(45), 45, true),
+        (page(501), 0, false),
+    ] {
+        let status = first.status;
+        let (key, receipt) = signed_receipt();
+        let refreshes = AtomicUsize::new(0);
+        let server = MockServer::start(move |req| match req.path.as_str() {
+            "/v1/auth/refresh" => {
+                if refreshes.fetch_add(1, Ordering::SeqCst) == 0 || !passes {
+                    return first.clone();
+                }
+                let pair = r#"{"access_token":"access-2","refresh_token":"refresh-2","token_type":"Bearer","expires_in":3600}"#;
+                MockResponse::json(200, "OK", pair)
+            }
+            "/v1/storage/verify" => MockResponse::json(200, "OK", durable_verdict_json(true)),
+            _ => MockResponse::json(200, "OK", receipt_log_json(std::slice::from_ref(&receipt))),
+        })
+        .await;
+        let session = crate::auth::AuthClient::new(&server.base_url())
+            .unwrap()
+            .resume(crate::auth::PersistedSession {
+                access_token: "access-1".into(),
+                refresh_token: "refresh-1".into(),
+                access_expires_at_unix: 0,
+            })
+            .unwrap();
+        let events = TransferEvents::channel(16);
+        let mut subscriber = events.subscribe().unwrap();
+        let client =
+            StorageVerifyClient::new(VerifyTransport::with_session(session, server.base_url()))
+                .with_events(events);
+
+        let (decision, waits) = resolved_by(client, key, 1).await;
+        let told: Vec<u16> = std::iter::from_fn(|| subscriber.try_recv().ok())
+            .filter_map(|event| match event {
+                TransferEvent::ServerWaiting { status, .. } => Some(status),
+                _ => None,
+            })
+            .collect();
+        if passes {
+            assert_eq!(decision, ReleaseDecision::Release, "{status}");
+            assert_eq!(waits.len(), 1, "{status}: the first question alone");
+            assert!(waits[0] >= Duration::from_secs(at_least), "{waits:?}");
+            assert_eq!(told, [status]);
+        } else {
+            assert_eq!(
+                decision,
+                ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
+            );
+            assert!(waits.is_empty(), "{status}: {waits:?}");
+            assert!(told.is_empty(), "{status}: {told:?}");
+        }
     }
 }
 
