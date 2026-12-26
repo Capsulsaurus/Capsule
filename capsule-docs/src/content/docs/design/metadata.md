@@ -139,11 +139,11 @@ years of sorting are not lost with a change of program.
 
 T1. Import reads a still's caption, keywords and rating:
 
-| In the file                                                                                | In the sidecar | Kept as                                                           |
-| ------------------------------------------------------------------------------------------ | -------------- | ----------------------------------------------------------------- |
-| XMP `dc:description`, its `x-default` text or else its first; else EXIF `ImageDescription` | `caption`      | Trimmed, and cut at the bound of :rule[L7]                        |
+| In the file                                                                                | In the sidecar | Kept as                                                            |
+| ------------------------------------------------------------------------------------------ | -------------- | ------------------------------------------------------------------ |
+| XMP `dc:description`, its `x-default` text or else its first; else EXIF `ImageDescription` | `caption`      | Trimmed, and cut at the bound of :rule[L7]                         |
 | XMP `dc:subject`                                                                           | `tags_user`    | A label each, by the label rule ([](/design/organization/#labels)) |
-| XMP `xmp:Rating`                                                                           | `rating`       | 0 to 5, whole                                                     |
+| XMP `xmp:Rating`                                                                           | `rating`       | 0 to 5, whole                                                      |
 
 T2. They are first values and no more: the user edits them like any other. An exporter's record of the same photo comes
 first for the caption and the rating, because the user typed it there later. Labels of both are kept.
