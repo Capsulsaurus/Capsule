@@ -141,7 +141,8 @@ fn not_exported(workspace: &Workspace, error: &LifecycleError) -> String {
     lines.join("\n")
 }
 
-/// One photo a backup carries that did not verify.
+/// One photo a backup carries that is not restored: it does not open or verify, or it needs a newer
+/// version of Capsule.
 #[derive(Debug, Serialize)]
 struct Refused {
     asset_id: Uuid,
@@ -167,7 +168,8 @@ enum Outcome {
     Divergent,
     /// It was removed from the library for good, and stays removed.
     Purged,
-    /// Not added: it does not open, or its history does not verify.
+    /// Not added: it does not open, its history does not verify, or a newer version of Capsule wrote
+    /// something of it that this one cannot read.
     Refused,
 }
 
@@ -270,7 +272,7 @@ impl Report for Checked<'_> {
             (
                 self.refused.len(),
                 "were not restored",
-                "do not open or do not verify",
+                "do not open, do not verify, or need a newer version of Capsule",
             ),
             (
                 self.without_metadata,
@@ -283,7 +285,8 @@ impl Report for Checked<'_> {
                 lines.push(format!("{count} photo(s) of the backup {what}."));
             }
         }
-        // A file with a photo that does not open, or whose metadata does not, is a damaged one.
+        // This version cannot restore the file whole, because it is damaged or because a newer
+        // version wrote it. The reason beside each photo says which.
         (!lines.is_empty()).then(|| {
             let kind = if self.committed {
                 Kind::Partial
@@ -410,3 +413,6 @@ fn notes(checked: &Checked<'_>, outcomes: &[Outcome]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
