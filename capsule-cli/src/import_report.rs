@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use capsule_core::exif::LeftOut;
 use capsule_library::import::{
     ImportActionPlan, ImportExecutionSummary, ImportOutcome, PlanCounts,
 };
@@ -105,6 +106,9 @@ pub struct ImportReport {
     pub formats_deferred: usize,
     /// Imported files that carry a caption, keyword or rating that was not all taken.
     pub text_not_taken: usize,
+    /// Imported files with an XMP packet that was refused or is in a format it is not read from.
+    /// Whether it holds a caption, keyword or rating is not known.
+    pub xmp_not_read: usize,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -127,6 +131,7 @@ impl ImportReport {
         // Plan order follows the scanner's grouping, which is not stable between runs; a
         // report that diffs cleanly between two runs over the same tree is sorted.
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
         Self {
             candidates,
             files,
@@ -139,7 +144,8 @@ impl ImportReport {
             derivatives_deferred: summary.deferred_derivative_count(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
-            text_not_taken: summary.text_left_out_count(),
+            text_not_taken: text.not_taken,
+            xmp_not_read: text.not_read,
             outcomes,
         }
     }
@@ -258,18 +264,55 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.derivatives_decode_failed
         ));
     }
-    parts.extend(text_not_taken(report.text_not_taken));
+    let text = TextLeft {
+        not_taken: report.text_not_taken,
+        not_read: report.xmp_not_read,
+    };
+    parts.extend(text.sentences());
     parts.join(" ")
 }
 
-/// The sentence on `files` files whose own caption, keywords or rating were not all taken.
-pub(crate) fn text_not_taken(files: usize) -> Option<String> {
-    (files > 0).then(|| {
-        format!(
-            "{files} with a caption, keyword or rating that was not all taken; their originals \
-             keep it."
-        )
-    })
+/// How many files carry text of their own that did not reach the library. One can count as both.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextLeft {
+    /// With a caption, keyword or rating that was not all taken.
+    pub(crate) not_taken: usize,
+    /// With an XMP packet that was not read, so nobody knows what is in it.
+    pub(crate) not_read: usize,
+}
+
+impl TextLeft {
+    /// Count the files by what each of them has under `not_taken` in the report.
+    pub(crate) fn of<'a>(files: impl Iterator<Item = &'a [&'static str]> + Clone) -> Self {
+        let xmp = LeftOut::Xmp.as_str();
+        let having = |wanted: &dyn Fn(&str) -> bool| {
+            let having = files.clone().filter(|file| file.iter().any(|w| wanted(w)));
+            having.count()
+        };
+        Self {
+            not_taken: having(&|what| what != xmp),
+            not_read: having(&|what| what == xmp),
+        }
+    }
+
+    /// The sentences a person reads about them.
+    pub(crate) fn sentences(self) -> impl Iterator<Item = String> {
+        let not_taken = (self.not_taken > 0).then(|| {
+            format!(
+                "{} with a caption, keyword or rating that was not all taken; their originals \
+                 keep it.",
+                self.not_taken
+            )
+        });
+        let not_read = (self.not_read > 0).then(|| {
+            format!(
+                "{} with XMP metadata that was not read and may hold a caption, keywords or a \
+                 rating; their originals keep it.",
+                self.not_read
+            )
+        });
+        not_taken.into_iter().chain(not_read)
+    }
 }
 
 #[cfg(test)]

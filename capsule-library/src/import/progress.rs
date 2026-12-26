@@ -149,16 +149,6 @@ impl ImportExecutionSummary {
             .sum()
     }
 
-    /// How many imported files carry a caption, keyword or rating that was not all taken.
-    pub fn text_left_out_count(&self) -> usize {
-        self.outcomes
-            .iter()
-            .filter(
-                |(_, o)| matches!(o, ImportOutcome::Imported { left_out, .. } if !left_out.is_empty()),
-            )
-            .count()
-    }
-
     /// How many imported assets are in a format this build *does* support but whose bytes did
     /// not decode — unlike [`deferred_derivative_count`](Self::deferred_derivative_count) this
     /// is a real problem worth surfacing, not an expected gap. The original is still imported.

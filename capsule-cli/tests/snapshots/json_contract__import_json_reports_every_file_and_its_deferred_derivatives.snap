@@ -55,6 +55,7 @@ status: 0
   "planned_bytes": 65,
   "schema": 1,
   "sidecars_without_pair": 0,
-  "text_not_taken": 0
+  "text_not_taken": 0,
+  "xmp_not_read": 0
 }
 --- stderr ---
