@@ -5,3 +5,4 @@
 # Nothing older is here: formats still broke then, on the ground that no release had written them,
 # and the CLI had no backup to write.
 316dd74de1c608d67a971a3786d2f9de86dd2c32 the first build whose library, server and backup are claimed readable
+73d6db057b371f20c8b47801fd0cdcaf9a326cbd the last build before the database had the table of the purge clock

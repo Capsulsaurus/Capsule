@@ -123,8 +123,9 @@ pub(super) fn power_cuts(play: &mut Play) -> Result<Question> {
 
 const STOP: &str = "systemctl --user stop capsule-server capsule-postgres";
 
-/// Waits until the server answers, and says its last words when it does not.
-const ANSWERS: &str = "for _ in $(seq 300); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && exit 0; sleep 0.2; done; tail -5 /data/server/server.log >&2; exit 1";
+/// Waits until the server answers, and says its last words when it does not. One group, so that after
+/// `sandbox-server start &&` a start that failed is what is heard, and not an older line of the log.
+const ANSWERS: &str = "{ for _ in $(seq 300); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && exit 0; sleep 0.2; done; tail -5 /data/server/server.log >&2; exit 1; }";
 
 /// A shell line of the server's operator.
 fn at_the_server(play: &mut Play, line: &str) -> Result<super::Said> {

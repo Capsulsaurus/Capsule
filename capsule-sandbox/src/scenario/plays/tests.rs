@@ -33,6 +33,17 @@ fn only_a_refusal_that_names_a_version_is_one() {
 }
 
 #[test]
+fn a_server_that_did_not_start_is_heard_and_not_its_old_log() {
+    let line = format!("(echo refused >&2; exit 4) && {ANSWERS}");
+    let output = std::process::Command::new("bash")
+        .args(["-c", &line])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "refused\n");
+}
+
+#[test]
 fn a_push_that_fails_and_leaves_a_photo_is_a_thief_who_got_further() {
     let before = json!({ "photos": 5, "blobs": 25, "hash": "a" });
     let after = json!({ "photos": 6, "blobs": 28, "hash": "b" });

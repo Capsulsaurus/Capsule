@@ -206,9 +206,9 @@ the repository.
 :::
 
 The list is `capsule-sandbox/previous-builds.txt`. It begins with the first build whose library, server and backup are
-all claimed readable. Formats still broke before it, on the ground that no release had written them. The list has one
-build so far, the commit just before the sandbox itself, and no format has changed since. So the drill has shown that
-it can mix two builds, and has not yet crossed a format change.
+all claimed readable. Formats still broke before it, on the ground that no release had written them. The first build is
+the commit just before the sandbox itself. Each later one is the last before a format changed: so far one, a new table in
+the server's database. An older server refuses that database by the name of the migration it does not know.
 
 :::rules[Oracle]{complete}
 
