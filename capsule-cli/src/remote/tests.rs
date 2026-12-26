@@ -1397,6 +1397,84 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     (summary, assets, mock, scratch)
 }
 
+/// A server whose disk is full for a while makes the push wait. The person is told once which
+/// server, why and until when, the report counts the waits, and the blobs go out afterwards.
+#[tokio::test]
+async fn a_push_a_full_server_holds_up_says_so_and_goes_on() {
+    static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let scratch = Scratch::new();
+    let (mut ws, _) = trash_library(&scratch);
+    let mock = LaneMock {
+        escrow: EscrowMock {
+            full_for: Uuid::nil(),
+            seen: std::sync::Arc::default(),
+        },
+        refuse_creates: false,
+        state: std::sync::Arc::default(),
+    };
+    let served = mock.clone();
+    let refusals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let origin = serve_wire_mock(move |request| {
+        if request.line == "POST /v1/upload"
+            && refusals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        {
+            return WireAnswer {
+                status: 507,
+                headers: vec![
+                    ("content-type", "application/json".to_owned()),
+                    ("retry-after", "5".to_owned()),
+                ],
+                body: serde_json::json!({
+                    "code": capsule_i18n::error_codes::UPLOAD_STORAGE_FULL,
+                    "message": "no space left",
+                })
+                .to_string(),
+                delay: std::time::Duration::ZERO,
+            };
+        }
+        served.answer(request)
+    })
+    .await;
+    let (remote, session) = remote_at(&origin);
+    let run = PushRun {
+        tell: Some(|line| TOLD.lock().unwrap().push(line.to_owned())),
+        ..PushRun::default()
+    };
+
+    let summary = push_with(&remote, &mut ws, session, PushOptions::default(), run)
+        .await
+        .expect("the run reaches its asset");
+
+    assert!(summary.uploaded_blobs > 0, "{summary:#?}");
+    let full = summary
+        .server_waits
+        .iter()
+        .find(|wait| wait.status == 507)
+        .expect("the wait is in the report");
+    assert_eq!(
+        (full.code.as_deref(), full.waits, full.waited_ms),
+        (
+            Some(capsule_i18n::error_codes::UPLOAD_STORAGE_FULL),
+            1,
+            5_000
+        )
+    );
+    let told = TOLD.lock().unwrap();
+    let about_the_disk: Vec<_> = told
+        .iter()
+        .filter(|line| {
+            line.contains(&crate::i18n::error_message(
+                capsule_i18n::error_codes::UPLOAD_STORAGE_FULL,
+            ))
+        })
+        .collect();
+    assert_eq!(about_the_disk.len(), 1, "{told:?}");
+    assert!(
+        about_the_disk[0].starts_with(&format!("Waiting for {} until ", remote.upload_endpoint)),
+        "{told:?}"
+    );
+}
+
 /// Rotate what is due of `ws` when every interval has passed, after a run that left `summary`.
 async fn rotate_after(summary: &mut PushSummary, ws: &mut Workspace, at: &(RemoteConfig, Session)) {
     let (remote, session) = at;
@@ -4473,4 +4551,22 @@ async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
     let advice = syncstore::unverified_advice(&summary.unverified);
     assert_eq!(advice.len(), 1);
     assert!(advice[0].contains("capsule sync reannounce"), "{advice:?}");
+}
+
+#[test]
+fn a_join_code_stays_out_of_debug_and_in_the_document() {
+    let shown = devices::JoinCode {
+        code: "the-full-code".to_owned(),
+        digits: "12345678".to_owned(),
+    };
+    let printed = format!("{shown:?}");
+    assert!(
+        !printed.contains("the-full-code") && !printed.contains("12345678"),
+        "{printed}"
+    );
+    let document = serde_json::to_value(&shown).expect("a document");
+    assert_eq!(
+        document,
+        serde_json::json!({ "code": "the-full-code", "digits": "12345678" })
+    );
 }

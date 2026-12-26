@@ -2123,7 +2123,7 @@
   "error.upload.malformed_request": "\u200f\u202eThe upload request was malformed.\u202c\u200f",
   "error.upload.missing_checksum": "\u200f\u202eThe upload request was missing its integrity checksum.\u202c\u200f",
   "error.upload.missing_offset": "\u200f\u202eThe upload request was missing its position marker.\u202c\u200f",
-  "error.upload.nonce_reused": "\u200f\u202eThis item has already used this encryption value, so the file was not accepted. It must be encrypted again.\u202c\u200f",
+  "error.upload.nonce_reused": "\u200f\u202eThis version of the item repeats an encryption value the item has already used, so it was not accepted. The version on the server has not changed, and this one stays on your device.\u202c\u200f",
   "error.upload.offset_mismatch": "\u200f\u202eThe upload got out of sync and is realigning.\u202c\u200f",
   "error.upload.owner_not_permitted": "\u200f\u202eYou can't upload on behalf of this user.\u202c\u200f",
   "error.upload.range_conflict": "\u200f\u202ePart of this upload is already on its way. Resuming…\u202c\u200f",

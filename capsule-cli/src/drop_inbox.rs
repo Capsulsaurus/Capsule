@@ -11,6 +11,7 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use capsule_core::drop::{DropAdopter as _, DropError, seal_drop_from};
 use capsule_library::lifecycle::{Workspace, guess_content_type};
@@ -20,6 +21,7 @@ use capsule_sdk::drop_inbox::{DropInboxClient, WaitingDrop};
 use capsule_sdk::drop_links::{DropLinkClient, DropLinkError, ListedDropKey};
 use colored::Colorize as _;
 use eyre::{Result, WrapErr as _, eyre};
+use jiff::ZonedDateTime;
 use serde::Serialize;
 use tracing::instrument;
 use uuid::Uuid;
@@ -29,7 +31,7 @@ use crate::failure::{Failure, failed, usage};
 use crate::i18n::error_message;
 use crate::output::{Report, finish, print_json_list};
 use crate::remote::{self, RemoteConfig};
-use crate::{open_workspace, progress, push_options, session_store};
+use crate::{open_workspace, progress, push_options, server_wait, session_store};
 
 /// Run one `capsule drop` command but `link`.
 pub(crate) async fn run(command: DropCommands) -> Result<()> {
@@ -269,6 +271,7 @@ async fn adopt(
     if !made.is_empty() {
         let run = remote::PushRun {
             assets: Some(made),
+            tell: Some(server_wait::on_stderr),
             ..remote::PushRun::default()
         };
         let options = push_options(false, false, false, crate::PathArgs::default())?;
@@ -553,8 +556,15 @@ async fn send(url: &str, files: &[PathBuf], passphrase_stdin: bool, json: bool) 
     } else {
         None
     };
-    let guest =
-        DropGuest::new(&link, verifier).map_err(|error| failed(&error, describe_guest(&error)))?;
+    let server = link.server().to_owned();
+    let guest = DropGuest::new(&link, verifier)
+        .map_err(|error| failed(&error, describe_guest(&error)))?
+        .announcing(Box::new(move |wait, error| {
+            eprintln!(
+                "{}",
+                waiting_line(&server, wait, error, &ZonedDateTime::now())
+            );
+        }));
     let mut report = SendReport {
         server: link.server().to_owned(),
         link: link.link().to_hex(),
@@ -637,6 +647,15 @@ fn describe_remote(error: &remote::RemoteError) -> String {
             .error_code()
             .map_or_else(|| other.to_string(), error_message),
     }
+}
+
+/// What whoever sends a file is told of a long wait for `server` that began at `now`.
+fn waiting_line(server: &str, wait: Duration, error: &GuestError, now: &ZonedDateTime) -> String {
+    let reason = match error {
+        GuestError::Refused { status, code } => server_wait::reason(*status, code.as_deref()),
+        _ => server_wait::reason(0, None),
+    };
+    server_wait::line(server, &reason, now, wait)
 }
 
 fn describe_guest(error: &GuestError) -> String {

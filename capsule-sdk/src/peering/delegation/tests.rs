@@ -1083,7 +1083,8 @@ fn coordinator(server: &MockServer) -> ReleaseCoordinator<FixedClock> {
         reqwest::Client::new(),
         server.base_url(),
         VerifyToken("delegate-token".into()),
-    ));
+    ))
+    .pausing(|_| {});
     let keys: Vec<HybridVerifyingKey> = vec![attestation_key().verifying_key()];
     ReleaseCoordinator::with_clock(client, keys, 60, FixedClock)
 }

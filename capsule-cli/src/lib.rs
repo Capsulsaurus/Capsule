@@ -98,6 +98,7 @@ mod reset;
 pub mod restore;
 pub mod search;
 mod server_keys;
+mod server_wait;
 pub mod session;
 pub mod share;
 pub mod show;
@@ -319,6 +320,9 @@ async fn import_streaming(
         println!("{}", import_stream::summary_line(report).green());
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
+            for outcome in moved.outcomes.iter().filter(|o| !o.released) {
+                println!("{}", remote::kept_source_line(outcome).yellow());
+            }
         }
     })
 }
@@ -2672,9 +2676,37 @@ fn escrow_failed(reason: &str) -> String {
     format!("Recovery setup failed: {reason}")
 }
 
+/// What to do when the account cannot take a library that already holds photos.
+const ESCROW_NEEDS_A_NEW_ACCOUNT: &str = "Run 'capsule auth register' for this library with another \
+                                          email address, then run this again.";
+
+/// What to do when the server knows the library's id from another account.
+const ESCROW_ID_USED: &str = "If you used this library with another account on this server, sign in to \
+                              that one with 'capsule auth login' and run this again. Otherwise make a \
+                              new library with 'capsule library init' and import your photos into it.";
+
+/// What to do when the account belongs to another library.
+const ESCROW_OTHER_LIBRARY: &str = "If another library set the account up, use that library, or run \
+                                    'capsule auth register' for this library with another email \
+                                    address.";
+
 /// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
-/// already stored, one the server lost, the type-back gate), and the generic failure line wrapping any other reason.
+/// already stored, one the server lost, the type-back gate), and the generic failure line wrapping
+/// any other reason, with what to do about an account and a library that do not fit together.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
+    use capsule_i18n::error_codes as codes;
+
+    let remedy = match error.error_code() {
+        Some(codes::AUTH_ACCOUNT_IN_USE) => Some(ESCROW_NEEDS_A_NEW_ACCOUNT),
+        Some(codes::AUTH_ACCOUNT_ID_USED) => Some(ESCROW_ID_USED),
+        Some(codes::DIRECTORY_IDENTITY_MISMATCH | codes::DIRECTORY_UNTRUSTED_SIGNATURE) => {
+            Some(ESCROW_OTHER_LIBRARY)
+        }
+        _ => None,
+    };
+    if let Some(remedy) = remedy {
+        return escrow_failed(&format!("{} {remedy}", describe_remote_error(error)));
+    }
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
             "This account already has recovery set up. Run the command again with --replace to \
@@ -2783,6 +2815,7 @@ async fn auth_recover(
             if workspace.key_replacement_unfinished() {
                 println!("{}", remote::KEYS_UNFINISHED.yellow());
             }
+            println!("{}", after_recovery(&path));
             if account_ended {
                 println!("{}", RECOVERED_AFTER_THE_END.yellow());
             }
@@ -2799,6 +2832,14 @@ async fn auth_recover(
             Err(failed(&error, format!("Recovery failed: {reason}")))
         }
     }
+}
+
+/// What `capsule auth recover` says once the library at `path` has the account's keys.
+fn after_recovery(path: &str) -> String {
+    format!(
+        "It holds no photos yet. Run 'capsule sync --library {path}' to bring them in, or 'capsule \
+         restore --library {path} --out DIR' to write only the originals to a folder."
+    )
 }
 
 /// What `capsule auth recover --json` prints.
@@ -3884,6 +3925,7 @@ async fn push_workspace(
     let run = || remote::PushRun {
         assets: only.clone(),
         delegated: delegated.clone(),
+        tell: Some(server_wait::on_stderr),
         ..remote::PushRun::default()
     };
 
@@ -3981,8 +4023,8 @@ fn push_run_error(error: &remote::RemoteError) -> eyre::Report {
 /// and report every source kept.
 ///
 /// A failure of the whole release (no session, no attestation keys) keeps every source, says
-/// so, and fails the command; a source kept because its asset is not confirmed yet is reported
-/// and does not, since a re-run releases it.
+/// so, and fails the command. A source kept because its asset is not confirmed yet is reported,
+/// and the run is partial: the person asked for it to go, and a re-run releases it.
 async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> Result<()> {
     if moved.is_empty() {
         return Ok(());
@@ -3990,13 +4032,12 @@ async fn release_moved(workspace: &Workspace, moved: &[remote::MovedSource]) -> 
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     match remote::release_moved_sources(&remote, &store, workspace, moved).await {
-        Ok(summary) => {
-            println!("{}", remote::move_release_line(&summary).green());
+        Ok(summary) => finish(false, &summary, |summary| {
+            println!("{}", remote::move_release_line(summary).green());
             for outcome in summary.outcomes.iter().filter(|o| !o.released) {
                 println!("{}", remote::kept_source_line(outcome).yellow());
             }
-            Ok(())
-        }
+        }),
         Err(error) => {
             let line = format!(
                 "Kept {} source files: the server's custody could not be checked: {error}",

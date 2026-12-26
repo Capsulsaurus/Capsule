@@ -556,25 +556,25 @@ impl ArtifactKeys {
 
     /// Seal the AMK ledger under a fresh random nonce: `nonce(12) ‖ ciphertext+tag`.
     fn seal_ledger(&self, ledger: &AmkLedger) -> Vec<u8> {
+        use aes_gcm::Aes256Gcm;
         use aes_gcm::aead::{Aead, KeyInit};
-        use aes_gcm::{Aes256Gcm, Key, Nonce};
         let plaintext = Zeroizing::new(cbor::to_canonical_vec(ledger).expect("ledger serializes"));
         let nonce = rng::random_array::<LEDGER_NONCE_LEN>();
-        let sealed = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
-            .encrypt(Nonce::from_slice(&nonce), plaintext.as_slice())
+        let sealed = Aes256Gcm::new(&self.seal.into())
+            .encrypt(&nonce.into(), plaintext.as_slice())
             .expect("ledger seal");
         [nonce.as_slice(), &sealed].concat()
     }
 
     /// Open a ledger [`seal_ledger`](Self::seal_ledger) sealed.
     fn open_ledger(&self, sealed: &[u8]) -> Result<AmkLedger, BackupError> {
+        use aes_gcm::Aes256Gcm;
         use aes_gcm::aead::{Aead, KeyInit};
-        use aes_gcm::{Aes256Gcm, Key, Nonce};
         let (nonce, ct) = sealed
             .split_first_chunk::<LEDGER_NONCE_LEN>()
             .ok_or(BackupError::Auth("AMK ledger shorter than its nonce"))?;
-        let plaintext = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
-            .decrypt(Nonce::from_slice(nonce), ct)
+        let plaintext = Aes256Gcm::new(&self.seal.into())
+            .decrypt(nonce.into(), ct)
             .map(Zeroizing::new)
             .map_err(|_| BackupError::Auth("AMK ledger decryption failed"))?;
         cbor::from_slice(&plaintext).map_err(|e| BackupError::Format(e.to_string()))
@@ -880,8 +880,8 @@ fn export_inner(
 /// [`WRAP_PARAMS`] cost.
 ///
 /// The whole artifact is returned as one buffer, so this suits a caller that needs the bytes
-/// themselves (a peer delta it content-addresses). Exporting a library goes through
-/// [`export_to`], which streams.
+/// themselves. Exporting a library, or a peer's delta of one, goes through [`export_to`], which
+/// streams.
 pub fn export(
     input: &BackupInput,
     passphrase: &[u8],

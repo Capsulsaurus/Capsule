@@ -2106,7 +2106,7 @@
     <string name="error_upload_malformed_request">طلب الرفع مُشوَّه.</string>
     <string name="error_upload_missing_checksum">كان طلب الرفع يفتقر إلى مجموع التحقق من السلامة.</string>
     <string name="error_upload_missing_offset">كان طلب الرفع يفتقر إلى علامة الموضع.</string>
-    <string name="error_upload_nonce_reused">استخدم هذا العنصر قيمة التشفير هذه من قبل، لذا لم يُحفظ الملف. يجب تشفيره من جديد.</string>
+    <string name="error_upload_nonce_reused">يكرر هذا الإصدار من العنصر قيمة تشفير استخدمها العنصر من قبل، لذا لم يُقبل. لم يتغير الإصدار الموجود على الخادم، ويبقى هذا الإصدار على جهازك.</string>
     <string name="error_upload_offset_mismatch">فقد الرفع تزامنه وتجري إعادة محاذاته.</string>
     <string name="error_upload_owner_not_permitted">لا يمكنك الرفع نيابةً عن هذا المستخدم.</string>
     <string name="error_upload_range_conflict">جزء من هذا الرفع قيد الإرسال بالفعل. جارٍ الاستئناف…</string>

@@ -15,8 +15,8 @@
 //!
 //! [Encryption § Key Envelopes]: https://docs/design/cryptography/encryption/#key-envelopes
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use zeroize::Zeroizing;
 
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, SuiteId};
@@ -41,9 +41,9 @@ pub(crate) fn seal_key_envelope_with_nonce(
     plaintext: &[u8],
 ) -> Vec<u8> {
     let suite = CRYPTO_SUITE_ID.to_be_bytes();
-    let sealed = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
+    let sealed = Aes256Gcm::new(key.into())
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: plaintext,
                 aad: &suite,
@@ -71,10 +71,12 @@ pub fn open_key_envelope(
     if SuiteId::from_u16(id).is_none() {
         return Err(CryptoError::UnknownSuite(id));
     }
-    let (nonce, sealed) = rest.split_at(NONCE_LEN);
-    Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
+    let (nonce, sealed) = rest
+        .split_first_chunk::<NONCE_LEN>()
+        .expect("the length was checked above");
+    Aes256Gcm::new(key.into())
         .decrypt(
-            Nonce::from_slice(nonce),
+            nonce.into(),
             Payload {
                 msg: sealed,
                 aad: suite,

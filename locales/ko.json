@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "이 항목에 이미 사용된 암호화 값이어서 파일을 받지 않았습니다. 다시 암호화해야 합니다.",
+    "message": "이 항목의 이 버전은 이미 사용된 암호화 값을 반복하므로 받지 않았습니다. 서버에 있는 버전은 바뀌지 않았으며, 이 버전은 기기에 남아 있습니다.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "업로드 동기화가 어긋나 다시 정렬하는 중입니다.",

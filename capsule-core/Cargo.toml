@@ -197,9 +197,13 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 
 # ── Cryptography (data plane) ──────────────────────────────────────────────
-# Pin the STABLE RustCrypto line: aes-gcm 0.11 / aead 0.6 deleted the STREAM module.
-aes-gcm = { version = "0.10", features = ["aes"] }
-aead = { version = "0.5", features = ["stream", "alloc"] }
+# The same AES-GCM line the MLS stack links, so a build holds one implementation. `zeroize` clears
+# the key schedule and the GHASH key on drop. Defaults off: every nonce comes from `crypto::rng`,
+# so the crate's own random source stays out.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+# RustCrypto's STREAM construction, which `aead` held as a module until 0.6. `StreamBE32` lays its
+# nonces out as it did there; the known-answer vectors hold the bytes to that.
+aead-stream = { version = "0.6", features = ["alloc"] }
 hkdf = "0.13"
 hmac = "0.13"
 sha3 = "0.12"            # SHA3-256 combiner for the X-Wing KEM

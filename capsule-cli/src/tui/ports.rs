@@ -33,6 +33,7 @@ use crate::import_report::ImportReport;
 use crate::printable;
 use crate::remote::{self, PushSummary, RemoteConfig, SyncSummary};
 use crate::restore::RestoreSummary;
+use crate::server_wait::Watcher;
 use crate::session::SessionStore;
 use crate::status::AuthStatus;
 
@@ -463,21 +464,34 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// Relay the custody steps of a run's transfer events ([`is_custody_step`]) to `tx` until
+/// Relay the custody steps of a run's transfer events ([`is_custody_step`]) to `tx`, and each wait
+/// for `server` worth a line with the moment it ends, until
 /// `run_done` fires (or its sender is dropped) and what was published before it is relayed, or
 /// the channel closes. The channel is the TUI's shared one, which outlives every run, so the run
 /// ending is what stops the relay. A subscriber that fell behind tells how many it missed.
 pub async fn forward_custody_events(
+    server: &str,
     mut events: broadcast::Receiver<TransferEvent>,
     tx: mpsc::UnboundedSender<PushProgress>,
     mut run_done: oneshot::Receiver<()>,
 ) {
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+    let mut watcher = Watcher::new(server);
+    let mut wait_ends: Option<tokio::time::Instant> = None;
     loop {
         let received = tokio::select! {
             // What is already published goes first, so nothing the run told is left behind.
             biased;
             received = events.recv() => received,
+            () = tokio::time::sleep_until(wait_ends.unwrap_or_else(tokio::time::Instant::now)),
+                if wait_ends.is_some() =>
+            {
+                wait_ends = None;
+                if tx.send(PushProgress::ServerWait(None)).is_err() {
+                    return;
+                }
+                continue;
+            }
             _ = &mut run_done => {
                 // The run returned, so everything it published is already in the channel:
                 // relay that much and stop, even though the channel itself stays open.
@@ -493,6 +507,12 @@ pub async fn forward_custody_events(
                 }
             }
         };
+        if let Some((line, wait)) = received.as_ref().ok().and_then(|e| watcher.line_for(e)) {
+            wait_ends = Some(tokio::time::Instant::now() + wait);
+            if tx.send(PushProgress::ServerWait(Some(line))).is_err() {
+                return;
+            }
+        }
         if matches!(received, Err(RecvError::Closed)) || !relay(received, &tx) {
             return;
         }
@@ -973,7 +993,10 @@ impl Ports for LocalPorts {
                     .map_err(|e| e.to_string())?;
             let (run_done, done) = oneshot::channel();
             let forwarder = events.subscribe().map(|subscriber| {
-                tokio::spawn(forward_custody_events(subscriber, tx.clone(), done))
+                let (server, tx) = (remote.upload_endpoint.clone(), tx.clone());
+                tokio::spawn(async move {
+                    forward_custody_events(&server, subscriber, tx, done).await;
+                })
             });
             let mut observe = |progress: remote::AssetProgress| {
                 let _ = tx.send(progress.into());

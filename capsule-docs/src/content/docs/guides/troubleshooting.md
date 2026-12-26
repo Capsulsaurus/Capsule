@@ -30,14 +30,16 @@ under `--json` that is a single JSON document, so you can capture each one separ
 RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
 ```
 
-- `RUST_LOG` sets how much is logged. A release build logs at `info` by default and a debug build
-  at `debug`. Use `RUST_LOG=debug` when you reproduce a problem, and `RUST_LOG=trace` only when
-  asked: it is very large.
+- `RUST_LOG` sets how much is logged. By default a release build of the CLI logs only warnings and
+  errors, because its own lines say what it did, and `RUST_LOG=info` adds each step. A release build of
+  the server logs at `info`. A debug build of either logs at `debug`. Use `RUST_LOG=debug` when you
+  reproduce a problem, and `RUST_LOG=trace` only when asked: it is very large.
 - The server's log format is set by `LOG_FORMAT`: `pretty` by default in debug builds, `json` in
   release builds ([](/development/local-development/#logs)).
 - The full-screen TUI (a bare `capsule` in a terminal) cannot log to the screen it draws on, so it
   writes `tui.log` to the CLI's cache directory, which `capsule status` prints as its Cache
-  Directory. The file is overwritten each session, so copy it before you start the TUI again.
+  Directory. `RUST_LOG` sets how much goes in there too. The file is overwritten each session, so copy
+  it before you start the TUI again.
 - `--json` output is the most precise record of what a command did, because it reports each asset's
   outcome. Attach it when a command reports failures. The exit status and the last line of stderr
   say what kind of failure it was ([](/reference/cli/#in-a-script)).
@@ -45,6 +47,9 @@ RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
 `capsule status --library ~/Photos.capsule` says whether anything needs you: a sync that is overdue, a
 check of your recovery secret, storage that is filling up, a quarantine, or files that guests sent. It
 names the command that settles each one.
+
+A transfer that says `Waiting for` a server is not stuck. The server answered that it cannot take
+files for now, the line says why and until when, and the transfer goes on by itself.
 
 `capsule diagnostics --ask-server` prints what the client sees of your connection, which uploads wait on
 it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
@@ -135,7 +140,7 @@ could be checked.
   its asset is verified.
 - **Every upload fails with `error.upload.device_not_authorized`.** The library was never tied to your
   account. `capsule auth escrow` does that ([](/guides/user-guide/#set-up)). A library that already holds
-  photos needs an account that holds nothing yet.
+  photos needs an account that holds nothing yet: register one for it with `capsule auth register`.
 - **A sync says that the recovery secret is about to change.** If you did not ask for that, someone has
   a copy of one of your devices. Run `capsule auth recovery --library PATH --cancel` with your
   current recovery secret, and set up a new account if you no longer have it.

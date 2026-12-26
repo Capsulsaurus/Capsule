@@ -14,7 +14,8 @@ CLI reference ([](/reference/cli/)) lists them all.
 ## Set up
 
 1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
-   are plaintext. The passphrase, set the first time a command opens the library, protects the
+   are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
+   step 3 or an import, takes the one you give it as the new one. It protects the
    keys that seal what leaves this machine. The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
@@ -60,7 +61,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   server reports it durable and has issued a signed custody receipt, which `push` reports as
   verified. Do not delete source files before then. `import --move --push` deletes each source only
   after its asset is verified. Without `--push`, `--move` keeps every source and says so, and a
-  later `import --move --push` over the same files releases them.
+  later `import --move --push` over the same files releases them. A run that asked the server and
+  still kept a source names it and exits with 8.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
 - `capsule export run --library ./photos --out ./leaving` writes photos as ordinary files in a ZIP, for
@@ -213,7 +215,8 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   is cut short, run it again.
 - `capsule drop reject <id>` deletes a file for good.
 - `capsule drop send <url> <file>...` sends files through a link somebody gave you, without a
-  browser or an account.
+  browser or an account. If the server makes it wait for more than 30 seconds, it says why and
+  until when.
 
 ## Check who you share with
 
@@ -248,7 +251,10 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
   compare them on the two screens before you confirm. Then `capsule sync --library <new path>` fills the new library.
 - `capsule device list` shows your devices, and `capsule device remove <id>` removes one you gave away or that broke.
   It does not lock out somebody who took or copied a device: see `capsule auth rotate-keys` below.
-- `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.
+- `capsule auth recover --library ./new` brings the account onto a new machine from the recovery secret, when you
+  have no other device. Sign in first with `capsule auth login`. The new library has your keys and albums and no
+  photos: `capsule sync --library ./new` brings them in. `capsule restore --library ./new --out DIR` writes only the
+  originals to a folder, each named by its asset id.
 - `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
   Without it the new secret works after 7 days, and the old one can stop it until then.
 - `capsule auth recovery-kit --library ./photos --out FILE` writes a copy of your recovery backup for you to

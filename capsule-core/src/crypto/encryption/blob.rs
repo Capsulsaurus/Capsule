@@ -100,10 +100,13 @@ pub fn blob_commitment(wire: &[u8]) -> Option<Hash32> {
 ///
 /// # Errors
 ///
-/// [`CryptoError::TooLarge`] when it is over the bound, [`CryptoError::Header`] when the header refuses it, [`CryptoError::Auth`] when the tag does.
+/// [`CryptoError::Header`] when the header refuses it, [`CryptoError::TooLarge`] when it is over the
+/// bound, [`CryptoError::Auth`] when the tag refuses it.
 pub fn open_blob(content_key: &[u8; 32], wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    check_len(wire.len(), MAX_BLOB_LEN)?;
+    // The header first: what this build does not know may have a larger bound, and the blob is then
+    // kept for a newer build rather than called its author's mistake.
     let header = BlobHeader::parse(wire)?;
+    check_len(wire.len(), MAX_BLOB_LEN)?;
     if header.kind != BlobKind::SingleShot {
         return Err(HeaderError::Disagrees("kind").into());
     }

@@ -1,6 +1,6 @@
 use capsule_sdk::recovery::{MintedSecret, RecoveryError};
 
-use super::{describe_escrow_error, typed_back_matches};
+use super::{after_recovery, describe_escrow_error, typed_back_matches};
 use crate::i18n::{error_codes, error_message};
 use crate::remote::RemoteError;
 
@@ -42,6 +42,81 @@ fn each_named_refusal_has_its_own_line() {
     for line in [&already, &mismatch, &lost] {
         assert!(!line.starts_with("Recovery setup failed"), "{line}");
     }
+}
+
+/// An account and a library that do not fit together: the line says which command settles it.
+#[test]
+fn a_refused_pair_of_account_and_library_says_what_to_do() {
+    let refused = |code: &str| {
+        describe_escrow_error(&RemoteError::Recovery(RecoveryError::Unauthorized {
+            code: Some(code.to_owned()),
+            detail: String::new(),
+        }))
+    };
+    for (code, command) in [
+        (error_codes::AUTH_ACCOUNT_IN_USE, "capsule auth register"),
+        (error_codes::AUTH_ACCOUNT_ID_USED, "capsule auth login"),
+        (
+            error_codes::DIRECTORY_IDENTITY_MISMATCH,
+            "capsule auth register",
+        ),
+        (
+            error_codes::DIRECTORY_UNTRUSTED_SIGNATURE,
+            "capsule auth register",
+        ),
+    ] {
+        let line = refused(code);
+        assert!(line.contains(&error_message(code)), "{line}");
+        assert!(line.contains(command), "{line}");
+    }
+}
+
+/// Each step of a recovery names the command before it and the one after it, in its help.
+#[test]
+fn each_step_of_recovery_names_its_neighbours() {
+    let tree = crate::cli::command_tree();
+    let help = |path: &[&str]| {
+        let command = path.iter().fold(&tree, |command, name| {
+            let commands = command["subcommands"].as_array().expect("subcommands");
+            let found = commands.iter().find(|command| command["name"] == *name);
+            found.unwrap_or_else(|| panic!("no command {path:?}"))
+        });
+        let text = |field: &str| command[field].as_str().unwrap_or_default().to_owned();
+        (text("about"), text("long_about"))
+    };
+    for (path, neighbours) in [
+        (
+            &["auth", "register"][..],
+            &["capsule library init", "capsule auth escrow"][..],
+        ),
+        (
+            &["auth", "escrow"],
+            &[
+                "capsule auth register",
+                "capsule push",
+                "capsule auth recover",
+            ],
+        ),
+        (
+            &["auth", "recover"],
+            &["capsule auth login", "capsule sync", "capsule restore"],
+        ),
+        (
+            &["restore"],
+            &["capsule auth login", "capsule auth recover", "capsule sync"],
+        ),
+        (&["library", "init"], &["capsule import", "passphrase"]),
+    ] {
+        let long = help(path).1.replace('\n', " ");
+        for neighbour in neighbours {
+            assert!(long.contains(neighbour), "{path:?}, {neighbour}: {long}");
+        }
+    }
+    let first = help(&["auth", "escrow"]).0;
+    assert!(first.contains("already holds photos"), "{first}");
+    let next = after_recovery("./new");
+    assert!(next.contains("capsule sync --library ./new"), "{next}");
+    assert!(next.contains("capsule restore --library ./new"), "{next}");
 }
 
 /// A session too old to store a backup names the command that proves a credential again.

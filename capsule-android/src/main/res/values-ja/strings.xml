@@ -2106,7 +2106,7 @@
     <string name="error_upload_malformed_request">アップロードリクエストの形式が正しくありません。</string>
     <string name="error_upload_missing_checksum">アップロードリクエストに整合性チェックサムがありません。</string>
     <string name="error_upload_missing_offset">アップロードリクエストに位置マーカーがありません。</string>
-    <string name="error_upload_nonce_reused">この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。</string>
+    <string name="error_upload_nonce_reused">この項目のこのバージョンは、すでに使われた暗号化の値を繰り返しているため、受け付けられませんでした。サーバー上のバージョンは変わらず、このバージョンはお使いのデバイスに残ります。</string>
     <string name="error_upload_offset_mismatch">アップロードの同期がずれたため、再調整しています。</string>
     <string name="error_upload_owner_not_permitted">このユーザーの代わりにアップロードすることはできません。</string>
     <string name="error_upload_range_conflict">このアップロードの一部はすでに送信中です。再開しています…</string>

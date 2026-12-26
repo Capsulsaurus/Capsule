@@ -19,14 +19,15 @@
 //! - **Adaptive chunk size.** The length of each non-final upload chunk sent; a change of length
 //!   is the adaptive strategy resizing. A fetch's window is fixed for its run.
 //! - **Throughput** over the last [`THROUGHPUT_WINDOW_MS`] of stream time.
+//! - **Waits for the server** ([`ServerWait`]), each until the board's clock passes its end.
 //! - **Custody.** Verdicts and receipts; a receipt for an uploaded blob marks it verified.
 //!
 //! The board stays bounded over a long sync, whether or not transfers ever finish:
 //!
 //! - finished transfers beyond [`FINISHED_KEPT`] are dropped oldest first;
 //! - an unfinished transfer (a failed upload, a deferred blob with no receipt, a failed custody
-//!   check, a receipt lost to lag) that has had no event for [`STALE_AFTER_MS`] of stream time is
-//!   dropped; a later event for its blob starts a fresh entry;
+//!   check, a receipt lost to lag) that has had no event for [`STALE_AFTER_MS`] of stream time,
+//!   or since the end of its wait for the server, is dropped; a later event for its blob starts a fresh entry;
 //! - at most [`TRANSFERS_KEPT`] transfers are held in all: past that, the one silent longest goes;
 //! - scars per transfer beyond [`SCARS_KEPT`], and throughput samples older than the window.
 //!
@@ -213,6 +214,17 @@ pub enum RetryNote {
     },
 }
 
+/// A wait the server made a transfer take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerWait {
+    /// When it ends, on the board's clock.
+    pub until_ms: u64,
+    /// The HTTP status of the answer behind it.
+    pub status: u16,
+    /// The answer's stable `error.*` code, when it had one.
+    pub code: Option<String>,
+}
+
 /// Where a transfer is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -304,6 +316,9 @@ pub struct Transfer {
     pub started_ms: u64,
     /// When the last event for it arrived.
     pub last_ms: u64,
+    /// The latest wait for the server; over once the clock passes it
+    /// ([`Transfer::waiting_at`]).
+    pub server_wait: Option<ServerWait>,
     /// The receipt that verified an upload.
     pub receipt_seq: Option<u64>,
     /// Where it is in its life.
@@ -334,6 +349,7 @@ impl Transfer {
             moved: 0,
             started_ms: at_ms,
             last_ms: at_ms,
+            server_wait: None,
             receipt_seq: None,
             phase: Phase::Active,
             samples: VecDeque::new(),
@@ -351,6 +367,22 @@ impl Transfer {
             .map(|(_, bytes)| *bytes)
             .sum();
         bytes.saturating_mul(1000) / THROUGHPUT_WINDOW_MS
+    }
+
+    /// The wait for the server this transfer is in at `now_ms`.
+    #[must_use]
+    pub fn waiting_at(&self, now_ms: u64) -> Option<&ServerWait> {
+        self.server_wait
+            .as_ref()
+            .filter(|wait| now_ms < wait.until_ms && !self.phase.is_finished())
+    }
+
+    /// The last moment this transfer was known to be alive: its last event, or the end of its
+    /// wait, when it is due to say something again.
+    fn alive_ms(&self) -> u64 {
+        self.server_wait
+            .as_ref()
+            .map_or(self.last_ms, |wait| self.last_ms.max(wait.until_ms))
     }
 
     /// The current chunk size, once a non-final chunk has been sent.
@@ -665,6 +697,25 @@ impl TransferBoard {
                 t.active = None;
                 t.phase = Phase::Merged;
             }
+            TransferEvent::ServerWaiting {
+                blob: Some(blob),
+                status,
+                code,
+                wait_ms,
+            } => {
+                let t = self.upload(&blob, at);
+                // A finalization that failed for now: the blob is sent again after the wait.
+                if status == 200 {
+                    t.phase = Phase::Active;
+                }
+                t.server_wait = Some(ServerWait {
+                    until_ms: at.saturating_add(wait_ms),
+                    status,
+                    code,
+                });
+            }
+            // A custody check waits, which is no transfer's.
+            TransferEvent::ServerWaiting { blob: None, .. } => {}
             TransferEvent::Verify { durable, .. } => {
                 if durable {
                     self.custody.durable += 1;
@@ -794,7 +845,7 @@ impl TransferBoard {
         let now = self.now_ms;
         let before = self.transfers.len();
         self.transfers
-            .retain(|t| t.phase.is_finished() || now.saturating_sub(t.last_ms) < STALE_AFTER_MS);
+            .retain(|t| t.phase.is_finished() || now.saturating_sub(t.alive_ms()) < STALE_AFTER_MS);
         let dropped = before - self.transfers.len();
         if dropped > 0 {
             tracing::debug!(target: "capsule_cli::tui", dropped, now, "transfer view: aged out stale transfers");
@@ -808,7 +859,7 @@ impl TransferBoard {
                 .transfers
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, t)| t.last_ms)
+                .min_by_key(|(_, t)| t.alive_ms())
                 .map(|(i, _)| i)
             else {
                 return;

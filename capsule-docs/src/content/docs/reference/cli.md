@@ -85,15 +85,22 @@ list is closed for this `schema`:
 | 4           | `refused`           | The server answered and refused                                                |
 | 5           | `not_authenticated` | There is no session, or it has ended                                           |
 | 6           | `integrity`         | Bytes, a signature or a history did not verify                                 |
-| 7           | `unreachable`       | The server was not reached or could not answer; try again later                |
+| 7           | `unreachable`       | The server or camera was not reached or unable to answer; try again later      |
 | 8           | `partial`           | The command ran to its end and part of it failed; the document names the parts |
 | 9           | `attention`         | The command did its work, and something needs your attention                   |
 
 A run is `partial` when something it was asked to do was not done: a file a camera would not hand over,
-an original that could not be read, an upload the server refused. What a command leaves alone on
+an original that could not be read, an upload the server refused, a source that `import --move --push`
+kept because the server does not hold it yet, or an original that `import --stream` could not release.
+Without `--push`, `--move` asks no server, so it keeps every source and exits 0. What a command leaves alone on
 purpose, such as a duplicate, is in its document and is no failure. An export that a second Ctrl-C cuts
 off before it can stop is also `partial`, without its document; its message names the command that goes
 on with it.
+
+A command that sends files waits when the server cannot take them for now, for example because its disk
+is full or it limits requests. It says so on stderr as the wait begins, with the server, the reason and
+the time the wait ends, and then goes on by itself. The document of `capsule push` adds the waits up by
+reason under `server_waits`.
 
 `capsule status --library PATH` is the command to run from a timer. It exits 9 when changes have waited
 two weeks for a sync, a check of the recovery secret is due, storage fills up, something is in

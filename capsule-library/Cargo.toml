@@ -32,7 +32,6 @@ tpm = ["dep:tss-esapi"]
 [dependencies]
 capsule-core = { path = "../capsule-core" }
 
-aes-gcm = { version = "0.10", features = ["aes"] }
 ciborium = "0.2"
 hex = { workspace = true }
 jiff = { workspace = true }
@@ -114,10 +113,10 @@ windows-sys = { version = "0.61", features = [
 # The same `capsule-core` with `test-support` on: the lifecycle backup tests export at an explicit
 # fast Argon2id cost. A dev-dependency, so no shipping build carries the feature.
 capsule-core = { path = "../capsule-core", features = ["test-support"] }
-# `stream`: a drops test (`lifecycle/drops/tests.rs`) hand-seals a non-canonical drop with
-# `aes_gcm::aead::stream::EncryptorBE32`. Named here rather than through a direct `aead` pin or
-# capsule-core's feature unification; a dev-dependency, so only test builds ask for it.
-aes-gcm = { version = "0.10", features = ["stream"] }
+# A drops test (`lifecycle/drops/tests.rs`) hand-seals a non-canonical drop with
+# `aead_stream::EncryptorBE32`. Shipping code seals through `capsule-core` alone.
+aead-stream = { version = "0.6", features = ["alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 proptest = { workspace = true }
 # The encoders the fixtures need and the shipping graph does not (see `capsule-core`'s manifest).
 # The workspace pin, so the fixtures and capsule-core resolve one rawshift revision.

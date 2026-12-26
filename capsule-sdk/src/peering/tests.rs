@@ -11,9 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use capsule_core::backup::{BackupArtifact, BackupAsset, BackupError};
+use capsule_core::backup::{BackupArtifact, BackupAsset, BackupError, CiphertextSource};
 use capsule_core::crypto::encryption::{encrypt_asset_rekey, seal_metadata_blob};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
@@ -35,6 +36,7 @@ use super::channel::{
     UpdateDevice, VerifiedPeer, VersionWindow, accept, connect, hello_proof_message, serve,
     verify_hello,
 };
+use super::contents::Contents;
 use super::delegation::DelegationError;
 use super::delta::{
     MAX_OFFER_PAGES, MIN_OFFER_BUCKET, OFFER_PAGE_CAP, Offer, cut_to_missing, decode_offer_page,
@@ -238,8 +240,20 @@ impl Fx {
             source_library_version: "1".into(),
             export_timestamp: "2026-05-31T00:00:00Z".into(),
         };
-        build_delta_artifact(&export, &secret(), &self.dev_a).unwrap()
+        artifact_bytes(&export, &secret(), &self.dev_a)
     }
+}
+
+/// The delta artifact `export` describes, in memory.
+fn artifact_bytes(
+    export: &DeltaExport<'_>,
+    secret: &ArtifactSecret,
+    signer: &HybridSigningKey,
+) -> Vec<u8> {
+    let mut artifact = Vec::new();
+    let len = build_delta_artifact(export, secret, signer, &mut artifact).unwrap();
+    assert_eq!(len, artifact.len() as u64);
+    artifact
 }
 
 /// Assemble a `BackupAsset` from a chain slice + its blob and metadata.
@@ -1209,7 +1223,7 @@ async fn delta_scoped_transfer_moves_only_missing_assets_and_ingests() {
         source_library_version: "1".into(),
         export_timestamp: "2026-05-31T00:00:00Z".into(),
     };
-    let artifact = build_delta_artifact(&export, &secret(), &fx.dev_a).unwrap();
+    let artifact = artifact_bytes(&export, &secret(), &fx.dev_a);
 
     // Only the missing assets are in the artifact — asset 1 (already held) never entered it.
     let opened =
@@ -1300,10 +1314,132 @@ fn delta_artifact_honours_the_receiver_scope() {
             export_timestamp: "2026-05-31T00:00:00Z".into(),
         };
         assert!(matches!(
-            build_delta_artifact(&export, &secret(), &fx.dev_a),
+            build_delta_artifact(&export, &secret(), &fx.dev_a, &mut std::io::sink()),
             Err(PeeringError::OutOfScope(s)) if s == scope
         ));
     }
+}
+
+/// An original that gives its bytes a chunk at a time and records the most of them that were
+/// given and had not reached the artifact's file yet.
+#[derive(Debug)]
+struct WatchedOriginal {
+    ciphertext: Vec<u8>,
+    landed: std::sync::Arc<AtomicUsize>,
+    most_held: std::sync::Arc<AtomicUsize>,
+}
+
+impl CiphertextSource for WatchedOriginal {
+    fn size(&self) -> u64 {
+        self.ciphertext.len() as u64
+    }
+
+    fn write_to(&self, writer: &mut dyn std::io::Write) -> std::io::Result<Hash32> {
+        let before = self.landed.load(Ordering::Relaxed);
+        let mut given = 0;
+        for chunk in self.ciphertext.chunks(64 * 1024) {
+            writer.write_all(chunk)?;
+            given += chunk.len();
+            let landed = self.landed.load(Ordering::Relaxed) - before;
+            self.most_held
+                .fetch_max(given.saturating_sub(landed), Ordering::Relaxed);
+        }
+        Ok(hash_bytes(&self.ciphertext))
+    }
+}
+
+/// The artifact's file, counting what reaches it.
+struct Landing(std::fs::File, std::sync::Arc<AtomicUsize>);
+
+impl std::io::Write for Landing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.0.write(bytes)?;
+        self.1.fetch_add(written, Ordering::Relaxed);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// An original many times a chunk goes from its source to the artifact's file, and from that file
+/// to the peer, and is whole in memory at no step: the export passes each chunk on before it takes
+/// the next, and one answer of the serving side is one range of the file.
+#[tokio::test]
+async fn a_large_original_is_sent_without_being_held_whole() {
+    let fx = Fx::new();
+    // Hundreds of chunks, and more than the largest range one request is answered with.
+    let largest = usize::try_from(super::channel::MAX_RANGE).unwrap();
+    let original = vec![0xA7; largest + 1024 * 1024];
+    let (chain, ct, meta) = fx.records(1, &original, 1);
+    let (landed, most_held) = (
+        std::sync::Arc::new(AtomicUsize::new(0)),
+        std::sync::Arc::new(AtomicUsize::new(0)),
+    );
+    let mut asset = asset_from(&chain, &ct, &meta);
+    asset.ciphertext = std::sync::Arc::new(WatchedOriginal {
+        ciphertext: ct,
+        landed: landed.clone(),
+        most_held: most_held.clone(),
+    });
+    let (mut server, receiver) = channel_pair(&fx).await;
+    let secret = server.peer().artifact_secret.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("offered");
+    let mut file = Landing(std::fs::File::create(&path).unwrap(), landed);
+    let len = build_delta_artifact(
+        &DeltaExport {
+            assets: &[asset],
+            delta: &BTreeSet::from([address(&chain)]),
+            scope: FetchScope::MetadataThumbnailsOriginal,
+            amks: &fx.amks(),
+            exporter_device: fx.id_b,
+            source_library_version: "1".into(),
+            export_timestamp: "2026-05-31T00:00:00Z".into(),
+        },
+        &secret,
+        &fx.dev_b,
+        &mut file,
+    )
+    .unwrap();
+    assert_eq!(len, std::fs::metadata(&path).unwrap().len());
+    let held = most_held.load(Ordering::Relaxed);
+    assert!(held <= 128 * 1024, "{held} bytes were held at once");
+
+    let mut offering = Offering::new();
+    let address = offering
+        .offer(Contents::open(&path).unwrap())
+        .expect("offers");
+    let (trust, versions) = (fx.trust(false), MemoryDirectoryVersions::default());
+    let serving = serve(&mut server, &offering, &trust, &versions, |_| {
+        Err(DelegationError::AckMismatch)
+    });
+    let pulled = dir.path().join("pulled");
+    let pulling = async {
+        let client = PeerClient::open(receiver).await.expect("opens");
+        let landed = pull_over_channel_to(&client, &address, len, &pulled).await;
+        client.finish().await.expect("done");
+        landed
+    };
+    let (served, landed) = tokio::join!(serving, pulling);
+    landed.expect("the artifact lands whole");
+    let ranges = served.expect("the session ends cleanly").served;
+    let longest = ranges.iter().map(|range| range.len).max().unwrap();
+    assert!(
+        ranges.len() > 1 && longest <= super::channel::MAX_RANGE,
+        "{longest} of {len} bytes were read at once"
+    );
+    let mut opened = BackupArtifact::open_from(
+        std::fs::File::open(&pulled).unwrap(),
+        secret.as_bytes(),
+        &fx.dev_b.verifying_key(),
+    )
+    .unwrap();
+    assert_eq!(
+        opened.restored(&Uuid::from_u128(1)).unwrap().asset_id,
+        Uuid::from_u128(1)
+    );
 }
 
 /// An asset this device holds a tombstone for — kept past purge, so it is absent from the heads
@@ -1409,7 +1545,7 @@ async fn stale_revival_is_quarantined_not_overwritten() {
             source_library_version: "1".into(),
             export_timestamp: "2026-05-31T00:00:00Z".into(),
         };
-        build_delta_artifact(&export, &secret(), device).unwrap()
+        artifact_bytes(&export, &secret(), device)
     };
 
     // A pulls from B (newer): B's chain contains A's head as an ancestor → forward, adopted.
@@ -1950,7 +2086,7 @@ async fn e2e_lan_sync_then_server_reconciliation() {
         source_library_version: "1".into(),
         export_timestamp: "2026-05-31T00:00:00Z".into(),
     };
-    let artifact = build_delta_artifact(&export, &b_view.artifact_secret, &fx.dev_b).unwrap();
+    let artifact = artifact_bytes(&export, &b_view.artifact_secret, &fx.dev_b);
     let source = ArtifactBlobSource::new(artifact.clone());
     let mut pulled = Vec::new();
     pull_artifact(

@@ -337,7 +337,7 @@ async fn an_offer_to_a_receiver_that_sends_no_offer_sends_every_asset() {
     assert!(restored.applied.is_empty());
 }
 
-/// A pull stages the artifact in a file and leaves none behind, and a pull that broke off takes
+/// Both sides stage the artifact in a file and leave none behind, and a pull that broke off takes
 /// its partial with it.
 #[tokio::test]
 async fn a_pull_leaves_no_staged_artifact() {
@@ -347,8 +347,9 @@ async fn a_pull_leaves_no_staged_artifact() {
     let one = photo(&scratch, &mut pair.a, album, "one.jpg");
     let (_, pulled) = sync_once(&mut pair, &BTreeSet::new(), BTreeSet::new()).await;
     assert_eq!(pulled.applied, vec![one]);
-    let staging = pair.b.root().join(".library").join("staging");
     let left = |staging: &Path| fs::read_dir(staging).expect("staged there").count();
+    assert_eq!(left(&staging_of(&pair.a)), 0, "the sender's");
+    let staging = staging_of(&pair.b);
     assert_eq!(left(&staging), 0);
 
     let staged = StagedArtifact::new(&staging).expect("stages");

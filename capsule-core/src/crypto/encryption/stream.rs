@@ -1,5 +1,5 @@
 //! Authenticated asset encryption with the AES-256-GCM **STREAM** construction
-//! (Hoang-Reyhanitabar-Rogaway-Vizár 2015), via RustCrypto `aead::stream`.
+//! (Hoang-Reyhanitabar-Rogaway-Vizár 2015), via RustCrypto's `aead-stream`.
 //!
 //! Plaintext is split into 65,520-byte chunks, each sealed with AES-256-GCM under a
 //! structured nonce `prefix(7) ‖ counter_be32(4) ‖ last_flag(1)`, producing 64 KiB
@@ -24,10 +24,9 @@
 
 use std::io::{self, Read, Write};
 
+use aead_stream::EncryptorBE32;
 use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::Payload;
-use aes_gcm::aead::generic_array::GenericArray;
-use aes_gcm::aead::stream::EncryptorBE32;
 use thiserror::Error;
 
 use super::chunks::{ChunkHashes, ChunkRoot, chunk_hash};
@@ -329,10 +328,8 @@ fn encrypt_stream<R: Read, W: Write>(
     mut check: impl FnMut(&BlobCipher, SealedChunk<'_>) -> Result<(), StreamError>,
 ) -> Result<AssetEncryption, StreamError> {
     let (header, cipher) = blob_cipher(file_key, &id);
-    let mut enc = EncryptorBE32::<Aes256Gcm>::from_aead(
-        cipher.aead().clone(),
-        GenericArray::from_slice(&id.nonce_prefix),
-    );
+    let mut enc =
+        EncryptorBE32::<Aes256Gcm>::from_aead(cipher.aead().clone(), &id.nonce_prefix.into());
 
     let mut hasher = Sha256Hasher::new();
     let mut root = ChunkRoot::default();
