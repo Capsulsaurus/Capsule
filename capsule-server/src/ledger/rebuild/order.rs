@@ -451,8 +451,10 @@ impl Entries {
                 !revived && self.was_trashed(then, &places)
             })
         });
-        if let Some(head) = head.filter(|_| purged.is_none()) {
-            self.restored_below(head, &mut places);
+        if let Some(known) = head.filter(|_| purged.is_none()) {
+            let known = self.let_go_by(known, &places).unwrap_or(known);
+            self.restored_below(known, &mut places);
+            head = Some(known);
         }
         let head = self.follow(head, since, purged.is_some(), &places)?;
         // A row needs its head's record, but for the one that a purge has emptied.
@@ -688,16 +690,37 @@ impl Entries {
                 let else_next = |(_, other): (usize, &Entry)| {
                     other.seq > entry.seq && other.checkpoint().is_none() && next(other)
                 };
-                // Its run cannot be read where the head's own record was let go of, and only a
-                // checkpoint or a purge lets go of one.
-                let linked = entry.linked || held.core.is_none();
-                linked && entry.follows(&held.key) && !open().any(else_next)
+                entry.linked && entry.follows(&held.key) && !open().any(else_next)
             };
             if follows && !self.goes_back_to(head, at, places) {
                 head = at;
             }
         }
         Some(head)
+    }
+
+    /// Where the row is when the store has lost the record of `head`, the last one known. Only a
+    /// checkpoint or a purge lets go of a record, so the index has a checkpoint that stands for it: one
+    /// it had before, and an older index came back, or one that nothing answered. The row is then at
+    /// the last write the index is known to have had on top of the last such checkpoint.
+    fn let_go_by(&self, head: usize, places: &Places) -> Option<usize> {
+        let Entry {
+            key: lost, core, ..
+        } = &self.held[head];
+        if core.is_some() {
+            return None;
+        }
+        let stands = |at: &usize| {
+            let run = self.held[*at].checkpoint();
+            run.is_some_and(|run| run.replaced.contains(lost))
+        };
+        let last = (0..self.held.len()).rev().find(stands)?;
+        let mut heads: Vec<usize> = places.heads.iter().copied().collect();
+        heads.sort_by_key(|at| self.held[*at].answer.map(|answer| answer.seq));
+        let above = heads.into_iter().rev().find(|at| {
+            self.held[*at].core.is_some() && self.back_from(*at, places).contains(&last)
+        });
+        Some(above.unwrap_or(last))
     }
 
     /// The entry that `at` goes on from: the last one before its answer of the record it names.

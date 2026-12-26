@@ -581,12 +581,10 @@ impl Model {
         self.open.insert(before);
         self.uncertain = true;
         let index = &self.server.index;
-        if index
-            .read(&self.asset.asset_id())
-            .await
-            .expect("read")
-            .is_some()
-        {
+        let back = index.read(&self.asset.asset_id()).await.expect("read");
+        if let Some(back) = back {
+            // What shows that this index is here is a record that only it let go of.
+            self.open.insert(back.chain_head.expect("a head"));
             return;
         }
         if self.rng.below(3) == 0 {
@@ -830,23 +828,19 @@ impl Model {
         reach
     }
 
-    /// Whether the rebuilt row stands where the live checkpoint goes on from, because a record that the
-    /// checkpoint stands for was the last head the ledger knows and is lost (#1849). The photo is live
-    /// with the same original.
-    async fn is_behind_checkpoint(&self, live: &AssetRow, rebuilt: &AssetRow) -> bool {
-        let core = self.core(live.chain_head.expect("a head"));
-        let Some(run) = core.checkpoint.as_ref().filter(|_| self.uncertain) else {
-            return false;
-        };
-        let original = |row: &AssetRow| row.named.as_ref().map(|named| named.original.clone());
-        let is_kept = live.state == AssetState::Visible
-            && rebuilt.state == AssetState::Visible
-            && rebuilt.chain_head == Some(run.after)
-            && original(rebuilt) == original(live);
-        for hash in run.replaced.iter().filter(|hash| self.open.contains(hash)) {
+    /// Whether only the live checkpoint `head` explains what the store has lost: it stands for a record
+    /// that was the last head the ledger knows, and that is gone.
+    async fn is_told_by_a_loss(&self, head: Hash32) -> bool {
+        let run = self
+            .core(head)
+            .checkpoint
+            .iter()
+            .flat_map(|it| &it.replaced);
+        let known = |hash: &&Hash32| self.open.contains(hash) && self.entered.contains(hash);
+        for hash in run.filter(known) {
             let record = address(&self.signed[hash].0);
             let stored = self.server.blobs.stat(&record).await.expect("stat");
-            if self.disturbed && self.came_back && is_kept && stored.is_none() {
+            if stored.is_none() {
                 return true;
             }
         }
@@ -916,11 +910,19 @@ impl Model {
             assert_eq!(rebuilt.state, AssetState::Tombstoned, "{}", history());
             return;
         }
-        if self.is_behind_checkpoint(&live, &rebuilt).await {
-            return;
-        }
         if self.uncertain {
             assert!(self.open.contains(&head), "a wrong head: {}", history());
+            // The record that a live checkpoint let go of shows that the index took it.
+            let live_head = live.chain_head.expect("a head");
+            assert!(
+                self.purged
+                    || !self.is_told_by_a_loss(live_head).await
+                    || rebuilt
+                        .chain()
+                        .any(|held| *held == address(&self.signed[&live_head].0)),
+                "the live checkpoint is collectable: {}",
+                history()
+            );
         } else {
             assert_eq!(rebuilt.chain_head, live.chain_head, "head: {}", history());
         }
@@ -971,11 +973,12 @@ impl Model {
         }
         for address in referenced {
             // Where no purge was confirmed, a restore that was refused may be what the row is rebuilt
-            // live with.
+            // live with. So it may where an older index came back and the delete is lost.
             let is_restore = |hash: &Hash32| {
                 self.core(*hash).action == Action::TrashRestore && hash.to_hex() == address.as_str()
             };
-            let revived = self.unconfirmed
+            let is_unsaid = self.disturbed && live.state == AssetState::Tombstoned;
+            let revived = (self.unconfirmed || is_unsaid)
                 && rebuilt.state == AssetState::Visible
                 && self.signed.keys().any(is_restore);
             assert!(
@@ -1128,10 +1131,11 @@ async fn a_rebuild_equals_the_live_row_whatever_the_history() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_equals_the_live_row_where_it_once_did_not() {
     let seeds = [
-        19, 23, 109, 263, 541, 920, 967, 1495, 1552, 3131, 22424, 22611, 22625, 22904, 22947,
-        23842, 23991, 24167, 24595, 24776, 25154, 25925, 25956, 31253, 31638, 32953, 34458, 35723,
-        35959, 40472, 42390, 43092, 43701, 51566, 55365, 55694, 62202, 70112, 81476, 95570,
-        104_890, 120_889, 120_912, 122_913, 131_725, 141_262, 143_884, 170_527, 171_430,
+        19, 23, 109, 263, 541, 920, 967, 1495, 1552, 3131, 7389, 12_353, 22424, 22611, 22625,
+        22904, 22947, 23842, 23991, 24167, 24595, 24776, 25154, 25925, 25956, 31253, 31638, 32953,
+        34458, 35723, 35959, 40024, 40472, 42390, 43092, 43701, 51566, 55365, 55694, 62202, 70112,
+        81476, 95570, 104_890, 111_458, 120_889, 120_912, 122_913, 131_725, 141_262, 143_884,
+        170_527, 171_430,
     ];
     let histories: Vec<_> = seeds
         .iter()
@@ -1171,4 +1175,36 @@ async fn a_lost_replace_is_not_placed_over_a_delete_that_came_after_it() {
     assert_eq!(live.state, AssetState::Visible);
     let original = address_of(model.core(replace).ciphertext_hash).expect("an address");
     assert!(rebuilt.references().any(|held| *held == original));
+}
+
+/// A checkpoint that leaves a record out, which the index took because it could not read the run, and
+/// whose answer was lost (#1852). The record it let go of was the last head the ledger knows. By then
+/// the store has the rest of the run and shows the gap, which must not hide that the index took it.
+#[tokio::test]
+async fn a_checkpoint_is_followed_when_the_head_it_let_go_of_is_lost() {
+    let mut model = Model::new(1852).await;
+    let create = model.chain[0];
+    let first = model.act(create, Action::MetadataUpdate).await;
+    model.chain.push(first);
+    model.send(first, Fate::Answered).await;
+    let left_out = model.act(first, Action::MetadataUpdate).await;
+    let last = model.act(left_out, Action::MetadataUpdate).await;
+    let mut core = model.after(last, Action::MetadataUpdate);
+    core.checkpoint = Some(Checkpoint {
+        after: create,
+        replaced: vec![first, last],
+    });
+    let checkpoint = model.sign(core);
+    model.send(checkpoint, Fate::BeforePosition).await;
+    assert_eq!(model.live().await.chain_head, Some(checkpoint));
+    model.server.store(&model.signed[&last].0).await;
+    assert!(!model.linked(model.core(checkpoint)));
+    model.collect().await;
+    let let_go = address_of(first).expect("an address");
+    let stored = model.server.blobs.stat(&let_go).await.expect("stat");
+    assert_eq!(stored, None);
+
+    model.check().await;
+    let rebuilt = row_of(&*model.server.rebuilt().await, &model.asset).await;
+    assert_eq!(rebuilt.chain_head, Some(checkpoint));
 }

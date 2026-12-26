@@ -235,6 +235,29 @@ fn a_checkpoint_without_an_answer_is_followed_only_when_nothing_else_is() {
     assert_eq!(swept.decided().head().address, address("checkpoint"));
 }
 
+/// The store has lost the head, a delete, and no purge took it. Only the checkpoint after its restore
+/// lets go of it, so the photo is live and not in the trash under a second delete (#1849).
+#[test]
+fn a_head_that_is_lost_shows_the_checkpoint_that_let_go_of_it() {
+    let mut ledger = Ledger::created();
+    let delete = |prior: &str| core(Action::Delete, Some(prior), None);
+    ledger.op("delete", &delete("create"), Some(2));
+    ledger.op("again", &delete("delete"), None);
+    let run = Some(("create", &["delete", "restore"][..]));
+    let checkpoint = core(Action::MetadataUpdate, Some("restore"), run);
+    ledger.op("checkpoint", &checkpoint, None);
+    assert_eq!(ledger.decided().head().address, address("again"));
+    ledger.entries.held[1].core = None;
+    assert_eq!(ledger.chain(), chain(&["create", "checkpoint"]));
+    assert_eq!(ledger.decided().state(&owner()).0, AssetState::Visible);
+
+    // What the index had on top of the checkpoint before an older one came back is there again.
+    ledger.op("edit", &edit("checkpoint"), Some(4));
+    ledger.op("delete", &delete("create"), Some(5));
+    ledger.entries.held[5].core = None;
+    assert_eq!(ledger.chain(), chain(&["create", "checkpoint", "edit"]));
+}
+
 #[test]
 fn a_confirmed_purge_proves_a_delete_and_rules_out_a_restore() {
     let mut ledger = Ledger::created();
