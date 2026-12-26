@@ -194,6 +194,11 @@ fn an_adopted_drop_survives_reopen_and_takes_edits() {
         std::slice::from_ref(&adopted.record)
     );
     assert_eq!(restored.metadata_blob, adopted.metadata_blob);
+    assert_eq!(
+        restored.sidecar.original_filename.as_deref(),
+        Some("Beach.JPG"),
+        "the name sealed with the drop is in the signed sidecar"
+    );
     assert_eq!(ws2.read_plaintext(&asset_id).unwrap(), plaintext);
     assert_eq!(ws2.verify(&asset_id).unwrap(), VerifyOutcome::Accept);
 
