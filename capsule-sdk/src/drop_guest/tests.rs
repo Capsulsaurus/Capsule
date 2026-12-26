@@ -233,6 +233,31 @@ async fn a_chunk_waits_as_long_as_the_server_asks() {
     }
 }
 
+/// An answer the contract does not declare says how long to wait all the same: a rate limit with a
+/// code this build never heard of, and a proxy's own page.
+#[tokio::test]
+async fn a_chunk_waits_as_long_as_an_undeclared_answer_asks() {
+    let page = "<html><body>503 Service Unavailable</body></html>";
+    for (code, body) in [(429, ""), (429, page), (503, page), (529, page)] {
+        let (seen, outcome, waits) = send_timed(b"a photo", move |request, nth| {
+            match (request.method.as_str(), nth) {
+                ("POST", _) => answer(201, OPENED),
+                ("PATCH", 2) => MockResponse::new(code, "answer")
+                    .header("content-type", "text/html")
+                    .header("retry-after", "45")
+                    .raw_body(body.as_bytes().to_vec()),
+                ("PATCH", _) => answer(204, ""),
+                ("GET", 3) => status("uploading", 0),
+                _ => status("completed", 1_000_000),
+            }
+        })
+        .await;
+        outcome.unwrap_or_else(|error| panic!("{code}: {error}"));
+        assert_eq!(count(&seen, "PATCH"), 2, "{code}");
+        assert_eq!(waits, [Duration::from_secs(45)], "{code} {body}");
+    }
+}
+
 /// A chunk the server is already past is not sent again: the sender goes on from where it is.
 #[tokio::test]
 async fn an_overlapping_chunk_goes_on_from_the_servers_offset() {

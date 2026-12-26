@@ -441,6 +441,11 @@ fn refusal<E: std::error::Error + 'static>(error: rest::Error<E>, code: fn(E) ->
             let after = retry_after_of(refused.headers());
             (Some(code(refused.into_inner())), after)
         }
+        // An answer the contract does not declare: a proxy's own page, or a status of a newer
+        // server. It says how long to wait all the same.
+        rest::Error::UnexpectedStatus { headers, .. } | rest::Error::Decode { headers, .. } => {
+            (None, retry_after_of(&headers))
+        }
         _ => (None, None),
     };
     tracing::info!(
