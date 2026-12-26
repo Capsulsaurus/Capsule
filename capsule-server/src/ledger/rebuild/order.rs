@@ -497,6 +497,9 @@ impl Entries {
         });
         if let Some(known) = head.filter(|_| purged.is_none()) {
             let known = self.let_go_by(known, &places).unwrap_or(known);
+            let known = self
+                .taken_unanswered(known, since, &places)
+                .unwrap_or(known);
             self.restored_below(known, &mut places);
             head = Some(known);
         }
@@ -765,6 +768,38 @@ impl Entries {
             self.held[*at].core.is_some() && self.back_from(*at, places).contains(&last)
         });
         Some(above.unwrap_or(last))
+    }
+
+    /// The last checkpoint tried after `head` that nothing answered and the index took all the same: it
+    /// stands for a record ledgered before it that the store has lost. No checkpoint the index is known
+    /// to have taken stands for that record, and no purge was asked for since it was tried.
+    fn taken_unanswered(&self, head: usize, since: u64, places: &Places) -> Option<usize> {
+        let ancestry = self.ancestry(head, places);
+        let known = self.held.iter().filter(|entry| {
+            let is_taken = entry.answer.is_some() || ancestry.contains(&entry.key);
+            is_taken || entry.seq < since
+        });
+        let explained: BTreeSet<&Hash32> = (known.filter_map(Entry::checkpoint))
+            .flat_map(|run| &run.replaced)
+            .collect();
+        let first = since.max(self.held[head].seq);
+        let asked = self.elapsed.map_or(0, |(purge, _)| purge);
+        (0..self.held.len()).rev().find(|at| {
+            let entry = &self.held[*at];
+            let Some(run) = entry.checkpoint() else {
+                return false;
+            };
+            let is_told = |key: &Hash32| {
+                let tries = asked..entry.seq;
+                let lost = self.record(key).filter(|lost| tries.contains(&lost.seq));
+                !explained.contains(key) && lost.is_some_and(|lost| lost.core.is_none())
+            };
+            entry.answer.is_none()
+                && entry.seq >= first
+                && ancestry.contains(&run.after)
+                && !ancestry.contains(&entry.key)
+                && run.replaced.iter().any(is_told)
+        })
     }
 
     /// The entry that `at` goes on from: the last one before its answer of the record it names.

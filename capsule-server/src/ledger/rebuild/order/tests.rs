@@ -258,6 +258,34 @@ fn a_head_that_is_lost_shows_the_checkpoint_that_let_go_of_it() {
     assert_eq!(ledger.chain(), chain(&["create", "checkpoint", "edit"]));
 }
 
+/// Two edits on one head and a checkpoint after the second, none of them answered. The store has lost
+/// the second edit, so the index took the checkpoint and not the first edit. That says nothing where a
+/// checkpoint the index is known to have taken let go of the edit.
+#[test]
+fn a_record_that_is_lost_shows_the_checkpoint_that_nothing_answered() {
+    let mut ledger = Ledger::created();
+    let run = Some(("create", &["b"][..]));
+    let checkpoint = core(Action::MetadataUpdate, Some("b"), run);
+    for (name, core) in [
+        ("a", edit("create")),
+        ("b", edit("create")),
+        ("checkpoint", checkpoint.clone()),
+    ] {
+        ledger.op(name, &core, None);
+    }
+    assert_eq!(ledger.decided().head().address, address("a"));
+    ledger.entries.held[2].core = None;
+    assert_eq!(ledger.chain(), chain(&["create", "checkpoint"]));
+
+    let mut ledger = Ledger::created();
+    ledger.op("b", &edit("create"), Some(2));
+    ledger.op("known", &checkpoint, Some(3));
+    ledger.entries.held[1].core = None;
+    ledger.op("a", &edit("known"), None);
+    ledger.op("checkpoint", &checkpoint, None);
+    assert_eq!(ledger.decided().head().address, address("a"));
+}
+
 #[test]
 fn a_confirmed_purge_proves_a_delete_and_rules_out_a_restore() {
     let mut ledger = Ledger::created();
