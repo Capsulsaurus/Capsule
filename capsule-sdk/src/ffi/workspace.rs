@@ -2033,38 +2033,22 @@ impl FfiWorkspace {
         ciphertext_path: String,
         destination_path: String,
     ) -> Result<FfiOpenedOriginal, FfiError> {
-        // An asset held here already has a chain, so the entry is opened against its own
-        // `local_chain_head`, as `open_synced_original` opens it, or against the history where
-        // that is what it follows.
-        let record = ProvenanceRecord::decode(&entry.manifest_cbor).ok();
-        let held = record.as_ref().is_some_and(|record| {
-            self.with(|ws| Ok(ws.asset(&record.manifest.core.file_id).is_some()))
-                .unwrap_or(false)
-        });
-        if let Some(prior) = record.and_then(|record| record.manifest.core.kept_prior())
-            && held
-            && history.last().map(|bytes| hash_bytes(bytes)) == Some(prior)
-        {
-            entry.local_chain_head = Some(prior.as_bytes().to_vec());
+        // The entry is opened against the last record handed over, which the adoption verifies with
+        // every one before it, from the create. One of an asset held here that does not follow that
+        // record is opened against its own `local_chain_head`, as `open_synced_original` opens it.
+        let mut held = false;
+        if let Ok(record) = ProvenanceRecord::decode(&entry.manifest_cbor) {
+            let head = self.with(|ws| {
+                held = ws.asset(&record.manifest.core.file_id).is_some();
+                Ok(ws.head_of_history(&record, &history))
+            })?;
+            if let Some(head) = head {
+                entry.local_chain_head = Some(head.as_bytes().to_vec());
+            }
         }
         if history.is_empty() || held {
             return self.open_and_adopt(&entry, &history, ciphertext_path, destination_path);
         }
-        // The head chains onto the last record handed over; the adoption verifies that record,
-        // and every one before it, from the create.
-        let chains_onto = match history.last().map(|bytes| ProvenanceRecord::decode(bytes)) {
-            Some(Ok(record)) => Some(record.record_hash()),
-            Some(Err(error)) => {
-                tracing::warn!(%error, "ffi: the last record of a synced history does not decode");
-                return Ok(FfiOpenedOriginal::Refused {
-                    outcome: SyncApplyOutcome::Quarantined(QuarantineReason::MalformedManifest(
-                        error.to_string(),
-                    ))
-                    .into(),
-                });
-            }
-            None => None,
-        };
         let source = PathBuf::from(ciphertext_path);
         let destination = PathBuf::from(destination_path);
         // The claim the chokepoint checks first, as `open_synced_original` makes it.
@@ -2072,10 +2056,7 @@ impl FfiWorkspace {
             .map_or(Hash32::from_bytes([0; 32]), |record| {
                 record.manifest.core.ciphertext_hash
             });
-        let head = RemoteHead {
-            local_chain_head: chains_onto,
-            ..entry.remote(committed)?
-        };
+        let head = entry.remote(committed)?;
         let ciphertext = std::fs::File::open(&source)
             .map_err(|e| local_io("opening the ciphertext file", &source, &e))?;
         let (spool, sink) = Spool::beside(&destination)?;
