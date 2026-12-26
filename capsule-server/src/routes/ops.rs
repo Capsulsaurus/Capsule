@@ -304,8 +304,11 @@ pub enum OpRejection {
 /// `403 error.quota.grace_locked`, and while the operator has suspended the account's quota
 /// `403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.
 ///
-/// An account that has ended keeps one of these: the owner's own `delete`, sent without a metadata
-/// blob. Every other write is `400 error.upload.device_not_authorized`.
+/// An account that has ended keeps two of these: the owner's own `delete` and `trash-restore`, sent
+/// without a metadata blob. Every other write is `400 error.upload.device_not_authorized`.
+///
+/// A deleted asset is kept for at least this server's minimum, seven days unless its operator
+/// changed it, however short a window its `delete` signs.
 ///
 /// A suspended account is refused none of these: a moderation suspension removes uploading and
 /// sharing, and leaves its holder every edit and delete of what they already have.
@@ -380,13 +383,16 @@ pub async fn apply_op(
     // Invariant 7.
     let device = crate::upload::envelope::created_by_device(&request.manifest_envelope)
         .map_err(OpRejection::from_gate)?;
-    // Deleting goes on after the account ended (keys C3): the owner's own delete, and only one
-    // that brings no bytes. `check_op` refuses an action token it does not know.
-    let owners_delete = role == WriteRole::Owner
-        && request.manifest_envelope.action == "delete"
+    // Deleting and restoring go on after the account ended (keys C3): the owner's own, and only
+    // one that brings no bytes. `check_op` refuses an action token it does not know.
+    let owners_trash = role == WriteRole::Owner
+        && matches!(
+            request.manifest_envelope.action.as_str(),
+            "delete" | "trash-restore"
+        )
         && request.metadata_blob.is_none();
-    let judged = if owners_delete {
-        upload.authority().device_for_owners_delete(&caller, device)
+    let judged = if owners_trash {
+        upload.authority().device_for_owners_trash(&caller, device)
     } else {
         upload.authority().device_in_force(&caller, device)
     };
@@ -497,6 +503,7 @@ pub async fn apply_op(
     let terms = DeleteTerms {
         by: Some(caller.clone()),
         album_retention_secs: retention_secs,
+        min_retention_secs: upload.policy().min_delete_retention_secs(),
     };
 
     // The bundle's bytes land before the op is applied, and the ordering is deliberate.
@@ -545,7 +552,7 @@ pub async fn apply_op(
         album: album.clone(),
         owner: owner.clone(),
         protocol_pin,
-        owners_delete,
+        owners_trash,
     };
     let op = LifecycleOp {
         asset_id: asset_id.clone(),
@@ -793,7 +800,8 @@ fn parse_address(hex: &str) -> Result<ContentAddress, OpRejection> {
 
 /// The retention window the manifest asks for: from its own timestamp to its `retention_until`.
 ///
-/// Read from the *envelope*, never from a server policy, so no configuration shortens it. An
+/// Read from the *envelope*, never from a server policy, so no configuration shortens it. The
+/// server's minimum may lengthen it ([`DeleteTerms::deadline`]). An
 /// unparseable value is a refusal rather than an absence: absent means "never purge", so silently
 /// turning a malformed instant into `None` would be the safe-looking mistake that hides a client
 /// bug forever.

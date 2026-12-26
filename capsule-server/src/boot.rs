@@ -1467,6 +1467,7 @@ fn compose(
     let policy = UploadPolicy::default()
         .with_protocol_window(config.protocol_min.clone(), config.protocol_max.clone())
         .with_min_client_build(config.min_client_build.clone())
+        .with_min_delete_retention(config.min_delete_retention)
         // The chunk-body read pace (#717, #1041), fixed for the life of the process.
         .with_chunk_pace(Arc::new(config.chunk_pace));
     let (pull_worker, hint_sender) = if config.federation_endpoint().is_some() {

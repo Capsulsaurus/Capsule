@@ -336,6 +336,13 @@ Two more have defaults that suit only a server on your own machine, and `serve` 
 invalidates outstanding sync cursors unless you set it explicitly. Federation is off unless
 `FEDERATION_ENABLED=true` and `FEDERATION_URL` are set; leave it off.
 
+### Deleted photos
+
+The server keeps a deleted photo for at least `MIN_DELETE_RETENTION_DAYS` (7), even when its owner
+empties the trash. It is what is left to undo a delete by somebody who copied a device. Lower it only
+for a user who needs the storage back sooner. With `0` a delete can be final at once, and the log
+says so at every start. A change applies to deletes from then on.
+
 ### Storage limits
 
 `QUOTA_HARD_LIMIT` bounds each account. Anyone who can register can fill a disk that has no limit, so

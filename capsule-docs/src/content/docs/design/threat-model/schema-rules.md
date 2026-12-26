@@ -78,7 +78,7 @@ The value sets live with their owners: actions in [](/design/authorization/#the-
 T1. A `timestamp` or `ts` field is RFC 3339, asserted by its writer and kept for audit only. It authorizes nothing and
 orders nothing.
 
-T2. The server records its own `received_at` and uses that for anything time-based. A retention deadline is that receipt time plus the window the deleting device signed (:rule[design/authorization#D2]).
+T2. The server records its own `received_at` and uses that for anything time-based. A retention deadline is that receipt time plus the window the deleting device signed, or a longer one the server has to keep (:rule[design/authorization#D2]).
 
 T3. A drift bound on writes (30 days either way by default) surfaces a broken clock. It is not a security control.
 

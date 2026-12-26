@@ -8,6 +8,10 @@
 //! (design/authorization.md, D4). So does a delete whose deleter the server never identified: one a
 //! re-announced chain holds under somebody else's head.
 //!
+//! Nobody goes under the server's own minimum (design/organization/deletion.md, T8). A device's key
+//! is enough to sign a `delete`, so without it a thief of one device could have photos destroyed at
+//! once. The minimum is applied here and nowhere else.
+//!
 //! The live index applies the rule inside its transaction. The ledger records what it was given
 //! ([`DeleteTerms`]), so a rebuild reaches the same instant.
 
@@ -32,6 +36,15 @@ pub struct DeleteTerms {
     pub by: Option<UserId>,
     /// How long the album keeps a deleted asset, in seconds.
     pub album_retention_secs: u64,
+    /// The least time this server kept any deleted asset for when it took the write, in seconds.
+    /// Absent from an entry of a server that had no minimum, and then 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min_retention_secs: u64,
+}
+
+// `skip_serializing_if` hands over a reference.
+fn is_zero(secs: &u64) -> bool {
+    *secs == 0
 }
 
 fn account_out<S: Serializer>(account: &Option<UserId>, to: S) -> Result<S::Ok, S::Error> {
@@ -43,12 +56,14 @@ fn account_in<'de, D: Deserializer<'de>>(from: D) -> Result<Option<UserId>, D::E
 }
 
 impl DeleteTerms {
-    /// The terms of a write by the album's owner, in an album with the default window.
+    /// The terms of a write by the album's owner, in an album with the default window and on a
+    /// server with no minimum.
     #[must_use]
     pub fn by_owner(owner: &OwnerId) -> Self {
         Self {
             by: Some(UserId::new(owner.as_str())),
             album_retention_secs: capsule_core::sidecar::MIN_ALBUM_RETENTION_SECS,
+            min_retention_secs: 0,
         }
     }
 
@@ -64,6 +79,9 @@ impl DeleteTerms {
     /// When an asset may be purged after a delete received at `at`, or `None` for never.
     /// `asked` is the end of the window the deleter asked for, counted from `at`, and `running` the
     /// deadline of the delete it follows, `None` for an asset that was not in the trash.
+    ///
+    /// The minimum is counted from `at` for a second delete too, so whoever shortens a window that
+    /// is running leaves the owner at least that long from then.
     #[must_use]
     pub fn deadline(
         &self,
@@ -75,12 +93,13 @@ impl DeleteTerms {
     ) -> Option<Timestamp> {
         let decides = self.decides(owner, created_by);
         let asked = asked.map(|asked| {
-            let album = i64::try_from(self.album_retention_secs).unwrap_or(i64::MAX);
-            if decides {
-                asked
+            let least = if decides {
+                self.min_retention_secs
             } else {
-                asked.max(deadline(at, SignedDuration::from_secs(album)))
-            }
+                self.min_retention_secs.max(self.album_retention_secs)
+            };
+            let least = i64::try_from(least).unwrap_or(i64::MAX);
+            asked.max(deadline(at, SignedDuration::from_secs(least)))
         });
         match running {
             None => asked,
@@ -109,6 +128,7 @@ pub(super) fn after_delete(row: &AssetRow, op: &LifecycleOp) -> Option<Timestamp
         by = ?op.terms.by,
         asked = ?op.retention_until,
         album_secs = op.terms.album_retention_secs,
+        min_secs = op.terms.min_retention_secs,
         ?running,
         ?until,
         "a delete's retention window was counted from its receipt"

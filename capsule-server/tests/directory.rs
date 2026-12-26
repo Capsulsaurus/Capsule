@@ -1091,9 +1091,9 @@ async fn an_ended_account_takes_no_directory_and_its_certificate_is_public() {
 }
 
 /// What the server's own authority says of an ended account's device: in force for nothing, and
-/// still known for the owner's delete.
+/// still known for the owner's delete and restore.
 #[tokio::test]
-async fn an_ended_accounts_device_is_known_for_a_delete_only() {
+async fn an_ended_accounts_device_is_known_for_the_trash_only() {
     use capsule_core::crypto::keys::DeviceEntry;
     use capsule_server::upload::WriteAuthority as _;
 
@@ -1133,8 +1133,8 @@ async fn an_ended_accounts_device_is_known_for_a_delete_only() {
         let writes = authority.device_in_force(&caller, device).await;
         assert_eq!(writes.expect("answers").is_some(), !ended);
         for (named, known) in [(device, true), (Uuid::from_u128(0xD2), false)] {
-            let deletes = authority.device_for_owners_delete(&caller, named).await;
-            assert_eq!(deletes.expect("answers").is_some(), known);
+            let trash = authority.device_for_owners_trash(&caller, named).await;
+            assert_eq!(trash.expect("answers").is_some(), known);
         }
     }
 }

@@ -103,6 +103,7 @@ fn server(args: &[&str]) -> Command {
         "CAPSULE_PROFILE",
         "PROTOCOL_MIN",
         "PROTOCOL_MAX",
+        "MIN_DELETE_RETENTION_DAYS",
         "GC_GRACE_WINDOW_HOURS",
         "SHUTDOWN_TIMEOUT_SECONDS",
         "MAX_CONNECTIONS",

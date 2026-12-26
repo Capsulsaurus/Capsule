@@ -211,24 +211,24 @@ pub struct Server {
 impl Server {
     /// Boot with the server's default protocol window.
     pub async fn boot() -> Self {
-        Self::boot_with(None).await
+        Self::boot_with(&[]).await
     }
 
     /// Boot with `PROTOCOL_MIN`/`PROTOCOL_MAX` overridden — the knob case 9 turns to put this
     /// build outside the window.
     pub async fn boot_with_window(min: &str, max: &str) -> Self {
-        Self::boot_with(Some((min, max))).await
+        Self::boot_with(&[("PROTOCOL_MIN", min), ("PROTOCOL_MAX", max)]).await
     }
 
-    async fn boot_with(window: Option<(&str, &str)>) -> Self {
+    /// Boot with `settings` in the environment, by name.
+    pub async fn boot_with(settings: &[(&str, &str)]) -> Self {
         let blob_root = tempfile::tempdir().expect("a temp blob root");
         // Exactly what `serve --memory` reads: the memory profile needs two variables and
         // derives the rest (cursor MAC key, attestation seed) from the signing key.
-        let mut env: BTreeMap<String, String> = BTreeMap::new();
-        if let Some((min, max)) = window {
-            env.insert("PROTOCOL_MIN".to_owned(), min.to_owned());
-            env.insert("PROTOCOL_MAX".to_owned(), max.to_owned());
-        }
+        let env: BTreeMap<String, String> = settings
+            .iter()
+            .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
         let overrides = Overrides {
             memory: true,
             ..Overrides::default()

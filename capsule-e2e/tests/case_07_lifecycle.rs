@@ -84,7 +84,8 @@ async fn e2e_case_7_an_asset_edited_before_its_first_upload_uploads_its_create_t
 
 #[tokio::test]
 async fn e2e_case_7_the_chain_advances_through_every_transition_and_purge_honours_retention() {
-    let server = Server::boot().await;
+    // Without a minimum of the server's own, a floor that is due is purged now and not in a week.
+    let server = Server::boot_with(&[("MIN_DELETE_RETENTION_DAYS", "0")]).await;
     let mut a = Device::register(&server, "owner").await;
     let kept = a.import_jpeg("kept.jpg");
     let purged = a.import_jpeg("purged.jpg");

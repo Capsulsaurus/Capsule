@@ -397,13 +397,15 @@ async fn a_restore_after_the_retention_window_is_refused() {
     let fixture = Fixture::working();
     let bearer = token(&fixture).await;
     publish(&fixture).await;
-    let floor = fixture.clock.now() + jiff::SignedDuration::from_hours(1);
+    let floor = fixture.clock.now() + jiff::SignedDuration::from_hours(8 * 24);
     let mut delete = bundle(&fixture, "delete", "d1", Some(&created_head()), None);
     delete["manifest_envelope"]["retention_until"] = floor.to_string().into();
     apply(&fixture, &bearer, &delete, StatusCode::OK).await;
     let before = feed(&fixture, &bearer).await;
 
-    fixture.clock.advance(jiff::SignedDuration::from_hours(2));
+    fixture
+        .clock
+        .advance(jiff::SignedDuration::from_hours(8 * 24 + 1));
     // The access token from before has expired with the advance; a fresh one is the same user.
     let bearer = token(&fixture).await;
     let problem = apply(
@@ -449,13 +451,40 @@ async fn a_window_runs_from_the_receipt_whatever_the_devices_clock_says() {
         publish(&fixture).await;
         let delete = bundle(&fixture, "delete", "d1", Some(&created_head()), None);
         let skew = jiff::SignedDuration::from_mins(minutes);
-        let delete = asking(&fixture, delete, 1, skew);
+        let delete = asking(&fixture, delete, 8 * 24, skew);
         apply(&fixture, &bearer, &delete, StatusCode::OK).await;
 
         let entry = feed(&fixture, &bearer).await["entries"][0].clone();
-        assert_eq!(entry["retention_secs"], 3600, "{minutes}");
+        assert_eq!(entry["retention_secs"], 8 * 24 * 3600, "{minutes}");
         assert_eq!(entry["changed_at"], fixture.clock.now().to_string());
     }
+}
+
+/// A delete that asks for no time, as a purge signs and as whoever copied a device could, leaves the
+/// photo for the server's minimum. The feed says so, the ledger keeps it, and a restore on the last
+/// day is taken.
+#[tokio::test]
+async fn a_delete_that_asks_for_no_time_leaves_the_servers_minimum() {
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    publish(&fixture).await;
+    for (seed, prior, hours) in [
+        ("d1", created_head(), 30 * 24),
+        ("d2", manifest_hash("d1"), 0),
+    ] {
+        let delete = bundle(&fixture, "delete", seed, Some(&prior), None);
+        let delete = asking(&fixture, delete, hours, jiff::SignedDuration::ZERO);
+        apply(&fixture, &bearer, &delete, StatusCode::OK).await;
+    }
+    let entry = feed(&fixture, &bearer).await["entries"][0].clone();
+    assert_eq!(entry["retention_secs"], 7 * 24 * 3600);
+
+    let hours = jiff::SignedDuration::from_hours(7 * 24 - 1);
+    fixture.clock.advance(hours);
+    let bearer = token(&fixture).await;
+    let prior = manifest_hash("d2");
+    let restore = bundle(&fixture, "trash-restore", "r1", Some(&prior), None);
+    apply(&fixture, &bearer, &restore, StatusCode::OK).await;
 }
 
 /// A member who did not add the photo cannot have it purged sooner than the album says (#1578).
@@ -1029,7 +1058,10 @@ async fn an_op_is_ledgered_before_the_index_and_its_sequence_after() {
         panic!("two lifecycle entries, got {entries:?}");
     };
     let expected = |sync_seq| LedgerEvent::Lifecycle {
-        terms: Some(DeleteTerms::by_owner(&owner())),
+        terms: Some(DeleteTerms {
+            min_retention_secs: 7 * 24 * 3600,
+            ..DeleteTerms::by_owner(&owner())
+        }),
         asset_id: ASSET.to_owned(),
         action: "delete".to_owned(),
         manifest_hash: Some(Hash32::from_hex(&manifest_hash("d1")).expect("a digest")),
@@ -1468,10 +1500,10 @@ async fn a_checkpoint_over_a_lost_record_is_taken_and_edits_go_on() {
     apply(&fixture, &bearer, &body, StatusCode::OK).await;
 }
 
-/// After an account ended its owner still deletes, from a device that was in force, and nothing
-/// else is written: not another op, not a delete that brings bytes, not a member's delete.
+/// After an account ended its owner still deletes and restores, from a device that was in force, and
+/// nothing else is written: not another op, not one that brings bytes, not a member's delete.
 #[tokio::test]
-async fn only_the_owners_delete_goes_on_after_the_account_ended() {
+async fn only_the_owners_delete_and_restore_go_on_after_the_account_ended() {
     use capsule_server::membership::MemberRole;
 
     let fixture = Fixture::working();
@@ -1482,7 +1514,7 @@ async fn only_the_owners_delete_goes_on_after_the_account_ended() {
     let blob: &[u8] = b"a metadata blob";
     for (action, seed, metadata) in [
         ("metadata-update", "m1", Some(blob)),
-        ("trash-restore", "r1", None),
+        ("trash-restore", "r0", Some(blob)),
         ("delete", "d0", Some(blob)),
     ] {
         let body = bundle(&fixture, action, seed, Some(&created_head()), metadata);
@@ -1502,6 +1534,19 @@ async fn only_the_owners_delete_goes_on_after_the_account_ended() {
     assert_eq!(
         row.expect("indexed").state,
         capsule_server::index::AssetState::Tombstoned
+    );
+
+    // Whoever signed that delete, the owner takes it back.
+    let prior = manifest_hash("d1");
+    let body = bundle(&fixture, "trash-restore", "r1", Some(&prior), None);
+    fixture.authority.revoke_device(&user(), device());
+    apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    fixture.authority.add_device(&user(), device());
+    apply(&fixture, &bearer, &body, StatusCode::OK).await;
+    let row = fixture.index.read(&asset).await.expect("the index answers");
+    assert_eq!(
+        row.expect("indexed").state,
+        capsule_server::index::AssetState::Visible
     );
 
     let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;

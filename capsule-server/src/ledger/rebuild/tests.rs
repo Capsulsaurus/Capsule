@@ -1078,6 +1078,34 @@ async fn without_keys_a_rebuild_verifies_links_and_says_so() {
     assert_eq!(report.owners[0].restored.len(), 1);
 }
 
+/// The server's minimum is in the ledger with the delete it applied to, so a rebuild reaches the
+/// deadline of the live row whatever the setting is by then.
+#[tokio::test]
+async fn a_rebuild_counts_the_servers_minimum_as_the_index_did() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "purged-at-once", false).await;
+    let least = 365 * 24;
+    let terms = crate::index::DeleteTerms {
+        min_retention_secs: least * 60 * 60,
+        ..crate::index::DeleteTerms::by_owner(&alice)
+    };
+    server
+        .op_under(&alice, &id, OpAction::Delete, false, None, terms)
+        .await;
+    let original = rows(&server.index).await;
+    let due = at() + jiff::SignedDuration::from_hours(365 * 24);
+    assert!(retention() < due, "the record asks for less");
+    assert_eq!(original[0].retention_until, Some(due));
+    server.sign(&alice).await;
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(rows(&empty).await, original);
+}
+
 /// The window of a delete by somebody who neither made the asset nor owns the album is the
 /// album's, on the live row and on the one a rebuild makes from the ledger, although the record
 /// signs a shorter one.
@@ -1089,6 +1117,7 @@ async fn a_rebuild_counts_a_members_window_as_the_index_did() {
     let terms = crate::index::DeleteTerms {
         by: Some(UserId::new("bob")),
         album_retention_secs: 90 * 24 * 60 * 60,
+        min_retention_secs: 0,
     };
     server
         .op_under(&alice, &id, OpAction::Delete, false, None, terms)

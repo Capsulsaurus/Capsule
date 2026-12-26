@@ -1693,7 +1693,7 @@ async fn revalidate(
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
-        owners_delete: false,
+        owners_trash: false,
     };
     Ok((envelope, authority))
 }

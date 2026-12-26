@@ -2598,6 +2598,7 @@ pub async fn only_the_creator_and_the_owner_shorten_a_window(index: &dyn AssetIn
     let terms = |by: UserId| super::DeleteTerms {
         by: Some(by),
         album_retention_secs: days * 24 * 60 * 60,
+        min_retention_secs: 0,
     };
     let delete = |by: UserId, head, seed| {
         let mut delete = op("windows", 1, OpAction::Delete, head, manifest(seed));
@@ -2622,6 +2623,41 @@ pub async fn only_the_creator_and_the_owner_shorten_a_window(index: &dyn AssetIn
         row.retention_until,
         Some(hour),
         "the creator ends it sooner"
+    );
+}
+
+/// A delete that asks for no time, by the owner, leaves the asset for the server's minimum: it is not
+/// purged before, and a restore just before the end is taken.
+pub async fn nobody_deletes_under_the_servers_minimum(index: &dyn AssetIndex) {
+    let case = "minimum";
+    let (asset, _) = publish(index, case, 1).await;
+    let day = jiff::SignedDuration::from_hours(24);
+    let end = Timestamp::UNIX_EPOCH + day * 7;
+    let head = head_of(index, &asset).await;
+    let mut delete = op(case, 1, OpAction::Delete, head, manifest(111));
+    delete.retention_until = Some(Timestamp::UNIX_EPOCH);
+    delete.terms.min_retention_secs = 7 * 24 * 60 * 60;
+    ok(index.apply_op(delete).await, "delete");
+    let row = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(row.retention_until, Some(end));
+
+    let early = end - jiff::SignedDuration::from_secs(1);
+    assert_eq!(
+        ok(index.purge(&asset, early).await, "purge early"),
+        PurgeOutcome::Retained
+    );
+    let mut restore = op(
+        case,
+        1,
+        OpAction::TrashRestore,
+        row.chain_head,
+        manifest(112),
+    );
+    restore.at = early;
+    let restored = ok(index.apply_op(restore).await, "restore");
+    assert!(
+        matches!(restored, OpOutcome::Applied { .. }),
+        "{restored:?}"
     );
 }
 
@@ -3470,7 +3506,7 @@ impl Stand<'_> {
             album: row.album_id,
             owner: row.owner_id,
             protocol_pin: row.protocol_version,
-            owners_delete: false,
+            owners_trash: false,
         }
     }
 
@@ -3620,9 +3656,9 @@ async fn refuses_every_write(
     }
 }
 
-/// Once the owner's account ended, the index takes their delete and refuses every other write. A
-/// member's delete is not the owner's, whatever the caller claims of it.
-pub async fn an_owners_delete_outlives_the_account(
+/// Once the owner's account ended, the index takes their delete and their restore and refuses every
+/// other write. A member's is not the owner's, whatever the caller claims of it.
+pub async fn an_owners_trash_outlives_the_account(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
@@ -3660,7 +3696,7 @@ pub async fn an_owners_delete_outlives_the_account(
         let hash = capsule_core::crypto::hash::hash_bytes(case.as_bytes());
         let delete = op(case, 1, OpAction::Delete, head, hash);
         let claimed = WritePrecondition {
-            owners_delete: true,
+            owners_trash: true,
             ..authority.clone()
         };
         let outcome = ok(
@@ -3669,6 +3705,15 @@ pub async fn an_owners_delete_outlives_the_account(
         );
         if n == 0 {
             assert!(matches!(outcome, OpOutcome::Applied { .. }), "{outcome:?}");
+            let restore = op(case, 1, OpAction::TrashRestore, Some(hash), manifest(113));
+            let restored = ok(
+                index.apply_op_under(restore, &claimed).await,
+                "apply a restore",
+            );
+            assert!(
+                matches!(restored, OpOutcome::Applied { .. }),
+                "{restored:?}"
+            );
         } else {
             assert_eq!(outcome, OpOutcome::Unauthorized(fault));
         }
@@ -3975,7 +4020,7 @@ pub async fn run_custody(
     applying_with_a_receipt_commits_both(index, receipts, signer, stand).await;
     a_write_whose_authority_lapsed_is_refused(index, receipts, signer, stand).await;
     a_committed_write_is_held_after_its_authority_lapses(index, receipts, signer, stand).await;
-    an_owners_delete_outlives_the_account(index, receipts, signer, stand).await;
+    an_owners_trash_outlives_the_account(index, receipts, signer, stand).await;
 }
 
 /// A signer for the custody cases.
@@ -4317,6 +4362,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_purge_rechecks_state_and_retention_under_the_lock(index).await;
     a_restore_clears_the_retention_floor(index).await;
     only_the_creator_and_the_owner_shorten_a_window(index).await;
+    nobody_deletes_under_the_servers_minimum(index).await;
     a_restore_after_the_retention_window_is_refused(index).await;
     a_serving_hold_is_placed_reported_and_lifted(index).await;
     holding_an_unknown_asset_is_not_found(index).await;

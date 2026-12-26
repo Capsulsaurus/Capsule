@@ -173,7 +173,8 @@ walk are in the library; once they are gone, so is that context.
   `--json` reports the window sent as `retention_until`.
 - The window starts when the server receives the delete, so a photo deleted offline still has all of
   it. In an album someone shared with you, another member's photo stays recoverable for at least as
-  long as the album keeps deleted photos, whatever `--retain-days` says.
+  long as the album keeps deleted photos, whatever `--retain-days` says. The server also has its own
+  minimum, normally 7 days, and frees the space of a photo you purged once that has passed.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.
