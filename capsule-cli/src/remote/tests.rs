@@ -4552,3 +4552,21 @@ async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
     assert_eq!(advice.len(), 1);
     assert!(advice[0].contains("capsule sync reannounce"), "{advice:?}");
 }
+
+#[test]
+fn a_join_code_stays_out_of_debug_and_in_the_document() {
+    let shown = devices::JoinCode {
+        code: "the-full-code".to_owned(),
+        digits: "12345678".to_owned(),
+    };
+    let printed = format!("{shown:?}");
+    assert!(
+        !printed.contains("the-full-code") && !printed.contains("12345678"),
+        "{printed}"
+    );
+    let document = serde_json::to_value(&shown).expect("a document");
+    assert_eq!(
+        document,
+        serde_json::json!({ "code": "the-full-code", "digits": "12345678" })
+    );
+}

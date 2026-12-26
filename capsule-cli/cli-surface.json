@@ -367,10 +367,10 @@
           "name": "end-account"
         },
         {
-          "about": "Set up recovery for a library: bind it to the signed-in account and store its recovery backup under a new recovery secret",
+          "about": "Set up recovery for a library: tie it to the signed-in account and store the account's recovery backup under a new recovery secret. A library that already holds photos can only be tied to an account that nothing uses yet",
           "args": [
             {
-              "help": "Path to the Capsule library; it must not hold any assets yet",
+              "help": "Path to the Capsule library",
               "id": "library",
               "long": "library",
               "positional": false,
@@ -427,6 +427,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Set up recovery for a library: tie it to the signed-in account and store the account's recovery backup under a new recovery secret. A library that already holds photos can only be tied to an account that nothing uses yet\n\nBefore: create the account for this library with 'capsule auth register', or sign in with 'capsule auth login'. An account that another library set up is refused. One that was registered for this library fits, with photos in it or without.\n\nAfter: keep the secret away from this machine, and run 'capsule push' to back your photos up. On a new machine the secret is what 'capsule auth recover' asks for.",
           "name": "escrow"
         },
         {
@@ -614,6 +615,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Recover the signed-in account onto this machine from its recovery backup\n\nBefore: sign in with 'capsule auth login'. This makes a new library that has your keys and albums, and no photos yet. With --kit, sign in afterwards instead, and run 'capsule push' first, which adds this device to the account.\n\nAfter: 'capsule sync --library' brings your photos into the new library. 'capsule restore' writes only the originals to a folder instead.",
           "name": "recover"
         },
         {
@@ -775,7 +777,7 @@
               "takes_value": false
             },
             {
-              "help": "Read the library passphrase from the next line of stdin instead of prompting",
+              "help": "Read the library passphrase from the next line of stdin instead of prompting. A library that no command has opened yet has none, and takes this one",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",
               "positional": false,
@@ -793,7 +795,7 @@
               "takes_value": false
             }
           ],
-          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.",
+          "long_about": "Create a Capsule account for a library and sign in\n\nThe library's identity key signs the registration, and the account belongs to that key from then on. Keep the library: until recovery is set up, nothing else holds the key.\n\nBefore: make the library with 'capsule library init'. After: set recovery up with 'capsule auth escrow'.",
           "name": "register"
         },
         {
@@ -4507,6 +4509,7 @@
               "takes_value": false
             }
           ],
+          "long_about": "Create a new Capsule library\n\nThis asks for no passphrase. The first command that opens the library's keys, such as 'capsule import' or 'capsule auth register', takes the passphrase it is given as the new one. Every later command needs the same one.",
           "name": "init"
         },
         {
@@ -6359,7 +6362,7 @@
       "name": "reset"
     },
     {
-      "about": "Download originals from the server and verify them byte for byte",
+      "about": "Download originals from the server into a folder and verify them byte for byte",
       "args": [
         {
           "help": "Path to the Capsule library whose album keys open the originals",
@@ -6428,6 +6431,7 @@
           "takes_value": false
         }
       ],
+      "long_about": "Download originals from the server into a folder and verify them byte for byte\n\nBefore: sign in with 'capsule auth login', and have a library of the account. On a new machine 'capsule auth recover' makes one. After: nothing. The files are complete, and the library is left as it was; 'capsule sync --library' is what fills the library itself.\n\nEach file is named by its asset id and the usual extension of its type, so a '.jpg' comes back as '.jpeg'. For the name a photo was imported under, run 'capsule sync --library' and then 'capsule export', which uses that name where one was recorded.",
       "name": "restore"
     },
     {

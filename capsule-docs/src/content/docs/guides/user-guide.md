@@ -14,7 +14,8 @@ CLI reference ([](/reference/cli/)) lists them all.
 ## Set up
 
 1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
-   are plaintext. The passphrase, set the first time a command opens the library, protects the
+   are plaintext. This command asks for no passphrase. The first command that opens the library's keys, which is
+   step 3 or an import, takes the one you give it as the new one. It protects the
    keys that seal what leaves this machine. The commands below that work on a library also take
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
@@ -249,7 +250,10 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
   compare them on the two screens before you confirm. Then `capsule sync --library <new path>` fills the new library.
 - `capsule device list` shows your devices, and `capsule device remove <id>` removes one you gave away or that broke.
   It does not lock out somebody who took or copied a device: see `capsule auth rotate-keys` below.
-- `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.
+- `capsule auth recover --library ./new` brings the account onto a new machine from the recovery secret, when you
+  have no other device. Sign in first with `capsule auth login`. The new library has your keys and albums and no
+  photos: `capsule sync --library ./new` brings them in. `capsule restore --library ./new --out DIR` writes only the
+  originals to a folder, each named by its asset id.
 - `capsule auth escrow --replace` sets a new recovery secret. With `--current-secret` it works at once.
   Without it the new secret works after 7 days, and the old one can stop it until then.
 - `capsule auth recovery-kit --library ./photos --out FILE` writes a copy of your recovery backup for you to
