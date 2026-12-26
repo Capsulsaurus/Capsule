@@ -318,7 +318,8 @@ fn close_over(ws: &mut Workspace, album: Uuid, admitted: impl IntoIterator<Item 
 /// admitted when the device that made it is revoked.
 #[test]
 fn an_own_edit_that_an_older_closing_left_out_is_admitted_without_a_question() {
-    let ways: [(&str, fn(&mut Workspace, Uuid)); 3] = [
+    type Admit = fn(&mut Workspace, Uuid);
+    let ways: [(&str, Admit); 3] = [
         ("sync", |ws, _| {
             ws.rebuild_admitted().unwrap();
         }),
