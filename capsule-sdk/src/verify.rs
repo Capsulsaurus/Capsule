@@ -781,8 +781,9 @@ impl<C: ReleaseClock + 'static> ReleaseCoordinator<C> {
     /// spends no budget and still says whether the server holds them.
     ///
     /// Never fails: a fetch the server cannot answer is asked again with backoff, and one that
-    /// still fails is recorded as that asset's fact, which the gate turns into a `Retain`. The facts are point-in-time and stop answering after the re-verify
-    /// window, so resolve immediately before releasing, one [`custody_batches`] batch at a time.
+    /// still fails is recorded as that asset's fact, which the gate turns into a `Retain`. The
+    /// facts are point-in-time and stop answering after the re-verify window, so resolve
+    /// immediately before releasing, one [`custody_batches`] batch at a time.
     #[instrument(skip_all, fields(assets = releases.len()))]
     pub async fn resolve_custody(&self, releases: &[HeldRelease]) -> CustodyVerifier {
         let mut receipted = Vec::new();
