@@ -49,6 +49,8 @@ struct MockResponse {
     /// The `Content-Length` to declare when it must differ from `body.len()` — a body cut short
     /// of its declared length, so the client's body read fails mid-stream.
     declared_len: Option<usize>,
+    /// The `Retry-After` it carries, in seconds.
+    retry_after: Option<u64>,
 }
 
 impl MockResponse {
@@ -59,6 +61,15 @@ impl MockResponse {
             content_type: "application/json",
             body: body.into().into_bytes(),
             declared_len: None,
+            retry_after: None,
+        }
+    }
+
+    /// This answer, asking the client to wait `seconds`.
+    fn after(self, seconds: u64) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..self
         }
     }
 
@@ -80,6 +91,7 @@ impl MockResponse {
             content_type: "application/cbor",
             body,
             declared_len: None,
+            retry_after: None,
         }
     }
 }
@@ -133,6 +145,7 @@ impl MockServer {
             self.base_url(),
             StaticToken("test-token".into()),
         ))
+        .pausing(|_| {})
     }
 }
 
@@ -182,6 +195,9 @@ where
 
     let resp = handler(&MockRequest { method, path, body });
     let mut out = format!("HTTP/1.1 {} {}\r\n", resp.status, resp.reason).into_bytes();
+    if let Some(seconds) = resp.retry_after {
+        out.extend_from_slice(format!("Retry-After: {seconds}\r\n").as_bytes());
+    }
     out.extend_from_slice(
         format!(
             "Content-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1043,6 +1059,125 @@ async fn resolved_custody_retains_when_the_verdict_fetch_fails() {
         gate(&verifier),
         ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
     );
+}
+
+/// A server for [`resolved`]: each custody question gets the answers of `first` in turn, then the
+/// honest one. Counts what it was asked.
+async fn faltering_server(
+    first: Vec<MockResponse>,
+    receipt: Vec<u8>,
+) -> (MockServer, Arc<Mutex<HashMap<String, usize>>>) {
+    let asked: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+    let seen = asked.clone();
+    let server = MockServer::start(move |req| {
+        let nth = {
+            let mut seen = seen.lock().unwrap();
+            let count = seen.entry(req.path.clone()).or_default();
+            *count += 1;
+            *count
+        };
+        if let Some(answer) = first.get(nth - 1) {
+            return answer.clone();
+        }
+        if req.path == "/v1/storage/verify" {
+            MockResponse::json(200, "OK", durable_verdict_json(true))
+        } else {
+            MockResponse::json(200, "OK", receipt_log_json(std::slice::from_ref(&receipt)))
+        }
+    })
+    .await;
+    (server, asked)
+}
+
+/// The gate decision for each of `releases` copies of the fixture asset asked about in one call,
+/// and the waits it took.
+async fn resolved(
+    server: &MockServer,
+    key: HybridVerifyingKey,
+    releases: usize,
+) -> (ReleaseDecision, Vec<Duration>) {
+    let waits: Arc<Mutex<Vec<Duration>>> = Arc::default();
+    let waited = waits.clone();
+    let client = server
+        .client()
+        .pausing(move |wait| waited.lock().unwrap().push(wait));
+    let coordinator = ReleaseCoordinator::with_clock(
+        client,
+        vec![key],
+        DEFAULT_REVERIFY_WINDOW_SECS,
+        TestClock::at(now_base()),
+    );
+    let verifier = coordinator
+        .resolve_custody(&vec![held_release(); releases])
+        .await;
+    let waits = waits.lock().unwrap().clone();
+    (gate(&verifier), waits)
+}
+
+/// V9: a check whose failure may pass is asked again, whatever cut it short, and then releases in
+/// the same run. It waits at least what the server asked for, and five minutes at most.
+#[tokio::test]
+async fn a_custody_check_the_server_could_not_answer_is_asked_again() {
+    let page = |status| MockResponse::json(status, "answer", "<html>busy</html>");
+    let broken = MockResponse {
+        declared_len: Some(4096),
+        ..MockResponse::json(200, "OK", "{")
+    };
+    for (first, at_least) in [
+        (page(503).after(45), 45),
+        (page(503).after(86_400), 300),
+        (page(429).after(2), 2),
+        (page(500), 0),
+        (page(502), 0),
+        (page(408), 0),
+        (broken, 0),
+    ] {
+        let (key, receipt) = signed_receipt();
+        let status = first.status;
+        let (server, asked) = faltering_server(vec![first], receipt).await;
+        let (decision, waits) = resolved(&server, key, 1).await;
+        assert_eq!(decision, ReleaseDecision::Release, "{status}");
+        assert!(asked.lock().unwrap().values().all(|asked| *asked == 2));
+        assert_eq!(waits.len(), 2, "{status}: the receipts, then the verdict");
+        let first_ceiling = RetryClass::BulkTransfer.policy().base_delay;
+        let at_least = Duration::from_secs(at_least);
+        assert!(
+            waits
+                .iter()
+                .all(|wait| (at_least..=at_least.max(first_ceiling)).contains(wait)),
+            "{status}: {waits:?}"
+        );
+    }
+}
+
+/// V9: a refusal that a later request cannot change is asked once and keeps the bytes.
+#[tokio::test]
+async fn a_custody_check_refused_for_good_is_asked_once() {
+    let (key, receipt) = signed_receipt();
+    let refused = MockResponse::json(403, "Forbidden", "{}");
+    let (server, asked) = faltering_server(vec![refused; 9], receipt).await;
+    let (decision, waits) = resolved(&server, key, 1).await;
+    assert_eq!(
+        decision,
+        ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
+    );
+    assert!(waits.is_empty(), "{waits:?}");
+    assert!(asked.lock().unwrap().values().all(|asked| *asked == 1));
+}
+
+/// V9 and V6: a server that stays down keeps the bytes, and costs a run of many assets one bounded
+/// set of retries rather than one for each.
+#[tokio::test]
+async fn a_server_that_stays_down_is_given_up_on_and_keeps_the_bytes() {
+    let (key, receipt) = signed_receipt();
+    let down = MockResponse::json(503, "Service Unavailable", "{}");
+    let (server, _) = faltering_server(vec![down; 500], receipt).await;
+    let (decision, waits) = resolved(&server, key, 50).await;
+    assert_eq!(
+        decision,
+        ReleaseDecision::Retain(RetainReason::VerifyUnavailable)
+    );
+    assert_eq!(waits.len(), CUSTODY_RETRIES as usize);
 }
 
 /// The verifier answers only the question it resolved: another asset, or the same asset over

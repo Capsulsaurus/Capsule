@@ -23,7 +23,9 @@
 //! [Storage Verification — Verify Before Destroy]: https://docs/design/transfer/durability/#verify-before-destroy
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine as _;
 use capsule_core::crypto::attestation_keys::{AttestationKeyEntry, AttestationKeyHistory};
@@ -42,13 +44,16 @@ use capsule_library::lifecycle::{AssetState, UploadBundle};
 use tracing::{debug, instrument, warn};
 use uuid::Uuid;
 
+use crate::auth::AuthError;
 use crate::client::absent_unless;
 use crate::client::wire::{Caller, Failed, Screening, Wire, root_of};
+use crate::net::{LaneRetries, RetryClass, RetryDecision, RetryVerdict};
 use crate::rest;
 use crate::rest::types::{
-    AssetVerifyRequest, AttestationKeysResponse, StorageVerdictResponse, StorageVerifyRequest,
-    StorageVerifyResponse,
+    AssetReceiptsResponse, AssetVerifyRequest, AttestationKeysResponse, StorageVerdictResponse,
+    StorageVerifyRequest, StorageVerifyResponse,
 };
+use crate::upload::MAX_SERVER_BACKOFF;
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
@@ -262,12 +267,114 @@ fn signed_verdicts(attestation: &StorageAttestation) -> Result<Vec<StorageVerdic
 #[derive(Clone)]
 pub struct StorageVerifyClient {
     transport: VerifyTransport,
+    /// The retries every custody question this client and its clones ask may take while none is
+    /// answered, so a server that is down costs a run of many assets one patience and not one each.
+    lane: LaneRetries,
+    pause: Pause,
+}
+
+/// Waits between two requests.
+type Pause = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// The retries custody questions share: twice what one question may take, so that a single
+/// question's own cap binds first.
+const CUSTODY_RETRIES: u32 = 16;
+
+/// What failed, as one more request sees it: whether one may fare better, and the wait the server
+/// asked for.
+fn retry_of(failed: &Failed) -> (RetryVerdict, Option<Duration>) {
+    match failed {
+        Failed::Refused(refusal) => (
+            RetryVerdict::of_status(refusal.status, false),
+            refusal.retry_after().map(Duration::from_secs),
+        ),
+        Failed::Cut(_) | Failed::Transport(_) | Failed::Session(AuthError::Network { .. }) => {
+            (RetryVerdict::of_transport(), None)
+        }
+        Failed::Session(_) | Failed::Upgrade(_) | Failed::Malformed(_) => {
+            (RetryVerdict::Terminal, None)
+        }
+    }
 }
 
 impl StorageVerifyClient {
     /// Build a client over an authorized transport.
     pub fn new(transport: VerifyTransport) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            lane: LaneRetries::new(CUSTODY_RETRIES),
+            pause: Arc::new(|wait| Box::pin(tokio::time::sleep(wait))),
+        }
+    }
+
+    /// Hand each wait to `waited` instead of taking it.
+    #[cfg(test)]
+    pub(crate) fn pausing(mut self, waited: impl Fn(Duration) + Send + Sync + 'static) -> Self {
+        self.pause = Arc::new(move |wait| {
+            waited(wait);
+            Box::pin(std::future::ready(()))
+        });
+        self
+    }
+
+    /// Ask a custody question until it is answered, or until its failure is one a later request
+    /// cannot change or the retries are spent (transfer/durability.md, V9). It returns the last
+    /// failure then, on which every caller keeps the local copy.
+    async fn until_answered<T, A, F>(&self, ask: A) -> Result<T, VerifyError>
+    where
+        A: Fn() -> F,
+        F: Future<Output = Result<T, Failed>>,
+    {
+        let mut engine = RetryClass::BulkTransfer.engine();
+        loop {
+            let failed = match ask().await {
+                Ok(answer) => {
+                    self.lane.record_success();
+                    return Ok(answer);
+                }
+                Err(failed) => failed,
+            };
+            let (verdict, asked) = retry_of(&failed);
+            let error = VerifyError::from(failed);
+            if !verdict.permits_retry() {
+                return Err(error);
+            }
+            let asked = asked.map(|wait| wait.min(MAX_SERVER_BACKOFF));
+            let RetryDecision::Retry { after } = engine.next_backoff(asked) else {
+                return Err(error);
+            };
+            if !self.lane.try_spend() {
+                return Err(error);
+            }
+            warn!(
+                %error,
+                retry = engine.attempts(),
+                ?after,
+                "custody: the server did not answer the check; asking again"
+            );
+            (self.pause)(after).await;
+        }
+    }
+
+    /// [`verify`](Self::verify) for a custody check: asked again while the server cannot answer.
+    pub(crate) async fn verify_custody(
+        &self,
+        assets: &[AssetQuery],
+        deep: bool,
+    ) -> Result<Vec<StorageVerdict>, VerifyError> {
+        let wire = self
+            .until_answered(|| self.post_verify(assets, deep, None))
+            .await?;
+        wire.verdicts.into_iter().map(verdict_of).collect()
+    }
+
+    /// [`fetch_asset_receipts`](Self::fetch_asset_receipts) for a custody check: asked again while
+    /// the server cannot answer.
+    pub(crate) async fn custody_receipts(
+        &self,
+        asset_id: Uuid,
+    ) -> Result<Vec<CustodyReceipt>, VerifyError> {
+        receipts_of(&self.until_answered(|| self.get_receipts(asset_id)).await?)
     }
 
     /// `POST /storage/verify`: confirm each asset's declared blobs are stored, indexed, and
@@ -344,7 +451,7 @@ impl StorageVerifyClient {
         assets: &[AssetQuery],
         deep: bool,
         nonce: Option<&AttestationNonce>,
-    ) -> Result<StorageVerifyResponse, VerifyError> {
+    ) -> Result<StorageVerifyResponse, Failed> {
         let body = StorageVerifyRequest {
             assets: assets
                 .iter()
@@ -414,7 +521,12 @@ impl StorageVerifyClient {
         &self,
         asset_id: Uuid,
     ) -> Result<Vec<CustodyReceipt>, VerifyError> {
-        let wire = self
+        receipts_of(&self.get_receipts(asset_id).await?)
+    }
+
+    /// The one `GET /assets/{asset_id}/receipts` both forms send.
+    async fn get_receipts(&self, asset_id: Uuid) -> Result<AssetReceiptsResponse, Failed> {
+        let answer = self
             .transport
             .caller
             .call(|client| async move {
@@ -427,12 +539,8 @@ impl StorageVerifyClient {
                     )
                     .await
             })
-            .await?
-            .into_inner();
-        wire.receipts
-            .iter()
-            .map(|r| decode_receipt_b64(&r.receipt_cbor))
-            .collect()
+            .await?;
+        Ok(answer.into_inner())
     }
 
     /// Fetch the server's published attestation-key history from
@@ -499,6 +607,14 @@ fn history_from_wire(wire: AttestationKeysResponse) -> Result<AttestationKeyHist
         server_id: wire.server_id,
         keys,
     })
+}
+
+/// The receipts an asset's log holds, in chain order.
+fn receipts_of(wire: &AssetReceiptsResponse) -> Result<Vec<CustodyReceipt>, VerifyError> {
+    wire.receipts
+        .iter()
+        .map(|r| decode_receipt_b64(&r.receipt_cbor))
+        .collect()
 }
 
 /// Decode a receipt carried as base64 inside a JSON document (the asset-receipts chain).
@@ -642,8 +758,8 @@ impl<C: ReleaseClock + 'static> ReleaseCoordinator<C> {
     /// re-reads bytes it already took custody of; the others get the structural verdict, which
     /// spends no budget and still says whether the server holds them.
     ///
-    /// Never fails: a fetch that fails is recorded as that asset's fact, and the gate turns it
-    /// into a `Retain`. The facts are point-in-time and stop answering after the re-verify
+    /// Never fails: a fetch the server cannot answer is asked again with backoff, and one that
+    /// still fails is recorded as that asset's fact, which the gate turns into a `Retain`. The facts are point-in-time and stop answering after the re-verify
     /// window, so resolve immediately before releasing, one [`custody_batches`] batch at a time.
     #[instrument(skip_all, fields(assets = releases.len()))]
     pub async fn resolve_custody(&self, releases: &[HeldRelease]) -> CustodyVerifier {
@@ -684,10 +800,14 @@ impl<C: ReleaseClock + 'static> ReleaseCoordinator<C> {
                 blob_hashes: release.blob_hashes(),
             })
             .collect();
-        let answer = self.client.verify(&queries, deep).await.map_err(|error| {
-            warn!(assets = queries.len(), deep, %error, "custody: verdict fetch failed");
-            error.to_string()
-        });
+        let answer = self
+            .client
+            .verify_custody(&queries, deep)
+            .await
+            .map_err(|error| {
+                warn!(assets = queries.len(), deep, %error, "custody: verdict fetch failed");
+                error.to_string()
+            });
         // Read once the answer is in: a re-read of a large original may itself outlast the
         // window, and it is the wait after the answer that the window bounds.
         let fetched_at = self.clock.now_unix();
@@ -723,7 +843,7 @@ impl<C: ReleaseClock + 'static> ReleaseCoordinator<C> {
     async fn receipt_log_covers(&self, release: &HeldRelease) -> Result<bool, String> {
         let log = self
             .client
-            .fetch_asset_receipts(release.asset_id)
+            .custody_receipts(release.asset_id)
             .await
             .map_err(|error| {
                 warn!(asset = %release.asset_id, %error, "custody: receipt log fetch failed");

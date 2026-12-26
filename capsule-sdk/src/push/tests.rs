@@ -537,6 +537,8 @@ struct Faults {
     foreign_key: bool,
     /// This role's receipt attests a size other than the one sent (validly signed).
     wrong_size: Option<BlobRole>,
+    /// The first answer to each custody question is a `503` that asks for 40 seconds.
+    busy: bool,
 }
 
 /// What a custody run produced: the push report, and the custody check where the push succeeded.
@@ -545,6 +547,8 @@ struct CustodyRun {
     custody: Option<Result<VerifiedCustody, PushError>>,
     /// Every transfer event the push and the custody check published, in order.
     events: Vec<TransferEvent>,
+    /// The waits the custody check took.
+    waits: Vec<std::time::Duration>,
 }
 
 /// Every receipt the mock server would issue for `bundle`, keyed by content address.
@@ -578,10 +582,16 @@ struct CustodyServer {
     issued: HashMap<String, CustodyReceipt>,
     sessions: Mutex<HashMap<String, (String, u64)>>,
     finalized: Mutex<Vec<String>>,
+    /// The custody questions a [`Faults::busy`] server has put off.
+    put_off: Mutex<HashSet<String>>,
 }
 
 impl CustodyServer {
     fn answer(&self, req: &MockRequest) -> MockResponse {
+        let custody = req.path.ends_with("/storage/verify") || req.path.ends_with("/receipts");
+        if self.faults.busy && custody && self.put_off.lock().unwrap().insert(req.path.clone()) {
+            return MockResponse::new(503, "Service Unavailable").header("Retry-After", "40");
+        }
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
@@ -698,8 +708,11 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
         issued: issued_receipts(&bundle, faults),
         sessions: Mutex::default(),
         finalized: Mutex::default(),
+        put_off: Mutex::default(),
     });
     let server = MockServer::start(move |req: &MockRequest| state.answer(req)).await;
+    let waits: Arc<Mutex<Vec<std::time::Duration>>> = Arc::default();
+    let waited = waits.clone();
 
     let events = TransferEvents::channel(4096);
     let mut subscriber = events.subscribe().unwrap();
@@ -708,7 +721,8 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
         reqwest::Client::new(),
         server.base_url(),
         VerifyToken("test-token".into()),
-    ));
+    ))
+    .pausing(move |wait| waited.lock().unwrap().push(wait));
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -739,6 +753,7 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
             pushed,
             custody,
             events: published,
+            waits: waits.lock().unwrap().clone(),
         },
     )
 }
@@ -962,6 +977,21 @@ async fn a_missing_receipt_fails_custody() {
         }
         other => panic!("expected ReceiptMissing, got {other:?}"),
     }
+}
+
+/// **A busy server.** A custody question answered with a `503` is asked again after the wait the
+/// server named, so the push confirms in the same run and sends nothing twice.
+#[tokio::test]
+async fn custody_a_busy_server_puts_off_is_confirmed_in_the_same_run() {
+    let (_dir, bundle, run) = custody_run(Faults {
+        busy: true,
+        ..Faults::default()
+    })
+    .await;
+    let custody = run.custody.unwrap().expect("custody verifies");
+    assert_eq!(custody.receipts.len(), bundle_blobs(&bundle).len());
+    let asked = std::time::Duration::from_secs(40);
+    assert_eq!(run.waits, [asked, asked], "the verdict, then the receipts");
 }
 
 /// **An unpinned signer.** Receipts signed by a key the server never published are refused.
