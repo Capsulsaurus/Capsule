@@ -54,8 +54,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         .flatten();
     let embedded = whole
         .as_deref()
-        .map(|bytes| embedded_text(bytes, exif.as_ref()))
-        .unwrap_or_default();
+        .map_or_default(|bytes| embedded_text(bytes, exif.as_ref()));
     let Some(exif) = exif else {
         return ExifExtract {
             embedded,

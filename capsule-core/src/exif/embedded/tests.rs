@@ -24,11 +24,8 @@ fn description(text: &str) -> String {
 }
 
 fn subject(keywords: &[&str]) -> String {
-    let items: String = keywords
-        .iter()
-        .map(|keyword| format!("<rdf:li>{keyword}</rdf:li>"))
-        .collect();
-    format!("<dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>")
+    let items = keywords.join("</rdf:li><rdf:li>");
+    format!("<dc:subject><rdf:Bag><rdf:li>{items}</rdf:li></rdf:Bag></dc:subject>")
 }
 
 /// A TIFF stream with these fields, which is a file and what a JPEG's EXIF segment holds.
@@ -167,7 +164,8 @@ fn a_hostile_packet_is_left_out_and_named() {
     let deep = 9_000;
     let nested = format!("{}{}", "<a>".repeat(deep), "</a>".repeat(deep));
     let hidden = format!("<!-- <?xpacket ?>{nested}<?xpacket --><a/>");
-    let wide: String = (0..=MAX_ATTRIBUTES).map(|n| format!(" a{n}=''")).collect();
+    let wide: Vec<String> = (0..=MAX_ATTRIBUTES).map(|n| format!(" a{n}=''")).collect();
+    let wide = wide.concat();
     let exif = exif_segment(&tiff(vec![image_description(b"By EXIF\0")]));
     for packet in [
         nested,

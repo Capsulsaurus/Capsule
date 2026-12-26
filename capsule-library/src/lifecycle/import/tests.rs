@@ -764,10 +764,7 @@ fn enrichment_tags_follow_the_label_rule() {
 
 /// A JPEG whose XMP packet has this rating, this description and these keywords.
 fn jpeg_with_text(rating: &str, description: &str, keywords: &[&str]) -> Vec<u8> {
-    let keywords: String = keywords
-        .iter()
-        .map(|keyword| format!("<rdf:li>{keyword}</rdf:li>"))
-        .collect();
+    let keywords = keywords.join("</rdf:li><rdf:li>");
     let segment = format!(
         "http://ns.adobe.com/xap/1.0/\0\
          <x:xmpmeta xmlns:x='adobe:ns:meta/'>\
@@ -775,7 +772,7 @@ fn jpeg_with_text(rating: &str, description: &str, keywords: &[&str]) -> Vec<u8>
          <rdf:Description rdf:about='' xmlns:dc='http://purl.org/dc/elements/1.1/' \
          xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='{rating}'>\
          <dc:description><rdf:Alt><rdf:li xml:lang='x-default'>{description}</rdf:li></rdf:Alt></dc:description>\
-         <dc:subject><rdf:Bag>{keywords}</rdf:Bag></dc:subject>\
+         <dc:subject><rdf:Bag><rdf:li>{keywords}</rdf:li></rdf:Bag></dc:subject>\
          </rdf:Description></rdf:RDF></x:xmpmeta>"
     );
     let len = u16::try_from(segment.len() + 2).unwrap().to_be_bytes();
