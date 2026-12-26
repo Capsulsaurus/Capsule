@@ -1520,6 +1520,29 @@ async fn an_album_waits_until_the_whole_feed_is_settled() {
     assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
 }
 
+/// #1802: a feed entry that is damaged keeps no album at its epoch. One that a newer version of
+/// Capsule wrote does, because an update may verify it.
+#[tokio::test]
+async fn a_damaged_feed_entry_holds_up_no_rotation_and_a_newer_one_does() {
+    use base64::Engine as _;
+    let newer: &[u8] = b"\xa1\x67version\x18\x63";
+    for (record, rotated) in [(&b"\xff"[..], 1), (newer, 0)] {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let mut entry = listed(&ws, &asset, 0);
+        entry["asset_id"] = Uuid::now_v7().to_string().into();
+        entry["sync_seq"] = 2.into();
+        entry["manifest_cbor"] = base64::engine::general_purpose::STANDARD
+            .encode(record)
+            .into();
+        let at = feed_of(vec![listed(&ws, &asset, 0), entry]).await;
+        let mut summary = PushSummary::default();
+        rotate_after(&mut summary, &mut ws, &at).await;
+        assert_eq!(summary.rotated_albums, rotated, "{summary:#?}");
+        assert_eq!(summary.waiting_rotations.len(), 1 - rotated);
+    }
+}
+
 /// The file called `name` somewhere below `dir`.
 fn file_below(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir)

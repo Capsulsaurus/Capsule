@@ -16,7 +16,9 @@ use capsule_library::lifecycle::{FeedRecords, LifecycleError, Workspace};
 use capsule_sdk::auth::Session;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
-use capsule_sdk::sync::{FeedEntry, SyncConsumer, SyncCursor, SyncState, fetch_history};
+use capsule_sdk::sync::{
+    FeedEntry, HistoryError, SyncConsumer, SyncCursor, SyncState, fetch_history,
+};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -180,10 +182,28 @@ async fn note_entry(
             chain.push(entry.manifest_cbor.clone());
             workspace.note_feed_chain(feed, album, asset, &chain)?;
         }
-        Err(error) => {
-            tracing::warn!(%album, %asset, %error, "the history of a feed entry could not be read");
+        Err(error) if may_still_verify(&error) => {
+            tracing::warn!(%album, %asset, %error, "the history of a feed entry could not be read; the album waits");
             feed.unsettle(album, asset);
+        }
+        Err(error) => {
+            tracing::warn!(%album, %asset, %error, "a feed entry has a history that never verifies; it holds up nothing");
         }
     }
     Ok(())
 }
+
+/// Whether an entry whose history ended in `error` may verify at a later run: its records could not
+/// be had, or a newer version of Capsule wrote one. A damaged history and one longer than any client
+/// reads stay what they are, and a server could otherwise keep an album at its epoch with one.
+fn may_still_verify(error: &HistoryError) -> bool {
+    match error {
+        HistoryError::Fetch { .. } | HistoryError::Newer { .. } => true,
+        HistoryError::Malformed { .. } | HistoryError::TooLong { .. } | HistoryError::Unbound => {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
