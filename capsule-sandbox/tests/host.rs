@@ -103,9 +103,9 @@ fn refusal(op: &str, value: u64, value_two: u64) -> Value {
 
 /// What the script makes of a packaged profile, or its complaint when it makes nothing.
 fn without_vsock_rule(packaged: &Value) -> Result<Value, String> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("a directory for the profiles");
     let (from, to) = (dir.path().join("packaged"), dir.path().join("made"));
-    fs::write(&from, packaged.to_string()).unwrap();
+    fs::write(&from, packaged.to_string()).expect("the packaged profile is written");
     let output = Command::new("python3")
         .arg("-I")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/seccomp.py"))
@@ -113,7 +113,8 @@ fn without_vsock_rule(packaged: &Value) -> Result<Value, String> {
         .output()
         .expect("python3 starts");
     if output.status.success() {
-        return Ok(serde_json::from_slice(&fs::read(&to).unwrap()).unwrap());
+        let made = fs::read(&to).expect("the profile was written");
+        return Ok(serde_json::from_slice(&made).expect("the profile is JSON"));
     }
     assert!(!to.exists(), "a profile was written and refused");
     Err(String::from_utf8_lossy(&output.stderr).into_owned())
