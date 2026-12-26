@@ -17,9 +17,7 @@ Deleting a photo is the one ordinary act that ends in destroyed bytes. It must b
 
 ## Threat
 
-A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore.
-
-A thief with a copied device could sign a delete that asks for no time at all.
+A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore. A thief with a copied device could sign a delete that asks for no time at all.
 
 The length of the window is therefore signed by the user's device, the server counts it from its own receipt of the delete and never under its own minimum, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
 
