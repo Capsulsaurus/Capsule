@@ -657,6 +657,30 @@ async fn a_lost_escrow_and_its_albums_come_back_at_their_generations() {
     store_album_keys(&fixture, &bearer, ALBUM_A, next, StatusCode::OK).await;
 }
 
+/// The server lost its escrows after the recovery secret was replaced. Somebody with a fresh session
+/// and a saved copy of the first escrow, and no key, stores nothing. The owner's copy then comes back
+/// at once.
+#[tokio::test]
+async fn an_old_escrow_does_not_fill_a_slot_the_server_lost() {
+    let (fixture, owner, bearer) = owned().await;
+    let (first, now) = (owner.secret("first"), owner.secret("now"));
+    owner.publish_naming(&fixture, 2, false, Some(&now)).await;
+    let saved = owner.root(1, 1, &first, None);
+    let refused: Value = store(&fixture, &bearer, saved, StatusCode::FORBIDDEN)
+        .await
+        .json();
+    assert_eq!(refused["code"], "error.escrow.proof_invalid");
+    fetch(&fixture, &bearer, StatusCode::NOT_FOUND).await;
+
+    let copy = owner.root(2, 2, &now, Some(&first));
+    let body: Value = store(&fixture, &bearer, copy.clone(), StatusCode::OK)
+        .await
+        .json();
+    assert_eq!(body.get("effective_in"), None);
+    let fetched = fetch(&fixture, &bearer, StatusCode::OK).await;
+    assert_eq!(fetched.bytes().as_ref(), copy.as_slice());
+}
+
 /// The server lost the account altogether: its owner registers again, publishes the directory it
 /// had, and restores the escrow from a copy.
 #[tokio::test]

@@ -2682,6 +2682,12 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
              with --current-secret."
                 .to_owned()
         }
+        remote::RemoteError::RecoveryBackupLost => {
+            "The server lost this account's recovery backup, so it takes only that backup back and \
+             no new secret. Run 'capsule auth recovery --restore' on each device you have: one that \
+             kept a copy stores it again."
+                .to_owned()
+        }
         remote::RemoteError::RecoverySecretNotConfirmed => {
             "That does not match the recovery secret shown above. Nothing was stored; run the \
              command again for a new secret."

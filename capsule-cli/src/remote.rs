@@ -263,6 +263,10 @@ pub enum RemoteError {
     /// storing another would retire the recovery secret that opens it.
     #[error("this account already has a recovery escrow stored")]
     EscrowAlreadyStored,
+    /// `capsule auth escrow` found no escrow, and the account's directory names a recovery key: the
+    /// server lost it, and takes only a copy of it back.
+    #[error("the server lost this account's recovery backup and takes only a copy of it")]
+    RecoveryBackupLost,
     /// `capsule auth recovery --cancel` found no change that waits.
     #[error("no change to the account's recovery backup is waiting")]
     NoRecoveryChange,
@@ -1243,6 +1247,8 @@ pub fn approximate_wait(seconds: u64) -> String {
 ///    (`error.upload.device_not_authorized`), so `capsule push` would back nothing up. The
 ///    server refuses here a library whose identity key is not the one the account registered,
 ///    which is why this comes before a secret is shown;
+///    With no escrow stored and a directory that names a recovery key, the server lost the escrow
+///    and takes only a copy of it: [`RemoteError::RecoveryBackupLost`], before a secret is shown;
 /// 5. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 6. wrap the master key under the secret at `tier`, sign it with the sealed identity and store
@@ -1314,6 +1320,11 @@ async fn escrow_with(
         directory_version,
         "escrow: this device is listed in the account's directory"
     );
+    // The server refuses a new secret here, because it could not tell it from an old escrow.
+    if standing.is_none() && names_recovery_key(workspace, None) {
+        tracing::warn!(%user_id, "escrow: refused, the server lost the backup the directory names");
+        return Err(RemoteError::RecoveryBackupLost);
+    }
     // Before the new secret is shown, so that a wrong old one costs nothing.
     let current = match (&standing, replace) {
         (Some(_), Replace::AtOnce { current }) => {

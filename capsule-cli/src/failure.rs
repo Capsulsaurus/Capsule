@@ -340,6 +340,7 @@ impl Classify for RemoteError {
             | Self::Kit(_)
             | Self::NoRecoveryCopy
             | Self::EscrowAlreadyStored
+            | Self::RecoveryBackupLost
             | Self::NoRecoveryChange
             | Self::NoRecoveryKey
             | Self::BrokenCeremony(_)

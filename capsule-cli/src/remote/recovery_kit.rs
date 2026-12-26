@@ -478,12 +478,15 @@ pub async fn restore(
     let session = resume_session(remote, store).await?;
     let outcome = async {
         let recovery = RecoveryClient::new(session.clone(), &remote.sync_endpoint)?;
-        // Gone, or an older one under the same recovery key, as a server restored from its own
-        // backup has. One under another key is somebody's newer setup, or not the account's.
+        // Gone, or an older one, as a server restored from its own backup has. One under another key
+        // is somebody's newer setup, unless the directory names ours: then it is from before the
+        // secret was replaced, and the server says whether our copy may follow it.
         let ours = copy.root.write.as_ref().map(|write| &write.recovery);
+        let named = library.device_directory().core.recovery.as_ref();
+        let is_named = ours.is_some() && named.map(|named| &named.anchor) == ours;
         let lost = recovery.standing().await?.is_none_or(|held| {
             held.current.seen.generation < copy.root.generation()
-                && (held.recovery.is_none() || held.recovery.as_ref() == ours)
+                && (held.recovery.is_none() || is_named || held.recovery.as_ref() == ours)
         });
         if lost {
             let user_id = account_id(&remote.sync_endpoint, session.clone()).await?;
