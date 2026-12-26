@@ -844,6 +844,13 @@ impl AssetIndex for InMemoryAssetIndex {
         Box::pin(async move { Ok(lock(&self.inner).let_go.contains(address)) })
     }
 
+    fn record_let_go<'a>(&'a self, addresses: &'a BTreeSet<ContentAddress>) -> IndexFuture<'a, ()> {
+        Box::pin(async move {
+            lock(&self.inner).let_go.extend(addresses.iter().cloned());
+            Ok(())
+        })
+    }
+
     fn rows<'a>(
         &'a self,
         after: Option<&'a AssetId>,

@@ -559,7 +559,8 @@ The rebuild below restores the assets uploaded between the dump and the blob cop
 every row the index lacks. It never changes a row the dump already holds, so a delete, restore or
 metadata edit made to an older asset in that window is not applied. A rebuild reports such a change
 as a row that differs (and exits non-zero) only when it changed the asset's blobs; a delete or
-restore goes unreported. When a backup must capture every change, stop `serve` while you take both
+restore goes unreported. It also records which blobs those assets had dropped by
+then, so a share link in the dump cannot serve one of them again. When a backup must capture every change, stop `serve` while you take both
 halves. If a restore reports rows that differ and the old host still runs, take the backup again
 that way.
 
@@ -574,6 +575,8 @@ that way.
 4. With `serve` stopped, run `capsule-server rebuild` and read its report. It lists the assets
    uploaded after the dump; `capsule-server rebuild --apply` restores them with the sequence
    numbers they had, so clients' sync cursors stay valid.
+   Run it with `--apply` even if it lists nothing to restore: that is also what records the blobs
+   that were purged or replaced after the dump. Until then a share link in the dump could serve one.
 5. Run `capsule-server scrub --deep`. It should report nothing; it exits non-zero on any finding.
 6. Start `serve`. Sessions come back with the database, so a client signed in at the dump stays
    signed in unless its session has since expired. Before it listens, `serve` discards every

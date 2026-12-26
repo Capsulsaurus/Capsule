@@ -654,21 +654,30 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
     for kept in row.references() {
         dropped.remove(kept);
     }
-    if dropped.is_empty() {
+    remember_let_go(transaction, &dropped).await?;
+    tracing::debug!(asset = %row.asset_id, addresses = dropped.len(), "an asset let addresses go");
+    Ok(())
+}
+
+/// Record that an asset let go of each of `addresses`.
+async fn remember_let_go<C: ConnectionTrait>(
+    connection: &C,
+    addresses: &BTreeSet<ContentAddress>,
+) -> Result<(), StoreError> {
+    if addresses.is_empty() {
         return Ok(());
     }
     // In address order, so that two transactions dropping the same addresses never deadlock.
-    transaction
+    connection
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO asset_let_go (address) \
              SELECT address FROM unnest($1::bytea[]) AS address ORDER BY address \
              ON CONFLICT (address) DO NOTHING",
-            [address::array(&dropped)],
+            [address::array(addresses)],
         ))
         .await
         .map_err(PORT.failing("recording the addresses an asset let go"))?;
-    tracing::debug!(asset = %row.asset_id, addresses = dropped.len(), "an asset let addresses go");
     Ok(())
 }
 
@@ -1835,6 +1844,10 @@ impl AssetIndex for PostgresAssetIndex {
                 .try_get("", "let_go")
                 .map_err(&failed)
         })
+    }
+
+    fn record_let_go<'a>(&'a self, addresses: &'a BTreeSet<ContentAddress>) -> IndexFuture<'a, ()> {
+        Box::pin(remember_let_go(&self.connection, addresses))
     }
 
     fn rows<'a>(

@@ -5044,6 +5044,16 @@ impl AssetIndex for SwitchableIndex {
         self.inner.let_go(address)
     }
 
+    fn record_let_go<'a>(
+        &'a self,
+        addresses: &'a std::collections::BTreeSet<ContentAddress>,
+    ) -> IndexFuture<'a, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.record_let_go(addresses)
+    }
+
     fn tombstoned(&self, limit: usize) -> IndexFuture<'_, Vec<AssetRow>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });

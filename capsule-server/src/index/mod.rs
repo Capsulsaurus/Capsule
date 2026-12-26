@@ -66,6 +66,8 @@ pub mod memory;
 pub mod postgres;
 pub mod retention;
 
+use std::collections::BTreeSet;
+
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
@@ -1280,6 +1282,12 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// It says nothing of an address still referenced: another asset may hold what one let go.
     fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool>;
 
+    /// Remember that an asset referenced each of `addresses` and let it go, where that is not known.
+    ///
+    /// For an index rebuild, whose replay drops what the lost index had: the ledger names it, and no
+    /// write here ever will ([`let_go`](Self::let_go)). It changes no row and no reference.
+    fn record_let_go<'a>(&'a self, addresses: &'a BTreeSet<ContentAddress>) -> IndexFuture<'a, ()>;
+
     /// Up to `limit` rows in asset-id order, after `after`.
     ///
     /// The integrity scrub's walk. Paged and ordered so a store too large to hold in memory can
@@ -1589,7 +1597,7 @@ pub(crate) fn entry_for(
     row: &AssetRow,
     after: u64,
     over: Sequence,
-    lost: &std::collections::BTreeSet<ContentAddress>,
+    lost: &BTreeSet<ContentAddress>,
 ) -> Option<FeedEntry> {
     let (seq, first_seq) = match over {
         Sequence::Owner => (row.sync_seq, row.first_seq),

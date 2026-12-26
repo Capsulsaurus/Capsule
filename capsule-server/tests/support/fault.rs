@@ -259,6 +259,13 @@ impl AssetIndex for CrashBeforeCommit {
         self.inner.let_go(address)
     }
 
+    fn record_let_go<'a>(
+        &'a self,
+        addresses: &'a std::collections::BTreeSet<ContentAddress>,
+    ) -> IndexFuture<'a, ()> {
+        self.inner.record_let_go(addresses)
+    }
+
     fn rows<'a>(
         &'a self,
         after: Option<&'a AssetId>,

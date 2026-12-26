@@ -26,6 +26,8 @@
 //! Every case scopes its owners and assets to itself, so cases may share one index and
 //! [`run_all`] does.
 
+use std::collections::BTreeSet;
+
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore, HybridSigningKey};
 use capsule_core::crypto::receipts::CustodyReceipt;
@@ -2425,6 +2427,32 @@ pub async fn a_purge_records_what_it_let_go(index: &dyn AssetIndex) {
     }
 }
 
+/// What a rebuild says an asset let go is remembered beside what the index dropped itself, once or
+/// again, and changes no reference.
+pub async fn a_rebuild_records_what_was_let_go(index: &dyn AssetIndex) {
+    let let_go = async |address: &ContentAddress| {
+        ok(index.let_go(address).await, "ask what an asset let go")
+    };
+    let (asset, _) = publish(index, "record-let-go", 1).await;
+    let row = ok(index.read(&asset).await, "read").expect("the row exists");
+    let told: BTreeSet<ContentAddress> = ["told-one", "told-two"].map(address).into();
+    let nothing = BTreeSet::new();
+    for addresses in [&nothing, &told, &told] {
+        ok(
+            index.record_let_go(addresses).await,
+            "record what was let go",
+        );
+    }
+    for address in &told {
+        assert!(let_go(address).await, "{address}");
+        assert_eq!(ok(index.reference_count(address).await, "count"), 0);
+    }
+    for held in row.references() {
+        assert!(!let_go(held).await, "{held} was never named");
+    }
+    assert_eq!(ok(index.read(&asset).await, "read"), Some(row));
+}
+
 /// Purging drops the references and keeps the tombstone.
 pub async fn purging_drops_the_references_and_keeps_the_tombstone(index: &dyn AssetIndex) {
     let (asset, _) = publish(index, "purge", 1).await;
@@ -4314,6 +4342,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     references_are_counted_from_the_rows_that_name_them(index).await;
     purging_drops_the_references_and_keeps_the_tombstone(index).await;
     a_purge_records_what_it_let_go(index).await;
+    a_rebuild_records_what_was_let_go(index).await;
     a_purge_rechecks_state_and_retention_under_the_lock(index).await;
     a_restore_clears_the_retention_floor(index).await;
     only_the_creator_and_the_owner_shorten_a_window(index).await;

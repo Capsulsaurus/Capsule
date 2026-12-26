@@ -437,6 +437,11 @@ struct Accumulated {
     /// The album positions recorded beside them. Zero is none: a replay of an op applied before
     /// albums had positions.
     album_numbers: Vec<(u64, u64)>,
+    /// The addresses the ledger says a row of the asset referenced: custody the index did not refuse,
+    /// and the ops it answered.
+    referenced: BTreeSet<ContentAddress>,
+    /// The addresses of each op without an answer, by its record.
+    offered: BTreeMap<Hash32, BTreeSet<ContentAddress>>,
     /// Whether a custody entry has no answer from the index.
     unresolved: bool,
     created_at: Option<Timestamp>,
@@ -452,6 +457,24 @@ impl Accumulated {
         let album = album_seq.filter(|number| *number > 0);
         self.album_numbers.extend(album.map(|number| (seq, number)));
         self.entries.numbered(answer);
+    }
+
+    /// Note that the op of the record `key` has the row reference `address`.
+    fn brought_by(&mut self, key: Hash32, is_answered: bool, address: ContentAddress) {
+        if is_answered {
+            self.referenced.insert(address);
+        } else {
+            self.offered.entry(key).or_default().insert(address);
+        }
+    }
+
+    /// Every address a row of the asset referenced, given what the entries decide. An op that nothing
+    /// says was taken is left out: the index may have refused it, and its writer chose the names.
+    fn had(&self, row: Option<&Decided<'_>>) -> BTreeSet<ContentAddress> {
+        let offered = self.offered.iter();
+        let taken = offered.filter(|(key, _)| row.is_some_and(|row| row.took(key)));
+        let taken = taken.flat_map(|(_, addresses)| addresses);
+        self.referenced.iter().chain(taken).cloned().collect()
     }
 
     /// What the store lacks of what the row names, but for the records the index let go of and
@@ -604,6 +627,7 @@ async fn rebuild_owner(
     // restore, so they land above every proven number and above anything a live server mints
     // meanwhile.
     let mut unnumbered: Vec<(AssetRow, Accumulated)> = Vec::new();
+    let mut had: Vec<(AssetId, BTreeSet<ContentAddress>)> = Vec::new();
     for asset in order {
         let Some(mut facts) = assets.remove(&asset) else {
             continue;
@@ -615,6 +639,7 @@ async fn rebuild_owner(
             covered.close();
             covered.decide()
         });
+        had.push((asset.clone(), facts.had(replayed.as_ref())));
         // An entry no signature covers may be forged, so it takes nothing from the photo.
         let kept = covered.filter(|covered| {
             let mut replayed = replayed.iter();
@@ -695,6 +720,12 @@ async fn rebuild_owner(
         compare_or_restore(context, mode, row, &facts, &mut report).await?;
     }
 
+    if mode == Mode::Apply {
+        for (asset, had) in had {
+            remember_let_go(context, &asset, had).await?;
+        }
+    }
+
     refile_receipts(context, mode, owner, verified, chain.signed, &mut report).await?;
     if mode == Mode::Apply && report.epoch_bump_needed {
         report.epoch = Some(context.index.bump_sync_epoch(owner).await?);
@@ -734,6 +765,26 @@ fn disregard(
         });
         entry.applied &= !is_of;
     }
+}
+
+/// Remember what the row of `asset` referenced once, `had`, and does not now.
+///
+/// The writes that dropped it are not run again, and the index that remembered them is the one that
+/// was lost. A share link that came back with a database backup may name such an address as its own
+/// record, and would serve it as long as the bytes are here (#1792).
+async fn remember_let_go(
+    context: &RebuildContext,
+    asset: &AssetId,
+    mut had: BTreeSet<ContentAddress>,
+) -> Result<(), RebuildError> {
+    if let Some(row) = context.index.read(asset).await? {
+        for held in row.references() {
+            had.remove(held);
+        }
+    }
+    context.index.record_let_go(&had).await?;
+    tracing::debug!(%asset, addresses = had.len(), "remembered what an asset let go");
+    Ok(())
 }
 
 /// File the receipts that `verified`, `owner`'s ledger, holds and the database lacks. A signature
@@ -917,6 +968,7 @@ async fn take_custody(
         return Ok(());
     };
     named.insert(address.clone());
+    facts.referenced.insert(address.clone());
     facts
         .uploaders
         .insert(address.clone(), UserId::new(record.upload_user_id.as_str()));
@@ -1237,6 +1289,7 @@ async fn apply_lifecycle(
     if let Some(answer) = answer {
         facts.numbered(answer, op.album_seq);
     }
+    facts.brought_by(manifest_hash, answer.is_some(), address.clone());
     let parsed = match manifest::read(context.blobs.as_ref(), &address).await? {
         None => {
             // Its action is in the ledger, so a delete whose record a purge let go of still says
@@ -1302,6 +1355,7 @@ async fn apply_lifecycle(
         && let Some(metadata) = metadata
     {
         named.insert(metadata.clone());
+        facts.brought_by(manifest_hash, answer.is_some(), metadata.clone());
         let size = size_of(context, &metadata).await?;
         if size.is_none() {
             entry.lacks = Some(metadata.clone());

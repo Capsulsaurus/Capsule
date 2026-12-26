@@ -2275,6 +2275,63 @@ async fn an_entry_no_signature_covers_never_undoes_a_restore() {
     }
 }
 
+/// #1792: what the ledger says an asset dropped is remembered again, so a link that a database backup
+/// brought back cannot serve it as its own record. That holds for a row the backup has, too.
+#[tokio::test]
+async fn a_rebuild_remembers_the_addresses_an_asset_dropped() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let edited = server.publish(&alice, "edited", false).await;
+    let backup = Arc::new(InMemoryAssetIndex::new());
+    let before = server.index.read(&edited).await.expect("read");
+    let before = before.expect("a row");
+    backup.restore(before.clone()).await.expect("seeded");
+
+    // Two edits, the second of which the index refused or never answered.
+    let head = before.chain_head.expect("a head");
+    let second = server.store(b"second metadata").await;
+    let refused = server.store(b"refused metadata").await;
+    let edit = edit_record(&edited, head, &second);
+    let other = edit_record(&edited, head, &refused);
+    server.store(&edit).await;
+    server.store(&other).await;
+    server
+        .append(&alice, edit_entry(&edited, &edit, Some(8)))
+        .await;
+    server
+        .append(&alice, edit_entry(&edited, &other, None))
+        .await;
+    let first = before.blobs.iter().find(|it| it.role == BlobRole::Metadata);
+    let first = first.expect("metadata").address.clone();
+
+    let purged = server.publish(&alice, "purged", false).await;
+    server.delete(&alice, &purged, false, None).await;
+    let held = server.index.read(&purged).await.expect("read");
+    let held = held.expect("a row");
+    let entry = server.append(&alice, purge_entry(&purged)).await;
+    server.append(&alice, purged_entry(&purged, entry)).await;
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    for (index, has_second) in [(empty, true), (backup, false)] {
+        let context = server.rebuild_into(index.clone());
+        let let_go = async |address: &ContentAddress| index.let_go(address).await.expect("read");
+        rebuild(&context, Mode::DryRun).await.expect("a dry run");
+        for address in held.references() {
+            assert!(!let_go(address).await, "a dry run records nothing");
+        }
+        for _ in 0..2 {
+            rebuild(&context, Mode::Apply).await.expect("a pass");
+            for address in held.references() {
+                assert!(let_go(address).await, "the purge dropped {address}");
+            }
+            // The row of the backup is not overwritten: it holds the first and lacks the second.
+            assert_eq!(let_go(&first).await, has_second);
+            assert_eq!(let_go(&second).await, !has_second);
+            assert!(!let_go(&refused).await, "nothing says it was taken");
+        }
+    }
+}
+
 /// A rebuild may follow the crash that left a blob renamed and not flushed, so it flushes each blob
 /// before the row that names it. A dry run flushes nothing.
 #[tokio::test]

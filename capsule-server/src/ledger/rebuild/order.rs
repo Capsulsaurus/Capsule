@@ -1073,6 +1073,11 @@ impl<'a> Decided<'a> {
         self.purged.is_none_or(|purge| seq > purge)
     }
 
+    /// Whether the index took the record `key`, as far as the ledger says.
+    pub(super) fn took(&self, key: &Hash32) -> bool {
+        self.taken.contains(key) || self.ancestry.contains(key)
+    }
+
     /// The records the row refers to in its own right, oldest first and the head last: each one the
     /// index is known to have taken, whether or not the head goes back to it, and each one the head
     /// does go back to.
@@ -1080,7 +1085,7 @@ impl<'a> Decided<'a> {
         let mut seen = BTreeSet::from([self.head().key]);
         let mut roots: Vec<&Entry> = (self.entries.held.iter())
             .filter(|entry| entry.core.is_some())
-            .filter(|entry| self.taken.contains(&entry.key) || self.ancestry.contains(&entry.key))
+            .filter(|entry| self.took(&entry.key))
             .filter(|entry| self.keeps(entry.seq))
             .filter(|entry| seen.insert(entry.key))
             .collect();
