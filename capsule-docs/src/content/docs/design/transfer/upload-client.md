@@ -218,4 +218,5 @@ The lanes are tested in one process against mock servers. No test pushes several
 
 ## Gaps
 
-Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), and the apps say nothing
+while a transfer waits [#1893](https://github.com/Capsulsaurus/Capsule/issues/1893).
