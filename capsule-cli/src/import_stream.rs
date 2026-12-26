@@ -58,7 +58,8 @@ pub enum StreamFileStatus {
     Retained,
     /// Imported; its upload stopped and the run paused.
     UploadPaused,
-    /// The library already holds these bytes.
+    /// The library already holds these bytes, or the source has them twice; `reason` then names the
+    /// file that stands for both.
     Duplicate,
     /// It could not be read or committed.
     Failed,
@@ -140,6 +141,11 @@ impl StreamImportReport {
                         StreamFileStatus::Duplicate,
                         Some(existing_uuid.clone()),
                         None,
+                    ),
+                    ImportOutcome::CopySkipped { of } => (
+                        StreamFileStatus::Duplicate,
+                        None,
+                        Some(crate::import_report::copy_of(of)),
                     ),
                     ImportOutcome::SidecarWithoutPair { ambiguous } => (
                         StreamFileStatus::SidecarWithoutPair,

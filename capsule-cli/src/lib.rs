@@ -338,6 +338,9 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
         } => format!("✓ {msg} (original kept; its previews did not decode)").yellow(),
         ImportOutcome::Imported { .. } => format!("✓ {msg}").green(),
         ImportOutcome::DuplicateSkipped { .. } => format!("= {msg} (duplicate)").yellow(),
+        ImportOutcome::CopySkipped { of } => {
+            format!("= {msg} ({})", import_report::copy_of(of)).yellow()
+        }
         ImportOutcome::CorruptTransfer => format!("✗ {msg} (corrupt transfer)").red(),
         ImportOutcome::CorruptUnreadable(e) => format!("✗ {msg} (unreadable: {e})").red(),
         ImportOutcome::PermissionDenied(e) => format!("✗ {msg} (permission denied: {e})").red(),

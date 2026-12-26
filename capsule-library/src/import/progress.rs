@@ -26,6 +26,10 @@ pub enum ImportOutcome {
     DuplicateSkipped {
         existing_uuid: String,
     },
+    /// A second copy, in the same source, of the file at this path. Only that one is imported.
+    CopySkipped {
+        of: PathBuf,
+    },
     CorruptUnreadable(String),
     CorruptTransfer,
     PermissionDenied(String),
@@ -50,6 +54,7 @@ impl From<&ScanNote> for ImportOutcome {
             ScanNote::UnreadableSidecar(reason) => {
                 Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
             }
+            ScanNote::CopyOf(of) => Self::CopySkipped { of: of.clone() },
         }
     }
 }
@@ -62,7 +67,7 @@ pub enum ImportProgressEvent {
         total_files: u64,
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
-    /// nothing, or that could not be parsed.
+    /// nothing or that could not be parsed, or a second copy of a file.
     SourceNoted {
         path: PathBuf,
         outcome: ImportOutcome,
@@ -179,10 +184,16 @@ impl ImportExecutionSummary {
             .collect()
     }
 
+    /// How many files the library already held, or the source held twice.
     pub fn duplicate_count(&self) -> usize {
         self.outcomes
             .iter()
-            .filter(|(_, o)| matches!(o, ImportOutcome::DuplicateSkipped { .. }))
+            .filter(|(_, o)| {
+                matches!(
+                    o,
+                    ImportOutcome::DuplicateSkipped { .. } | ImportOutcome::CopySkipped { .. }
+                )
+            })
             .count()
     }
 

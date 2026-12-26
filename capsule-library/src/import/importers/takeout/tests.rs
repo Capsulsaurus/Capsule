@@ -1075,21 +1075,93 @@ fn a_source_named_twice_or_within_another_is_read_once() {
 }
 
 #[test]
-fn a_part_downloaded_twice_gives_both_copies_their_record() {
-    let tmp = TempDir::new().unwrap();
+fn a_part_there_twice_gives_each_photo_once() {
+    use capsule_core::crypto::primitives::Argon2Params;
+
+    use crate::import::execute;
+    use crate::import::executor_cancellation::CancellationToken;
+    use crate::import::planner::{ImportConfig, plan};
+    use crate::import::progress::ImportOutcome;
+    use crate::lifecycle::Workspace;
+
     let [image, json] = theirs("me", "2021", "a.jpg");
-    let zip = |name: &str| tmp.path().join(name);
-    zip_part(&zip("takeout-20260101T000000Z-001.zip"), &[&image]);
-    zip_part(&zip("takeout-20260101T000000Z-001 (1).zip"), &[&image]);
-    zip_part(&zip("takeout-20260101T000000Z-002.zip"), &[&json]);
+    let edited = photo("2021", "a-edited.jpg");
+    let part = "takeout-20260101T000000Z-001";
+    let downloaded_again = |root: &Path| {
+        zip_part(&root.join(format!("{part} (1).zip")), &[&image, &edited]);
+    };
+    let extracted_beside = |root: &Path| tree(&root.join(part), &[image.clone(), edited.clone()]);
+    let layouts: [&dyn Fn(&Path); 2] = [&downloaded_again, &extracted_beside];
+    for lay_again in layouts {
+        let src = TempDir::new().unwrap();
+        zip_part(
+            &src.path().join(format!("{part}.zip")),
+            &[&image, &edited, &json],
+        );
+        lay_again(src.path());
+        let extracted = TakeoutAdapter::new()
+            .extract(&[src.path().to_path_buf()])
+            .unwrap();
+        let [entry] = extracted.entries.as_slice() else {
+            panic!("{:?}", extracted.entries);
+        };
+        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
+        assert_eq!(entry.candidate.members.len(), 2, "original and edited");
+        let kept = &entry.candidate.source_paths;
+        assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
+        for (path, note) in &extracted.notes {
+            assert!(
+                matches!(note, ScanNote::CopyOf(of) if kept.contains(of) && !kept.contains(path)),
+                "{note:?}"
+            );
+        }
+
+        let lib = TempDir::new().unwrap();
+        let params = Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut ws = Workspace::create_with_params(lib.path(), b"passphrase", params).unwrap();
+        let default = ws.default_album_id();
+        ws.create_album_with_id(default, "Imports").unwrap();
+        let config = ImportConfig::default();
+        let planned = plan(&extracted.to_scan_result(), ws.db(), &config).unwrap();
+        let cancel = CancellationToken::new();
+        let done = execute(&planned, &mut ws, &config, |_| {}, &cancel).unwrap();
+        assert_eq!(done.imported_count(), 2, "one asset for each file");
+        assert_eq!(done.duplicate_count(), 2);
+        let copies = done.outcomes.iter();
+        let copies = copies.filter(|(_, of)| matches!(of, ImportOutcome::CopySkipped { .. }));
+        assert_eq!(copies.count(), 2, "and the others are reported");
+    }
+}
+
+/// A copy that was damaged on the way is not the photo, however late the first other byte is.
+#[test]
+fn a_copy_that_differs_in_one_late_byte_stays_a_photo_of_its_own() {
+    let tmp = TempDir::new().unwrap();
+    let (path, _) = photo("2021", "a.jpg");
+    let whole = vec![7_u8; 3 << 20];
+    let mut damaged = whole.clone();
+    *damaged.last_mut().unwrap() = 8;
+    let part = |name: &str| {
+        tmp.path()
+            .join(format!("takeout-20260101T000000Z-001{name}.zip"))
+    };
+    for (name, bytes) in [
+        ("", &whole),
+        (" (1)", &damaged),
+        (" (2)", &damaged),
+        (" (3)", &whole),
+    ] {
+        zip_part(&part(name), &[&(path.clone(), bytes.clone())]);
+    }
     let extracted = TakeoutAdapter::new()
         .extract(&[tmp.path().to_path_buf()])
         .unwrap();
-    assert_eq!(extracted.entries.len(), 2);
-    for entry in &extracted.entries {
-        assert_eq!(entry.metadata.description.as_deref(), Some("me/2021/a.jpg"));
-    }
-    assert_eq!(extracted.notes, []);
+    assert_eq!(extracted.entries.len(), 2, "one for each content");
+    assert_eq!(extracted.notes.len(), 2, "{:?}", extracted.notes);
 }
 
 /// A photo whose own record is missing takes none that only looks like it.

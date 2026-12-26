@@ -21,7 +21,8 @@ use serde::Serialize;
 pub enum FileImportStatus {
     /// Imported as a signed, encrypted, verifiable original.
     Imported,
-    /// The library already holds these bytes; `asset_id` names the asset that does.
+    /// The library already holds these bytes, and `asset_id` names the asset that does; or the
+    /// source has them twice, and `error` names the file that stands for both.
     Duplicate,
     /// The file could not be read or committed; `error` says why.
     Failed,
@@ -86,7 +87,7 @@ pub struct ImportReport {
     pub planned_bytes: u64,
     /// Files imported this run.
     pub imported: usize,
-    /// Files the library already held.
+    /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
@@ -147,6 +148,11 @@ pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
     }
 }
 
+/// Which file of the source a second copy is of.
+pub(crate) fn copy_of(of: &Path) -> String {
+    format!("the same bytes as {}", of.display())
+}
+
 fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     let mut line = FileImportOutcome {
         path: path.display().to_string(),
@@ -170,6 +176,10 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
             line.status = FileImportStatus::Duplicate;
             line.asset_id = Some(existing_uuid.clone());
+        }
+        ImportOutcome::CopySkipped { of } => {
+            line.status = FileImportStatus::Duplicate;
+            line.error = Some(copy_of(of));
         }
         ImportOutcome::CorruptUnreadable(reason) | ImportOutcome::PermissionDenied(reason) => {
             line.status = FileImportStatus::Failed;
