@@ -285,15 +285,22 @@ impl BlobSource for HttpLikeSource {
 #[test]
 fn a_restore_always_asks_for_bounded_windows() {
     let mut options = options(Path::new("out"), RestoreScope::Library);
-    assert_eq!(options.window(), RESTORE_RANGE_WINDOW);
+    assert_eq!(
+        bounded_window(options.connection, options.range_window),
+        RESTORE_RANGE_WINDOW
+    );
     options.connection = ConnectionClass::Adverse;
     assert_eq!(
-        options.window(),
+        bounded_window(options.connection, options.range_window),
         capsule_sdk::net::ADVERSE_RANGE_WINDOW.min(RESTORE_RANGE_WINDOW)
     );
     options.connection = ConnectionClass::Unmetered;
     options.range_window = 0;
-    assert_eq!(options.window(), 1, "a zero window is never open-ended");
+    assert_eq!(
+        bounded_window(options.connection, options.range_window),
+        1,
+        "a zero window is never open-ended"
+    );
 }
 
 /// The resume property over the production source's semantics: an `unmetered` run whose

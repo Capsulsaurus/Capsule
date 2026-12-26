@@ -41,6 +41,7 @@ use super::{
     LocalDb, SyncStoreError, SyncedAssetRow, decode_id, encode_id, kind_label, prior_of,
     retention_of, verified_heads, wrapped_key_of,
 };
+use crate::peering_state::feed_asset_uuid;
 use crate::syncverify::{Claim, Hold, HoldState};
 
 /// An entry kept because it is not settled, as stored.
@@ -256,15 +257,35 @@ pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
         return Vec::new();
     }
     match read() {
-        Ok(ids) => ids
-            .iter()
-            .filter_map(|id| String::from_utf8(decode_id(id).ok()?).ok()?.parse().ok())
-            .collect(),
+        Ok(ids) => asset_uuids(&ids),
         Err(error) => {
             tracing::warn!(%error, "sync: which assets a newer version wrote is unknown");
             Vec::new()
         }
     }
+}
+
+/// The same of the open store `db`, for a library that is open while a sync changes what is held.
+///
+/// # Errors
+///
+/// [`SyncStoreError::Db`] when the store cannot be read.
+pub(crate) async fn newer_assets(db: &LocalDb) -> Result<Vec<uuid::Uuid>, SyncStoreError> {
+    let ids: Vec<String> = db
+        .call(|conn| {
+            conn.prepare("SELECT DISTINCT asset_id FROM synced_held WHERE newer = 1")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await?;
+    Ok(asset_uuids(&ids))
+}
+
+/// The assets the stored `ids` name, without one that is no UUID: no library holds that.
+fn asset_uuids(ids: &[String]) -> Vec<uuid::Uuid> {
+    ids.iter()
+        .filter_map(|id| feed_asset_uuid(&decode_id(id).ok()?))
+        .collect()
 }
 
 /// An entry to judge again.

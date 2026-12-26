@@ -394,8 +394,9 @@ pub(crate) enum Commands {
         /// Perform a dry run without making changes
         #[arg(long)]
         dry_run: bool,
-        /// The library that verifies what the server sends. Without it nothing can be verified, so
-        /// new entries are kept and not listed. When the server has rebuilt this library's index,
+        /// The library to bring up to date. Its keys verify what the server sends. It then takes in
+        /// what your other devices added, edited, deleted and restored, and downloads the originals
+        /// it lacks. Without it nothing can be verified, so new entries are kept and not listed. When the server has rebuilt this library's index,
         /// the sync also runs `capsule sync reannounce` with it
         #[arg(long, value_name = "PATH")]
         library: Option<PathBuf>,
@@ -403,8 +404,8 @@ pub(crate) enum Commands {
         #[arg(long, requires = "library")]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: how many changes were applied across
-        /// how many albums and pages, which assets did not verify and why, whether the server
-        /// had rebuilt the index, and the re-announce report when `--library` ran one
+        /// how many albums and pages, which assets did not verify and why, what was brought into the
+        /// library and what waits or failed, whether the server had rebuilt the index, and the re-announce report when `--library` ran one
         #[arg(long)]
         json: bool,
     },

@@ -40,7 +40,7 @@ use crate::syncverify::{Hold, HoldState};
 mod held;
 use held::HeldRow;
 pub use held::{ForgetError, Forgotten, forget};
-pub(crate) use held::{Which, judge_held, newer_held};
+pub(crate) use held::{Which, judge_held, newer_assets, newer_held};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;
@@ -911,6 +911,86 @@ pub(crate) async fn verified_heads(
             Ok((decode_id(&asset)?, head))
         })
         .collect()
+}
+
+/// The verified head of an asset, as a library is brought up to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SyncedHead {
+    pub(crate) asset: Uuid,
+    pub(crate) album: Uuid,
+    /// The hash of the head's record, which is its address on the server.
+    pub(crate) record: Hash32,
+    /// Whether the asset is deleted.
+    pub(crate) deleted: bool,
+    /// Whether the server holds the original.
+    pub(crate) original_held: bool,
+    /// Whether nothing of this head was left on the server when a library asked for it
+    /// ([`pass_head`]).
+    pub(crate) passed: bool,
+}
+
+/// Every verified head, in the order the feed served them. One whose ids are not UUIDs is left out:
+/// no library can hold it.
+///
+/// # Errors
+///
+/// [`SyncStoreError`] when the store cannot be read or holds an id that does not decode.
+pub(crate) async fn synced_heads(db: &LocalDb) -> Result<Vec<SyncedHead>, SyncStoreError> {
+    type Row = (String, String, [u8; 32], bool, bool, bool);
+    let rows: Vec<Row> = db
+        .call(|conn| {
+            conn.prepare(
+                "SELECT asset_id, album_id, head, tombstoned, original_held, \
+                 COALESCE(passed_head = head, 0) FROM synced_assets \
+                 WHERE verified = 1 AND head IS NOT NULL ORDER BY sync_seq, rowid",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })?
+            .collect()
+        })
+        .await?;
+    let mut heads = Vec::with_capacity(rows.len());
+    for (asset, album, record, deleted, original_held, passed) in rows {
+        let ids = feed_asset_uuid(&decode_id(&asset)?).zip(feed_asset_uuid(&decode_id(&album)?));
+        let Some((asset, album)) = ids else {
+            tracing::debug!(%asset, %album, "sync: an asset with an id that is no UUID is in no library");
+            continue;
+        };
+        heads.push(SyncedHead {
+            asset,
+            album,
+            record: Hash32::from_bytes(record),
+            deleted,
+            original_held,
+            passed,
+        });
+    }
+    Ok(heads)
+}
+
+/// Remember that the server has nothing left of `head`, the delete of an asset it purged, so that no
+/// later sync asks for it. The asset's next head is asked for again.
+///
+/// # Errors
+///
+/// [`SyncStoreError::Db`] when the store cannot be written.
+pub(crate) async fn pass_head(db: &LocalDb, head: Hash32) -> Result<(), SyncStoreError> {
+    db.call(move |conn| {
+        conn.execute(
+            "UPDATE synced_assets SET passed_head = head WHERE head = ?1",
+            [head.as_bytes()],
+        )
+    })
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

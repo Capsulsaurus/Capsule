@@ -333,6 +333,7 @@ impl Classify for RemoteError {
             Self::Session(_)
             | Self::ModerationEvidence(_)
             | Self::SyncStore(_)
+            | Self::PeeringState(_)
             | Self::EmptySession
             | Self::WrongRecoverySecret
             | Self::Kit(_)

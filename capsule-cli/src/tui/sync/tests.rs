@@ -19,7 +19,7 @@ fn on_sync() -> AppState {
 }
 
 fn draw(state: &AppState) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(80, 14)).expect("test terminal");
+    let mut terminal = Terminal::new(TestBackend::new(80, 17)).expect("test terminal");
     terminal
         .draw(|frame| view::render(frame, state))
         .expect("draw on a test backend");
@@ -36,30 +36,90 @@ fn summary(applied: usize, resynced: bool) -> SyncSummary {
         resynced,
         held: Vec::new(),
         unverified: Vec::new(),
+        library: None,
     }
 }
 
+/// Open the form and submit it for `library`.
+fn submit(screen: &mut SyncScreen, library: &str, from_start: bool) -> Vec<Effect> {
+    screen.update(SyncAction::Edit { from_start });
+    screen.form.set(LIBRARY, library);
+    screen.form.set(PASSPHRASE, "pw");
+    screen.on_form_key(FormKey::Submit, &[])
+}
+
 #[test]
-fn run_marks_loading_and_asks_for_one_sync() {
+fn the_form_asks_for_one_sync_of_its_library() {
     let mut screen = SyncScreen::default();
     assert_eq!(screen.run(), None);
     assert_eq!(
-        screen.update(SyncAction::Run { from_start: true }),
-        vec![Effect::Sync(SyncEffect::Run { from_start: true })]
+        submit(&mut screen, "/lib", true),
+        vec![Effect::Sync(SyncEffect::Run(SyncRequest {
+            library: PathBuf::from("/lib"),
+            passphrase: Secret::new("pw"),
+            from_start: true,
+        }))]
     );
     assert_eq!(screen.run(), Some(&Loadable::Loading));
-    // Pressed again while the first drains: no second sync.
-    assert!(
-        screen
-            .update(SyncAction::Run { from_start: false })
-            .is_empty()
-    );
+    assert!(screen.form.secret(PASSPHRASE).is_empty(), "not kept");
+    // Pressed again while the first drains: the form does not open for a second sync.
+    screen.update(SyncAction::Edit { from_start: false });
+    assert!(!screen.is_editing());
+}
+
+#[test]
+fn a_form_without_a_library_or_a_passphrase_starts_nothing() {
+    let mut screen = SyncScreen::default();
+    screen.update(SyncAction::Edit { from_start: false });
+    assert!(screen.on_form_key(FormKey::Submit, &[]).is_empty());
+    assert_eq!(screen.invalid(), Some("Enter the library."));
+    screen.form.set(LIBRARY, "/lib");
+    assert!(screen.on_form_key(FormKey::Submit, &[]).is_empty());
+    assert_eq!(screen.invalid(), Some("Enter the library passphrase."));
+    assert_eq!(screen.run(), None);
+}
+
+/// The workspace has no lock, so no two screens may write one library at a time, whichever of them
+/// began.
+#[test]
+fn a_sync_and_a_push_of_one_library_refuse_each_other() {
+    let typed = |state: &mut AppState, text: &str| {
+        for c in text.chars() {
+            state.update(Action::Form(FormKey::Char(c)));
+        }
+        state.update(Action::Form(FormKey::Next));
+        for c in "pw".chars() {
+            state.update(Action::Form(FormKey::Char(c)));
+        }
+        state.update(Action::Form(FormKey::Submit))
+    };
+    let edit_push = Action::Push(crate::tui::push::PushAction::Edit);
+    let edit_sync = Action::Sync(SyncAction::Edit { from_start: false });
+
+    let mut state = on_sync();
+    state.update(edit_sync.clone());
+    assert_eq!(typed(&mut state, "/lib").len(), 1);
+    state.update(Action::Open(Screen::Push));
+    state.update(edit_push.clone());
+    assert!(typed(&mut state, "/lib").is_empty());
+    let notice = state.push().notice().expect("a notice");
+    assert!(notice.contains("A sync of this library"), "{notice}");
+
+    let mut state = on_sync();
+    state.update(Action::Open(Screen::Push));
+    state.update(edit_push);
+    assert!(!typed(&mut state, "/lib").is_empty());
+    state.update(Action::Back);
+    state.update(edit_sync);
+    assert!(typed(&mut state, "/lib").is_empty());
+    let reason = state.sync().invalid().expect("a reason");
+    assert!(reason.contains("A push to this library"), "{reason}");
 }
 
 #[test]
 fn finished_keeps_the_outcome_and_a_new_run_can_start() {
     let mut screen = SyncScreen::default();
-    screen.update(SyncAction::Run { from_start: false });
+    submit(&mut screen, "/lib", false);
     assert!(
         screen
             .update(SyncAction::Finished(Ok(summary(3, false))))
@@ -68,18 +128,51 @@ fn finished_keeps_the_outcome_and_a_new_run_can_start() {
     assert_eq!(screen.run(), Some(&Loadable::Ready(summary(3, false))));
     screen.update(SyncAction::Finished(Err("no".to_owned())));
     assert_eq!(screen.run(), Some(&Loadable::Failed("no".to_owned())));
-    assert_eq!(
-        screen.update(SyncAction::Run { from_start: false }).len(),
-        1
-    );
+    assert_eq!(submit(&mut screen, "/lib", false).len(), 1);
 }
 
 #[test]
 fn a_failed_effect_reports_the_run_failing() {
+    let request = SyncRequest {
+        library: PathBuf::from("/lib"),
+        passphrase: Secret::new("pw"),
+        from_start: false,
+    };
     assert_eq!(
-        SyncEffect::Run { from_start: false }.failed("panicked".to_owned()),
+        SyncEffect::Run(request).failed("panicked".to_owned()),
         SyncAction::Finished(Err("panicked".to_owned()))
     );
+}
+
+/// What came into the library is said, and what did not is listed up to a bound.
+#[test]
+fn what_the_library_took_in_and_what_it_did_not_is_surfaced() {
+    let left_out = |reason| crate::syncapply::NotApplied {
+        asset: "asset".to_owned(),
+        reason,
+        code: None,
+        detail: "why".to_owned(),
+    };
+    let synced = SyncSummary {
+        library: Some(Box::new(crate::syncapply::LibrarySync {
+            applied: 4,
+            originals: 3,
+            waiting: vec![left_out("awaiting_original"); NOT_APPLIED_SHOWN + 2],
+            failed: vec![left_out("fetch")],
+            ..Default::default()
+        })),
+        ..summary(1, false)
+    };
+    let text = summary_lines(&synced)
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let count = |part: &str| text.iter().filter(|line| line.contains(part)).count();
+    assert_eq!(count("4 photo(s) brought up to date, 3 original(s)"), 1);
+    assert_eq!(count("awaiting_original"), NOT_APPLIED_SHOWN);
+    assert_eq!(count("and 2 more"), 1);
+    assert_eq!(count("  asset  fetch  why"), 1);
+    assert_eq!(count("could not be brought into the library"), 1);
 }
 
 #[test]
@@ -90,7 +183,11 @@ fn sync_before_the_first_run() {
 #[test]
 fn sync_while_running() {
     let mut state = on_sync();
-    state.update(Action::Sync(SyncAction::Run { from_start: false }));
+    state.update(Action::Sync(SyncAction::Edit { from_start: false }));
+    for key in [FormKey::Char('l'), FormKey::Next, FormKey::Char('p')] {
+        state.update(Action::Form(key));
+    }
+    state.update(Action::Form(FormKey::Submit));
     insta::assert_snapshot!(draw(&state));
 }
 

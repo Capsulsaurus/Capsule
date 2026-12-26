@@ -16,7 +16,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::form::{Field, Form, FormKey, FormOutcome, Secret};
-use super::state::{Effect, Loadable, ResolvedLibrary};
+use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::cli::ImportProviderArg;
 use crate::import_report::{FileImportStatus, ImportReport, summary_line};
 
@@ -285,12 +285,16 @@ impl ImportScreen {
 
     /// Apply a key typed into the form being edited.
     pub fn on_form_key(&mut self, key: FormKey) -> Vec<Effect> {
-        self.on_form_key_guarded(key, None)
+        self.on_form_key_guarded(key, &[])
     }
 
-    /// Apply a key typed into the form while a push to `pushing` is in flight: an import into
-    /// that same library is refused with a reason, because the workspace has no lock.
-    pub fn on_form_key_guarded(&mut self, key: FormKey, pushing: Option<&Path>) -> Vec<Effect> {
+    /// Apply a key typed into the form while the other screens' `writers` are in flight: an import
+    /// into a library one of them writes is refused with a reason, because the workspace has no lock.
+    pub(super) fn on_form_key_guarded(
+        &mut self,
+        key: FormKey,
+        writers: &[Writer<'_>],
+    ) -> Vec<Effect> {
         match self.editing {
             None => Vec::new(),
             Some(Editing::Source) => {
@@ -307,21 +311,7 @@ impl ImportScreen {
                     self.editing = None;
                     Vec::new()
                 }
-                FormOutcome::Submitted => match self.request() {
-                    Ok(request)
-                        if pushing.is_some_and(|pushing| pushing == self.library_identity()) =>
-                    {
-                        tracing::warn!(
-                            target: "capsule_cli::tui",
-                            library = %request.library.display(),
-                            "import refused: a push to the same library is in flight"
-                        );
-                        self.invalid = Some(
-                            "A push to this library is still running: wait for it to finish, then import."
-                                .to_owned(),
-                        );
-                        Vec::new()
-                    }
+                FormOutcome::Submitted => match self.request(writers) {
                     Ok(request) => {
                         tracing::info!(
                             target: "capsule_cli::tui",
@@ -367,7 +357,7 @@ impl ImportScreen {
     }
 
     /// The picker and the form as a request, or why they are not one.
-    fn request(&self) -> Result<ImportRequest, String> {
+    fn request(&self, writers: &[Writer<'_>]) -> Result<ImportRequest, String> {
         if self.sources.is_empty() {
             return Err("Pick at least one source first: press a to add one.".to_owned());
         }
@@ -378,6 +368,9 @@ impl ImportScreen {
         let passphrase = self.form.secret(PASSPHRASE);
         if passphrase.is_empty() {
             return Err("Enter the library passphrase.".to_owned());
+        }
+        if let Some(reason) = refused_by(writers, &self.library_identity(), "import") {
+            return Err(reason);
         }
         Ok(ImportRequest {
             library: PathBuf::from(library),

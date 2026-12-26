@@ -29,7 +29,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use uuid::Uuid;
 
 use super::form::{Field, Form, FormKey, FormOutcome, Secret};
-use super::state::{Effect, Loadable, ResolvedLibrary};
+use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::remote::{AssetProgress, AssetPushOutcome, AssetPushStatus, PushSummary, custody_line};
 
 /// The most asset rows the screen draws; the rest are counted.
@@ -407,12 +407,16 @@ impl PushScreen {
 
     /// Apply a key typed into the form.
     pub fn on_form_key(&mut self, key: FormKey) -> Vec<Effect> {
-        self.on_form_key_guarded(key, None)
+        self.on_form_key_guarded(key, &[])
     }
 
-    /// Apply a key typed into the form while an import into `importing` is in flight: a push
-    /// to that same library is refused with a notice, because the workspace has no lock.
-    pub fn on_form_key_guarded(&mut self, key: FormKey, importing: Option<&Path>) -> Vec<Effect> {
+    /// Apply a key typed into the form while the other screens' `writers` are in flight: a push to
+    /// a library one of them writes is refused with a notice, because the workspace has no lock.
+    pub(super) fn on_form_key_guarded(
+        &mut self,
+        key: FormKey,
+        writers: &[Writer<'_>],
+    ) -> Vec<Effect> {
         if !self.editing {
             return Vec::new();
         }
@@ -423,12 +427,12 @@ impl PushScreen {
                 self.retrying = None;
                 Vec::new()
             }
-            FormOutcome::Submitted => self.submit(importing),
+            FormOutcome::Submitted => self.submit(writers),
         }
     }
 
     /// Start the run the form describes, or say why not.
-    fn submit(&mut self, importing: Option<&Path>) -> Vec<Effect> {
+    fn submit(&mut self, writers: &[Writer<'_>]) -> Vec<Effect> {
         let library = self.form.value(LIBRARY);
         let passphrase = self.form.secret(PASSPHRASE);
         if library.is_empty() {
@@ -440,16 +444,8 @@ impl PushScreen {
             return Vec::new();
         }
         let identity = ResolvedLibrary::identity(self.resolved.as_ref(), library);
-        if importing.is_some_and(|importing| importing == identity) {
-            tracing::warn!(
-                target: "capsule_cli::tui",
-                library = %library,
-                "push refused: an import into the same library is in flight"
-            );
-            self.notice = Some(
-                "An import into this library is still running: wait for it to finish, then push."
-                    .to_owned(),
-            );
+        if let Some(reason) = refused_by(writers, &identity, "push") {
+            self.notice = Some(reason);
             return Vec::new();
         }
         self.run_library = Some(identity);

@@ -86,9 +86,9 @@ impl Ports for Echo {
         Ok(true)
     }
 
-    async fn sync(&self, from_start: bool) -> Result<SyncSummary, String> {
+    async fn sync(&self, request: SyncRequest) -> Result<SyncSummary, String> {
         Ok(SyncSummary {
-            applied: usize::from(from_start),
+            applied: usize::from(request.from_start),
             ..SyncSummary::default()
         })
     }
@@ -115,6 +115,14 @@ fn restore_request() -> RestoreRequest {
         passphrase: Secret::new("pw"),
         out: PathBuf::from("/out"),
         scope: crate::restore::RestoreScope::Library,
+    }
+}
+
+fn sync_request() -> SyncRequest {
+    SyncRequest {
+        library: PathBuf::from("/lib"),
+        passphrase: Secret::new("pw"),
+        from_start: true,
     }
 }
 
@@ -159,7 +167,7 @@ async fn each_feature_effect_comes_back_as_its_screens_action() {
             Action::Auth(AuthAction::SignOutFinished(Ok(true))),
         ),
         (
-            Effect::Sync(SyncEffect::Run { from_start: true }),
+            Effect::Sync(SyncEffect::Run(sync_request())),
             Action::Sync(SyncAction::Finished(Ok(SyncSummary {
                 applied: 1,
                 ..SyncSummary::default()
@@ -206,7 +214,10 @@ async fn a_port_left_out_answers_that_it_is_not_offered() {
             .await,
         not_offered()
     );
-    assert_eq!(ports.sync(false).await, Err(NOT_OFFERED.to_owned()));
+    assert_eq!(
+        ports.sync(sync_request()).await,
+        Err(NOT_OFFERED.to_owned())
+    );
     assert_eq!(
         ports.restore(restore_request()).await,
         Err(NOT_OFFERED.to_owned())
@@ -228,7 +239,7 @@ async fn local_ports_without_a_config_directory_refuse_before_any_request() {
     let ports = LocalPorts::new(None);
     let reason = Err::<(), _>("could not resolve the config directory".to_owned());
     assert_eq!(ports.logout().await.map(|_| ()), reason);
-    assert_eq!(ports.sync(false).await.map(|_| ()), reason);
+    assert_eq!(ports.sync(sync_request()).await.map(|_| ()), reason);
     assert_eq!(ports.restore(restore_request()).await.map(|_| ()), reason);
     assert_eq!(
         ports.create_link(create_request()).await.map(|_| ()),

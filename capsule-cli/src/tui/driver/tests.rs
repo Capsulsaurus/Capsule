@@ -217,7 +217,10 @@ async fn signing_in_with_a_second_factor_key_by_key() {
 async fn a_port_a_double_left_out_shows_as_a_failure() {
     let mut d = driver(Ok(SessionSummary::SignedOut));
     d.settle().await;
-    d.type_keys("ss");
+    d.type_keys("ss/lib");
+    d.press(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    d.type_keys("pw");
+    d.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(d.frame().contains("Syncing…"), "{}", d.frame());
     d.settle().await;
     assert!(

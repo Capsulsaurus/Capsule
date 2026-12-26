@@ -49,7 +49,7 @@ pub const SCENARIOS: [Scenario; 15] = [
     Scenario {
         name: "offline-edits",
         goal: "two devices edit offline for a week and sync",
-        blocked: Some("`capsule sync` applies nothing to a library (#1775)"),
+        blocked: Some("its play is not written yet (#1869)"),
         guests: "router,server-a,client-1,client-2",
         play: plays::lost_laptop,
     },

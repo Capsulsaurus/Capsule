@@ -39,6 +39,7 @@ use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::moderation::ModerationError;
 use capsule_sdk::net::ConnectionClass;
+use capsule_sdk::net::admission::Admission;
 use capsule_sdk::net::path::TransferPlan;
 use capsule_sdk::push::custody::{
     self, AlbumKeyEscrows, SealedEscrows, ServerKeysError, server_origin,
@@ -66,8 +67,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::LocalDb;
+use crate::peering_state::PeeringStateError;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
+use crate::syncapply::{self, LibrarySync};
 use crate::syncstore::{self, Landing, SyncStoreError, SyncedAssetView, Unverified, Which};
 use crate::syncverify::{Claim, Hold, Judge, newer_version};
 use crate::verify::{self, VerifyOptions, VerifySummary};
@@ -190,6 +193,9 @@ pub enum RemoteError {
     /// The local sync store failed.
     #[error(transparent)]
     SyncStore(#[from] SyncStoreError),
+    /// The purges the local store recorded could not be read.
+    #[error(transparent)]
+    PeeringState(#[from] PeeringStateError),
     /// Reading an asset's upload bundle out of the local library failed.
     #[error(transparent)]
     Lifecycle(#[from] LifecycleError),
@@ -1742,14 +1748,18 @@ pub struct SyncSummary {
     /// How the account's recovery backup stands. `null` when no library was open, or the server
     /// did not say.
     pub recovery: Option<RecoveryReport>,
+    /// What the sync brought into the library. `null` when no library was open, and for a dry run,
+    /// which writes nothing.
+    pub library: Option<Box<LibrarySync>>,
 }
 
 /// Drain the sync feed into the local store.
 ///
 /// With `library`, every entry's records are verified before it is applied ([`crate::syncverify`]),
 /// after the account's device directory is brought up to date, and what an earlier run could not
-/// verify is judged again. Without it nothing can be verified: every entry is kept and none is
-/// listed.
+/// verify is judged again. The library is then brought up to what verified, originals included
+/// ([`crate::syncapply`]), unless `dry_run`. Without it nothing can be verified: every entry is kept
+/// and none is listed.
 ///
 /// Auth rides the resumed [`Session`] (pre-flight
 /// refresh + one refresh-and-retry on `Unauthenticated`); the feed and the
@@ -1790,7 +1800,7 @@ pub async fn sync(
             crate::album::take_default(remote, session.clone(), library).await;
         }
     }
-    let outcome = sync_with(
+    let mut outcome = sync_with(
         remote,
         db,
         session.clone(),
@@ -1800,13 +1810,25 @@ pub async fn sync(
         from_start,
     )
     .await;
+    let drained = outcome.is_ok();
+    if let (Ok(summary), Some(library), false) = (&mut outcome, library.as_deref_mut(), dry_run) {
+        let source = blob_source(remote, session.clone());
+        // A foreground request for the originals, as a restore is: the class sizes the windows and
+        // never defers it.
+        let class = crate::cache::transfer_plan(Admission::process().path()).class;
+        let fetcher = restore::fetcher(class, restore::RESTORE_RANGE_WINDOW);
+        match syncapply::apply(db, library, &source, &fetcher).await {
+            Ok(applied) => summary.library = Some(Box::new(applied)),
+            Err(error) => outcome = Err(error),
+        }
+    }
     // Before returning, and on the failing path too: the refresh that rotated the pair happened
     // whether or not the work after it succeeded.
     checkpoint(store, &session).await;
     if let (Some(library), Some(directory)) = (library, replaced) {
         library.use_account_directory(directory)?;
     }
-    if outcome.is_ok() && !dry_run {
+    if drained && !dry_run {
         syncstore::record_completed_sync(db, jiff::Timestamp::now()).await?;
     }
     outcome.map(|summary| SyncSummary {
@@ -2201,9 +2223,8 @@ pub enum AssetPushStatus {
     /// failure; a re-queued delegation is pushed like any other asset.
     Delegated,
     /// Skipped: the server already holds the asset's create (its feed lists the asset and holds
-    /// the original the create pins), and an edit since replaced the metadata blob that create
-    /// binds, so the library cannot rebuild the create and nothing of it is left to upload. Not
-    /// a failure; the records after the create reach the server in `live_records`.
+    /// the original the create pins), and a later record has superseded it, there or here, so
+    /// nothing of it is left to upload. Not a failure; the records after the create reach the server in `live_records`.
     Indexed,
 }
 
@@ -2350,8 +2371,8 @@ pub struct PushSummary {
     /// Assets skipped because another device of the account holds an open hand-off for them
     /// ([`AssetPushStatus::Delegated`]).
     pub delegated_assets: usize,
-    /// Assets skipped because the server already holds their create and an edit since replaced
-    /// the metadata blob it binds ([`AssetPushStatus::Indexed`]).
+    /// Assets skipped because the server already holds their create and a later record has
+    /// superseded it ([`AssetPushStatus::Indexed`]).
     pub indexed_assets: usize,
     /// Assets skipped because they are in the trash: a deleted asset's upload is redacted, so
     /// nothing of it is planned or sent and it has no entry in `outcomes`.
@@ -3022,10 +3043,10 @@ async fn push_in_windows(
     // Server truth first — the whole resume story. `--force` deliberately reads nothing.
     let (held, indexed) = if options.force {
         tracing::info!("push: --force, re-driving every blob regardless of server truth");
-        (HeldBlobs::default(), HashSet::new())
+        (HeldBlobs::default(), HashMap::new())
     } else {
         let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
-        let held = HeldBlobs::from_feed(&entries);
+        let mut held = HeldBlobs::from_feed(&entries);
         tracing::info!(
             entries = entries.len(),
             blobs = held.everything().len(),
@@ -3040,6 +3061,7 @@ async fn push_in_windows(
             );
         }
         let indexed = creates_on_server(workspace, &asset_ids, &chains, &held);
+        hold_others_creates(workspace, &indexed, &mut held);
         (held, indexed)
     };
     if asset_ids.is_empty() {
@@ -3175,7 +3197,7 @@ fn plan_asset(
     workspace: &Workspace,
     scheduler: &StagedScheduler,
     held: &HeldBlobs,
-    indexed: &HashSet<Uuid>,
+    indexed: &HashMap<Uuid, bool>,
     force: bool,
     asset_id: Uuid,
 ) -> AssetPushOutcome {
@@ -3204,25 +3226,24 @@ fn plan_asset(
 }
 
 /// The assets of `asset_ids` whose create the server already holds: its feed lists the asset
-/// and holds the original that create pins. Nothing of such a create is left to upload.
+/// and holds the original that create pins. Nothing of such a create is left to upload. Each says
+/// whether the server's head is a later record.
 fn creates_on_server(
     workspace: &Workspace,
     asset_ids: &[Uuid],
     chains: &held::ServerChains,
     held: &HeldBlobs,
-) -> HashSet<Uuid> {
-    let indexed: HashSet<Uuid> = asset_ids
+) -> HashMap<Uuid, bool> {
+    let indexed: HashMap<Uuid, bool> = asset_ids
         .iter()
-        .filter(|asset_id| chains.head(asset_id).is_some())
-        .filter(|asset_id| {
-            workspace.asset(asset_id).is_some_and(|asset| {
-                asset.chain.records().first().is_some_and(|create| {
-                    let original = create.manifest.core.ciphertext_hash.to_hex();
-                    held.of(asset_id).contains(&original)
-                })
-            })
+        .filter_map(|asset_id| {
+            let head = chains.head(asset_id)?;
+            let create = workspace.asset(asset_id)?.chain.records().first()?;
+            let original = create.manifest.core.ciphertext_hash.to_hex();
+            held.of(asset_id)
+                .contains(&original)
+                .then(|| (*asset_id, head != Some(create.record_hash())))
         })
-        .copied()
         .collect();
     tracing::debug!(
         assets = asset_ids.len(),
@@ -3232,9 +3253,32 @@ fn creates_on_server(
     indexed
 }
 
+/// Add to `held` the record and the metadata of each create of `indexed` that another device signed,
+/// as a sync brought it into this library. The feed names an asset only once both are there, and
+/// this device may not send them again: the server refuses a create whose signer is revoked.
+fn hold_others_creates(workspace: &Workspace, indexed: &HashMap<Uuid, bool>, held: &mut HeldBlobs) {
+    let this_device = workspace.device_id();
+    for asset_id in indexed.keys() {
+        let create = workspace
+            .asset(asset_id)
+            .and_then(|asset| asset.chain.records().first());
+        if let Some(create) = create
+            && create.manifest.core.created_by_device != this_device
+        {
+            let metadata = create.manifest.core.metadata_blob_hash;
+            let there = [Some(create.record_hash()), metadata];
+            held.insert(
+                *asset_id,
+                there.into_iter().flatten().map(|hash| hash.to_hex()),
+            );
+        }
+    }
+}
+
 /// `asset_id`'s upload bundle, or `None` when there is nothing of its create to upload: the
-/// server already holds it (`indexed`), and an edit since replaced the metadata blob it binds or
-/// the original is no longer on this device.
+/// server already holds it (`indexed`), and its head is a later record, an edit here replaced the
+/// metadata blob the create binds, or the original is no longer on this device. Sending the create
+/// again under a later head would be refused, and always is when another device signed it.
 /// Such an asset is skipped before its bundle is built, whether or not the library kept the
 /// create's blob ([`Workspace::create_metadata_blob_path`]): the create's index rung is on the
 /// server already, and a library edited before the blob was kept could not rebuild it
@@ -3245,15 +3289,17 @@ fn creates_on_server(
 /// kept none still fails, because its create has to be uploaded and cannot be.
 fn create_bundle(
     workspace: &Workspace,
-    indexed: &HashSet<Uuid>,
+    indexed: &HashMap<Uuid, bool>,
     asset_id: Uuid,
 ) -> Result<Option<capsule_library::lifecycle::UploadBundle>, LifecycleError> {
-    if indexed.contains(&asset_id)
-        && (create_metadata_superseded(workspace, &asset_id) || !workspace.has_original(&asset_id))
-    {
+    if indexed.get(&asset_id).is_some_and(|&has_later| {
+        has_later
+            || create_metadata_superseded(workspace, &asset_id)
+            || !workspace.has_original(&asset_id)
+    }) {
         tracing::info!(
             %asset_id,
-            "push: skipped; the server holds this asset's create, and an edit here has \
+            "push: skipped; the server holds this asset's create, and a later record has \
              superseded it or its original is not on this device, so nothing of it is uploaded"
         );
         return Ok(None);
@@ -3298,7 +3344,7 @@ struct AssetPusher<'a> {
     scheduler: StagedScheduler,
     held: HeldBlobs,
     /// Assets whose create the server already holds ([`creates_on_server`]).
-    indexed: HashSet<Uuid>,
+    indexed: HashMap<Uuid, bool>,
     force: bool,
     /// The lane's own in-flight caps: W bundles' sessions at once, P ranges per session.
     windows: LaneWindows,
@@ -3683,8 +3729,8 @@ pub fn custody_line(summary: &PushSummary) -> String {
     if summary.indexed_assets > 0 {
         let _ = write!(
             line,
-            " Skipped {} the server already holds; an edit here replaced what their upload \
-             carried, so only the records after it are sent.",
+            " Skipped {} the server already holds; what changed since their upload is sent by \
+             itself.",
             summary.indexed_assets
         );
     }

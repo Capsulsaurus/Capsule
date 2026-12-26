@@ -35,9 +35,11 @@ use super::library::{
 use super::ports::Ports;
 use super::share::{CreateLinkRequest, IssuedLink};
 use super::state::{Action, SessionSummary};
+use super::sync::SyncRequest;
 use super::transfer::Stamped;
 use crate::import_report::{FileImportOutcome, FileImportStatus, ImportReport};
 use crate::remote::SyncSummary;
+use crate::syncapply::LibrarySync;
 
 /// The screenshot terminal's width, in cells.
 pub const WIDTH: u16 = 100;
@@ -181,12 +183,16 @@ async fn sync() -> Shot {
     let mut d = started(true).await;
     d.press(key(KeyCode::Char('s')));
     d.press(key(KeyCode::Char('s')));
+    d.type_keys(LIBRARY_PATH);
+    d.press(key(KeyCode::Tab));
+    d.type_keys(PASSPHRASE);
+    d.press(key(KeyCode::Enter));
     d.settle().await;
     shot(
         &d,
         "sync",
-        "A sync that drained the server's feed into the local store.",
-        "The sync screen after a run, saying how many changes it applied across how many albums.",
+        "A sync that brought another device's photos into the library.",
+        "The sync screen after a run, saying how many changes it read across how many albums and how many photos came into the library.",
     )
 }
 
@@ -286,16 +292,21 @@ impl Ports for ScriptedPorts {
         })
     }
 
-    async fn sync(&self, from_start: bool) -> Result<SyncSummary, String> {
+    async fn sync(&self, request: SyncRequest) -> Result<SyncSummary, String> {
         Ok(SyncSummary {
             applied: 128,
             albums: 3,
             pages: 2,
             dry_run: false,
-            resynced: from_start,
+            resynced: request.from_start,
             held: Vec::new(),
             unverified: Vec::new(),
             recovery: None,
+            library: Some(Box::new(LibrarySync {
+                applied: 124,
+                originals: 118,
+                ..LibrarySync::default()
+            })),
         })
     }
 

@@ -45,7 +45,7 @@ use crate::edit::LabelTarget;
 
 /// A library path as typed, with the canonical path it was resolved to outside the reducer.
 ///
-/// The import and push screens refuse each other on the same library, and two spellings
+/// The import, push and sync screens refuse each other on the same library, and two spellings
 /// (`./lib`, `lib`, an absolute path, a symlink) name one library. The reducer cannot touch the
 /// filesystem, so the resolution is made by [`AppState::resolve_libraries`] before the submit
 /// reaches it and handed in as this value.
@@ -73,6 +73,32 @@ impl ResolvedLibrary {
     }
 }
 
+/// A run in flight on another screen that writes a library.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Writer<'a> {
+    /// The run and its preposition, to begin a sentence with: `An import into`.
+    pub(super) what: &'static str,
+    /// The library it writes, as [`ResolvedLibrary::identity`] names it.
+    pub(super) library: &'a Path,
+}
+
+/// Why a run called `next` may not start on `library`, when one of `writers` writes it: the
+/// workspace has no lock.
+pub(super) fn refused_by(writers: &[Writer<'_>], library: &Path, next: &str) -> Option<String> {
+    let writer = writers.iter().find(|writer| writer.library == library)?;
+    tracing::warn!(
+        target: "capsule_cli::tui",
+        library = %library.display(),
+        next,
+        running = writer.what,
+        "refused: another run writes the same library"
+    );
+    Some(format!(
+        "{} this library is still running: wait for it to finish, then {next}.",
+        writer.what
+    ))
+}
+
 /// The canonical form of `path`: symlinks and `.`/`..` resolved when it exists, else made
 /// absolute, else the path as given.
 #[must_use]
@@ -80,6 +106,31 @@ pub fn canonical_library(path: &Path) -> PathBuf {
     std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn importing(screen: &ImportScreen) -> Option<Writer<'_>> {
+    screen.running_library().map(|library| Writer {
+        what: "An import into",
+        library,
+    })
+}
+
+fn pushing(screen: &PushScreen) -> Option<Writer<'_>> {
+    screen.running_library().map(|library| Writer {
+        what: "A push to",
+        library,
+    })
+}
+
+fn syncing(screen: &SyncScreen) -> Option<Writer<'_>> {
+    screen.running_library().map(|library| Writer {
+        what: "A sync of",
+        library,
+    })
+}
+
+fn in_flight(writers: [Option<Writer<'_>>; 2]) -> Vec<Writer<'_>> {
+    writers.into_iter().flatten().collect()
 }
 
 /// One screen on the navigation stack.
@@ -296,7 +347,7 @@ impl AppState {
 
     /// Resolve, outside the reducer, the library a submit is about to use, so the cross-screen
     /// guard compares canonical paths. Call it with each action before [`update`](Self::update);
-    /// it only acts on a form submit on the import or push screen.
+    /// it only acts on a form submit on a screen that writes a library.
     pub fn resolve_libraries(&mut self, action: &Action, canonicalize: impl Fn(&Path) -> PathBuf) {
         if !matches!(action, Action::Form(FormKey::Submit)) {
             return;
@@ -304,6 +355,7 @@ impl AppState {
         match self.screen() {
             Screen::Import => self.import.resolve_library(canonicalize),
             Screen::Push => self.push.resolve_library(canonicalize),
+            Screen::Sync => self.sync.resolve_library(canonicalize),
             _ => {}
         }
     }
@@ -403,11 +455,8 @@ impl AppState {
     #[must_use]
     pub fn is_editing(&self) -> bool {
         match self.screen() {
-            Screen::Home
-            | Screen::Help
-            | Screen::Transfers
-            | Screen::Diagnostics
-            | Screen::Sync => false,
+            Screen::Home | Screen::Help | Screen::Transfers | Screen::Diagnostics => false,
+            Screen::Sync => self.sync.is_editing(),
             Screen::Auth => self.auth.is_editing(),
             Screen::Restore => self.restore.is_editing(),
             Screen::Share => self.share.is_editing(),
@@ -424,8 +473,8 @@ impl AppState {
     #[must_use]
     pub fn is_confirming(&self) -> bool {
         match self.screen() {
-            // Import and Push never ask first: an import copies its sources and a push only adds
-            // to the server, so neither can take anything away. The library browser only reads.
+            // Import, Push and Sync never ask first: an import copies its sources, a push only adds
+            // to the server and a sync keeps what this device holds, so none takes anything away. The library browser only reads.
             Screen::Home
             | Screen::Help
             | Screen::Transfers
@@ -497,21 +546,23 @@ impl AppState {
                 Vec::new()
             }
             Action::Form(key) => match self.screen() {
-                Screen::Home
-                | Screen::Help
-                | Screen::Transfers
-                | Screen::Diagnostics
-                | Screen::Sync => Vec::new(),
+                Screen::Home | Screen::Help | Screen::Transfers | Screen::Diagnostics => Vec::new(),
                 Screen::Auth => self.auth.on_form_key(key),
                 Screen::Restore => self.restore.on_form_key(key),
                 Screen::Share => self.share.on_form_key(key),
                 // The workspace has no lock, so each writer refuses a library the other has open.
-                Screen::Import => self
-                    .import
-                    .on_form_key_guarded(key, self.push.running_library()),
-                Screen::Push => self
-                    .push
-                    .on_form_key_guarded(key, self.import.running_library()),
+                Screen::Import => {
+                    let writers = [pushing(&self.push), syncing(&self.sync)];
+                    self.import.on_form_key_guarded(key, &in_flight(writers))
+                }
+                Screen::Push => {
+                    let writers = [importing(&self.import), syncing(&self.sync)];
+                    self.push.on_form_key_guarded(key, &in_flight(writers))
+                }
+                Screen::Sync => {
+                    let writers = [importing(&self.import), pushing(&self.push)];
+                    self.sync.on_form_key(key, &in_flight(writers))
+                }
                 Screen::Library => self.library.on_form_key(key),
                 Screen::Labels => {
                     let busy = self.repair.is_working();
