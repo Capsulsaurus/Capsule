@@ -32,8 +32,8 @@ fn every_byte_of_an_envelope_is_authenticated() {
 #[test]
 fn the_suite_is_associated_data() {
     let nonce = [9; NONCE_LEN];
-    let unbound = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&KEY))
-        .encrypt(Nonce::from_slice(&nonce), b"secret".as_slice())
+    let unbound = Aes256Gcm::new(&KEY.into())
+        .encrypt(&nonce.into(), b"secret".as_slice())
         .unwrap();
     let wire = [&CRYPTO_SUITE_ID.to_be_bytes()[..], &nonce, &unbound].concat();
     assert!(matches!(
