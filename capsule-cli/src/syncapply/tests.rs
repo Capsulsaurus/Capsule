@@ -336,6 +336,22 @@ async fn a_deleted_photo_with_nothing_left_is_passed_and_a_live_one_is_not() {
     world.converged(deleted);
 }
 
+/// A purge takes back no live copy: a photo the library holds stays when nothing of its delete is
+/// left on the server.
+#[tokio::test]
+async fn a_purge_leaves_a_photo_the_library_holds() {
+    let mut world = World::new().await;
+    let asset = world.import("beach.jpg");
+    world.relay(asset).await;
+    world.apply().await;
+    world.a.soft_delete(&asset, 30).expect("a delete");
+    world.relay(asset).await;
+    world.server.held.clear();
+    assert_eq!(world.apply().await.gone, 1);
+    assert!(world.b.asset(&asset).is_some());
+    assert_eq!(world.apply().await, LibrarySync::default());
+}
+
 /// An album whose keys are not here waits, and nothing of it is fetched.
 #[tokio::test]
 async fn a_photo_of_an_album_without_keys_waits_unfetched() {

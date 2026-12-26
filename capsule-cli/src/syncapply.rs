@@ -46,8 +46,9 @@ pub struct LibrarySync {
     /// Those of `applied` where this device's own edits were made again on top of another device's.
     /// `capsule push` sends them.
     pub remade: usize,
-    /// Assets that were deleted and purged before this library had them. Nothing is left to bring in,
-    /// and they are not asked for again.
+    /// Assets that were deleted and purged before the delete reached this library. Nothing is left to
+    /// bring in, and they are not asked for again. One the library holds stays: a purge takes back
+    /// no live copy.
     pub gone: usize,
     /// Assets that wait for something, by id, with what for.
     pub waiting: Vec<NotApplied>,
@@ -93,7 +94,8 @@ impl LibrarySync {
         }
         if self.gone > 0 {
             lines.push(format!(
-                "{} deleted photo(s) were purged before this library had them.",
+                "{} photo(s) were deleted and purged elsewhere, and nothing of them is left to bring \
+                 in. What this library holds of them stays.",
                 self.gone
             ));
         }
@@ -193,7 +195,7 @@ pub(crate) async fn apply<B: BlobSource + Sync>(
             }
             Ok(Step::Held) => {}
             Err(failure) if failure.gone && head.deleted => {
-                tracing::info!(asset = %head.asset, "sync: a deleted asset was purged before this library had it; it is passed");
+                tracing::info!(asset = %head.asset, "sync: an asset was purged before its delete reached this library; it is passed");
                 syncstore::pass_head(db, head.record).await?;
                 summary.gone += 1;
             }
