@@ -4,7 +4,9 @@
 
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{AmkVersion, DeviceEntry, HybridSigningKey};
-use capsule_core::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore};
+use capsule_core::crypto::provenance::{
+    ASSET_MANIFEST_VERSION, Action, Checkpoint, KeyMode, ManifestCore,
+};
 use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::*;
@@ -2434,10 +2436,12 @@ async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
 /// is another edit, which an older index took later, so neither is on its chain. Both stay referenced.
 ///
 /// Where no signature covers them and the last edit would take the metadata away, U5 leaves out the
-/// one that nobody vouches for, and keeps what it follows.
+/// one that nobody vouches for, and keeps what it follows. The same holds where the one that nobody
+/// vouches for is itself the accepted one, and nothing follows it.
 #[tokio::test]
 async fn a_record_that_an_accepted_op_follows_stays_whoever_signed_it() {
-    for is_signed in [true, false] {
+    for (is_signed, is_followed) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("signed: {is_signed}, followed: {is_followed}");
         let server = Server::new();
         let alice = owner("alice");
         let id = server.publish(&alice, "followed", false).await;
@@ -2459,12 +2463,14 @@ async fn a_record_that_an_accepted_op_follows_stays_whoever_signed_it() {
         };
         let last = edit_record(&id, create, &last);
         let mut stored = Vec::new();
-        for (record, sync_seq) in [
-            (&first, None),
-            (&unvouched, None),
-            (&accepted, Some(9)),
-            (&last, Some(8)),
-        ] {
+        let followed = [(&unvouched, None), (&accepted, Some(9))];
+        let edits = if is_followed {
+            followed.to_vec()
+        } else {
+            vec![(&unvouched, Some(9))]
+        };
+        let edits = [(&first, None)].into_iter().chain(edits);
+        for (record, sync_seq) in edits.chain([(&last, Some(8))]) {
             stored.push(server.store(record).await);
             let entry = edit_entry(&id, record, sync_seq);
             server.append(&alice, entry).await;
@@ -2478,11 +2484,56 @@ async fn a_record_that_an_accepted_op_follows_stays_whoever_signed_it() {
         rebuild(&context, Mode::Apply).await.expect("a pass");
         let rebuilt = index.read(&id).await.expect("read").expect("a row");
         let head = if is_signed { hash_bytes(&last) } else { create };
-        assert_eq!(rebuilt.chain_head, Some(head), "signed: {is_signed}");
-        let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
-        let held: Vec<bool> = stored.iter().map(holds).collect();
-        assert_eq!(held, [true, is_signed, true, true], "signed: {is_signed}");
+        assert_eq!(rebuilt.chain_head, Some(head), "{case}");
+        let is_held = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
+        let left_out: Vec<&ContentAddress> =
+            stored.iter().filter(|address| !is_held(address)).collect();
+        let expected = Vec::from_iter((!is_signed).then_some(&stored[1]));
+        assert_eq!(left_out, expected, "{case}");
     }
+}
+
+/// U5: after a confirmed purge, an unsigned checkpoint that no directory vouches for decides nothing
+/// and is left out. What it stands for stays referenced, as it does for a photo that was not purged.
+#[tokio::test]
+async fn an_unvouched_checkpoint_after_a_purge_is_left_out_and_not_its_run() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "purged", false).await;
+    server.delete(&alice, &id, false, None).await;
+    let purge_seq = server.append(&alice, purge_entry(&id)).await;
+    let purged = server.index.purge(&id, retention()).await;
+    purged.expect("the index purges");
+    server.append(&alice, purged_entry(&id, purge_seq)).await;
+    server.sign(&alice).await;
+    let live = server.index.read(&id).await.expect("read").expect("a row");
+    let delete = live.chain_head.expect("a head");
+
+    let metadata = server.store(b"edited metadata").await;
+    let edit = edit_record(&id, delete, &metadata);
+    let stands_for = server.store(&edit).await;
+    let stranger = HybridSigningKey::from_seed64(&[4; 64]);
+    let edit = hash_bytes(&edit);
+    let checkpoint = later_record(&id, edit, &metadata, &stranger, |core| {
+        core.action = Action::MetadataUpdate;
+        core.checkpoint = Some(Checkpoint {
+            after: delete,
+            replaced: vec![edit],
+        });
+    });
+    let left_out = server.store(&checkpoint).await;
+    let entry = edit_entry(&id, &checkpoint, Some(9));
+    server.append(&alice, entry).await;
+
+    let index = Arc::new(InMemoryAssetIndex::new());
+    let context = server.rebuild_into(index.clone());
+    rebuild(&context, Mode::Apply).await.expect("a pass");
+    let rebuilt = index.read(&id).await.expect("read").expect("a row");
+    assert_eq!(rebuilt.state, AssetState::Tombstoned);
+    assert_eq!(rebuilt.chain_head, live.chain_head);
+    let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
+    assert!(holds(&stands_for), "{rebuilt:#?}");
+    assert!(!holds(&left_out), "{rebuilt:#?}");
 }
 
 /// #1792: what the ledger says an asset dropped is remembered again, so a link that a database backup

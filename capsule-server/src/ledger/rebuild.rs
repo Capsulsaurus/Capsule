@@ -646,8 +646,8 @@ async fn rebuild_owner(
             replayed.as_ref().is_some_and(trashes)
                 || loses(owner, &asset, &facts, replayed.as_ref(), covered)
         });
-        // The records of those entries stay referenced all the same, but for one that no directory
-        // vouches for, which is reported.
+        // The records of those entries stay referenced all the same. `superseded` leaves out one that
+        // no directory vouches for, and keeps what it follows.
         let (decided, others) = match kept {
             Some(kept) => {
                 tracing::warn!(%owner, %asset, "entries that no signature covers would take a photo away; they are not followed");
@@ -663,9 +663,7 @@ async fn rebuild_owner(
                     Some(replayed) => replayed.roots(),
                     None => facts.entries.stored(),
                 };
-                others.retain(|entry| {
-                    kept.keeps(entry.seq) && facts.entries.refusal(&entry.key).is_none()
-                });
+                others.retain(|entry| kept.keeps(entry.seq));
                 (Some(kept), others)
             }
             None => (replayed, Vec::new()),
@@ -1209,21 +1207,28 @@ async fn superseded(
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<Vec<ContentAddress>, RebuildError> {
     let head = row.head().key;
+    let own = row.roots().into_iter().map(|root| (root, false));
+    let roots = others.iter().map(|root| (*root, true)).chain(own);
+    let is_left_out =
+        |key: &Hash32, is_other: bool| is_other && facts.entries.refusal(key).is_some();
     if row.purged.is_some() {
         // Only what was written after the purge: it ended the rest. A checkpoint written since brings
         // back the records of its run that the store still has.
         let mut kept: Vec<ContentAddress> = Vec::new();
-        for root in others.iter().copied().chain(row.roots()) {
+        for (root, is_other) in roots {
             let run = root.core.as_ref().and_then(|it| it.checkpoint.as_ref());
             for hash in run.into_iter().flat_map(|run| &run.replaced) {
-                if let Some(address) = address_of(*hash)
+                if !is_left_out(hash, is_other)
+                    && let Some(address) = address_of(*hash)
                     && context.blobs.stat(&address).await?.is_some()
                 {
                     named.insert(address.clone());
                     kept.push(address);
                 }
             }
-            kept.push(root.address.clone());
+            if !is_left_out(&root.key, is_other) {
+                kept.push(root.address.clone());
+            }
         }
         let mut seen = BTreeSet::from([row.head().address.clone()]);
         kept.retain(|address| seen.insert(address.clone()));
@@ -1232,8 +1237,6 @@ async fn superseded(
     let mut kept: Vec<ContentAddress> = Vec::new();
     let mut seen: BTreeSet<Hash32> = BTreeSet::new();
     // The head's own chain first, and `others` once all that the row holds in its own right is seen.
-    let own = row.roots().into_iter().map(|root| (root, false));
-    let roots = others.iter().map(|root| (*root, true)).chain(own);
     for (root, is_other) in roots.rev() {
         let mut chain: Vec<ContentAddress> = Vec::new();
         let mut open = vec![root.key];
@@ -1255,8 +1258,7 @@ async fn superseded(
                 },
             };
             // What a record that is left out follows is still looked at.
-            let is_left_out = is_other && facts.entries.refusal(&key).is_some();
-            if key != head && !is_left_out {
+            if key != head && !is_left_out(&key, is_other) {
                 named.insert(address.clone());
                 chain.push(address);
             }
