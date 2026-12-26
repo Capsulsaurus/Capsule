@@ -183,15 +183,19 @@ fn another_identity_key_needs_the_recovery_key_in_force() {
     );
 }
 
-/// A version at the end of the numbers would leave the owner no next one to revoke a device with.
+/// A version at the end of the numbers would leave the owner no next one to revoke a device with. A
+/// first directory may be higher, because the account may have had any version where it was lost.
 #[test]
 fn a_version_does_not_jump_out_of_the_owners_reach() {
     let ik = HybridSigningKey::generate();
     let before = published(&directory(7, None, vec![], &ik), &ik);
-    for (stored, held) in [(None, 0), (Some(&before), 7)] {
+    for (stored, held, jump) in [
+        (None, 0, MAX_FIRST_VERSION),
+        (Some(&before), 7, MAX_VERSION_JUMP),
+    ] {
         let at = |version| judged(stored, None, &directory(version, None, vec![], &ik), &ik);
-        assert!(at(held + MAX_VERSION_JUMP).is_ok());
-        for far in [held + MAX_VERSION_JUMP + 1, u64::MAX] {
+        assert!(at(held + jump).is_ok());
+        for far in [held + jump + 1, u64::MAX] {
             assert_eq!(at(far), Err(NotASuccessor::TooFarAhead { stored: held }));
         }
     }

@@ -21,6 +21,15 @@ use super::{PublishedDirectory, Succession};
 /// more, not even to revoke that one.
 pub const MAX_VERSION_JUMP: u64 = 1 << 16;
 
+/// The highest version a first directory may have, as
+/// [`MAX_FIRST_GENERATION`](capsule_core::crypto::escrow_write::MAX_FIRST_GENERATION) is for a
+/// first escrow.
+///
+/// A server that lost the account takes its directory back at the version it had, which is far
+/// above [`MAX_VERSION_JUMP`] once anybody made a full jump. The versions left above this are still
+/// more than the owner can use.
+pub const MAX_FIRST_VERSION: u64 = 1 << 32;
+
 /// Why a directory may not follow the one in force.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotASuccessor {
@@ -31,7 +40,8 @@ pub enum NotASuccessor {
     /// It is under another identity key, and the recovery key in force signed no rotation to it.
     #[error("the directory is under another identity key than the account's")]
     Identity,
-    /// Its version is more than [`MAX_VERSION_JUMP`] ahead of the one in force.
+    /// Its version is more than [`MAX_VERSION_JUMP`] ahead of the one in force, or above
+    /// [`MAX_FIRST_VERSION`] where there is none.
     #[error("the directory's version is too far ahead of the version {stored} in force")]
     TooFarAhead {
         /// The version in force, 0 for none.
@@ -51,8 +61,10 @@ pub fn judge(
     next: &DeviceDirectory,
     identity_key: &[u8],
 ) -> Result<Option<Succession>, NotASuccessor> {
-    let version = stored.map_or(0, |stored| stored.directory_version);
-    if next.core.directory_version.saturating_sub(version) > MAX_VERSION_JUMP {
+    let (version, bound) = stored.map_or((0, MAX_FIRST_VERSION), |stored| {
+        (stored.directory_version, MAX_VERSION_JUMP)
+    });
+    if next.core.directory_version.saturating_sub(version) > bound {
         return Err(NotASuccessor::TooFarAhead { stored: version });
     }
     let named = next.core.recovery.as_ref().map(|recovery| &recovery.anchor);
