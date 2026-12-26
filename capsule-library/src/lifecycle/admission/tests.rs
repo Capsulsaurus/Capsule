@@ -330,3 +330,117 @@ fn an_edit_from_before_every_change_was_covered_waits_only_for_a_revoked_device(
         SyncApplyOutcome::Pending(PendingReason::NotAdmitted)
     );
 }
+
+/// A photo that another account's device put in the pair's album, with that account's workspace.
+fn members_photo(pair: &Pair) -> (tempfile::TempDir, Workspace, Uuid) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut member =
+        Workspace::create_with_params(&dir.path().join("lib"), b"member", FAST_PARAMS).unwrap();
+    member.apply_album_store(&pair.b.album_store_snapshot().unwrap());
+    let file = dir.path().join("theirs.jpg");
+    std::fs::write(&file, b"\xFF\xD8\xFF a member's photo").unwrap();
+    let photo = member.import_asset(pair.album, &file).unwrap();
+    (dir, member, photo)
+}
+
+/// How `b` stands to the create of `photo`, which `maker` holds, once `b` rotated over a feed that
+/// lists it. `None` when the album had to wait.
+fn rotated_over(
+    b: &mut Workspace,
+    maker: &Workspace,
+    album: Uuid,
+    photo: Uuid,
+) -> Option<Admission> {
+    let mut feed = FeedRecords::default();
+    let chain = [head_wire(maker, photo).manifest_cbor];
+    b.note_feed_chain(&mut feed, album, photo, &chain).unwrap();
+    match b.rotate_epoch(album, &feed) {
+        Ok(_) => {}
+        Err(crate::lifecycle::LifecycleError::CreatesUnsettled { creates: 1, .. }) => return None,
+        Err(error) => panic!("{error}"),
+    }
+    let create = &maker.asset(&photo).unwrap().chain.records()[0];
+    Some(admission(
+        b,
+        (album, photo),
+        &create.manifest.statement_hash(),
+    ))
+}
+
+/// #1803: a member's photo is admitted where the member's devices are known here, and otherwise
+/// left out. Either way it does not stop the owner's rotation.
+#[test]
+fn a_members_photo_is_admitted_where_its_devices_are_known_and_never_stops_a_rotation() {
+    let mut pair = pair();
+    let (_dir, member, photo) = members_photo(&pair);
+    let album = pair.album;
+    let unknown = rotated_over(&mut pair.b, &member, album, photo);
+    assert_eq!(unknown, Some(Admission::Late));
+
+    let mut next = crate::lifecycle::sync_apply::tests::pair();
+    let (_other, member, photo) = members_photo(&next);
+    next.b
+        .trust_author(
+            member.user_id(),
+            &member.user_ik_public(),
+            member.device_directory(),
+        )
+        .unwrap();
+    let album = next.album;
+    let known = rotated_over(&mut next.b, &member, album, photo);
+    assert_eq!(known, Some(Admission::Admitted));
+}
+
+/// Nothing new is taken from an account that was ended, so a closing leaves its photo out.
+#[test]
+fn a_photo_of_an_ended_account_is_left_out_of_a_closing() {
+    let mut pair = pair();
+    let (_dir, member, photo) = members_photo(&pair);
+    pair.b
+        .trust_author(
+            member.user_id(),
+            &member.user_ik_public(),
+            member.device_directory(),
+        )
+        .unwrap();
+    pair.b
+        .note_revocation(member.user_id(), &member.revoke_own_account())
+        .unwrap();
+    let ended = rotated_over(&mut pair.b, &member, pair.album, photo);
+    assert_eq!(ended, Some(Admission::Late));
+}
+
+/// A photo made before the server gave the account its id names the id the library had then. The
+/// device that signed it is still the account's own, so it is admitted and not dropped.
+#[test]
+fn a_photo_signed_under_the_accounts_former_id_is_admitted() {
+    let mut pair = pair();
+    let now = pair.a.account.user_id;
+    pair.a.account.user_id = Uuid::now_v7();
+    let mut core = pair.a.directory.core.clone();
+    core.user_id = pair.a.account.user_id;
+    pair.a.directory = core.sign(&pair.a.account.user_ik);
+    let file = pair.staging.path().join("before.jpg");
+    std::fs::write(&file, b"\xFF\xD8\xFF before the account had its id").unwrap();
+    let photo = pair.a.import_asset(pair.album, &file).unwrap();
+    let core = &pair.a.asset(&photo).unwrap().chain.records()[0]
+        .manifest
+        .core;
+    assert_ne!(core.created_by_user, now);
+    let album = pair.album;
+    let former = rotated_over(&mut pair.b, &pair.a, album, photo);
+    assert_eq!(former, Some(Admission::Admitted));
+}
+
+/// A device of the account that this one has not heard of may be an honest new one, so the epoch
+/// stays open until its record can be verified.
+#[test]
+fn a_photo_of_an_own_device_not_listed_yet_keeps_the_epoch_open() {
+    let mut pair = pair();
+    let maker = pair.a.device_id();
+    let mut core = pair.b.directory.core.clone();
+    core.devices.retain(|device| device.device_id != maker);
+    pair.b.directory = core.sign(&pair.b.account.user_ik);
+    let (album, photo) = (pair.album, pair.asset);
+    assert_eq!(rotated_over(&mut pair.b, &pair.a, album, photo), None);
+}

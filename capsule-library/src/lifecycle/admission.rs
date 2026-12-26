@@ -121,8 +121,10 @@ impl Workspace {
     /// create on, and note in `feed` what closing the album's epoch has to do about each.
     ///
     /// One that may verify later leaves the album unsettled: it is of a later schema or epoch, or a
-    /// device that this one has not heard of made it. One that never verifies ends the reading, for
-    /// what follows hangs from it. A late one that waits for the user is left out.
+    /// device of this account that this one has not heard of made it. One that never verifies ends
+    /// the reading, for what follows hangs from it. A late one that waits for the user is left out,
+    /// and so is one of another account whose devices this one does not know: the closing cannot
+    /// vouch for it, and it is held when it is read.
     ///
     /// # Errors
     ///
@@ -180,15 +182,16 @@ impl Workspace {
                 tracing::info!(%album_id, "a record came after its epoch closed and waits for the user");
                 Ok(decoded().map_or(Closing::Refuses, Closing::LeavesOut))
             }
+            SyncApplyOutcome::Quarantined(Rejected(RejectReason::UnknownDevice)) => match decoded()
+            {
+                Ok(record) => self.closing_takes_foreign(album_id, record, head),
+                Err(_) => Ok(Closing::Refuses),
+            },
             SyncApplyOutcome::Pending(_)
             | SyncApplyOutcome::Quarantined(
                 UnknownAlbum(_)
                 | QuarantineReason::NewerVersion(_)
-                | Rejected(
-                    RejectReason::UnknownDevice
-                    | RejectReason::WrongEpoch
-                    | RejectReason::UntrustedAuthority,
-                ),
+                | Rejected(RejectReason::WrongEpoch | RejectReason::UntrustedAuthority),
             ) => {
                 tracing::warn!(%album_id, ?outcome, "a record on the feed does not verify yet");
                 Ok(Closing::WaitsFor)
@@ -198,6 +201,60 @@ impl Workspace {
                 Ok(Closing::Refuses)
             }
         }
+    }
+
+    /// [`closing_takes`](Self::closing_takes) of a record whose signer the account's own directory
+    /// does not list under the account's id.
+    fn closing_takes_foreign(
+        &self,
+        album_id: Uuid,
+        record: Box<ProvenanceRecord>,
+        head: Option<Hash32>,
+    ) -> Result<Closing> {
+        let core = &record.manifest.core;
+        let (user, device) = (core.created_by_user, core.created_by_device);
+        let authority = self.authority(&album_id)?;
+        let verdict = if user == self.account.user_id {
+            tracing::warn!(%album_id, asset_id = %core.file_id, %device, "a device of this account that is not in its list made a record; the epoch stays open");
+            return Ok(Closing::WaitsFor);
+        } else if self.directory.device(&device).is_some() {
+            // The account's own device, before the library took the id the account has now.
+            let mut former = self.directory.clone();
+            former.core.user_id = user;
+            judge_under(
+                authority,
+                &record.manifest,
+                &core.ciphertext_hash,
+                &former,
+                head,
+            )
+        } else {
+            let known = match (self.author_directory(&user), self.author_ended(&user)) {
+                (Ok(directory), Ok(false)) => directory,
+                (known, _) => {
+                    tracing::warn!(%album_id, asset_id = %core.file_id, %user, error = known.err().map(|error| error.to_string()), "another account made a record and its devices are not known here; closing the epoch leaves it out");
+                    return Ok(Closing::LeavesOut(record));
+                }
+            };
+            // Not `judge_under`, which takes a late record: only the account's own are its to admit.
+            verify_asset_hashed(
+                &record.manifest,
+                &core.ciphertext_hash,
+                &known,
+                authority,
+                head,
+            )
+        };
+        tracing::debug!(%album_id, asset_id = %core.file_id, %user, ?verdict, "a record signed under another account id was judged for the closing");
+        Ok(match verdict {
+            VerifyOutcome::Accept => Closing::Admits(record),
+            VerifyOutcome::Pending(PendingReason::AmkNotYetLocal) => Closing::WaitsFor,
+            VerifyOutcome::Pending(_)
+            | VerifyOutcome::TerminalReject(RejectReason::UnknownDevice) => {
+                Closing::LeavesOut(record)
+            }
+            VerifyOutcome::TerminalReject(_) => Closing::Refuses,
+        })
     }
 
     /// Every record that closing the album's current epoch has to admit: those of the epoch that
