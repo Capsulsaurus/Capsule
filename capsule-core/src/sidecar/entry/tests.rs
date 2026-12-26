@@ -213,6 +213,74 @@ fn a_rating_taken_apart_from_the_entrys_own_does_not_replace_it() {
     }
 }
 
+/// The same for an entry that was already rated before the two histories part, where what the
+/// source raises is not the first value of the entry's own.
+#[test]
+fn a_raised_rating_does_not_replace_a_higher_one_written_apart() {
+    let fork = Fork {
+        shared: 2,
+        accepted: 3,
+        device: HERE,
+    };
+    for user in [Uuid::nil(), HERE, Uuid::max()] {
+        for (before, own, theirs, stands) in [(1, 3, 2, 3), (3, 4, 5, 5), (1, 2, 2, 2)] {
+            let mut source = source();
+            source.rating = LwwLatest::new();
+            let mut entry = source.copied_to(ENTRY);
+            entry.rating.set(before, at(2, HERE));
+            let mut rated = entry.clone();
+            rated.rating.set(own, at(3, user));
+            rate(&mut source, theirs);
+            let mut took = entry.clone();
+            assert!(took.take_from(&source, 3));
+            assert_eq!(took.rating.get(), Some(&theirs));
+
+            for (accepted, mine) in [(&rated, &took), (&took, &rated)] {
+                let merged = accepted.with_unaccepted(mine, fork);
+                let context = format!("{user}: {before}, {own} and {theirs}");
+                assert_eq!(merged.rating.get(), Some(&stands), "{context}");
+                assert!(merged.deepest_write() <= fork.next());
+            }
+        }
+    }
+}
+
+/// Two devices take different ratings of the source over the entry's own. The higher stands, except
+/// over the one of a device that had taken both and whose user lowered it in between.
+#[test]
+fn of_two_raised_ratings_the_one_that_knew_the_other_stands() {
+    let mut source = source();
+    source.rating = LwwLatest::new();
+    let mut entry = source.copied_to(ENTRY);
+    entry.rating.set(1, at(2, HERE));
+    let taking = |entry: &SidecarV1, source: &SidecarV1, depth| {
+        let mut took = entry.clone();
+        assert!(took.take_from(source, depth));
+        took
+    };
+    rate(&mut source, 5);
+    let five = taking(&entry, &source, 3);
+    let mut lowered = five.clone();
+    lowered.rating.set(2, at(4, THERE));
+    rate(&mut source, 3);
+    let three = taking(&entry, &source, 3);
+    let lowered = taking(&lowered, &source, 5);
+    assert_eq!(lowered.rating.get(), Some(&3));
+
+    let merged = |accepted: &SidecarV1, at, mine: &SidecarV1| {
+        let fork = Fork {
+            shared: 2,
+            accepted: at,
+            device: HERE,
+        };
+        accepted.with_unaccepted(mine, fork).rating.get().copied()
+    };
+    assert_eq!(merged(&five, 3, &three), Some(5));
+    assert_eq!(merged(&three, 3, &five), Some(5));
+    assert_eq!(merged(&five, 3, &lowered), Some(3));
+    assert_eq!(merged(&lowered, 5, &five), Some(3));
+}
+
 /// A user who lowers the rating the entry took knew it, so the same rating taken apart on another
 /// device does not come back over theirs.
 #[test]

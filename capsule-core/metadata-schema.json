@@ -10,7 +10,7 @@
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
     "capsule-core/src/sidecar/capture_facts.rs": "067e94c27cd78860b450313c0e2ce422ad80924b63c1ff18f6c4b048a969b21e",
-    "capsule-core/src/sidecar/entry.rs": "3e6b9c7ed46c47e7c20a8e153bbecacdb4573b89afd1f97e7272f450fcec325d",
+    "capsule-core/src/sidecar/entry.rs": "99fe6c86e94ec8305375a25f0c3a0f48ccdaa5be11049f85612648f2e2a5196a",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",

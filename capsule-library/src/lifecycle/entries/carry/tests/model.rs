@@ -108,7 +108,9 @@ struct Did {
     removed: BTreeSet<String>,
     captions: BTreeSet<String>,
     places: BTreeSet<String>,
-    ratings: BTreeSet<u8>,
+    /// Every rating, by number, and those whose device rated again with it in its history.
+    ratings: Vec<u8>,
+    rated_over: BTreeSet<usize>,
     culls: BTreeSet<String>,
     hides: BTreeSet<bool>,
     stacked: bool,
@@ -124,6 +126,9 @@ struct World {
     /// Each original as it was sealed, which only the device that has its create uploads.
     sealed: BTreeMap<Hash32, Vec<u8>>,
     did: BTreeMap<Uuid, Did>,
+    /// The ratings of each entry, by number, that are in the history a device holds, or the server
+    /// where there is none.
+    knows: BTreeMap<(Option<usize>, Uuid), BTreeSet<usize>>,
     /// Names that were removed and added again: whose copy lives on is not one thing.
     again: BTreeSet<String>,
     next: u32,
@@ -153,6 +158,15 @@ fn mark_of(sidecar: &SidecarV1, name: &str) -> Option<String> {
     let mut live = sidecar.regions.values().filter_map(live_region);
     live.find(|region| region.labels.value().contains(name))
         .map(|region| mark_name(&region.shape))
+}
+
+impl Did {
+    /// The lowest of the latest ratings: more than one where devices rated apart.
+    fn latest_rating(&self) -> Option<u8> {
+        let ratings = self.ratings.iter().enumerate();
+        let latest = ratings.filter(|(number, _)| !self.rated_over.contains(number));
+        latest.map(|(_, stars)| *stars).min()
+    }
 }
 
 impl World {
@@ -208,6 +222,7 @@ impl World {
             server: BTreeMap::new(),
             sealed,
             did: BTreeMap::from([(photo, Did::default()), (elsewhere, Did::default())]),
+            knows: BTreeMap::new(),
             again: BTreeSet::new(),
             next: 0,
         };
@@ -262,7 +277,14 @@ impl World {
                 ciphertext,
             },
         );
+        self.learn(None, Some(device), asset);
         true
+    }
+
+    /// `to` has the history of `asset` that `from` holds.
+    fn learn(&mut self, to: Option<usize>, from: Option<usize>, asset: Uuid) {
+        let known = self.knows.get(&(from, asset)).cloned().unwrap_or_default();
+        self.knows.entry((to, asset)).or_default().extend(known);
     }
 
     fn pull(&mut self, device: usize, asset: Uuid) -> crate::lifecycle::Result<bool> {
@@ -273,6 +295,7 @@ impl World {
             .asset(&asset)
             .is_some_and(|a| a.chain.records().iter().any(|r| r.record_hash() == *head))
         {
+            self.learn(Some(device), None, asset);
             return Ok(false);
         }
         let wire = Wire {
@@ -293,6 +316,7 @@ impl World {
             ),
             "{adoption:?}"
         );
+        self.learn(Some(device), None, asset);
         Ok(true)
     }
 
@@ -456,8 +480,11 @@ impl World {
             Act::Caption if after.caption != before.caption => {
                 did.captions.extend(after.caption.get().cloned());
             }
-            Act::Rate(_) if after.rating != before.rating => {
-                did.ratings.extend(after.rating.get());
+            Act::Rate(stars) if after.rating != before.rating => {
+                let known = self.knows.entry((Some(device), entry)).or_default();
+                did.rated_over.extend(known.iter());
+                known.insert(did.ratings.len());
+                did.ratings.push(*stars);
             }
             Act::Cull(_) if after.cull != before.cull => {
                 did.culls.insert(format!("{:?}", after.cull.get()));
@@ -618,12 +645,12 @@ impl World {
             &context,
         );
         // A rating has no log, so of one that was written here only its height can be held to: the
-        // entry it came from raises it and never takes it below all that was given here.
-        if let Some(least) = did.ratings.first() {
+        // entry it came from raises it and never takes it below the latest that was given here.
+        if let Some(latest) = did.latest_rating() {
             let shows = own.rating.get();
             assert!(
-                shows >= Some(least),
-                "{context} was rated {:?} and shows {shows:?}",
+                shows >= Some(&latest),
+                "{context} was rated {:?}, {latest} last, and shows {shows:?}",
                 did.ratings
             );
         } else if let Some(from) = from {
@@ -732,7 +759,7 @@ fn run(steps: &[Step]) {
 /// The photo is moved and rated where it went. What it came from is rated higher and then lower,
 /// on the same device and on another that has not heard of the first rating.
 #[test]
-fn a_rating_never_falls_below_all_that_was_given_on_the_entry() {
+fn a_rating_never_falls_below_the_latest_that_was_given_on_the_entry() {
     let step = |device, entry, act| Step {
         device,
         entry,
@@ -757,6 +784,18 @@ fn a_rating_never_falls_below_all_that_was_given_on_the_entry() {
             step(1, moved, Act::Rate(3)),
             step(0, photo, Act::Rate(5)),
             step(0, photo, Act::Rate(1)),
+            step(first, moved, Act::Push),
+        ]);
+        // Rated before the devices part, so that what the source raises is above an own rating.
+        run(&[
+            step(0, photo, Act::Move(2)),
+            step(0, moved, Act::Rate(1)),
+            step(0, photo, Act::Push),
+            step(0, moved, Act::Push),
+            step(1, photo, Act::Pull),
+            step(1, moved, Act::Pull),
+            step(1, moved, Act::Rate(3)),
+            step(0, photo, Act::Rate(2)),
             step(first, moved, Act::Push),
         ]);
     }

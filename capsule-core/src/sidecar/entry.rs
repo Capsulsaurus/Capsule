@@ -12,7 +12,8 @@
 //! - **Registers** go under a stamp whose device is the link. A value that still has it was never
 //!   changed on the entry, and follows the source. For one that was changed, `taken` says which of
 //!   the source's values the entry has had. A rating keeps no log to find the user's own in, so one
-//!   the source raises keeps the user's stamp: it stands as if they had given it.
+//!   the source raises above it goes under a device of its own ([`raised`]): it no longer follows
+//!   the source, and two histories that part can still tell it from what the user wrote.
 //!
 //! Everything taken is a function of the two states, so devices that take it apart write the same.
 //!
@@ -52,6 +53,12 @@ open_record!(CopiedFrom { required link, required taken, });
 #[must_use]
 pub fn link(source: &Uuid, entry: &Uuid) -> Uuid {
     Uuid::new_v5(source, entry.as_bytes())
+}
+
+/// The device in the stamp of a rating the source raised above the user's own on the entry. It says
+/// no more than the link, which the entry holds.
+pub(super) fn raised(link: &Uuid) -> Uuid {
+    Uuid::new_v5(link, b"raised rating")
 }
 
 /// What ids and hashes are derived under, which `entry` does not say: a rating is one of six
@@ -197,13 +204,10 @@ impl<T: Clone + PartialOrd + Serialize + OpenValue> Register<T> for LwwLatest<T>
         None
     }
 
-    fn offer(&mut self, value: T, _: u64, depth: u64, (_, ts): (Uuid, &str)) {
+    fn offer(&mut self, value: T, _: u64, depth: u64, (link, ts): (Uuid, &str)) {
         // Under the link it would follow the source, down past what the user wrote too.
-        if let Some(own) = &self.current
-            && value > own.value
-        {
-            let by = own.by;
-            self.set(value, Stamp::new(depth, ts, by));
+        if self.get().is_none_or(|own| value > *own) {
+            self.set(value, Stamp::new(depth, ts, raised(&link)));
         }
     }
 }
