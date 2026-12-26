@@ -2048,6 +2048,21 @@ async fn refresh_directory(
     Ok(None)
 }
 
+/// Judge every held entry again after `library` admitted some.
+pub(crate) async fn judge_held_again(
+    remote: &RemoteConfig,
+    session: Session,
+    library: &Workspace,
+    db: &LocalDb,
+) -> Result<(), RemoteError> {
+    let judge = Judge {
+        library: Some(library),
+        chains: &blob_source(remote, session),
+        fetcher: &RangedFetcher::new(ConnectionClass::Unmetered),
+    };
+    judge_again(db, &judge, Which::All).await
+}
+
 /// Judge again what no earlier run verified, now that the library is open.
 async fn judge_again(db: &LocalDb, judge: &Judge<'_>, which: Which) -> Result<(), RemoteError> {
     syncstore::judge_held(db, which, async |claim, head| {
@@ -2500,7 +2515,7 @@ pub async fn held_blobs(
 async fn deliver_held_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     assets: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -2515,9 +2530,14 @@ async fn deliver_held_records(
         }
         let trashed = workspace.is_trashed(asset_id);
         let delivered = deliver_chain(remote, session, workspace, asset_id, chains).await;
+        if matches!(delivered, Delivered::Level) {
+            continue;
+        }
+        // Read once the records are sent: a delete signed again on the way has a new date.
+        let until = workspace.asset(asset_id).and_then(trashed_until);
         let outcome = TrashOutcome {
-            retention_until: trashed.then(|| trashed_until(asset)).flatten(),
-            ..trash_outcome(*asset_id, delivered, trashed_until(asset))
+            retention_until: trashed.then(|| until.clone()).flatten(),
+            ..trash_outcome(*asset_id, delivered, until)
         };
         tracing::info!(%asset_id, trashed, status = ?outcome.status, "push: an asset's held records");
         outcomes.push(outcome);
@@ -2532,7 +2552,7 @@ async fn deliver_held_records(
 async fn deliver_live_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     live: &[Uuid],
 ) -> Vec<TrashOutcome> {
     if live.is_empty() {
@@ -2579,7 +2599,7 @@ async fn deliver_live_records(
 async fn deliver_purged_records(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     purged: &[Uuid],
     chains: &held::ServerChains,
 ) -> Vec<TrashOutcome> {
@@ -2782,7 +2802,7 @@ pub async fn export(
     outcome
 }
 
-fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
+pub(crate) fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
     // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
     HttpBlobSource::new(
         session,
@@ -4069,7 +4089,8 @@ pub struct TrashRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrashStatus {
-    /// The server applied the op (or had applied it already: see `replayed`).
+    /// The server applied the op (or had applied it already: see `replayed`), or already held the
+    /// asset as the op leaves it, and nothing was sent.
     Applied,
     /// The record is signed in the library and held there, not sent; `held` says why. Not a
     /// failure: a later `capsule trash` or `capsule push` sends it once it may be sent.
@@ -4120,9 +4141,10 @@ pub struct TrashOutcome {
     pub asset_id: String,
     /// Where the asset ended up.
     pub status: TrashStatus,
-    /// The feed position the applied op occupies.
+    /// The feed position the applied op occupies, or `None` when nothing had to be sent.
     pub sync_seq: Option<u64>,
-    /// Whether the server had applied this op already (a resend after a lost answer).
+    /// Whether the server had applied this op already (a resend after a lost answer), or needed
+    /// none.
     pub replayed: bool,
     /// Why the op was not applied, for a [`TrashStatus::Failed`] asset only.
     pub error: Option<TrashFailure>,
@@ -4261,11 +4283,6 @@ async fn trash_with(
         ) {
             Err(failure) => failed_trash(asset_id, failure),
             Ok(prepared) => {
-                // The window a delete actually carries: the sent record's, which a resend
-                // keeps whatever `--retain-days` says.
-                let sent_until = (request.action == TrashAction::Delete)
-                    .then(|| prepared.retention_until.clone())
-                    .flatten();
                 // Redaction first: no further byte of a deleted asset leaves this device, and a
                 // session already finalizing lands before the delete that supersedes it.
                 let redaction = if request.action == TrashAction::Delete {
@@ -4288,10 +4305,17 @@ async fn trash_with(
                         permanent: false,
                     }),
                 };
+                // The window a delete actually carries: the sent record's, which a resend keeps
+                // whatever `--retain-days` says, and which one signed again on the way dates anew.
+                let until = workspace
+                    .asset(&asset_id)
+                    .map_or(prepared.retention_until, trashed_until);
                 TrashOutcome {
-                    retention_until: sent_until,
+                    retention_until: until
+                        .clone()
+                        .filter(|_| request.action == TrashAction::Delete),
                     redaction,
-                    ..trash_outcome(asset_id, delivered, prepared.retention_until)
+                    ..trash_outcome(asset_id, delivered, until)
                 }
             }
         };
@@ -4338,6 +4362,16 @@ fn trash_outcome(
             status: TrashStatus::Applied,
             sync_seq: Some(applied.sync_seq),
             replayed: applied.replayed,
+            error: None,
+            retention_until: None,
+            redaction: None,
+            held: None,
+        },
+        Delivered::Level => TrashOutcome {
+            asset_id: asset_id.to_string(),
+            status: TrashStatus::Applied,
+            sync_seq: None,
+            replayed: true,
             error: None,
             retention_until: None,
             redaction: None,
@@ -4390,6 +4424,9 @@ pub(crate) async fn server_chains(
 pub(crate) enum Delivered {
     /// Every record sent was applied; the last one's answer.
     Applied(OpApplied),
+    /// Nothing was left to send: once the records of a closed epoch were signed again, the server
+    /// already held the head. A delete and the restore that undid it come to that.
+    Level,
     /// Nothing was sent.
     Held(TrashHold),
     /// A record was not applied; those after it were not sent.
@@ -4403,11 +4440,14 @@ pub(crate) enum Delivered {
 /// the re-issue an early purge appended are sent from the tombstone. A library holding neither
 /// is a failure that is not [`permanent`](OpFailure::permanent): nothing shows the records
 /// cannot be delivered by a later run.
+///
+/// Records this device signed under an epoch that closed before they were sent are signed again
+/// first ([`Workspace::sign_unsent_again`]): the server takes nothing below an album's newest epoch.
 #[instrument(skip(remote, session, workspace, chains))]
 pub(crate) async fn deliver_chain(
     remote: &RemoteConfig,
     session: &Session,
-    workspace: &Workspace,
+    workspace: &mut Workspace,
     asset_id: &Uuid,
     chains: &held::ServerChains,
 ) -> Delivered {
@@ -4419,6 +4459,29 @@ pub(crate) async fn deliver_chain(
             permanent: true,
         })
     };
+    let level = |workspace: &Workspace| {
+        held::local_chain(workspace, asset_id)
+            .is_some_and(|chain| chains.is_level(asset_id, chain.records))
+    };
+    let was_level = level(workspace);
+    if let Some(Some(head)) = chains.head(asset_id)
+        && let Err(error) = workspace.sign_unsent_again(asset_id, head)
+    {
+        tracing::warn!(%asset_id, %error, "held records: records of a closed epoch could not be signed again; nothing sent");
+        return Delivered::Failed(OpFailure {
+            kind: "library",
+            code: None,
+            message: error.to_string(),
+            permanent: false,
+        });
+    }
+    let workspace: &Workspace = workspace;
+    // A chain that was level before is sent its head again, for the answer that was lost. One that
+    // only became level holds nothing new, and its head may be a create, which is no op.
+    if !was_level && level(workspace) {
+        tracing::info!(%asset_id, "held records: nothing is left to send of the records of a closed epoch");
+        return Delivered::Level;
+    }
     // A purged asset's chain is the one its purge kept, so its held records outlive the purge.
     // A library that holds neither the asset nor its tombstone (one this build could not read,
     // say) has nothing to send now, but the records it owes the server are not shown to be

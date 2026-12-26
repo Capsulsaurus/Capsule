@@ -1,7 +1,7 @@
 use capsule_core::crypto::escrow_write::RootEscrow;
 use tempfile::TempDir;
 
-use super::super::{FAST_PARAMS, FeedCreates, fast_workspace};
+use super::super::{FAST_PARAMS, FeedRecords, fast_workspace};
 use super::*;
 
 const SECRET: &[u8] = b"the recovery secret";
@@ -54,7 +54,7 @@ fn an_album_escrow_the_server_spoiled_is_not_kept() {
     let trip = ws.create_album("Trip").unwrap();
     let other = ws.create_album("Other").unwrap();
     let old = album(&ws, trip, 9);
-    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let kept = album(&ws, trip, 2);
     ws.keep_recovery_copy(&escrow, vec![kept.clone()]).unwrap();
     let garbage = KitAlbum {
@@ -161,7 +161,7 @@ fn a_later_epoch_is_kept_whatever_number_the_server_gives() {
     let trip = ws.create_album("Trip").unwrap();
     ws.keep_recovery_copy(&escrow, vec![album(&ws, trip, u64::MAX)])
         .unwrap();
-    ws.rotate_epoch(trip, &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     let later = album(&ws, trip, 1);
     ws.keep_recovery_copy(&escrow, vec![later.clone()]).unwrap();
     assert_eq!(ws.recovery_copy().unwrap().unwrap().albums, [later]);
@@ -178,7 +178,7 @@ fn only_the_albums_the_server_lost_are_signed_again() {
         .map(|name| ws.create_album(name).unwrap())
         .collect();
     let behind = album(&ws, ids[1], 2);
-    ws.rotate_epoch(ids[1], &FeedCreates::default()).unwrap();
+    ws.rotate_epoch(ids[1], &FeedRecords::default()).unwrap();
     let copied: Vec<_> = ids.iter().map(|id| album(&ws, *id, 7)).collect();
     ws.keep_recovery_copy(&escrow, copied.clone()).unwrap();
     let foreign = KitAlbum {

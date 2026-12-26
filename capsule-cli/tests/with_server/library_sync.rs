@@ -19,7 +19,7 @@ const SYNCED: [&str; 10] = [
     "reannounce",
 ];
 
-const APPLIED: [&str; 7] = [
+const APPLIED: [&str; 9] = [
     "applied",
     "originals",
     "remade",
@@ -27,6 +27,8 @@ const APPLIED: [&str; 7] = [
     "waiting",
     "failed",
     "not_tried",
+    "epochs_rebuilt",
+    "epochs_unknown",
 ];
 
 /// One of the two machines, with its library.

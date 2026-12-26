@@ -2,23 +2,27 @@
 //! ([Rotation](https://docs/design/cryptography/album-keys/#rotation)).
 //!
 //! Closing an epoch fixes what it admitted, so the device that closes one must have read the
-//! account's feed to its head. The feed is read page by page, and every create of an album that is
-//! due, or of a photo the library holds and cannot read, and that the library does not hold is
-//! verified as it comes. The read ends with a page that holds nothing more, asked for after the
-//! last create was judged, so a create that arrives meanwhile is on a page of its own. Where the
-//! feed cannot be read, or holds a create that may still verify, the album stays at its epoch and
+//! account's feed to its head. The feed is read page by page. Every record of an album that is due, or
+//! of a photo the library holds and cannot read, is verified as it comes, with those before it, when
+//! the library does not hold it. The read ends with a page that holds nothing more, asked for after
+//! the last record was judged, so a record that arrives meanwhile is on a page of its own. Where the
+//! feed cannot be read, or holds a record that may still verify, the album stays at its epoch and
 //! the summary says so. The push itself has done its work by then and does not fail for it.
 
 use std::collections::HashSet;
 
-use capsule_library::lifecycle::{FeedCreates, LifecycleError, Workspace};
+use capsule_core::crypto::hash::hash_bytes;
+use capsule_library::lifecycle::{FeedRecords, LifecycleError, Workspace};
 use capsule_sdk::auth::Session;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
-use capsule_sdk::sync::{FeedEntry, SyncConsumer, SyncCursor, SyncState, fetch_history};
+use capsule_sdk::sync::{
+    FeedEntry, HistoryError, SyncConsumer, SyncCursor, SyncState, fetch_history,
+};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::held::local_chain;
 use super::{
     DEFAULT_SYNC_PAGE_SIZE, PushSummary, RemoteConfig, RemoteError, blob_source, refresh_directory,
 };
@@ -77,7 +81,7 @@ impl PushSummary {
         if due.is_empty() {
             return Ok(());
         }
-        let feed = match feed_creates(remote, session, workspace, &due).await {
+        let feed = match feed_records(remote, session, workspace, &due).await {
             Ok(Some(feed)) => feed,
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -106,17 +110,17 @@ impl PushSummary {
     }
 }
 
-/// Read the account's feed to its head for the creates of the albums `due` that `workspace` does
+/// Read the account's feed to its head for the records of the albums `due` that `workspace` does
 /// not hold. `None` when the account has another device, and no album may rotate.
 ///
-/// The device list comes first: it says whether there is another device, and by whom a create may
+/// The device list comes first: it says whether there is another device, and by whom a record may
 /// be signed.
-async fn feed_creates(
+async fn feed_records(
     remote: &RemoteConfig,
     session: Session,
     workspace: &mut Workspace,
     due: &[Uuid],
-) -> Result<Option<FeedCreates>, RemoteError> {
+) -> Result<Option<FeedRecords>, RemoteError> {
     refresh_directory(remote, session.clone(), workspace, false).await?;
     if workspace.has_another_device() {
         tracing::debug!("the account has another device; no album rotates on the schedule");
@@ -126,7 +130,7 @@ async fn feed_creates(
     let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
     let mut state = SyncState::restore(SyncCursor::start(), Vec::new());
-    let mut feed = FeedCreates::default();
+    let mut feed = FeedRecords::default();
     loop {
         let page = consumer
             .pull_into(&mut state, DEFAULT_SYNC_PAGE_SIZE)
@@ -149,36 +153,57 @@ async fn feed_creates(
     }
 }
 
-/// Note in `feed` the create of the asset `entry` names, unless the library holds it.
+/// Note in `feed` the chain of the asset `entry` names, unless the library holds the entry's record.
 async fn note_entry(
     workspace: &Workspace,
     chains: &HttpBlobSource,
     fetcher: &RangedFetcher,
-    feed: &mut FeedCreates,
+    feed: &mut FeedRecords,
     album: Uuid,
     entry: &FeedEntry,
 ) -> Result<(), RemoteError> {
     let Some(asset) = feed_asset_uuid(&entry.asset_id) else {
-        tracing::warn!(%album, "a feed entry names no asset; it has no create to admit");
+        tracing::warn!(%album, "a feed entry names no asset; it has no record to admit");
         return Ok(());
     };
     if syncstore::is_bare_purge(entry) {
         feed.purged(&asset);
         return Ok(());
     }
-    let held = workspace.asset(&asset).is_some() || workspace.purged_chain(&asset).is_some();
-    if held || feed.holds(&asset) {
+    // The record's hash is the digest of the bytes the feed serves.
+    let head = hash_bytes(&entry.manifest_cbor);
+    let held = local_chain(workspace, &asset)
+        .is_some_and(|chain| chain.records.iter().any(|held| held.record_hash() == head));
+    if held {
         return Ok(());
     }
     match fetch_history(fetcher, chains, &entry.manifest_cbor).await {
-        Ok(earlier) => {
-            let create = earlier.first().unwrap_or(&entry.manifest_cbor);
-            workspace.note_feed_create(feed, album, asset, create)?;
+        Ok(mut chain) => {
+            chain.push(entry.manifest_cbor.clone());
+            workspace.note_feed_chain(feed, album, asset, &chain)?;
+        }
+        Err(error) if may_still_verify(&error) => {
+            tracing::warn!(%album, %asset, %error, "the history of a feed entry could not be read; the album waits");
+            feed.unsettle(album, asset);
         }
         Err(error) => {
-            tracing::warn!(%album, %asset, %error, "the create of a feed entry could not be read");
-            feed.unsettle(album, asset);
+            tracing::warn!(%album, %asset, %error, "a feed entry has a history that never verifies; it holds up nothing");
         }
     }
     Ok(())
 }
+
+/// Whether an entry whose history ended in `error` may verify at a later run: its records could not
+/// be had, or a newer version of Capsule wrote one. A damaged history and one longer than any client
+/// reads stay what they are, and a server could otherwise keep an album at its epoch with one.
+fn may_still_verify(error: &HistoryError) -> bool {
+    match error {
+        HistoryError::Fetch { .. } | HistoryError::Newer { .. } => true,
+        HistoryError::Malformed { .. } | HistoryError::TooLong { .. } | HistoryError::Unbound => {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

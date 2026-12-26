@@ -595,7 +595,7 @@ impl Workspace {
     /// `None` when nothing it needs is missing here. It costs no fetch: a client asks before it
     /// downloads an original that it may never have the key of, and again at each sync.
     ///
-    /// The album, its epoch or its key can arrive later, and a current writer can admit a create
+    /// The album, its epoch or its key can arrive later, and a current writer can admit a record
     /// that came late. `None` says nothing else of the record, which may still be refused.
     ///
     /// # Errors
@@ -1561,6 +1561,7 @@ impl Workspace {
             self.adopt_unheld(record, facts, entry.metadata_blob, plaintext)?
         };
         // Also of one held already: the write that brought it may have been cut before this.
+        self.admit_if_late(&facts.asset_id)?;
         self.settle_adopted(&facts.asset_id)?;
         tracing::info!(
             asset_id = %facts.asset_id,

@@ -1369,7 +1369,7 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     }
     let assets = ws.asset_ids();
     if run.rotate {
-        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedCreates::default())
+        ws.rotate_epoch(album, &capsule_library::lifecycle::FeedRecords::default())
             .unwrap();
     }
 
@@ -1518,6 +1518,29 @@ async fn an_album_waits_until_the_whole_feed_is_settled() {
     let mut summary = PushSummary::default();
     rotate_after(&mut summary, &mut ws, &settled).await;
     assert_eq!(summary.rotated_albums, 1, "{summary:#?}");
+}
+
+/// #1802: a feed entry that is damaged keeps no album at its epoch. One that a newer version of
+/// Capsule wrote does, because an update may verify it.
+#[tokio::test]
+async fn a_damaged_feed_entry_holds_up_no_rotation_and_a_newer_one_does() {
+    use base64::Engine as _;
+    let newer: &[u8] = b"\xa1\x67version\x18\x63";
+    for (record, rotated) in [(&b"\xff"[..], 1), (newer, 0)] {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let mut entry = listed(&ws, &asset, 0);
+        entry["asset_id"] = Uuid::now_v7().to_string().into();
+        entry["sync_seq"] = 2.into();
+        entry["manifest_cbor"] = base64::engine::general_purpose::STANDARD
+            .encode(record)
+            .into();
+        let at = feed_of(vec![listed(&ws, &asset, 0), entry]).await;
+        let mut summary = PushSummary::default();
+        rotate_after(&mut summary, &mut ws, &at).await;
+        assert_eq!(summary.rotated_albums, rotated, "{summary:#?}");
+        assert_eq!(summary.waiting_rotations.len(), 1 - rotated);
+    }
 }
 
 /// The file called `name` somewhere below `dir`.
@@ -2901,6 +2924,140 @@ async fn a_push_sends_a_live_assets_records_after_its_indexed_create() {
         .expect("the run completes");
     assert!(again.live_records.is_empty(), "{again:#?}");
     assert_eq!(posted_ops(&seen), 0, "level with the server: nothing sent");
+}
+
+/// A record the album's epoch closed before it was sent is signed again under the new epoch, which
+/// is the only one the server takes, and is then sent.
+#[tokio::test]
+async fn a_push_signs_the_unsent_records_of_a_closed_epoch_again() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        full_album,
+        held_back,
+        ..
+    } = escrow_run().await;
+    let at_create = listed(&ws, &held_back, 0);
+    ws.soft_delete(&held_back, 30).expect("deleted");
+    ws.restore(&held_back).expect("restored");
+    ws.set_caption(&held_back, "kept").expect("edited");
+    let album = ws.asset(&held_back).expect("held").album_id;
+    let rotated = ws.rotate_albums(
+        &[album],
+        &capsule_library::lifecycle::FeedRecords::default(),
+    );
+    assert_eq!(rotated.expect("rotates").rotated, [album]);
+    let (remote, session, seen) = live_records_mock(held_back, full_album, vec![at_create]).await;
+    let only = PushRun {
+        assets: Some(vec![held_back]),
+        ..PushRun::default()
+    };
+
+    let summary = push_with(&remote, &mut ws, session, PushOptions::default(), only)
+        .await
+        .expect("the run completes");
+
+    let live: Vec<_> = summary.live_records.iter().map(|o| o.status).collect();
+    assert_eq!(live, [TrashStatus::Applied], "{summary:#?}");
+    assert_eq!(
+        posted_ops(&seen),
+        1,
+        "one edit is left of the three records"
+    );
+    let records = ws.asset(&held_back).expect("held").chain.records();
+    let epochs: Vec<u32> = records
+        .iter()
+        .map(|record| record.manifest.core.amk_version.0)
+        .collect();
+    assert_eq!(epochs, [1, 2]);
+}
+
+/// Move `asset`'s album to a new epoch, which closes the one its records are of.
+fn rotate_album_of(ws: &mut Workspace, asset: &Uuid) {
+    let album = ws.asset(asset).expect("held").album_id;
+    let feed = capsule_library::lifecycle::FeedRecords::default();
+    let rotated = ws.rotate_albums(&[album], &feed).expect("rotates");
+    assert_eq!(rotated.rotated, [album]);
+}
+
+/// A delete and the restore that undid it come to nothing once their epoch closed. The server holds
+/// the create, which is no op, so nothing is sent and nothing fails, whichever command delivers.
+#[tokio::test]
+async fn a_delete_taken_back_before_its_epoch_closed_sends_nothing() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        full_album,
+        held_back,
+        ..
+    } = escrow_run().await;
+    let at_create = listed(&ws, &held_back, 0);
+    ws.soft_delete(&held_back, 30).expect("deleted");
+    ws.restore(&held_back).expect("restored");
+    rotate_album_of(&mut ws, &held_back);
+    let feed = vec![at_create];
+    let (remote, session, seen) = live_records_mock(held_back, full_album, feed.clone()).await;
+    let only = PushRun {
+        assets: Some(vec![held_back]),
+        ..PushRun::default()
+    };
+
+    let summary = push_with(&remote, &mut ws, session, PushOptions::default(), only)
+        .await
+        .expect("the run completes");
+
+    assert!(summary.live_records.is_empty(), "{summary:#?}");
+    assert_eq!(posted_ops(&seen), 0);
+    assert_eq!(chain_len(&ws, &held_back), 1);
+
+    ws.soft_delete(&held_back, 30).expect("deleted");
+    rotate_album_of(&mut ws, &held_back);
+    let (remote, session, seen) = live_records_mock(held_back, full_album, feed).await;
+    let restore = request(TrashAction::TrashRestore, held_back);
+    let summary = trash_with(&remote, &mut ws, session, &restore).await;
+    assert_eq!((summary.applied, summary.failed), (1, 0), "{summary:#?}");
+    assert_eq!(summary.outcomes[0].sync_seq, None);
+    assert_eq!(posted_ops(&seen), 0);
+}
+
+/// A delete signed again on the way out has a new date, and that is the one reported.
+#[tokio::test]
+async fn a_delete_signed_again_reports_the_date_that_was_sent() {
+    for push in [false, true] {
+        let EscrowRun {
+            _scratch,
+            mut ws,
+            full_album,
+            held_back,
+            ..
+        } = escrow_run().await;
+        let feed = vec![listed(&ws, &held_back, 0)];
+        ws.soft_delete(&held_back, 30).expect("deleted");
+        let first = trashed_until(ws.asset(&held_back).expect("held"));
+        rotate_album_of(&mut ws, &held_back);
+        let (remote, session, _) = live_records_mock(held_back, full_album, feed).await;
+
+        let outcomes = if push {
+            let run = PushRun::default();
+            push_with(&remote, &mut ws, session, PushOptions::default(), run)
+                .await
+                .expect("the run completes")
+                .held_records
+        } else {
+            let delete = request(TrashAction::Delete, held_back);
+            trash_with(&remote, &mut ws, session, &delete)
+                .await
+                .outcomes
+        };
+
+        let sent = trashed_until(ws.asset(&held_back).expect("held"));
+        assert_ne!(sent, first, "signed again");
+        let reported: Vec<_> = outcomes
+            .iter()
+            .map(|outcome| (outcome.status, outcome.retention_until.clone()))
+            .collect();
+        assert_eq!(reported, [(TrashStatus::Applied, sent)], "push: {push}");
+    }
 }
 
 /// Until the server indexes the create, a live asset's later records are held in the library:

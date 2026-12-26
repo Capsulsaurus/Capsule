@@ -303,6 +303,30 @@ pub(crate) enum Which {
     All,
     /// Those a later entry of their asset passed.
     Passed,
+    /// Those that came after their epoch closed and wait for an admission.
+    Late,
+}
+
+impl Which {
+    /// The condition on the row.
+    const fn filter(self) -> &'static str {
+        match self {
+            Self::All => "1",
+            Self::Passed => "passed = 1",
+            Self::Late => "reason = 'not_admitted'",
+        }
+    }
+}
+
+/// The entries held because their record came after its epoch closed, those of an asset in the
+/// order the feed served them.
+///
+/// # Errors
+///
+/// [`SyncStoreError::Db`] when the store cannot be read, and an id in it that does not decode.
+pub(crate) async fn late_entries(db: &LocalDb) -> Result<Vec<Claim>, SyncStoreError> {
+    let late = unjudged(db, Which::Late).await?;
+    Ok(late.into_iter().map(|entry| entry.held.claim).collect())
 }
 
 /// The held entries to judge, those of an asset in the order the feed served them: each may be the
@@ -310,11 +334,12 @@ pub(crate) enum Which {
 pub(super) async fn unjudged(db: &LocalDb, which: Which) -> Result<Vec<Unjudged>, SyncStoreError> {
     let held = db
         .call(move |conn| {
-            conn.prepare(
+            conn.prepare(&format!(
                 "SELECT asset_id, album_id, sync_seq, kind, original_held, original, record, \
-                 retention_until FROM synced_held WHERE passed = 1 OR ?1 ORDER BY asset_id, sync_seq, rowid",
-            )?
-            .query_map([which == Which::All], |row| {
+                 retention_until FROM synced_held WHERE {} ORDER BY asset_id, sync_seq, rowid",
+                which.filter(),
+            ))?
+            .query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,

@@ -14,7 +14,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::lifecycle::{
-    FAST_PARAMS, FeedCreates, ResolvedCapture, SidecarEnrichment, SignedImportOptions,
+    FAST_PARAMS, FeedRecords, ResolvedCapture, SidecarEnrichment, SignedImportOptions,
     fast_workspace,
 };
 
@@ -1626,7 +1626,7 @@ fn an_earlier_epochs_missing_key_does_not_refuse_the_asset() {
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (mut a, restored) = edited_restored(lib.path(), src.path());
     let album = restored.album_id;
-    assert_eq!(a.rotate_epoch(album, &FeedCreates::default()).unwrap(), 2);
+    assert_eq!(a.rotate_epoch(album, &FeedRecords::default()).unwrap(), 2);
     let mut head = restored.provenance[1].manifest.core.clone();
     head.amk_version = AmkVersion(2);
     head.key_epoch = Some(AmkVersion(1));
@@ -2145,5 +2145,51 @@ fn a_checkpoint_past_the_other_head_is_later_and_no_conflict() {
             "{name}"
         );
         assert_eq!(b.import_backup(carried, b"pw").unwrap(), check, "{name}");
+    }
+}
+
+/// A library holds a photo with a record that came late, of a device revoked since. Its backup
+/// restores the photo: a live device of the account held it and exported it. The record stays late
+/// until the user admits it. The export of a device that is itself revoked is given no such trust.
+#[test]
+fn a_backup_with_a_late_record_restores_and_the_record_still_waits() {
+    use super::super::admission::tests::revoke;
+    use super::super::sync_apply::tests::{adopted_pair, entry, head_wire};
+
+    let (mut pair, _) = adopted_pair();
+    let (album, asset) = (pair.album, pair.asset);
+    pair.b.rotate_epoch(album, &FeedRecords::default()).unwrap();
+    let head = pair.b.asset(&asset).unwrap().chain.head();
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let wire = head_wire(&pair.a, asset);
+    // Without the write key the record is held and not admitted.
+    let key = pair.b.albums.get_mut(&album).unwrap().write_tier.take();
+    pair.b
+        .adopt_remote_head(entry(album, &wire, head).head())
+        .unwrap();
+    pair.b.albums.get_mut(&album).unwrap().write_tier = key;
+    let maker = pair.a.device_id();
+    revoke(&mut pair.b, maker);
+    let archive = pair.staging.path().join("late.tar");
+    pair.b
+        .export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+
+    for exporter_revoked in [false, true] {
+        let lib = TempDir::new().unwrap();
+        let mut c = same_account_device(&pair.b, lib.path());
+        c.extend_account_directory(&pair.b.directory).unwrap();
+        if exporter_revoked {
+            revoke(&mut c, pair.b.device_id());
+        }
+        let import = c.import_backup(&archive, b"pw").unwrap();
+        assert_eq!(import.added, usize::from(!exporter_revoked), "{import:?}");
+        if exporter_revoked {
+            assert_eq!(import.refused.len(), 1);
+        } else {
+            let held = c.asset(&asset).unwrap();
+            assert_eq!(held.sidecar.caption.get().unwrap(), "Lake");
+            assert!(!c.chain_is_admitted(held));
+        }
     }
 }

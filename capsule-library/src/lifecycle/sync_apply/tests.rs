@@ -211,7 +211,7 @@ fn an_entry_waits_for_its_album_or_its_key_and_a_bad_one_for_nothing() {
     assert_eq!(ws.waiting_for(album, &forged).unwrap(), None);
 
     // A member who joined later has the album from epoch 2 on.
-    ws.rotate_epoch(album, &crate::lifecycle::FeedCreates::default())
+    ws.rotate_epoch(album, &crate::lifecycle::FeedRecords::default())
         .unwrap();
     crate::lifecycle::backup::tests::hold_only(&mut ws, album, &[2]);
     let no_key = SyncApplyOutcome::Pending(PendingReason::AmkNotYetLocal);

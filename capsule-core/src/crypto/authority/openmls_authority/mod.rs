@@ -91,7 +91,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
-use super::admission::{Admission, Admissions, AdmittedCreates, EpochClosing};
+use super::admission::{Admission, Admissions, AdmittedRecords, EpochClosing};
 use crate::ambient::IdSource;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
@@ -883,7 +883,7 @@ impl OpenMlsAuthority {
     /// Open the next epoch of a group this device is the only member of, so that nothing has to be
     /// delivered. `user_id` is the account the device belongs to now: a library gets its account id
     /// from the server after it founded its first album, and its leaf and the album's owner follow
-    /// here. `creates` are the ones the closed epoch admitted.
+    /// here. `records` are the ones the closed epoch admitted.
     ///
     /// # Errors
     ///
@@ -893,7 +893,7 @@ impl OpenMlsAuthority {
     pub fn advance_alone(
         &mut self,
         user_id: Uuid,
-        creates: &AdmittedCreates,
+        records: &AdmittedRecords,
     ) -> Result<AmkVersion> {
         self.ensure_not_tombstoned()?;
         if self.member_count() != 1 {
@@ -901,7 +901,7 @@ impl OpenMlsAuthority {
                 "the group has other members, who need the commit".into(),
             ));
         }
-        self.admissions.record(creates.iter());
+        self.admissions.record(records.iter());
         let from = std::mem::replace(&mut self.identity.user_id, user_id);
         let rebind = from != user_id;
         let plan = CommitPlan {
@@ -1115,7 +1115,7 @@ impl OpenMlsAuthority {
 
     /// Come back into an album whose re-key replaced this device's leaf: join by the Welcome as a
     /// new member, and carry over what this device held as the old one. That is every AMK, whatever
-    /// the album's history policy gives a newcomer, the creates of the epochs it saw closed, and
+    /// the album's history policy gives a newcomer, the records of the epochs it saw closed, and
     /// the writes it had queued. `identity` is the one whose KeyPackage the re-key used.
     ///
     /// # Errors
@@ -1152,8 +1152,8 @@ impl OpenMlsAuthority {
             if self.amk_held.contains(version) {
                 joined.amk_held.insert(*version);
             }
-            if let Some(creates) = self.admissions.creates_of(*version) {
-                joined.admissions.learn(*version, creates.clone());
+            if let Some(records) = self.admissions.records_of(*version) {
+                joined.admissions.learn(*version, records.clone());
             }
         }
         joined
@@ -1595,9 +1595,9 @@ impl AlbumAuthority for OpenMlsAuthority {
         self.epochs.get(&epoch.0).map(|e| e.write_tier_pub.clone())
     }
 
-    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, statement_hash: &Hash32) -> Admission {
         self.admissions
-            .judge(self.ceiling, epoch.0, asset_id, create_hash)
+            .judge(self.ceiling, epoch.0, asset_id, statement_hash)
     }
 
     fn has_amk(&self, epoch: AmkVersion) -> bool {

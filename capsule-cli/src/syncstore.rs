@@ -40,7 +40,7 @@ use crate::syncverify::{Hold, HoldState};
 mod held;
 use held::HeldRow;
 pub use held::{ForgetError, Forgotten, forget};
-pub(crate) use held::{Which, judge_held, newer_assets, newer_held};
+pub(crate) use held::{Which, judge_held, late_entries, newer_assets, newer_held};
 
 /// The singleton row id for the one opaque feed cursor.
 const CURSOR_ROW_ID: i64 = 0;

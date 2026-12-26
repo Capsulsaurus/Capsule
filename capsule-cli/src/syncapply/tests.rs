@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use capsule_core::cbor::to_canonical_vec;
 use capsule_core::crypto::primitives::{Argon2Params, PROTOCOL_VERSION};
 use capsule_core::crypto::verify_asset::PendingReason;
-use capsule_library::lifecycle::FeedCreates;
+use capsule_library::lifecycle::FeedRecords;
 use capsule_sdk::fetch::RangeOutcome;
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::sync::{BlobManifest, ChangeKind, FeedEntry, SyncCursor, SyncPage};
@@ -401,7 +401,7 @@ async fn a_photo_of_an_epoch_without_its_key_waits() {
     let mut world = World::new().await;
     world
         .a
-        .rotate_epoch(world.album, &FeedCreates::default())
+        .rotate_epoch(world.album, &FeedRecords::default())
         .expect("a new epoch");
     let asset = world.import("beach.jpg");
     world.relay(asset).await;
@@ -444,7 +444,7 @@ async fn a_photo_with_no_record_in_common_diverges() {
     world.apply().await;
     world
         .b
-        .rotate_epoch(world.album, &FeedCreates::default())
+        .rotate_epoch(world.album, &FeedRecords::default())
         .expect("a new epoch");
     world.b.reseal_create(&asset).expect("sealed again");
     let held = world.b.asset(&asset).expect("held").chain.head();
@@ -457,7 +457,7 @@ async fn a_photo_with_no_record_in_common_diverges() {
 }
 
 /// Which answers of the library wait and which fail. The ones no sync of two live machines reaches,
-/// such as a late create of a revoked device, are judged here alone.
+/// such as a late record of a revoked device, are judged here alone.
 #[tokio::test]
 async fn an_answer_waits_only_for_what_can_still_come() {
     let world = World::new().await;

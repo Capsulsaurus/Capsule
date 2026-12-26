@@ -973,7 +973,7 @@ fn after_closing(
         .iter()
         .map(|m| (m.core.file_id, m.statement_hash()))
         .collect();
-    f.authority.record_creates(creates);
+    f.authority.record_admitted(creates);
     f.authority
         .attest_epoch(&f.admin, AmkVersion(2), &f.write2.verifying_key(), true);
     f.verify(create, None)
@@ -1011,16 +1011,33 @@ fn an_admitted_create_cannot_be_exchanged_for_another_of_the_asset() {
     assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
-/// Only creates are judged by the closing: a later action hangs from a head already accepted.
+/// A chain's head is no secret, so a removed writer can sign the next record on it. Every action is
+/// held that the epoch did not admit, and one it did admit is accepted for ever.
 #[test]
-fn a_later_action_of_a_closed_epoch_is_judged_by_its_chain() {
-    let mut f = Fixture::new();
-    let create = f.valid_create();
+fn a_later_action_on_the_current_head_is_held_once_its_epoch_closed() {
     let head = Hash32([5; 32]);
-    let update = f
-        .core(Action::MetadataUpdate, Some(head))
-        .sign(&f.device, &f.write1)
-        .unwrap();
-    after_closing(&mut f, &[&create], &create);
-    assert_eq!(f.verify(&update, Some(head)), VerifyOutcome::Accept);
+    for action in [
+        Action::MetadataUpdate,
+        Action::Replace,
+        Action::Delete,
+        Action::TrashRestore,
+    ] {
+        let mut f = Fixture::new();
+        let create = f.valid_create();
+        let timely = f
+            .core(action, Some(head))
+            .sign(&f.device, &f.write1)
+            .unwrap();
+        let mut core = f.core(action, Some(head));
+        core.timestamp = "2026-05-31T00:00:00Z".into();
+        let late = core.sign(&f.device, &f.write1).unwrap();
+        assert_eq!(f.verify(&late, Some(head)), VerifyOutcome::Accept);
+        after_closing(&mut f, &[&create, &timely], &create);
+        assert_eq!(f.verify(&timely, Some(head)), VerifyOutcome::Accept);
+        assert_eq!(
+            f.verify(&late, Some(head)),
+            VerifyOutcome::Pending(PendingReason::NotAdmitted),
+            "{action:?}"
+        );
+    }
 }

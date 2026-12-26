@@ -1341,6 +1341,34 @@ fn album_move_and_default_json_report_where_photos_are_and_go() {
     assert_eq!(listed[0]["album_id"], album.as_str());
 }
 
+/// With no change waiting the list is empty, and admitting a photo is a usage error that needs no
+/// session.
+#[test]
+fn album_late_json_lists_what_waits_and_refuses_a_photo_with_nothing_late() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let listed = run_json(&scratch, &["album", "late"]);
+    assert_eq!(listed["late"], serde_json::json!([]));
+    let library = scratch.library();
+    let args = [
+        "album",
+        "late",
+        "--admit",
+        &asset,
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+        "--json",
+    ];
+    let refused = spawn(&scratch, &args, "off");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let last: Value = serde_json::from_str(stderr.lines().last().expect("a line")).expect("JSON");
+    assert_eq!(last["error"]["kind"], "usage");
+}
+
 /// A file imported twice is listed with both its copies, and keeping one leaves it in both albums.
 #[test]
 fn duplicates_json_lists_the_copies_and_what_keeping_one_did() {

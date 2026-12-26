@@ -129,6 +129,34 @@ impl SidecarV1 {
         out
     }
 
+    /// The sidecar with every write past the depth `shared` made at the next one, for records past
+    /// `shared` that never became history and are signed again as one. Each register keeps its
+    /// value. What a write past `shared` displaced past it too is let go: nobody was ever sent it.
+    #[must_use]
+    pub fn sealed_after(&self, shared: u64) -> Self {
+        fn settle<T: Clone + PartialEq>(register: &mut Lww<T>, shared: u64) {
+            register.superseded.retain(|write| write.depth <= shared);
+            if let Some(write) = &mut register.current {
+                write.depth = write.depth.min(shared + 1);
+            }
+        }
+        let mut out = self.clone();
+        settle(&mut out.capture_timestamp_user, shared);
+        settle(&mut out.caption, shared);
+        settle(&mut out.stack_membership, shared);
+        settle(&mut out.cull, shared);
+        settle(&mut out.hidden, shared);
+        settle(&mut out.gps_user, shared);
+        if let Some(write) = &mut out.rating.current {
+            write.depth = write.depth.min(shared + 1);
+        }
+        for register in out.regions.values_mut() {
+            settle(register, shared);
+        }
+        out.unsign();
+        out
+    }
+
     /// The depth of the deepest register write the sidecar holds. A record cannot seal a write
     /// deeper than itself.
     #[must_use]

@@ -48,6 +48,7 @@ mod import;
 mod info;
 mod integrity;
 mod key_rotation;
+mod late;
 mod locate;
 mod metadata;
 mod mls_group;
@@ -64,6 +65,7 @@ mod reseal;
 mod root_escrow;
 mod rotation;
 mod search;
+mod seen_albums;
 mod sharing;
 mod streamed;
 mod superseded;
@@ -101,7 +103,7 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-pub use self::admission::FeedCreates;
+pub use self::admission::{FeedRecords, LateAdmission};
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::authors::{AuthorChange, AuthorRefusal, ContactStanding};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, SetAside};
@@ -117,6 +119,7 @@ pub use self::import::ReadBackSource;
 pub(crate) use self::import::scan_exif;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::key_rotation::RootKeys;
+pub use self::late::{ClosedEpoch, LateAsset, LateRecord, Rebuilt};
 pub use self::locate::LocationQuery;
 pub use self::metadata::MAX_RATING;
 pub use self::open::HardwareDekBinding;
@@ -156,13 +159,13 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
-    /// The album did not take this device's admission of a late create.
+    /// The album did not take this device's admission of a late record.
     #[error(transparent)]
     Admission(#[from] capsule_core::crypto::authority::AdmissionRefused),
     /// The album's MLS group could not be founded, read or moved on.
     #[error(transparent)]
     Group(#[from] capsule_core::crypto::authority::OpenMlsAuthorityError),
-    /// The account's feed holds creates that this device could not verify yet, so closing the
+    /// The account's feed holds records that this device could not verify yet, so closing the
     /// album's epoch could leave out honest ones. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) on the server could not be verified yet"
@@ -174,7 +177,7 @@ pub enum LifecycleError {
         creates: usize,
     },
     /// A newer version wrote photos of this library that this build cannot read, and the feed does
-    /// not hold their creates, so closing the album's epoch could leave them out. Nothing changed.
+    /// not hold their records, so closing the album's epoch could leave them out. Nothing changed.
     #[error(
         "album {album_id} stays at its epoch: {creates} photo(s) in this library were made by a newer version of Capsule"
     )]
@@ -290,11 +293,12 @@ pub enum LifecycleError {
     /// swallowed: losing album keys silently is exactly the failure this store exists to fix.
     #[error(transparent)]
     AlbumStore(#[from] AlbumStoreError),
-    /// The album holds AMKs but no write capability — it was recovered from a backup artifact,
-    /// which escrows content keys (read access) but never the write-tier / admin signing keys or
-    /// the admin-signed epoch ledger. Its assets decrypt and re-export; authoring a *new* write
+    /// The album holds AMKs but no write capability: it came without its write-tier or admin
+    /// signing key, or its epoch ledger was refused. Its assets decrypt and re-export; authoring a *new* write
     /// into it needs its authority re-established first.
-    #[error("album {0} is read-only: recovered without write-tier/admin key material")]
+    #[error(
+        "album {0} is read-only: this library has no write keys or no usable epoch ledger of it"
+    )]
     AlbumReadOnly(Uuid),
     /// The ciphertext re-derived from a manifest's recorded `nonce_prefix` does not
     /// content-address to that manifest's `ciphertext_hash` — the library's bytes and its own

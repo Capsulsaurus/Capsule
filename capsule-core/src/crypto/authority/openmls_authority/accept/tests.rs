@@ -264,8 +264,8 @@ fn a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw() {
         assert_eq!(judge(member, 3), Admission::Late);
     }
     assert_eq!(judge(&album.reader, 3), Admission::Unknown);
-    let creates = album.owner.admissions.creates_of(epoch.0).unwrap().clone();
-    assert!(album.reader.admissions.learn(epoch.0, creates));
+    let records = album.owner.admissions.records_of(epoch.0).unwrap().clone();
+    assert!(album.reader.admissions.learn(epoch.0, records));
     assert_eq!(judge(&album.reader, 1), Admission::Admitted);
     assert_eq!(judge(&album.reader, 3), Admission::Late);
 }

@@ -147,6 +147,22 @@ could be checked.
   ([](/guides/user-guide/#check-who-you-share-with)).
 - **The server no longer has your recovery backup.** Sign in again, then run
   `capsule auth recovery --library PATH --restore`. It stores this library's copy.
+- **A sync holds a photo as `not_admitted`.** A device you removed since signed it, and it came after the
+  album had moved on to new keys. `capsule album late --library PATH` shows who signed it and when, and
+  `--admit <asset-id>` lets it in.
+- **A sync says it cannot tell which changes came late.** This library was recovered, and some of what an
+  album held back then is gone for good. Nothing of yours is lost. An edit signed by a device you removed
+  is not held for those earlier keys.
+- **An album can be read and takes no edits.** Capsule does not trust the album's list of keys, and the log
+  says why.
+  - The list ends at an earlier epoch than this library has seen: the keys file was put back from an older
+    copy. Run `capsule sync --library PATH`, and your account's own copy of the album's keys puts it right.
+  - The list does not verify, or is signed under another key: the keys file was damaged or somebody replaced
+    it, and no sync repairs that. Stop using this copy and keep it as it is. Set up a new library from your account on a device you trust
+    ([](/guides/user-guide/#sync-another-machine)).
+  - What this library remembers of its albums could not be read: `.library/albums.seen.cbor` is damaged, and
+    every album is affected. If nobody else had access to the library, move that file out of it. The next
+    command takes each album's list of keys as it finds it, so run `capsule sync --library PATH` after that.
 - **A device was stolen or copied.** Run `capsule auth rotate-keys` on one you trust
   ([](/guides/user-guide/#sync-another-machine)). What the thief already has stays readable to the thief.
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
