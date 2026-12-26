@@ -2106,7 +2106,7 @@
     <string name="error_upload_malformed_request">The upload request was malformed.</string>
     <string name="error_upload_missing_checksum">The upload request was missing its integrity checksum.</string>
     <string name="error_upload_missing_offset">The upload request was missing its position marker.</string>
-    <string name="error_upload_nonce_reused">This item has already used this encryption value, so the file was not accepted. It must be encrypted again.</string>
+    <string name="error_upload_nonce_reused">This version of the item repeats an encryption value the item has already used, so it was not accepted. The version on the server has not changed, and this one stays on your device.</string>
     <string name="error_upload_offset_mismatch">The upload got out of sync and is realigning.</string>
     <string name="error_upload_owner_not_permitted">You can\'t upload on behalf of this user.</string>
     <string name="error_upload_range_conflict">Part of this upload is already on its way. Resuming…</string>

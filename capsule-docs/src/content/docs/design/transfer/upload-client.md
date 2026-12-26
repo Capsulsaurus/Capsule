@@ -55,7 +55,7 @@ The client re-plans from the committed set it reads, never from its own record o
 | `error.upload.duplicate_blob`                                            | Resolve as a merge                                                                                                        |
 | `error.upload.replace_incomplete`                                        | Upload the rest of the bundle, retry the manifest                                                                         |
 | `error.upload.stale_revival`                                             | Re-read the asset and rebase                                                                                              |
-| `error.upload.nonce_reused`                                              | Fail the blob; seal the original again under a fresh prefix (:rule[R9])                                                   |
+| `error.upload.nonce_reused`                                              | Fail the blob; never seal it again (:rule[R9])                                                                            |
 | `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
 | `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
 | `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |
@@ -81,7 +81,7 @@ R7. `error.upload.storage_failed` backs off, then re-creates the session and res
 
 R8. A courier answered `error.upload.handoff_closed` stops, and keeps its copy until it fetches custody of every member itself ([](/design/peering/#delegation)).
 
-R9 (planned #1857). An original refused with `error.upload.nonce_reused` is sealed again under a fresh prefix, since sending the same bytes again can never succeed. Today the blob only fails.
+R9. An original refused with `error.upload.nonce_reused` fails, and the client does not seal it again. Nothing is lost: the server keeps the version it had, and the refused one stays on the device that made it. A writer draws again over every prefix its asset has used (:rule[design/cryptography/encryption#Q2]), so this answer means a broken random source or a faulty client, and sealing again with either could repeat it. The person keeps the device's copy and reports the fault, because each later push gets the same answer.
 
 :::
 
@@ -187,6 +187,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - :rule[R6]: a chunk answered `500` goes on from what `HEAD` says. `capsule-sdk/src/upload/tests.rs::a_server_error_on_any_upload_request_is_waited_out`.
 - :rule[R7]: a session lost to the server's storage is made again and the blob sent whole, and a server that keeps failing ends the transfer. `capsule-sdk/src/upload/tests.rs::a_session_lost_to_a_storage_failure_is_recreated_and_sent_again`, `capsule-sdk/src/upload/tests.rs::a_server_that_keeps_failing_to_store_ends_the_transfer`.
 - :rule[R8]: a courier whose hand-off is closed sends nothing more and keeps its copy. `capsule-sdk/src/peering/delegation/tests.rs::an_upload_the_server_closed_is_told_from_one_it_refused`, `capsule-e2e/tests/case_15_upload_delegation.rs::e2e_case_15_handing_off_again_withdraws_the_first_hand_off`.
+- :rule[R9]: a refused nonce is sent once, fails with its code and is offered to nobody for sealing again. `capsule-sdk/src/push/tests.rs::a_refused_nonce_fails_the_blob_and_is_not_sealed_again`, `capsule-server/tests/replace.rs::a_replace_that_reuses_a_nonce_prefix_is_refused`.
 - :rule[G1]: a file that changes between windows or under a window ends the blob and cancels its session. `capsule-sdk/src/upload/tests.rs::a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_session`, `capsule-sdk/src/push/tests.rs::a_push_whose_original_changes_mid_upload_ends_as_a_source_change`.
 - :rule[G2]: a chunk whose tag is not the recorded one refuses its read. `capsule-sdk/src/push/tests.rs::an_originals_changed_chunk_refuses_its_read_as_a_source_change`.
 - :rule[G3]: a range is sent again from an unchanged source, and never from one that changed or cannot say. `capsule-sdk/src/upload/tests.rs::a_lost_answer_re_sends_from_a_source_that_affirms_it_is_unchanged`, `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_that_cannot_affirm_its_identity_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
@@ -214,5 +215,5 @@ The lanes are tested in one process against mock servers. No test pushes several
 
 ## Gaps
 
-Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), sealing again after `error.upload.nonce_reused` [#1857](https://github.com/Capsulsaurus/Capsule/issues/1857), and a wait that
+Scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), and a wait that
 says nothing to the person [#1855](https://github.com/Capsulsaurus/Capsule/issues/1855).

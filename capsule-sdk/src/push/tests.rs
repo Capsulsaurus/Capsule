@@ -1098,12 +1098,27 @@ async fn push_refusing(
     bundle: &UploadBundle,
     refused: String,
 ) -> Result<AssetPushReport, PushError> {
+    push_refusing_with(bundle, refused, error_codes::UPLOAD_ENVELOPE_REJECTED)
+        .await
+        .0
+}
+
+/// As [`push_refusing`], refusing with `code`, and with every blob address a session was created
+/// for, in order.
+async fn push_refusing_with(
+    bundle: &UploadBundle,
+    refused: String,
+    code: &'static str,
+) -> (Result<AssetPushReport, PushError>, Vec<String>) {
+    let created: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = created.clone();
     let sessions: Arc<Mutex<HashMap<String, (String, u64)>>> = Arc::default();
     let server = MockServer::start(move |req: &MockRequest| {
         if req.method == "POST" {
             let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
             let hash = body["hash"].as_str().unwrap().to_owned();
             let size = body["size"].as_u64().unwrap();
+            log.lock().unwrap().push(hash.clone());
             let id = format!("sess-{}", &hash[..16]);
             sessions.lock().unwrap().insert(id.clone(), (hash, size));
             return MockResponse::new(201, "Created")
@@ -1123,8 +1138,8 @@ async fn push_refusing(
             return MockResponse::api_error(
                 400,
                 "Bad Request",
-                error_codes::UPLOAD_ENVELOPE_REJECTED,
-                "the manifest envelope did not survive re-validation at finalization",
+                code,
+                "the manifest was refused at finalization",
             );
         }
         MockResponse::new(204, "No Content").header("X-Capsule-Offset", next.to_string())
@@ -1134,7 +1149,35 @@ async fn push_refusing(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
     );
-    push_bundle(&server.client(), &scheduler, bundle, &HashSet::new(), false).await
+    let outcome = push_bundle(&server.client(), &scheduler, bundle, &HashSet::new(), false).await;
+    let created = created.lock().unwrap().clone();
+    (outcome, created)
+}
+
+/// **A refused nonce is not sealed again.** The asset has used the prefix for another file, so
+/// the blob fails with the server's code: nothing is waited for, nothing is sent a second time,
+/// and it is no create refusal, the one answer a caller seals again for.
+#[tokio::test]
+async fn a_refused_nonce_fails_the_blob_and_is_not_sealed_again() {
+    let (_dir, mut bundle) = real_bundle();
+    bundle.action = capsule_core::crypto::provenance::Action::Replace;
+    bundle.prior_provenance_hash = Some(Hash32([3; 32]));
+    let provenance = hash_bytes(&bundle.provenance_blob).to_hex();
+
+    let (outcome, created) = push_refusing_with(
+        &bundle,
+        provenance.clone(),
+        error_codes::UPLOAD_NONCE_REUSED,
+    )
+    .await;
+    let error = outcome.expect_err("the refusal fails the push");
+    assert!(matches!(error, PushError::Upload(_)), "{error:?}");
+    assert_eq!(error.error_code(), Some(error_codes::UPLOAD_NONCE_REUSED));
+    assert_eq!(
+        created.iter().filter(|hash| **hash == provenance).count(),
+        1,
+        "sent once"
+    );
 }
 
 /// **A refused create is named.** Finalization refusing a create's provenance blob is the

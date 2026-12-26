@@ -10620,9 +10620,9 @@
     "source": "2712446a27ff5b35"
   },
   "error.upload.nonce_reused": {
-    "message": "Questo elemento ha già usato questo valore di cifratura, quindi il file non è stato accettato. Deve essere cifrato di nuovo.",
+    "message": "Questa versione dell'elemento ripete un valore di cifratura che l'elemento ha già usato, quindi non è stata accettata. La versione sul server non è cambiata e questa resta sul tuo dispositivo.",
     "origin": "machine",
-    "source": "434f95bc9d6b40ab"
+    "source": "f5b1844cc88d180a"
   },
   "error.upload.offset_mismatch": {
     "message": "Il caricamento si è desincronizzato e si sta riallineando.",

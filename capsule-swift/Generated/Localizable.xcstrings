@@ -177466,79 +177466,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "استخدم هذا العنصر قيمة التشفير هذه من قبل، لذا لم يُحفظ الملف. يجب تشفيره من جديد."
+            "value": "يكرر هذا الإصدار من العنصر قيمة تشفير استخدمها العنصر من قبل، لذا لم يُقبل. لم يتغير الإصدار الموجود على الخادم، ويبقى هذا الإصدار على جهازك."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Für dieses Element wurde dieser Verschlüsselungswert schon verwendet, daher wurde die Datei nicht angenommen. Sie muss neu verschlüsselt werden."
+            "value": "Diese Version des Elements wiederholt einen Verschlüsselungswert, den das Element schon verwendet hat, daher wurde sie nicht angenommen. Die Version auf dem Server ist unverändert, und diese bleibt auf deinem Gerät."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This item has already used this encryption value, so the file was not accepted. It must be encrypted again."
+            "value": "This version of the item repeats an encryption value the item has already used, so it was not accepted. The version on the server has not changed, and this one stays on your device."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este elemento ya usó este valor de cifrado, así que no se aceptó el archivo. Hay que cifrarlo de nuevo."
+            "value": "Esta versión del elemento repite un valor de cifrado que el elemento ya usó, así que no se aceptó. La versión del servidor no ha cambiado y esta se queda en tu dispositivo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cet élément a déjà utilisé cette valeur de chiffrement, le fichier n'a donc pas été accepté. Il doit être chiffré à nouveau."
+            "value": "Cette version de l'élément répète une valeur de chiffrement que l'élément a déjà utilisée, elle n'a donc pas été acceptée. La version sur le serveur n'a pas changé, et celle-ci reste sur votre appareil."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "इस आइटम के लिए यह एन्क्रिप्शन मान पहले ही इस्तेमाल हो चुका है, इसलिए फ़ाइल स्वीकार नहीं की गई। इसे फिर से एन्क्रिप्ट करना होगा।"
+            "value": "आइटम का यह संस्करण उस एन्क्रिप्शन मान को दोहराता है जिसका इस आइटम में पहले ही इस्तेमाल हो चुका है, इसलिए इसे स्वीकार नहीं किया गया। सर्वर पर मौजूद संस्करण नहीं बदला है, और यह संस्करण आपके डिवाइस पर बना रहता है।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questo elemento ha già usato questo valore di cifratura, quindi il file non è stato accettato. Deve essere cifrato di nuovo."
+            "value": "Questa versione dell'elemento ripete un valore di cifratura che l'elemento ha già usato, quindi non è stata accettata. La versione sul server non è cambiata e questa resta sul tuo dispositivo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。"
+            "value": "この項目のこのバージョンは、すでに使われた暗号化の値を繰り返しているため、受け付けられませんでした。サーバー上のバージョンは変わらず、このバージョンはお使いのデバイスに残ります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 항목에 이미 사용된 암호화 값이어서 파일을 받지 않았습니다. 다시 암호화해야 합니다."
+            "value": "이 항목의 이 버전은 이미 사용된 암호화 값을 반복하므로 받지 않았습니다. 서버에 있는 버전은 바뀌지 않았으며, 이 버전은 기기에 남아 있습니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este item já usou este valor de criptografia, então o arquivo não foi aceito. Ele precisa ser criptografado novamente."
+            "value": "Esta versão do item repete um valor de criptografia que o item já usou, então não foi aceita. A versão no servidor não mudou, e esta permanece no seu dispositivo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это значение шифрования уже использовалось для этого элемента, поэтому файл не принят. Его нужно зашифровать заново."
+            "value": "Эта версия элемента повторяет значение шифрования, которое уже использовалось для этого элемента, поэтому она не принята. Версия на сервере не изменилась, а эта остаётся на вашем устройстве."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该项目已使用过此加密值，因此未接受该文件。需要重新加密。"
+            "value": "该项目的这个版本重复使用了该项目已用过的加密值，因此未被接受。服务器上的版本没有变化，这个版本仍保留在你的设备上。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該項目已使用過此加密值，因此未接受該檔案。需要重新加密。"
+            "value": "該項目的這個版本重複使用了該項目已用過的加密值，因此未被接受。伺服器上的版本沒有變更，這個版本仍保留在你的裝置上。"
           }
         }
       }

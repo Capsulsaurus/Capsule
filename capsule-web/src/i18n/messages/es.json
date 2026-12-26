@@ -2123,7 +2123,7 @@
   "error.upload.malformed_request": "La solicitud de subida está mal formada.",
   "error.upload.missing_checksum": "A la solicitud de subida le faltaba su suma de comprobación de integridad.",
   "error.upload.missing_offset": "A la solicitud de subida le faltaba su marcador de posición.",
-  "error.upload.nonce_reused": "Este elemento ya usó este valor de cifrado, así que no se aceptó el archivo. Hay que cifrarlo de nuevo.",
+  "error.upload.nonce_reused": "Esta versión del elemento repite un valor de cifrado que el elemento ya usó, así que no se aceptó. La versión del servidor no ha cambiado y esta se queda en tu dispositivo.",
   "error.upload.offset_mismatch": "La subida se desincronizó y se está realineando.",
   "error.upload.owner_not_permitted": "No puedes subir en nombre de este usuario.",
   "error.upload.range_conflict": "Parte de esta subida ya está en camino. Reanudando…",

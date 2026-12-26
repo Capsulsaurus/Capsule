@@ -331,7 +331,7 @@ Q4. The server refuses at finalize an asset manifest that repeats an earlier `(a
 | An unknown format                                  | State 2                                                                              |
 | A missing key, a wrong or forged one               | State 4 or 5                                                                         |
 | Sealed badly by the uploader                       | State 6                                                                              |
-| A nonce was reused                                 | Re-seal with a `replace` under a fresh prefix. Exposure is confined to that file key |
+| A nonce was reused                                 | The server refuses it (:rule[Q4]). Exposure is confined to that file key             |
 | Sealed bytes do not open (:rule[W1])               | The write aborts and the source is kept                                              |
 
 ## Validation
