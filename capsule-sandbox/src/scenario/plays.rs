@@ -810,7 +810,7 @@ const VERSION_WORDS: [&str; 12] = [
     "client's protocol version",
     "upgrade_required",
     "database schema is not current",
-    "Migration file of version",
+    "the database records migrations this build does not define",
 ];
 
 /// Judges what a command said of a part. 1 is a failure with no class of its own and 4 is a server's

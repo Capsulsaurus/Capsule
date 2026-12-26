@@ -16,6 +16,8 @@ fn only_a_refusal_that_names_a_version_is_one() {
     assert_eq!(met(&said(1, "", named.clone())), Met::Refused);
     let behind = "the database schema is not current: m2 has not been applied";
     assert_eq!(met(&said(1, behind, Value::Null)), Met::Refused);
+    let ahead = "migration failed error=Migration Error: the database records migrations this build does not define: m3";
+    assert_eq!(met(&said(1, ahead, Value::Null)), Met::Refused);
     // A crash, a wrong flag, damage, no server, half of the work, and a refusal over nothing.
     for (code, text) in [
         (101, "thread 'main' panicked"),
