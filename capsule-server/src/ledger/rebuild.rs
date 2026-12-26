@@ -1198,7 +1198,8 @@ async fn push(
 /// A rebuild releases nothing, because the ledger holds no holds and an older index may have come
 /// back: every record of a write the index took, every one those follow, and every one a checkpoint
 /// stands for is kept while the store has it. One too many is stored until the asset's next
-/// checkpoint or its purge. One too few breaks a chain for good.
+/// checkpoint or its purge. One too few breaks a chain for good. Only what `others` alone go back
+/// through is left out where no directory vouches for it.
 async fn superseded(
     context: &RebuildContext,
     asset: &AssetId,
@@ -1208,12 +1209,11 @@ async fn superseded(
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<Vec<ContentAddress>, RebuildError> {
     let head = row.head().key;
-    let roots = others.iter().copied().chain(row.roots());
     if row.purged.is_some() {
         // Only what was written after the purge: it ended the rest. A checkpoint written since brings
         // back the records of its run that the store still has.
         let mut kept: Vec<ContentAddress> = Vec::new();
-        for root in roots {
+        for root in others.iter().copied().chain(row.roots()) {
             let run = root.core.as_ref().and_then(|it| it.checkpoint.as_ref());
             for hash in run.into_iter().flat_map(|run| &run.replaced) {
                 if let Some(address) = address_of(*hash)
@@ -1231,8 +1231,10 @@ async fn superseded(
     }
     let mut kept: Vec<ContentAddress> = Vec::new();
     let mut seen: BTreeSet<Hash32> = BTreeSet::new();
-    // The head's own chain first.
-    for root in roots.rev() {
+    // The head's own chain first, and `others` once all that the row holds in its own right is seen.
+    let own = row.roots().into_iter().map(|root| (root, false));
+    let roots = others.iter().map(|root| (*root, true)).chain(own);
+    for (root, is_other) in roots.rev() {
         let mut chain: Vec<ContentAddress> = Vec::new();
         let mut open = vec![root.key];
         while let Some(key) = open.pop() {
@@ -1242,10 +1244,6 @@ async fn superseded(
             let Some(address) = address_of(key) else {
                 continue;
             };
-            // One of `others` may go on from a record that no directory vouches for.
-            if facts.entries.refusal(&key).is_some() && !row.took(&key) {
-                continue;
-            }
             let core = match facts.entries.record(&key) {
                 Some(entry) => match &entry.core {
                     Some(core) => core.clone(),
@@ -1256,7 +1254,9 @@ async fn superseded(
                     None => continue,
                 },
             };
-            if key != head {
+            // What a record that is left out follows is still looked at.
+            let is_left_out = is_other && facts.entries.refusal(&key).is_some();
+            if key != head && !is_left_out {
                 named.insert(address.clone());
                 chain.push(address);
             }

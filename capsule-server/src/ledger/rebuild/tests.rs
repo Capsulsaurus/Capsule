@@ -2430,6 +2430,61 @@ async fn an_entry_no_signature_covers_never_takes_a_photo_away() {
     }
 }
 
+/// R16: an edit that no directory vouches for has no answer, and an accepted edit follows it. The head
+/// is another edit, which an older index took later, so neither is on its chain. Both stay referenced.
+///
+/// Where no signature covers them and the last edit would take the metadata away, U5 leaves out the
+/// one that nobody vouches for, and keeps what it follows.
+#[tokio::test]
+async fn a_record_that_an_accepted_op_follows_stays_whoever_signed_it() {
+    for is_signed in [true, false] {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "followed", false).await;
+        server.sign(&alice).await;
+        let live = server.index.read(&id).await.expect("read").expect("a row");
+        let create = live.chain_head.expect("a head");
+
+        let metadata = server.store(b"edited metadata").await;
+        let first = edit_record(&id, create, &metadata);
+        let stranger = HybridSigningKey::from_seed64(&[4; 64]);
+        let unvouched = later_record(&id, hash_bytes(&first), &metadata, &stranger, |core| {
+            core.action = Action::MetadataUpdate;
+        });
+        let accepted = edit_record(&id, hash_bytes(&unvouched), &metadata);
+        let last = if is_signed {
+            server.store(b"last metadata").await
+        } else {
+            address_of(hash_bytes(b"gone")).expect("an address")
+        };
+        let last = edit_record(&id, create, &last);
+        let mut stored = Vec::new();
+        for (record, sync_seq) in [
+            (&first, None),
+            (&unvouched, None),
+            (&accepted, Some(9)),
+            (&last, Some(8)),
+        ] {
+            stored.push(server.store(record).await);
+            let entry = edit_entry(&id, record, sync_seq);
+            server.append(&alice, entry).await;
+        }
+        if is_signed {
+            server.sign(&alice).await;
+        }
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let context = server.rebuild_into(index.clone());
+        rebuild(&context, Mode::Apply).await.expect("a pass");
+        let rebuilt = index.read(&id).await.expect("read").expect("a row");
+        let head = if is_signed { hash_bytes(&last) } else { create };
+        assert_eq!(rebuilt.chain_head, Some(head), "signed: {is_signed}");
+        let holds = |address: &ContentAddress| rebuilt.chain().any(|held| held == address);
+        let held: Vec<bool> = stored.iter().map(holds).collect();
+        assert_eq!(held, [true, is_signed, true, true], "signed: {is_signed}");
+    }
+}
+
 /// #1792: what the ledger says an asset dropped is remembered again, so a link that a database backup
 /// brought back cannot serve it as its own record. That holds for a row the backup has, too.
 #[tokio::test]
