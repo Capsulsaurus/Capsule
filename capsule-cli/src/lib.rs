@@ -2672,8 +2672,8 @@ fn escrow_failed(reason: &str) -> String {
     format!("Recovery setup failed: {reason}")
 }
 
-/// The line `capsule auth escrow` prints for a refusal: the two it names itself (an escrow
-/// already stored, the type-back gate), and the generic failure line wrapping any other reason.
+/// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
+/// already stored, one the server lost, the type-back gate), and the generic failure line wrapping any other reason.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
     match error {
         remote::RemoteError::EscrowAlreadyStored => {
@@ -2756,14 +2756,21 @@ async fn auth_recover(
     )
     .await
     {
-        Ok(workspace) if json => print_json(&RecoverReport {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) if json => print_json(&RecoverReport {
             library,
             user_id: workspace.user_id(),
             device_id: workspace.device_id(),
             album_keys: true,
             key_replacement_unfinished: workspace.key_replacement_unfinished(),
+            account_ended,
         }),
-        Ok(workspace) => {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) => {
             let device = workspace.device_id();
             println!(
                 "{}",
@@ -2775,6 +2782,9 @@ async fn auth_recover(
             );
             if workspace.key_replacement_unfinished() {
                 println!("{}", remote::KEYS_UNFINISHED.yellow());
+            }
+            if account_ended {
+                println!("{}", RECOVERED_AFTER_THE_END.yellow());
             }
             Ok(())
         }
@@ -2805,7 +2815,14 @@ pub(crate) struct RecoverReport<'a> {
     /// Whether a replacement of the account's keys was cut short and `capsule auth rotate-keys`
     /// has to finish it.
     pub(crate) key_replacement_unfinished: bool,
+    /// Whether the account was ended, so this library is only for taking its photos out. A kit is
+    /// read without a server, which is what would know.
+    pub(crate) account_ended: bool,
 }
+
+const RECOVERED_AFTER_THE_END: &str = "This account was ended, so nothing can be added to it from \
+                                       here. Run 'capsule sync --library', then 'capsule export', \
+                                       and register a new account for the photos.";
 
 /// `capsule auth logout`: revoke the session over the SDK and clear local state.
 ///

@@ -138,7 +138,8 @@ impl Scene {
             PASSPHRASE,
             FAST_KDF,
         )
-        .await?;
+        .await?
+        .workspace;
         Ok((library, store))
     }
 

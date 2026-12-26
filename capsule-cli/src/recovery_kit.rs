@@ -172,6 +172,7 @@ pub(crate) fn recover(
             device_id: workspace.device_id(),
             album_keys: contents.albums.is_some(),
             key_replacement_unfinished: workspace.key_replacement_unfinished(),
+            account_ended: false,
         });
     }
     println!(

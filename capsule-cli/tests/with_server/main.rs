@@ -27,6 +27,7 @@ use tempfile::TempDir;
 mod alerts;
 mod backup;
 mod drops;
+mod ended_account;
 mod library_sync;
 mod proxy;
 

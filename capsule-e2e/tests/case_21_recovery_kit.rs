@@ -198,7 +198,8 @@ async fn e2e_case_21_a_device_gives_a_lost_account_back() {
         &remote, &store, &target, &secret, b"new", FAST,
     ))
     .await
-    .expect("the account is recovered");
+    .expect("the account is recovered")
+    .workspace;
     assert_eq!(recovered.user_id(), library.user_id());
     assert_eq!(recovered.user_ik_public(), library.user_ik_public());
     assert!(recovered.album_key_escrow(&trip).is_ok());

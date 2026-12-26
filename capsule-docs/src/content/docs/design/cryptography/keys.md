@@ -335,7 +335,7 @@ C4. A client checks a certificate against the identity key it pinned, keeps it a
 
 What ending an account does not do:
 
-- **It proves nothing about who asked.** A thief with the identity key can end the account too. The owner loses writes and keeps everything else.
+- **It proves nothing about who asked.** A thief with the identity key can end the account too. The owner loses writes and keeps everything else. They take every photo out with a device the account lists, or with the recovery secret alone: `capsule auth recover` then makes a library that opens the account and adds no device to it. Such a library brings a deleted photo back only for itself.
 - **It does not reach a contact by itself.** A client asks when its user looks the contact up (`capsule contact show`), and a hostile server can answer that there is no certificate. The owner tells their contacts outside Capsule.
 - **It binds only the server that has it.** Deleting the account there deletes the certificate, and so does a server that loses its database: it brings the account back from its files as it was before, and the owner ends it again with the same command. Clients that saw the certificate keep it.
 
@@ -392,7 +392,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - The recovery key and its lock: `capsule-core/src/crypto/recovery_key/tests.rs`, `capsule-server/src/escrow/authority/tests.rs`, `capsule-server/tests/escrow.rs::a_new_secret_the_old_one_did_not_sign_waits_and_can_be_stopped`, `capsule-library/src/lifecycle/root_escrow/tests.rs`.
 - A changed identity key: `capsule-server/src/directory/succession/tests.rs`, `capsule-server/src/ledger/directory/tests.rs::a_rotation_the_recovery_key_signed_moves_the_anchor`, `capsule-library/src/lifecycle/authors/tests.rs`.
 - Replacing both, stopped after every step and finished by a rerun or a recovery: `capsule-e2e/tests/case_19_replaced_keys.rs`, `capsule-library/src/lifecycle/key_rotation/tests.rs`.
-- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_goes_on_after_the_account_ended`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
+- Ending an account: `capsule-server/tests/directory.rs::an_ended_account_takes_no_directory_and_its_certificate_is_public`, `only_the_accounts_identity_key_ends_it`, `capsule-library/src/lifecycle/authors/tests.rs::an_ended_account_is_refused_for_good_and_its_history_stays`, `capsule-server/tests/ops.rs::only_the_owners_delete_and_restore_go_on_after_the_account_ended`, `capsule-server/tests/hand_off.rs::an_ended_account_hands_nothing_off`, `capsule-cli/tests/with_server/ended_account.rs`, `capsule-library/src/lifecycle/groups/tests.rs::an_ended_account_adds_nothing_to_a_group`, `capsule-e2e/tests/case_22_contacts.rs`.
 
 ## Gaps
 
