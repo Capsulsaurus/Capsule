@@ -313,8 +313,10 @@ pub enum OpRejection {
 /// A suspended account is refused none of these: a moderation suspension removes uploading and
 /// sharing, and leaves its holder every edit and delete of what they already have.
 ///
-/// A `trash-restore` the server accepts at or after the tombstone's signed `retention_until`
-/// is `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.
+/// A `trash-restore` at or after the server's deadline for the tombstone is
+/// `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window. The
+/// server counts the deadline from when it received the `delete`, and never sets it before the
+/// minimum above has passed, so it can be later than the record's own `retention_until`.
 #[kynos::post(
     "/v1/albums/{album_id}/ops",
     operation_id = "album_lifecycle_op",
