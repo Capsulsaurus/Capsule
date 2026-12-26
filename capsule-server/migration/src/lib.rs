@@ -66,7 +66,10 @@
 //!   began to fail.
 //! - `000045` (#1511, #1473, #1637): a drop keeps every field its key wrap binds and loses its
 //!   readable file name, and `drop_links` gains the sealed private half of the Drop Key.
-//! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped.
+//! - `000046` (#1372): `asset_let_go`, every address an asset referenced and dropped. It carries over
+//!   the two blobs a purged row names. Its source says that nothing else was recorded of earlier
+//!   drops, and that is wrong: the owner ledgers name them, and `capsule-server rebuild --apply`
+//!   records them from there. The file keeps the sentence, because its checksum covers it.
 //! - `000047` (#1441): `accounts.identity_key`, the key an account registered with.
 //! - `000048` (#1720): `used_account_ids`, the ids an account left or was deleted under.
 //! - `000049` (#1361, #1444): `escrows` holds the wrapped master key and the sealed identity as one

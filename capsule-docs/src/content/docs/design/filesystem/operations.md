@@ -116,16 +116,17 @@ G2. Rows that only answer a replayed lifecycle write (`applied_manifests`) are k
 
 :::
 
-| Store               | Grows with         | Bound                                                                               |
-| ------------------- | ------------------ | ----------------------------------------------------------------------------------- |
-| `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                            |
-| `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account   |
-| `custody_receipts`  | Blob finalizations | One row each, without the receipt's bytes (:rule[design/transfer/durability#R8])    |
-| `applied_manifests` | Lifecycle writes   | :rule[G2]                                                                           |
-| `asset_superseded`  | Edits              | Until purge, or a checkpoint (:rule[design/filesystem/server#U3])                   |
-| `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record)) |
-| `activity_events`   | Account events     | Bounded by age and count ([](/design/activity-log/#retention))                      |
-| `quarantine/`       | Objects set aside  | [](/design/filesystem/server/#quarantine-retention)                                 |
+| Store               | Grows with         | Bound                                                                                                                                |
+| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                                                                             |
+| `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account                                                    |
+| `custody_receipts`  | Blob finalizations | One row each, without the receipt's bytes (:rule[design/transfer/durability#R8])                                                     |
+| `applied_manifests` | Lifecycle writes   | :rule[G2]                                                                                                                            |
+| `asset_superseded`  | Edits              | Until purge, or a checkpoint (:rule[design/filesystem/server#U3])                                                                    |
+| `asset_let_go`      | Blobs assets drop  | One row for each distinct address, kept for good: without it a share link could serve that blob again (:rule[design/share-links#S8]) |
+| `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record))                                                  |
+| `activity_events`   | Account events     | Bounded by age and count ([](/design/activity-log/#retention))                                                                       |
+| `quarantine/`       | Objects set aside  | [](/design/filesystem/server/#quarantine-retention)                                                                                  |
 
 ## Per-Blob Overhead
 

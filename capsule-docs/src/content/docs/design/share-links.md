@@ -30,6 +30,7 @@ More limits apply today:
 - A link says nothing about who issued it. Its signature shows that the record is the one the issuer published with that address, not whose it is.
 - A shared file is sent as it is, with whatever its camera wrote into it. Only the sidecar is stripped ([](/design/metadata/privacy/)).
 - A viewer who also has an account on the server can end a link, by uploading the link's record as a photo. From then on the record is that photo's blob (:rule[S8]), and the issuer has to make a new link.
+- The memory of what an asset dropped (:rule[S8]) began with one release. For what was dropped before it, the upgrade recorded only the original and the metadata blob that a purged photo still names. A link whose issuer named another such blob as its record, a purged thumbnail or a replaced original, serves it and keeps its bytes. A link issued today can name one too, if its issuer still has the bytes. `capsule-server rebuild --apply` records what the owner ledgers still tell (:rule[design/filesystem/ledger#R17]), and revoking the link ends it in any case.
 - What a viewer has fetched cannot be recalled. Revocation stops the next request.
 
 ## Design
