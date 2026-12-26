@@ -537,6 +537,8 @@ struct Faults {
     foreign_key: bool,
     /// This role's receipt attests a size other than the one sent (validly signed).
     wrong_size: Option<BlobRole>,
+    /// The first answer to each custody question is a `503` that asks for 40 seconds.
+    busy: bool,
 }
 
 /// What a custody run produced: the push report, and the custody check where the push succeeded.
@@ -545,6 +547,8 @@ struct CustodyRun {
     custody: Option<Result<VerifiedCustody, PushError>>,
     /// Every transfer event the push and the custody check published, in order.
     events: Vec<TransferEvent>,
+    /// The waits the custody check took.
+    waits: Vec<std::time::Duration>,
 }
 
 /// Every receipt the mock server would issue for `bundle`, keyed by content address.
@@ -578,10 +582,16 @@ struct CustodyServer {
     issued: HashMap<String, CustodyReceipt>,
     sessions: Mutex<HashMap<String, (String, u64)>>,
     finalized: Mutex<Vec<String>>,
+    /// The custody questions a [`Faults::busy`] server has put off.
+    put_off: Mutex<HashSet<String>>,
 }
 
 impl CustodyServer {
     fn answer(&self, req: &MockRequest) -> MockResponse {
+        let custody = req.path.ends_with("/storage/verify") || req.path.ends_with("/receipts");
+        if self.faults.busy && custody && self.put_off.lock().unwrap().insert(req.path.clone()) {
+            return MockResponse::new(503, "Service Unavailable").header("Retry-After", "40");
+        }
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
@@ -698,8 +708,11 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
         issued: issued_receipts(&bundle, faults),
         sessions: Mutex::default(),
         finalized: Mutex::default(),
+        put_off: Mutex::default(),
     });
     let server = MockServer::start(move |req: &MockRequest| state.answer(req)).await;
+    let waits: Arc<Mutex<Vec<std::time::Duration>>> = Arc::default();
+    let waited = waits.clone();
 
     let events = TransferEvents::channel(4096);
     let mut subscriber = events.subscribe().unwrap();
@@ -708,7 +721,8 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
         reqwest::Client::new(),
         server.base_url(),
         VerifyToken("test-token".into()),
-    ));
+    ))
+    .pausing(move |wait| waited.lock().unwrap().push(wait));
     let scheduler = StagedScheduler::new(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
@@ -739,6 +753,7 @@ async fn custody_run(faults: Faults) -> (tempfile::TempDir, UploadBundle, Custod
             pushed,
             custody,
             events: published,
+            waits: waits.lock().unwrap().clone(),
         },
     )
 }
@@ -964,6 +979,28 @@ async fn a_missing_receipt_fails_custody() {
     }
 }
 
+/// **A busy server.** A custody question answered with a `503` is asked again after the wait the
+/// server named, so the push confirms in the same run and sends nothing twice.
+#[tokio::test]
+async fn custody_a_busy_server_puts_off_is_confirmed_in_the_same_run() {
+    let (_dir, bundle, run) = custody_run(Faults {
+        busy: true,
+        ..Faults::default()
+    })
+    .await;
+    let custody = run.custody.unwrap().expect("custody verifies");
+    assert_eq!(custody.receipts.len(), bundle_blobs(&bundle).len());
+    let asked = std::time::Duration::from_secs(40);
+    assert_eq!(run.waits, [asked, asked], "the verdict, then the receipts");
+    let told = TransferEvent::ServerWaiting {
+        blob: None,
+        status: 503,
+        code: None,
+        wait_ms: 40_000,
+    };
+    assert_eq!(run.events.iter().filter(|event| **event == told).count(), 2);
+}
+
 /// **An unpinned signer.** Receipts signed by a key the server never published are refused.
 #[tokio::test]
 async fn a_receipt_under_an_unpinned_key_fails_custody() {
@@ -1098,12 +1135,27 @@ async fn push_refusing(
     bundle: &UploadBundle,
     refused: String,
 ) -> Result<AssetPushReport, PushError> {
+    push_refusing_with(bundle, refused, error_codes::UPLOAD_ENVELOPE_REJECTED)
+        .await
+        .0
+}
+
+/// As [`push_refusing`], refusing with `code`, and with every blob address a session was created
+/// for, in order.
+async fn push_refusing_with(
+    bundle: &UploadBundle,
+    refused: String,
+    code: &'static str,
+) -> (Result<AssetPushReport, PushError>, Vec<String>) {
+    let created: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = created.clone();
     let sessions: Arc<Mutex<HashMap<String, (String, u64)>>> = Arc::default();
     let server = MockServer::start(move |req: &MockRequest| {
         if req.method == "POST" {
             let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
             let hash = body["hash"].as_str().unwrap().to_owned();
             let size = body["size"].as_u64().unwrap();
+            log.lock().unwrap().push(hash.clone());
             let id = format!("sess-{}", &hash[..16]);
             sessions.lock().unwrap().insert(id.clone(), (hash, size));
             return MockResponse::new(201, "Created")
@@ -1123,8 +1175,8 @@ async fn push_refusing(
             return MockResponse::api_error(
                 400,
                 "Bad Request",
-                error_codes::UPLOAD_ENVELOPE_REJECTED,
-                "the manifest envelope did not survive re-validation at finalization",
+                code,
+                "the manifest was refused at finalization",
             );
         }
         MockResponse::new(204, "No Content").header("X-Capsule-Offset", next.to_string())
@@ -1134,7 +1186,35 @@ async fn push_refusing(
         capsule_library::import::UploadPolicy::Full,
         ConnectionClass::Unmetered,
     );
-    push_bundle(&server.client(), &scheduler, bundle, &HashSet::new(), false).await
+    let outcome = push_bundle(&server.client(), &scheduler, bundle, &HashSet::new(), false).await;
+    let created = created.lock().unwrap().clone();
+    (outcome, created)
+}
+
+/// **A refused nonce is not sealed again.** The asset has used the prefix for another file, so
+/// the blob fails with the server's code: nothing is waited for, nothing is sent a second time,
+/// and it is no create refusal, the one answer a caller seals again for.
+#[tokio::test]
+async fn a_refused_nonce_fails_the_blob_and_is_not_sealed_again() {
+    let (_dir, mut bundle) = real_bundle();
+    bundle.action = capsule_core::crypto::provenance::Action::Replace;
+    bundle.prior_provenance_hash = Some(Hash32([3; 32]));
+    let provenance = hash_bytes(&bundle.provenance_blob).to_hex();
+
+    let (outcome, created) = push_refusing_with(
+        &bundle,
+        provenance.clone(),
+        error_codes::UPLOAD_NONCE_REUSED,
+    )
+    .await;
+    let error = outcome.expect_err("the refusal fails the push");
+    assert!(matches!(error, PushError::Upload(_)), "{error:?}");
+    assert_eq!(error.error_code(), Some(error_codes::UPLOAD_NONCE_REUSED));
+    assert_eq!(
+        created.iter().filter(|hash| **hash == provenance).count(),
+        1,
+        "sent once"
+    );
 }
 
 /// **A refused create is named.** Finalization refusing a create's provenance blob is the

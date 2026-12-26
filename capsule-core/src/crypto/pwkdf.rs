@@ -14,8 +14,8 @@
 //!
 //! [Cryptography — Primitives § Password-based KDF]: https://docs/design/cryptography/primitives/#password-based-kdf
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -151,10 +151,10 @@ pub fn wrap_with(
     let salt = rng::random_array::<32>();
     let nonce = rng::random_array::<12>();
     let wrap_key = derive_wrap_key(passphrase, &salt, params)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
+    let cipher = Aes256Gcm::new((&*wrap_key).into());
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: secret,
                 aad: &purpose.associated_data(params, &salt),
@@ -200,10 +200,10 @@ pub fn unwrap(
         p_cost: blob.p_cost,
     };
     let wrap_key = derive_wrap_key(passphrase, &blob.salt, params)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
+    let cipher = Aes256Gcm::new((&*wrap_key).into());
     cipher
         .decrypt(
-            Nonce::from_slice(&blob.nonce),
+            (&blob.nonce).into(),
             Payload {
                 msg: blob.ciphertext.as_slice(),
                 aad: &purpose.associated_data(params, &blob.salt),

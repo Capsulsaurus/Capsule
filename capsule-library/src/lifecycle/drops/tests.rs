@@ -286,10 +286,9 @@ fn adopted_extension_admits_only_a_short_alphanumeric_suffix() {
 /// drop stays in the inbox; so is a drop whose descriptor misstates `plaintext_size`.
 #[test]
 fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
-    use aes_gcm::aead::generic_array::GenericArray;
-    use aes_gcm::aead::stream::EncryptorBE32;
+    use aead_stream::EncryptorBE32;
+    use aes_gcm::Aes256Gcm;
     use aes_gcm::aead::{KeyInit, Payload};
-    use aes_gcm::{Aes256Gcm, Key};
     use capsule_core::crypto::encryption::{HEADER_LEN, PLAINTEXT_CHUNK};
     use capsule_core::crypto::kdf::derive_key32;
     use capsule_core::crypto::keys::ESEED_LEN;
@@ -338,10 +337,9 @@ fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
     let mut trailing = seal(&plaintext);
     let header = trailing.ciphertext[..HEADER_LEN].to_vec();
     let aead_key = derive_key32(&k, &header[..24], Label::BlobAead);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&aead_key));
+    let cipher = Aes256Gcm::new(&aead_key.into());
     let sealed = |msg| Payload { msg, aad: &header };
-    let mut enc =
-        EncryptorBE32::<Aes256Gcm>::from_aead(cipher, GenericArray::from_slice(&nonce_prefix));
+    let mut enc = EncryptorBE32::<Aes256Gcm>::from_aead(cipher, &nonce_prefix.into());
     let mut bytes = header.clone();
     bytes.extend(enc.encrypt_next(sealed(&plaintext)).unwrap());
     bytes.extend(enc.encrypt_last(sealed(&[])).unwrap());

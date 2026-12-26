@@ -923,26 +923,26 @@ enum ChunkAck {
     },
     /// `range_conflict` — the range overlaps one in flight or is partly committed, and nothing
     /// was written. Re-plan from the committed set it carries (or `HEAD`), after its
-    /// `Retry-After` when it names one.
+    /// `Retry-After` when it names one: the overlap is then with a range still in flight.
     RangeConflict {
         /// The committed set the refusal carried, when usable.
         committed: Option<CommittedSet>,
-        /// The `Retry-After` it named: the overlap is with a range still in flight.
-        after: Option<Duration>,
+        /// The refusal, with the `Retry-After` it named.
+        asked: WaitAsked,
     },
     /// `too_fragmented` — admitting the range could leave too many committed fragments, and
     /// nothing was written. Let the ranges in flight finish, wait its `Retry-After` when it
     /// names one, then re-plan.
     TooFragmented {
-        /// The `Retry-After` it named.
-        after: Option<Duration>,
+        /// The refusal, with the `Retry-After` it named.
+        asked: WaitAsked,
     },
     /// `too_many_in_flight` — the session already has its cap of ranges in flight (one may be a
     /// request this client abandoned). Wait its `Retry-After`, narrow the window to the
     /// session's advertised `ranges`, then continue.
     TooManyInFlight {
-        /// The `Retry-After` it named.
-        after: Option<Duration>,
+        /// The refusal, with the `Retry-After` it named.
+        asked: WaitAsked,
     },
     /// `offset_mismatch` — re-align to the authoritative offset (from the 409's
     /// `X-Capsule-Offset` when present, else a follow-up HEAD).
@@ -1043,7 +1043,7 @@ fn answer_asks_to_wait(status: u16, code: Option<&str>) -> bool {
 ///
 /// The single-shot public calls surface it as [`UploadError::Rejected`]; the
 /// transfer loop waits it out under the recovery budget instead.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct WaitAsked {
     status: u16,
     code: Option<String>,
@@ -1059,20 +1059,25 @@ impl WaitAsked {
         if !answer_asks_to_wait(refusal.status, code.as_deref()) {
             return Err(UploadError::rejected(refusal));
         }
-        let after = refusal.retry_after().map(Duration::from_secs);
+        let asked = Self::from_refusal(refusal);
         tracing::debug!(
-            status = refusal.status,
-            ?code,
-            ?after,
+            status = asked.status,
+            code = ?asked.code,
+            after = ?asked.after,
             request,
             "a retryable answer: backing off"
         );
-        Ok(Self {
+        Ok(asked)
+    }
+
+    /// `refusal` as the answer behind a wait.
+    fn from_refusal(refusal: &Refusal) -> Self {
+        Self {
             status: refusal.status,
-            code,
+            code: refusal.code(),
             message: refusal.detail(),
-            after,
-        })
+            after: refusal.retry_after().map(Duration::from_secs),
+        }
     }
 
     /// The error a transfer ends with when it gives up waiting this answer out: it keeps the
@@ -1339,6 +1344,9 @@ struct PendingStep {
     quiesce: bool,
     /// Wait this long first.
     wait: Option<Duration>,
+    /// The answer that asked for the longest wait of those the step takes together, when an
+    /// answer asked for one. A lost connection waits too, and asks for nothing.
+    asked: Option<WaitAsked>,
     /// Then read the session's state from `HEAD` and re-plan from it.
     head: bool,
     /// The `HEAD` re-aligns an older server's `offset_mismatch` that named no offset.
@@ -1369,6 +1377,21 @@ impl PendingStep {
     fn wait_at_least(&mut self, wait: Duration) {
         self.quiesce = true;
         self.wait = Some(self.wait.map_or(wait, |w| w.max(wait)));
+    }
+
+    /// Wait at least `wait` before the step, because the server answered `asked`.
+    fn wait_for_server(&mut self, asked: WaitAsked, wait: Duration) {
+        self.wait_at_least(wait);
+        if self
+            .asked
+            .as_ref()
+            .is_none_or(|held| held.after < Some(wait))
+        {
+            self.asked = Some(WaitAsked {
+                after: Some(wait),
+                ..asked
+            });
+        }
     }
 
     /// Read the session's state from `HEAD` before anything is sent again.
@@ -1740,9 +1763,8 @@ impl UploadClient {
                     return Ok(outcome);
                 }
                 Err(asked) => {
-                    let wait = recovery.server_wait(asked, "session create")?;
-                    tracing::debug!(?wait, "waiting as the server asked, then creating again");
-                    self.sleeper.sleep(wait).await;
+                    self.wait_out(&request.hash, asked, "session create", recovery)
+                        .await?;
                 }
             }
         }
@@ -1753,6 +1775,7 @@ impl UploadClient {
     async fn head_waiting(
         &self,
         session_id: &str,
+        blob: &str,
         recovery: &mut Recovery<'_>,
     ) -> Result<Option<HeadInfo>, UploadError> {
         loop {
@@ -1767,12 +1790,44 @@ impl UploadClient {
                     return Ok(info);
                 }
                 Err(asked) => {
-                    let wait = recovery.server_wait(asked, "progress query")?;
-                    tracing::debug!(?wait, "waiting as the server asked, then asking HEAD again");
-                    self.sleeper.sleep(wait).await;
+                    self.wait_out(blob, asked, "progress query", recovery)
+                        .await?;
                 }
             }
         }
+    }
+
+    /// Charge the wait an answer about `blob` asks for, publish it and take it.
+    async fn wait_out(
+        &self,
+        blob: &str,
+        asked: WaitAsked,
+        action: &str,
+        recovery: &mut Recovery<'_>,
+    ) -> Result<(), UploadError> {
+        let (status, code) = (asked.status, asked.code.clone());
+        let wait = recovery.server_wait(asked, action)?;
+        self.publish_wait(blob, status, code, wait);
+        self.sleeper.sleep(wait).await;
+        Ok(())
+    }
+
+    /// Say that a transfer of `blob` now waits `wait` because the server answered `status`.
+    /// Every wait an answer asks for is published here as it begins, so none is silent.
+    fn publish_wait(&self, blob: &str, status: u16, code: Option<String>, wait: Duration) {
+        tracing::info!(
+            blob,
+            status,
+            ?code,
+            ?wait,
+            "waiting for the server, then asking again"
+        );
+        self.events.emit(|| TransferEvent::ServerWaiting {
+            blob: Some(blob.to_owned()),
+            status,
+            code,
+            wait_ms: millis(wait),
+        });
     }
 
     /// Cancel a session (`DELETE /upload/{id}`). Idempotent for the caller: a
@@ -1877,28 +1932,25 @@ impl UploadClient {
         // range_conflict the committed set.
         let authoritative = header_u64(&refusal.headers, "X-Capsule-Offset");
         let committed = committed_of(&refusal.headers, size);
-        let wait = refusal.retry_after().map(Duration::from_secs);
-        let code = refusal.code();
+        let asked = WaitAsked::from_refusal(&refusal);
+        let wait = asked.after;
 
         // Recovery matrix — switch on the stable error.* code, never the status.
-        match code.as_deref() {
+        match asked.code.as_deref() {
             Some(c) if c == error_codes::UPLOAD_RANGE_CONFLICT => {
                 tracing::debug!(?committed, ?wait, "range_conflict — re-planning");
-                Ok(ChunkAck::RangeConflict {
-                    committed,
-                    after: wait,
-                })
+                Ok(ChunkAck::RangeConflict { committed, asked })
             }
             Some(c) if c == error_codes::UPLOAD_TOO_FRAGMENTED => {
                 tracing::debug!(
                     ?wait,
                     "too_fragmented — letting the ranges in flight finish"
                 );
-                Ok(ChunkAck::TooFragmented { after: wait })
+                Ok(ChunkAck::TooFragmented { asked })
             }
             Some(c) if c == error_codes::UPLOAD_TOO_MANY_IN_FLIGHT => {
                 tracing::debug!(?wait, "too_many_in_flight — narrowing the window");
-                Ok(ChunkAck::TooManyInFlight { after: wait })
+                Ok(ChunkAck::TooManyInFlight { asked })
             }
             Some(c) if c == error_codes::UPLOAD_OFFSET_MISMATCH => {
                 tracing::debug!(?authoritative, "offset_mismatch — re-aligning");
@@ -2043,7 +2095,10 @@ impl UploadClient {
         // The session predates this transfer, so any byte of the blob may already have been
         // sent: every read is a re-send, from a source that must affirm it is unchanged.
         recovery.sent = CommittedSet::prefix(request.size);
-        if let Some(info) = self.head_waiting(session_id, &mut recovery).await? {
+        if let Some(info) = self
+            .head_waiting(session_id, &request.hash, &mut recovery)
+            .await?
+        {
             let mut strategy = AdaptiveChunkSizeStrategy::for_file_size(request.size);
             if let Some(chunk) = info.advice.chunk(Duration::ZERO) {
                 strategy = strategy.seeded_from_suggested(chunk);
@@ -2115,7 +2170,12 @@ impl UploadClient {
                 size,
             });
             match self
-                .settle(&session_id, size, cursor.state.as_deref(), recovery)
+                .settle(
+                    &session_id,
+                    (&request.hash, size),
+                    cursor.state.as_deref(),
+                    recovery,
+                )
                 .await?
             {
                 Settled::Done(outcome) => return Ok(outcome),
@@ -2139,12 +2199,14 @@ impl UploadClient {
                     }
                 }
                 Settled::FailedForNow(refusal) => {
-                    let wait = recovery.server_wait(
+                    tracing::warn!(%session_id, "the server failed the session for now; waiting, then sending the blob again");
+                    self.wait_out(
+                        &request.hash,
                         refusal,
                         "re-create after a finalization that failed for now",
-                    )?;
-                    tracing::warn!(%session_id, ?wait, "the server failed the session for now; waiting, then sending the blob again");
-                    self.sleeper.sleep(wait).await;
+                        recovery,
+                    )
+                    .await?;
                     cursor.step.cause(0, size);
                     cursor.step.recreate = true;
                     if let StepTaken::Merged(asset_ref) = self
@@ -2420,7 +2482,8 @@ impl UploadClient {
                     acked_offset,
                 });
             }
-            ChunkAck::RangeConflict { committed, after } => {
+            ChunkAck::RangeConflict { committed, asked } => {
+                let after = asked.after;
                 recovery.charge("range conflict re-plan")?;
                 cursor.step.cause(offset, len);
                 match &committed {
@@ -2428,27 +2491,29 @@ impl UploadClient {
                     None => cursor.step.read_state(),
                 }
                 if let Some(after) = after {
-                    self.wait_asked(cursor, request, (offset, len), after);
+                    self.wait_asked(cursor, request, (offset, len), asked, after);
                 }
                 tracing::info!(%session_id, offset, len, committed = ?committed.map(|c| c.to_header()), ?after, "a range overlapped one committed or in flight — re-planning");
             }
-            ChunkAck::TooFragmented { after } => {
+            ChunkAck::TooFragmented { asked } => {
+                let after = asked.after;
                 recovery.charge("too fragmented re-plan")?;
                 cursor.step.cause(offset, len);
                 cursor.step.quiesce = true;
                 if let Some(after) = after {
-                    self.wait_asked(cursor, request, (offset, len), after);
+                    self.wait_asked(cursor, request, (offset, len), asked, after);
                 }
                 tracing::info!(%session_id, offset, len, ?after, "the committed set would fragment — letting the ranges in flight finish, then re-planning");
             }
-            ChunkAck::TooManyInFlight { after } => {
+            ChunkAck::TooManyInFlight { asked } => {
+                let after = asked.after;
                 recovery.charge("too many ranges in flight")?;
                 cursor.step.cause(offset, len);
                 cursor.step.quiesce = true;
                 cursor.step.narrow = true;
                 tracing::info!(%session_id, offset, len, ?after, "the session's ranges window was full — narrowing it");
                 if let Some(after) = after {
-                    self.wait_asked(cursor, request, (offset, len), after);
+                    self.wait_asked(cursor, request, (offset, len), asked, after);
                 }
             }
             ChunkAck::Realign(Some(to)) => {
@@ -2551,7 +2616,7 @@ impl UploadClient {
                 // One wait per step: the ranges refused alongside this one are waited out by
                 // the same wait, so P ranges refused together charge the budgets once.
                 let wait = match cursor.step.wait {
-                    None => recovery.server_wait(asked, "server-requested wait")?,
+                    None => recovery.server_wait(asked.clone(), "server-requested wait")?,
                     Some(_) => asked.after.unwrap_or_default().min(MAX_SERVER_BACKOFF),
                 };
                 cursor.step.cause(offset, len);
@@ -2560,7 +2625,7 @@ impl UploadClient {
                     ?wait,
                     "waiting as the server asked, then resuming from HEAD"
                 );
-                self.wait_asked(cursor, request, (offset, len), wait);
+                self.wait_asked(cursor, request, (offset, len), asked, wait);
                 // The refused chunk left nothing behind, but anything may have moved while we
                 // waited: the authoritative committed set is HEAD's.
                 cursor.step.read_state();
@@ -2569,12 +2634,14 @@ impl UploadClient {
         Ok(())
     }
 
-    /// Schedule the wait a refusal named, capped at [`MAX_SERVER_BACKOFF`], and publish it.
+    /// Schedule the wait the refusal `asked` is given, capped at [`MAX_SERVER_BACKOFF`]. The step
+    /// publishes it once the wait begins, at the length the ranges refused together come to.
     fn wait_asked(
         &self,
         cursor: &mut Cursor,
         request: &CreateUploadRequest,
         (offset, len): (u64, u64),
+        asked: WaitAsked,
         wait: Duration,
     ) {
         let wait = wait.min(MAX_SERVER_BACKOFF);
@@ -2587,7 +2654,7 @@ impl UploadClient {
                 wait_ms: millis(wait),
             },
         );
-        cursor.step.wait_at_least(wait);
+        cursor.step.wait_for_server(asked, wait);
     }
 
     /// Take the session-level step every range in flight has returned for: wait, then read the
@@ -2604,10 +2671,16 @@ impl UploadClient {
         let (offset, len) = step.range;
         if let Some(wait) = step.wait {
             tracing::debug!(session_id = %cursor.session_id, ?wait, "every range returned — waiting before the next step");
+            if let Some(asked) = step.asked.take() {
+                self.publish_wait(&request.hash, asked.status, asked.code, wait);
+            }
             self.sleeper.sleep(wait).await;
         }
         if step.head && !step.recreate {
-            match self.head_waiting(&cursor.session_id, recovery).await? {
+            match self
+                .head_waiting(&cursor.session_id, &request.hash, recovery)
+                .await?
+            {
                 Some(info) => {
                     let held = info
                         .committed
@@ -2692,7 +2765,7 @@ impl UploadClient {
     async fn settle(
         &self,
         session_id: &str,
-        size: u64,
+        (blob, size): (&str, u64),
         state: Option<&str>,
         recovery: &mut Recovery<'_>,
     ) -> Result<Settled, UploadError> {
@@ -2709,7 +2782,7 @@ impl UploadClient {
         let mut finalizing = matches!(state, Some(STATUS_WAITING | STATUS_FAILED));
         loop {
             polls += 1;
-            let Some(info) = self.head_waiting(session_id, recovery).await? else {
+            let Some(info) = self.head_waiting(session_id, blob, recovery).await? else {
                 if !finalizing {
                     tracing::info!(%session_id, polls, "the session went away before it finalized; re-creating");
                     return Ok(Settled::Lost);

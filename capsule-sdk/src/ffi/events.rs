@@ -223,9 +223,12 @@ pub enum FfiTransferEvent {
     },
 }
 
-impl From<TransferEvent> for FfiTransferEvent {
-    fn from(event: TransferEvent) -> Self {
-        match event {
+impl FfiTransferEvent {
+    /// `event` as an app reads it; `None` for one the apps have no case for yet.
+    fn of(event: TransferEvent) -> Option<Self> {
+        Some(match event {
+            // The apps' feeds match this enum exhaustively, so a case is added together with them.
+            TransferEvent::ServerWaiting { .. } => return None,
             TransferEvent::SessionCreated {
                 blob,
                 session_id,
@@ -353,7 +356,7 @@ impl From<TransferEvent> for FfiTransferEvent {
             TransferEvent::IntegrityRejected { blob, size } => {
                 Self::IntegrityRejected { blob, size }
             }
-        }
+        })
     }
 }
 
@@ -428,22 +431,29 @@ impl FfiTransferSubscription {
     /// delivered to exactly one of them.
     pub async fn next(&self) -> Option<FfiTransferFeedItem> {
         let mut guard = self.receiver.lock().await;
-        let receiver = guard.as_mut()?;
-        match receiver.recv().await {
-            Ok(event) => Some(FfiTransferFeedItem::Event {
-                stamped: FfiStampedTransferEvent {
-                    at_ms: millis((self.elapsed)()),
-                    event: event.into(),
-                },
-            }),
-            Err(RecvError::Lagged(missed)) => {
-                tracing::debug!(missed, "ffi: transfer event subscriber lagged");
-                Some(FfiTransferFeedItem::Lagged { missed })
-            }
-            Err(RecvError::Closed) => {
-                tracing::debug!("ffi: transfer event stream closed");
-                *guard = None;
-                None
+        loop {
+            let receiver = guard.as_mut()?;
+            match receiver.recv().await {
+                Ok(event) => {
+                    let Some(event) = FfiTransferEvent::of(event) else {
+                        continue;
+                    };
+                    return Some(FfiTransferFeedItem::Event {
+                        stamped: FfiStampedTransferEvent {
+                            at_ms: millis((self.elapsed)()),
+                            event,
+                        },
+                    });
+                }
+                Err(RecvError::Lagged(missed)) => {
+                    tracing::debug!(missed, "ffi: transfer event subscriber lagged");
+                    return Some(FfiTransferFeedItem::Lagged { missed });
+                }
+                Err(RecvError::Closed) => {
+                    tracing::debug!("ffi: transfer event stream closed");
+                    *guard = None;
+                    return None;
+                }
             }
         }
     }

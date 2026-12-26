@@ -149,7 +149,7 @@ P6. A writer never emits parameters that an older reader in the supported window
 
 ### Bulk AEAD
 
-AES-256-GCM is accelerated on every target. A file is sealed in chunks with the STREAM construction, in the `StreamBE32` layout of the RustCrypto [`aead` crate](https://github.com/RustCrypto/traits/blob/aead-v0.5.2/aead/src/stream.rs#L361-L450): each chunk's nonce is a random 7-byte prefix, a 4-byte big-endian counter and a 1-byte flag on the last chunk. Chunks therefore cannot be reordered, and a cut file does not open. The frame is [](/design/cryptography/encryption/#stream-construction).
+AES-256-GCM is accelerated on every target. A file is sealed in chunks with the STREAM construction, in the `StreamBE32` layout of the RustCrypto [`aead-stream` crate](https://docs.rs/aead-stream/0.6.0/aead_stream/struct.StreamBE32.html): each chunk's nonce is a random 7-byte prefix, a 4-byte big-endian counter and a 1-byte flag on the last chunk. Chunks therefore cannot be reordered, and a cut file does not open. The frame is [](/design/cryptography/encryption/#stream-construction).
 
 GCM has two well-known weaknesses, and each has its answer here:
 

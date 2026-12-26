@@ -28,6 +28,7 @@ mod alerts;
 mod backup;
 mod drops;
 mod library_sync;
+mod move_release;
 mod proxy;
 
 const NEW_PASSPHRASE: &str = "the new device's passphrase";

@@ -614,6 +614,52 @@ fn an_unfinished_transfer_silent_for_the_stale_interval_ages_out() {
     assert!(b.transfers().is_empty());
 }
 
+fn waiting(blob: &str, status: u16, wait_ms: u64) -> TransferEvent {
+    TransferEvent::ServerWaiting {
+        blob: Some(blob.into()),
+        status,
+        code: None,
+        wait_ms,
+    }
+}
+
+/// A transfer the server holds up is not silent: it ages from the end of its wait.
+#[test]
+fn a_transfer_waiting_for_the_server_does_not_age_out() {
+    let mut b = TransferBoard::default();
+    b.apply(at(0, created_blob("held")));
+    b.apply(at(1, waiting("held", 507, STALE_AFTER_MS)));
+    b.tick(STALE_AFTER_MS);
+    assert!(only(&b).waiting_at(b.now_ms()).is_some());
+    b.tick(STALE_AFTER_MS + 1);
+    assert!(
+        only(&b).waiting_at(b.now_ms()).is_none(),
+        "the wait is over"
+    );
+    b.tick(2 * STALE_AFTER_MS + 1);
+    assert!(b.transfers().is_empty());
+}
+
+/// A finalization that failed for now is waited out and the blob sent again, as one transfer.
+#[test]
+fn a_blob_sent_again_after_a_failed_finalization_stays_one_transfer() {
+    let b = board(vec![
+        at(0, created(KIB, 0, "s1")),
+        at(
+            1,
+            TransferEvent::Finalize {
+                blob: "b10b".into(),
+                session_id: "s1".into(),
+                size: KIB,
+            },
+        ),
+        at(2, waiting("b10b", 200, 500)),
+        at(502, created(KIB, 0, "s2")),
+    ]);
+    assert_eq!(only(&b).sessions, 2);
+    assert_eq!(only(&b).phase, Phase::Active);
+}
+
 #[test]
 fn a_finalizing_transfer_with_no_receipt_ages_out() {
     let mut b = board(vec![

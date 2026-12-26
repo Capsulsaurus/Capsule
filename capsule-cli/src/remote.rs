@@ -69,6 +69,7 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::peering_state::PeeringStateError;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
+use crate::server_wait;
 use crate::session::{SessionError, SessionStore};
 use crate::syncapply::{self, LibrarySync};
 use crate::syncstore::{self, Landing, SyncStoreError, SyncedAssetView, Unverified, Which};
@@ -2435,6 +2436,8 @@ pub struct PushSummary {
     /// The next push tries them again. None while the account has another device, since the schedule
     /// then stands still.
     pub waiting_rotations: Vec<RotationWait>,
+    /// The waits the server asked for during the run, one entry per reason.
+    pub server_waits: Vec<ServerWaits>,
     /// Whether this was a dry run (nothing left the device).
     pub dry_run: bool,
     /// One entry per asset considered, in library order.
@@ -2934,6 +2937,9 @@ pub struct PushRun<'a> {
     pub delegated: BTreeSet<Uuid>,
     /// The time the rotation schedule is judged at when the run ends; `None` is now.
     pub rotate_at: Option<jiff::Timestamp>,
+    /// Given a line for each wait the server asks for that is worth one. `None` for a caller that
+    /// shows the waits itself, off `events`.
+    pub tell: Option<fn(&str)>,
 }
 
 impl std::fmt::Debug for PushRun<'_> {
@@ -2944,6 +2950,7 @@ impl std::fmt::Debug for PushRun<'_> {
             .field("rotate_at", &self.rotate_at)
             .field("events", &self.events)
             .field("observed", &self.observer.is_some())
+            .field("told", &self.tell.is_some())
             .finish()
     }
 }
@@ -2969,20 +2976,28 @@ pub(crate) async fn push_with(
     workspace: &mut Workspace,
     session: Session,
     options: PushOptions,
-    run: PushRun<'_>,
+    mut run: PushRun<'_>,
 ) -> Result<PushSummary, RemoteError> {
     // Only a run over the whole library knows what the server still lacks.
     let whole = run.assets.is_none() && !options.dry_run;
     let rotate_at = run.rotate_at;
-    let mut summary = push_in_windows(
+    let tell = run.tell;
+    if run.events.subscribe().is_none() {
+        run.events = TransferEvents::default_channel();
+    }
+    let events = run.events.clone();
+    let pushing = push_in_windows(
         remote,
         workspace,
         session.clone(),
         options,
         run,
         LaneWindows::default(),
-    )
-    .await?;
+    );
+    let (pushed, waits) =
+        server_wait::watch(&remote.upload_endpoint, &events, tell, Box::pin(pushing)).await;
+    let mut summary = pushed?;
+    summary.server_waits = waits;
     if whole {
         let now = rotate_at.unwrap_or_else(jiff::Timestamp::now);
         Box::pin(summary.rotate_due_albums(remote, session, workspace, now)).await?;
@@ -4773,7 +4788,8 @@ pub(crate) async fn release_moved_with(
     session: Session,
     moved: &[MovedSource],
 ) -> Result<MoveReleaseSummary, RemoteError> {
-    let verify = storage_verify_client(remote, session);
+    let events = TransferEvents::default_channel();
+    let verify = storage_verify_client(remote, session).with_events(events.clone());
     let attestation_keys = pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, attestation_keys);
     let mut summary = MoveReleaseSummary::default();
@@ -4788,7 +4804,14 @@ pub(crate) async fn release_moved_with(
         .collect();
     for batch in custody_batches(sized, |(_, bytes)| *bytes) {
         let checked = read_back(workspace, batch.into_iter().map(|(m, _)| m));
-        let verifier = coordinator.resolve_custody(&held_releases(&checked)).await;
+        let held = held_releases(&checked);
+        let (verifier, _) = server_wait::watch(
+            &remote.sync_endpoint,
+            &events,
+            Some(server_wait::on_stderr),
+            coordinator.resolve_custody(&held),
+        )
+        .await;
         release_sources(&verifier, checked, &mut summary);
     }
     tracing::info!(
@@ -4878,6 +4901,15 @@ pub fn kept_source_line(outcome: &MoveReleaseOutcome) -> String {
         "kept {}: {}",
         outcome.source,
         outcome.kept_because.unwrap_or("not released")
+    )
+}
+
+/// Why a Move release that kept `count` sources is not a success.
+#[must_use]
+pub fn kept_sources_line(count: usize) -> String {
+    format!(
+        "{count} source file(s) were kept, because it could not be confirmed that deleting them is \
+         safe; the same command tries again"
     )
 }
 
@@ -4989,6 +5021,8 @@ mod rotation;
 
 pub use held::HoldReason;
 pub use rotation::{RotationWait, RotationWaitReason};
+
+pub use crate::server_wait::ServerWaits;
 
 #[cfg(test)]
 pub(crate) mod tests;

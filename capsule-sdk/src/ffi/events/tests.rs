@@ -54,6 +54,28 @@ async fn a_subscription_stamps_events_in_order() {
     ));
 }
 
+/// An event the apps have no case for is passed over, and the pull goes on to the next one.
+#[tokio::test]
+async fn a_subscription_passes_over_a_wait_for_the_server() {
+    let events = TransferEvents::channel(8);
+    let subscription = FfiTransferSubscription::with_clock(&events, stepping_clock());
+    events.emit(|| TransferEvent::ServerWaiting {
+        blob: Some(BLOB.into()),
+        status: 507,
+        code: None,
+        wait_ms: 1,
+    });
+    events.emit(|| sent(4));
+
+    let Some(FfiTransferFeedItem::Event { stamped }) = subscription.next().await else {
+        panic!("expected an event");
+    };
+    assert!(matches!(
+        stamped.event,
+        FfiTransferEvent::ChunkSent { offset: 4, .. }
+    ));
+}
+
 /// Only events published after the subscription opened reach it.
 #[tokio::test]
 async fn a_subscription_sees_nothing_published_before_it_opened() {
@@ -306,7 +328,7 @@ fn every_event_maps_field_for_field() {
         ),
     ];
     for (event, expected) in cases {
-        assert_eq!(FfiTransferEvent::from(event), expected);
+        assert_eq!(FfiTransferEvent::of(event), Some(expected));
     }
     assert_eq!(
         FfiRetryReason::from(RetryReason::TransportReset { wait_ms: 1 }),

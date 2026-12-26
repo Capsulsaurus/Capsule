@@ -84,11 +84,23 @@ fn a_record_is_classified_alike_and_a_window_is_never_the_authors_fault() {
         refused(&KEY, b"garbage", AddressCheck::NotChecked),
         Some(Unreadable::Corrupt)
     );
-    let over = vec![0; crate::crypto::encryption::MAX_BLOB_LEN + 1];
+    let mut over = seal_blob(&KEY, 1, b"a sidecar").unwrap();
+    over.resize(crate::crypto::encryption::MAX_BLOB_LEN + 1, 0);
     assert_eq!(
         refused(&KEY, &over, AddressCheck::Matches),
         Some(Unreadable::BadStructure)
     );
+    // What this build does not know is not the author's mistake, however long it is: the version,
+    // the kind, and the suite are read before the length is judged.
+    for at in [4, 5, 6] {
+        let mut newer = over.clone();
+        newer[at] = 9;
+        assert_eq!(
+            refused(&KEY, &newer, AddressCheck::Matches),
+            Some(Unreadable::Unsupported),
+            "byte {at}"
+        );
+    }
     assert_eq!(
         Unreadable::of_blob(&CryptoError::NonceReuse, AddressCheck::Matches),
         None

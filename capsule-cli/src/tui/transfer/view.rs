@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::{Cell, ChunkState, Direction, Phase, RetryNote, Transfer, TransferBoard};
+use crate::server_wait;
 
 /// Rows of grid cells per transfer.
 pub const GRID_ROWS: u16 = 2;
@@ -159,11 +160,21 @@ fn status(transfer: &Transfer, now_ms: u64) -> Line<'static> {
             "  {progress}  {}/s  ",
             bytes(transfer.throughput(now_ms))
         )),
-        phase(transfer),
+        phase(transfer, now_ms),
     ])
 }
 
-fn phase(transfer: &Transfer) -> Span<'static> {
+fn phase(transfer: &Transfer, now_ms: u64) -> Span<'static> {
+    if let Some(wait) = transfer.waiting_at(now_ms) {
+        let left = (wait.until_ms - now_ms).div_ceil(1000);
+        let reason = server_wait::reason(wait.status, wait.code.as_deref());
+        return format!(
+            "waiting for the server, {}:{:02} left. {reason}",
+            left / 60,
+            left % 60
+        )
+        .fg(Color::Yellow);
+    }
     match transfer.phase {
         Phase::Active => match transfer.active.map(|a| a.state) {
             Some(ChunkState::InFlight) => match transfer.direction {
