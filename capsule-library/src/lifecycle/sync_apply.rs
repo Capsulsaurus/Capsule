@@ -1229,8 +1229,8 @@ pub enum Adoption {
     /// the asset stays unheld until its earlier records are fetched and handed to
     /// [`Workspace::adopt_remote_history`]. Nothing was written.
     MissingHistory,
-    /// A record that needs the plaintext original — the `create` of an unheld asset, or one
-    /// that replaces a held original — applied without it. Nothing was written; adopt it
+    /// A record that needs the plaintext original — one of an unheld asset, or one that replaces a
+    /// held original — applied without it. Nothing was written; adopt it
     /// through [`Workspace::adopt_remote_original`].
     NeedsOriginal,
     /// A record of a held asset that replaced records this device made and no other accepted.
@@ -1344,12 +1344,53 @@ impl Workspace {
     /// # Errors
     ///
     /// As [`adopt_remote_original`](Self::adopt_remote_original).
-    #[tracing::instrument(skip_all, fields(album_id = %entry.album_id, records = history.len(), plaintext = %plaintext.display()))]
     pub fn adopt_remote_history(
         &mut self,
         entry: RemoteHead<'_>,
         history: &[Vec<u8>],
         plaintext: &Path,
+    ) -> Result<(SyncApplyOutcome, Option<Adoption>)> {
+        self.adopt_history(entry, history, Some(plaintext))
+    }
+
+    /// [`adopt_remote_history`](Self::adopt_remote_history) before anything of the original is
+    /// fetched. A record that needs an original this library does not have answers
+    /// [`Adoption::NeedsOriginal`], with nothing written, once every other check has passed. Fetch
+    /// the original then and adopt it through that verb.
+    ///
+    /// # Errors
+    ///
+    /// As [`adopt_remote_head`](Self::adopt_remote_head).
+    pub fn adopt_remote_history_head(
+        &mut self,
+        entry: RemoteHead<'_>,
+        history: &[Vec<u8>],
+    ) -> Result<(SyncApplyOutcome, Option<Adoption>)> {
+        self.adopt_history(entry, history, None)
+    }
+
+    /// The head to verify a fetched entry against ([`RemoteHead::local_chain_head`]), where
+    /// `history`, the records before `record`, decides it: the last of them, for an asset this
+    /// workspace does not hold, and for one it holds when `record` follows that one. `None` where the
+    /// chain held here decides it, and for a `create`.
+    #[must_use]
+    pub fn head_of_history(
+        &self,
+        record: &ProvenanceRecord,
+        history: &[Vec<u8>],
+    ) -> Option<Hash32> {
+        let last = hash_bytes(history.last()?);
+        let core = &record.manifest.core;
+        let held = self.assets.contains_key(&core.file_id);
+        (!held || core.kept_prior() == Some(last)).then_some(last)
+    }
+
+    #[tracing::instrument(skip_all, fields(album_id = %entry.album_id, records = history.len(), with_original = plaintext.is_some()))]
+    fn adopt_history(
+        &mut self,
+        entry: RemoteHead<'_>,
+        history: &[Vec<u8>],
+        plaintext: Option<&Path>,
     ) -> Result<(SyncApplyOutcome, Option<Adoption>)> {
         let decoded = ProvenanceRecord::decode(entry.manifest_cbor);
         // Kept as they are, whatever the history says: `adopt_remote` answers that.
@@ -1357,7 +1398,7 @@ impl Workspace {
             .as_ref()
             .is_ok_and(|record| self.keeps_newer_files(&record.manifest.core.file_id));
         if history.is_empty() || kept {
-            return self.adopt_remote(entry, Some(plaintext));
+            return self.adopt_remote(entry, plaintext);
         }
         // An asset held here already has a chain, so the entry is adopted onto it as
         // `adopt_remote_original` adopts it, against the caller's `local_chain_head`. A history
@@ -1371,7 +1412,7 @@ impl Workspace {
                 records = history.len(),
                 "sync-adopt: the asset is held already; adopting the entry onto the held chain"
             );
-            return match self.adopt_remote(entry, Some(plaintext))? {
+            return match self.adopt_remote(entry, plaintext)? {
                 (SyncApplyOutcome::Applied(facts), Some(Adoption::Diverged)) => {
                     self.adopt_remote_gap(entry, facts, record, history)
                 }
@@ -1469,6 +1510,12 @@ impl Workspace {
         if let Some(refused) = too_deep(&sidecar, depth) {
             return Ok((refused, None));
         }
+        // Another entry of the photo may hold the same original already.
+        let sibling = self.entry_original(&sidecar.hash);
+        let Some(plaintext) = plaintext.or(sibling.as_deref()) else {
+            tracing::debug!(asset_id = %facts.asset_id, "sync-adopt: a fetched history needs its original");
+            return Ok((outcome, Some(Adoption::NeedsOriginal)));
+        };
         let records = records.len();
         let adoption = self.hold_adopted(chain, facts, sidecar, entry.metadata_blob, plaintext)?;
         self.settle_adopted(&facts.asset_id)?;

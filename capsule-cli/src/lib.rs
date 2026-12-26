@@ -104,6 +104,7 @@ pub mod show;
 mod stack;
 pub mod stage_log;
 pub mod status;
+pub mod syncapply;
 pub mod syncstore;
 pub mod syncverify;
 pub mod tui;
@@ -2946,8 +2947,9 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                 println!("{}", warning.yellow());
             }
             print_unverified(&summary.unverified, library.is_some());
+            let applied = print_applied(summary.library.as_deref());
             if !summary.resynced && summary.held.is_empty() {
-                return Ok(());
+                return applied;
             }
             if summary.resynced {
                 println!(
@@ -2970,7 +2972,7 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                 }
             }
             if let Some(ws) = &workspace {
-                return reannounce_workspace(ws, dry_run, false).await;
+                return reannounce_workspace(ws, dry_run, false).await.and(applied);
             }
             println!(
                 "{}",
@@ -2982,6 +2984,24 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
         }
         Err(error) => Err(sync_run_error(&error)),
     }
+}
+
+/// Say what a sync brought into the library, and fail when it left out something it should have
+/// brought in.
+fn print_applied(library: Option<&syncapply::LibrarySync>) -> Result<()> {
+    let Some(library) = library else {
+        return Ok(());
+    };
+    let (lines, waiting) = library.lines();
+    for line in lines.iter().chain(&waiting) {
+        println!("{line}");
+    }
+    for line in library.failures() {
+        eprintln!("{}", line.red());
+    }
+    library.failed_run_reason().map_or(Ok(()), |reason| {
+        Err(eyre::Report::new(Failure::partial(reason)))
+    })
 }
 
 /// `capsule sync forget`: drop one held entry the feed served and nothing can settle.
@@ -3003,6 +3023,9 @@ async fn sync_forget(asset: &str, entry: Option<&str>, json: bool) -> Result<()>
             )
             .yellow()
         );
+        if let Some(opened) = forgotten.opened() {
+            println!("{}", opened.yellow());
+        }
     }
     Ok(())
 }

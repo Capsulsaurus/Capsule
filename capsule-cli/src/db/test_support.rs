@@ -3,8 +3,12 @@
 
 use std::path::Path;
 
+use capsule_sdk::sync::SyncPage;
+
 use super::{DbError, LocalDb};
-use crate::syncstore::{SyncedAssetRow, query_synced_assets};
+use crate::syncstore::{
+    Landing, SyncStoreError, SyncedAssetRow, persist_page, query_synced_assets,
+};
 
 /// A fresh, migrated handle on the database file at `path`: what a restarted process opens.
 pub(crate) async fn open(path: &Path) -> LocalDb {
@@ -24,6 +28,11 @@ pub(crate) async fn synced_rows(db: &LocalDb) -> Vec<SyncedAssetRow> {
     db.call(|conn| query_synced_assets(conn, "SELECT * FROM synced_assets", []))
         .await
         .expect("reads synced_assets")
+}
+
+/// Land `page` with every entry of it verified.
+pub(crate) async fn land_page(db: &LocalDb, page: &SyncPage) -> Result<usize, SyncStoreError> {
+    persist_page(db, page, &vec![Landing::default(); page.entries.len()]).await
 }
 
 /// A `peering_tombstones` row, as stored.

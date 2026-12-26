@@ -102,10 +102,11 @@ impl Workspace {
         &self.newer
     }
 
-    /// Refuse edits to `assets` too. A caller names here what the sync feed holds from a newer
-    /// version: this library has the state before it, and an edit of that would fork the asset.
+    /// Refuse edits to `assets` too, and to no others than those whose files here a newer version
+    /// wrote. A caller names here all that the sync feed holds from a newer version, each time that
+    /// changes: this library has the state before it, and an edit of that would fork the asset.
     pub fn hold_newer(&mut self, assets: impl IntoIterator<Item = Uuid>) {
-        self.newer.extend(assets);
+        self.newer = self.newer_files.iter().copied().chain(assets).collect();
     }
 
     /// Refuse to edit or purge an asset a newer version wrote.

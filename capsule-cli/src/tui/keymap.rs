@@ -168,14 +168,14 @@ pub const BINDINGS: &[Binding] = &[
         KeyCode::Char('s'),
         "s",
         "Sync now",
-        Action::Sync(SyncAction::Run { from_start: false }),
+        Action::Sync(SyncAction::Edit { from_start: false }),
     ),
     on(
         Screen::Sync,
         KeyCode::Char('f'),
         "f",
         "Sync from the start",
-        Action::Sync(SyncAction::Run { from_start: true }),
+        Action::Sync(SyncAction::Edit { from_start: true }),
     ),
     // ── Restore ──────────────────────────────────────────────────────────
     on(

@@ -3937,6 +3937,52 @@ async fn verified_head(
         .map(|head| head.record)
 }
 
+/// #1806: every entry of a photo on one page is judged by itself and in its order, in a resync too.
+/// The one before a newer version's is applied and that one is held, and of two that cannot be
+/// judged both are held. The run names the photo once.
+#[tokio::test]
+async fn the_entries_of_one_photo_on_a_page_are_judged_one_by_one() {
+    for resync in [false, true] {
+        let scratch = Scratch::new();
+        let (mut ws, asset) = trash_library(&scratch);
+        let path = scratch.0.join("sync.sqlite");
+        let db = crate::db::test_support::open(&path).await;
+        land_head(&db, &ws, &asset).await;
+        for tag in ["one", "two", "three", "four"] {
+            ws.tag_add(&asset, tag).expect("tagged");
+        }
+        let epoch = u64::from(resync);
+        if resync {
+            syncstore::begin_resync(&db, epoch).await.expect("begins");
+        }
+        let (newer, _) = from_a_later_protocol(listed(&ws, &asset, 4));
+        let page = vec![
+            at_seq(newer, 5),
+            at_seq(listed(&ws, &asset, 1), 6),
+            at_seq(listed(&ws, &asset, 2), 7),
+            // Its history is not served, and nothing on the page says what it follows.
+            at_seq(listed(&ws, &asset, 4), 8),
+        ];
+        let (remote, session) = feed_in_epoch(epoch, page).await;
+        let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+            .await
+            .expect("the sync");
+
+        let records = ws.asset(&asset).expect("held").chain.records();
+        let head = verified_head(&db, &asset).await;
+        assert_eq!(head, Some(records[2].record_hash()), "resync: {resync}");
+        assert_eq!(summary.applied, 2, "{summary:?}");
+        let reasons: Vec<_> = summary
+            .unverified
+            .iter()
+            .map(|held| held.reason.as_str())
+            .collect();
+        assert_eq!(reasons, ["newer_version", "history_gone"], "{summary:?}");
+        assert_eq!(syncstore::newer_held(&path), [asset]);
+        assert_eq!(summary.held.len(), usize::from(resync), "{summary:?}");
+    }
+}
+
 /// D8: an entry served while a newer version's is held, and no library is open to judge it, is
 /// judged by the next sync that has one. The newer version's stays held beside it.
 #[tokio::test]
@@ -4220,8 +4266,11 @@ async fn a_wait_for_a_key_ends_when_the_entry_is_held_for_another_reason() {
             reason,
             detail: String::new(),
         };
-        let held = HashMap::from([(page.entries[0].asset_id.clone(), hold)]);
-        syncstore::persist_page(&db, &page, &HashSet::new(), &held)
+        let landing = Landing {
+            kept: false,
+            hold: Some(hold),
+        };
+        syncstore::persist_page(&db, &page, &[landing])
             .await
             .expect("kept");
         let kept = syncstore::unverified(&db).await.expect("reads");

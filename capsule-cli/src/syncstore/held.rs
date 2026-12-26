@@ -18,7 +18,8 @@
 //! | A resync begins | stays, with no position until it is served again | the same | the same |
 //! | A sync judges it: it verifies | becomes the head | cannot | becomes the head |
 //! | A sync judges it: a key, an admission or the library is missing | stays, waiting for that | cannot | the same |
-//! | A sync judges it: its history cannot be had | stays, or is dropped if `passed` | cannot | the same |
+//! | A sync judges it: the server says its history is gone | stays, or is dropped if `passed` | cannot | the same |
+//! | A sync judges it: its history cannot be had now | stays | cannot | the same |
 //! | A sync judges it: refused | refused, or dropped if `passed` | cannot | the same |
 //! | The app is updated | judged by the next sync | judged by the next sync, `newer` still set | the same |
 //! | The user names it to [`forget`] | dropped | dropped | dropped |
@@ -40,6 +41,7 @@ use super::{
     LocalDb, SyncStoreError, SyncedAssetRow, decode_id, encode_id, kind_label, prior_of,
     retention_of, verified_heads, wrapped_key_of,
 };
+use crate::peering_state::feed_asset_uuid;
 use crate::syncverify::{Claim, Hold, HoldState};
 
 /// An entry kept because it is not settled, as stored.
@@ -255,15 +257,35 @@ pub(crate) fn newer_held(path: &std::path::Path) -> Vec<uuid::Uuid> {
         return Vec::new();
     }
     match read() {
-        Ok(ids) => ids
-            .iter()
-            .filter_map(|id| String::from_utf8(decode_id(id).ok()?).ok()?.parse().ok())
-            .collect(),
+        Ok(ids) => asset_uuids(&ids),
         Err(error) => {
             tracing::warn!(%error, "sync: which assets a newer version wrote is unknown");
             Vec::new()
         }
     }
+}
+
+/// The same of the open store `db`, for a library that is open while a sync changes what is held.
+///
+/// # Errors
+///
+/// [`SyncStoreError::Db`] when the store cannot be read.
+pub(crate) async fn newer_assets(db: &LocalDb) -> Result<Vec<uuid::Uuid>, SyncStoreError> {
+    let ids: Vec<String> = db
+        .call(|conn| {
+            conn.prepare("SELECT DISTINCT asset_id FROM synced_held WHERE newer = 1")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await?;
+    Ok(asset_uuids(&ids))
+}
+
+/// The assets the stored `ids` name, without one that is no UUID: no library holds that.
+fn asset_uuids(ids: &[String]) -> Vec<uuid::Uuid> {
+    ids.iter()
+        .filter_map(|id| feed_asset_uuid(&decode_id(id).ok()?))
+        .collect()
 }
 
 /// An entry to judge again.
@@ -428,6 +450,24 @@ pub struct Forgotten {
     pub detail: String,
     /// How many entries of the asset are still held.
     pub left: usize,
+    /// Whether a newer version of Capsule was taken to have made it.
+    pub newer_version: bool,
+    /// How many of those still held a newer version made. While there is one the asset is neither
+    /// edited nor purged.
+    pub newer_left: usize,
+}
+
+impl Forgotten {
+    /// What to tell the user when nothing the sync holds keeps the asset closed any more.
+    #[must_use]
+    pub fn opened(&self) -> Option<String> {
+        (self.newer_version && self.newer_left == 0).then(|| {
+            "This photo can be edited, deleted and purged again, unless the library itself holds \
+             files of it from a newer version. An edit made now does not include what the dropped \
+             entry said."
+                .to_owned()
+        })
+    }
 }
 
 /// Why no held entry was dropped.
@@ -474,28 +514,42 @@ pub async fn forget(
     asset: &str,
     entry: Option<&str>,
 ) -> Result<Forgotten, ForgetError> {
-    let rows: Vec<(String, Vec<u8>, String, String)> = db
+    let rows: Vec<(String, Vec<u8>, String, String, bool)> = db
         .call(|conn| {
             conn.prepare(
-                "SELECT asset_id, record, reason, detail FROM synced_held ORDER BY sync_seq, rowid",
+                "SELECT asset_id, record, reason, detail, newer FROM synced_held \
+                 ORDER BY sync_seq, rowid",
             )?
             .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
             })?
             .collect()
         })
         .await
         .map_err(SyncStoreError::from)?;
     let mut held = Vec::new();
-    for (id, record, reason, detail) in rows {
+    for (id, record, reason, detail, newer) in rows {
         if String::from_utf8_lossy(&decode_id(&id)?) == asset {
-            held.push((hash_bytes(&record).to_hex(), id, record, reason, detail));
+            held.push((
+                hash_bytes(&record).to_hex(),
+                id,
+                record,
+                reason,
+                detail,
+                newer,
+            ));
         }
     }
     let named = || {
         let named: Vec<String> = held
             .iter()
-            .map(|(hash, _, _, reason, _)| format!("{hash} ({reason})"))
+            .map(|(hash, _, _, reason, ..)| format!("{hash} ({reason})"))
             .collect();
         named.join(", ")
     };
@@ -518,16 +572,19 @@ pub async fn forget(
         }
     };
     let left = held.len() - 1;
-    let (entry, id, record, reason, detail) = held.swap_remove(at);
+    let (entry, id, record, reason, detail, newer_version) = held.swap_remove(at);
+    let newer_left = held.iter().filter(|(.., newer)| *newer).count();
     db.call(move |conn| delete(conn, &id, &record))
         .await
         .map_err(SyncStoreError::from)?;
-    tracing::info!(%asset, %entry, %reason, %detail, "sync: a held entry was dropped by the user");
+    tracing::info!(%asset, %entry, %reason, %detail, newer_left, "sync: a held entry was dropped by the user");
     Ok(Forgotten {
         asset: asset.to_owned(),
         entry,
         reason,
         detail,
         left,
+        newer_version,
+        newer_left,
     })
 }

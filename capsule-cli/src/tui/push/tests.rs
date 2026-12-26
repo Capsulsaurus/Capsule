@@ -714,6 +714,10 @@ fn a_push_to_a_library_an_import_is_writing_is_refused_and_says_why() {
 
 #[test]
 fn a_retry_to_a_library_an_import_is_writing_is_refused() {
+    let importing = [Writer {
+        what: "An import into",
+        library: Path::new("/photos/lib"),
+    }];
     let mut retry = PushScreen::default();
     retry.update(PushAction::Edit);
     submit(&mut retry, "/photos/lib", "pw");
@@ -724,13 +728,13 @@ fn a_retry_to_a_library_an_import_is_writing_is_refused() {
     retry.update(PushAction::Retry);
     retry.form.set(LIBRARY, "/photos/lib");
     retry.form.set(PASSPHRASE, "pw");
-    let effects = retry.on_form_key_guarded(FormKey::Submit, Some(Path::new("/photos/lib")));
+    let effects = retry.on_form_key_guarded(FormKey::Submit, &importing);
     assert!(effects.is_empty());
     assert_eq!(retry.running_library(), None);
 
     // Another library is not in the way.
     retry.form.set(LIBRARY, "/other");
-    let effects = retry.on_form_key_guarded(FormKey::Submit, Some(Path::new("/photos/lib")));
+    let effects = retry.on_form_key_guarded(FormKey::Submit, &importing);
     assert!(!effects.is_empty());
     assert_eq!(retry.running_library(), Some(Path::new("/other")));
 }

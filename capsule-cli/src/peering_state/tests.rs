@@ -2,14 +2,12 @@
 //! is refused rather than read as empty, a lost floor is detected, a delete stays restorable, and
 //! a purge's tombstone outlives the process.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use capsule_sdk::sync::{BlobManifest, ChangeKind, FeedEntry, SyncCursor, SyncPage};
 
 use super::*;
-use crate::db::test_support::{exec, open, tombstone_row, tombstone_rows};
-use crate::syncstore::persist_page;
+use crate::db::test_support::{exec, land_page, open, tombstone_row, tombstone_rows};
 
 /// A migrated SQLite file, removed when dropped.
 struct TempDb(PathBuf);
@@ -395,25 +393,21 @@ async fn a_deleted_then_restored_asset_is_never_a_tombstone() {
     let raw = Uuid::from_u128(5);
     let text = Uuid::from_u128(6);
     let text_id = text.hyphenated().to_string();
-    persist_page(
+    land_page(
         &db,
         &page(vec![
             entry(ChangeKind::Created, raw.as_bytes(), 1),
             entry(ChangeKind::Created, text_id.as_bytes(), 2),
         ]),
-        &std::collections::HashSet::new(),
-        &HashMap::new(),
     )
     .await
     .expect("lands");
-    persist_page(
+    land_page(
         &db,
         &page(vec![
             entry(ChangeKind::Deleted, raw.as_bytes(), 3),
             entry(ChangeKind::Deleted, text_id.as_bytes(), 4),
         ]),
-        &std::collections::HashSet::new(),
-        &HashMap::new(),
     )
     .await
     .expect("lands the deletes");
@@ -422,14 +416,12 @@ async fn a_deleted_then_restored_asset_is_never_a_tombstone() {
         "an asset in trash is still restorable, so it is not a tombstone"
     );
     // The trash-restore, which the feed carries as an update.
-    persist_page(
+    land_page(
         &db,
         &page(vec![
             entry(ChangeKind::Updated, raw.as_bytes(), 5),
             entry(ChangeKind::Updated, text_id.as_bytes(), 6),
         ]),
-        &std::collections::HashSet::new(),
-        &HashMap::new(),
     )
     .await
     .expect("lands the restores");
@@ -453,27 +445,23 @@ async fn a_purged_asset_stays_tombstoned_after_a_restart() {
     let by_text_id = by_text.hyphenated().to_string();
     {
         let db = file.connect().await;
-        persist_page(
+        land_page(
             &db,
             &page(vec![
                 entry(ChangeKind::Created, purged.as_bytes(), 1),
                 entry(ChangeKind::Created, by_text_id.as_bytes(), 2),
                 entry(ChangeKind::Created, b"not-a-uuid", 3),
             ]),
-            &std::collections::HashSet::new(),
-            &HashMap::new(),
         )
         .await
         .expect("lands");
-        persist_page(
+        land_page(
             &db,
             &page(vec![
                 entry(ChangeKind::Deleted, purged.as_bytes(), 4),
                 entry(ChangeKind::Deleted, by_text_id.as_bytes(), 5),
                 entry(ChangeKind::Deleted, b"not-a-uuid", 6),
             ]),
-            &std::collections::HashSet::new(),
-            &HashMap::new(),
         )
         .await
         .expect("lands the deletes");
@@ -505,11 +493,9 @@ async fn a_purged_asset_the_sync_store_holds_live_is_not_returned() {
     record_purged(&db, &[asset], Timestamp::UNIX_EPOCH)
         .await
         .expect("purges");
-    persist_page(
+    land_page(
         &db,
         &page(vec![entry(ChangeKind::Updated, asset.as_bytes(), 1)]),
-        &std::collections::HashSet::new(),
-        &HashMap::new(),
     )
     .await
     .expect("lands");

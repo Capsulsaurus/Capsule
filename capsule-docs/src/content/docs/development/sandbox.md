@@ -326,7 +326,7 @@ whoever changes the sandbox does. The rest are unit tests, which CI runs.
 ## Gaps
 
 - Two scenarios of the table are refused as not run. The week offline waits for
-  [#1775](https://github.com/Capsulsaurus/Capsule/issues/1775), and the shared album for
+  its play, [#1869](https://github.com/Capsulsaurus/Capsule/issues/1869), and the shared album for
   [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), which waits for
   [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786). Both are of
   [#1559](https://github.com/Capsulsaurus/Capsule/issues/1559).

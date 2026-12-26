@@ -198,11 +198,15 @@ impl Report for reannounce::ReannounceSummary {
     }
 }
 
-/// What was held back for another run is told by `held` and `unverified`, and `capsule status`
-/// raises what needs a person.
+/// What was held back for another run is told by `held`, `unverified` and what waits in `library`,
+/// and `capsule status` raises what needs a person.
 impl Report for crate::SyncReport {
     fn shortfall(&self) -> Option<Failure> {
-        self.reannounce.as_ref().and_then(Report::shortfall)
+        let library = self.sync.library.as_deref();
+        library
+            .and_then(crate::syncapply::LibrarySync::failed_run_reason)
+            .map(Failure::partial)
+            .or_else(|| self.reannounce.as_ref().and_then(Report::shortfall))
     }
 }
 

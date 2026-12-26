@@ -62,6 +62,39 @@ fn a_reannounce_the_server_refused_in_part_is_partial() {
     assert_eq!(status(&sync), 8);
 }
 
+/// An asset that waits for another device is no failure of the sync. One that failed is.
+#[test]
+fn a_sync_that_could_not_bring_an_asset_in_is_partial() {
+    let left_out = || crate::syncapply::NotApplied {
+        asset: "asset".to_owned(),
+        reason: "fetch",
+        code: None,
+        detail: "503".to_owned(),
+    };
+    let sync = |library| crate::SyncReport {
+        sync: remote::SyncSummary {
+            library: Some(Box::new(library)),
+            ..Default::default()
+        },
+        reannounce: None,
+    };
+    assert_eq!(
+        status(&sync(crate::syncapply::LibrarySync {
+            applied: 1,
+            waiting: vec![left_out()],
+            ..Default::default()
+        })),
+        0
+    );
+    assert_eq!(
+        status(&sync(crate::syncapply::LibrarySync {
+            failed: vec![left_out()],
+            ..Default::default()
+        })),
+        8
+    );
+}
+
 #[test]
 fn a_repair_that_could_not_read_an_original_is_partial() {
     let mut summary = repair::RepairSummary::default();

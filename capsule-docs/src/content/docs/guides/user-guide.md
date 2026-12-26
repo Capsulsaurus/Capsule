@@ -218,15 +218,25 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
 
 ## Sync another machine
 
-- `capsule sync --library <path>` pulls the library's change feed from the server and verifies each
-  entry's signatures; `capsule list` shows what verified and says how many entries did not. Without
-  `--library` nothing can be verified, so new entries wait for a sync that has it.
+- `capsule sync --library <path>` brings a library up to date with your other devices. It verifies the
+  signatures of every change, then takes in the photos you added, edited, deleted or restored elsewhere, and
+  downloads the originals this library does not have. The first sync of a new machine downloads all of them.
+  `--dry-run` shows what the server has and writes nothing.
+- A photo that the other device has not finished uploading waits, and a later sync brings it in. When
+  something could not be fetched, the sync says which photos and exits with 8. Run it again to go on.
+- If you edited the same photo on both machines, both edits are kept. The sync says when to run
+  `capsule push`, so that the other machine gets them too.
+- `capsule list` shows what verified and says how many entries did not. Without `--library` nothing can be
+  verified, so new entries wait for a sync that has it.
 - `capsule sync forget <asset>` drops an entry that waits and that nothing can verify, such as one
   that claims to be from a version of Capsule that does not exist. What verified stays. Update
-  Capsule and sync first: an entry from a real newer version is worth keeping.
+  Capsule and sync first: an entry from a real newer version is worth keeping. While one is held, the
+  photo cannot be edited or purged here. Once you drop the last one it can, unless the library itself
+  holds files of the photo from a newer version, and an edit you then make does not include what the
+  dropped entry said.
 - `capsule device add --library <path>` on a machine you use, and `capsule device join <code> --library <new path>` on
   the new one, make the new machine a device of your account. Sign in on both first. Both show the same twelve digits:
-  compare them on the two screens before you confirm. Then `capsule sync` fills the new library.
+  compare them on the two screens before you confirm. Then `capsule sync --library <new path>` fills the new library.
 - `capsule device list` shows your devices, and `capsule device remove <id>` removes one you gave away or that broke.
   It does not lock out somebody who took or copied a device: see `capsule auth rotate-keys` below.
 - `capsule auth recover` brings the account onto a new machine from the recovery secret, when you have no other device.

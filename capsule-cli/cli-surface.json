@@ -7339,7 +7339,7 @@
           "takes_value": false
         },
         {
-          "help": "The library that verifies what the server sends. Without it nothing can be verified, so new entries are kept and not listed. When the server has rebuilt this library's index, the sync also runs `capsule sync reannounce` with it",
+          "help": "The library to bring up to date. Its keys verify what the server sends. It then takes in what your other devices added, edited, deleted and restored, and downloads the originals it lacks. Without it nothing can be verified, so new entries are kept and not listed. When the server has rebuilt this library's index, the sync also runs `capsule sync reannounce` with it",
           "id": "library",
           "long": "library",
           "positional": false,
@@ -7360,7 +7360,7 @@
           "takes_value": false
         },
         {
-          "help": "Print the run as one JSON document on stdout: how many changes were applied across how many albums and pages, which assets did not verify and why, whether the server had rebuilt the index, and the re-announce report when `--library` ran one",
+          "help": "Print the run as one JSON document on stdout: how many changes were applied across how many albums and pages, which assets did not verify and why, what was brought into the library and what waits or failed, whether the server had rebuilt the index, and the re-announce report when `--library` ran one",
           "id": "json",
           "long": "json",
           "positional": false,
@@ -7372,7 +7372,7 @@
       "name": "sync",
       "subcommands": [
         {
-          "about": "Drop an entry of the feed that is held because nothing can verify it, such as one that claims to be from a newer version of Capsule and that no version reads. Local only: what verified is never dropped, and an entry the server serves again is held again",
+          "about": "Drop an entry of the feed that is held because nothing can verify it, such as one that claims to be from a newer version of Capsule and that no version reads. Local only: what verified is never dropped, and an entry the server serves again is held again. While an entry from a newer version is held, its photo cannot be edited or purged here. Dropping the last one allows both again, unless the library itself holds files of the photo from a newer version",
           "args": [
             {
               "help": "The asset the entry is of, as `capsule sync` and `capsule list` print it",
@@ -7398,7 +7398,7 @@
               ]
             },
             {
-              "help": "Print the dropped entry as one JSON document on stdout: its asset, hash, reason and detail, and how many entries of the asset are still held",
+              "help": "Print the dropped entry as one JSON document on stdout: its asset, hash, reason and detail, how many entries of the asset are still held, and how many of those a newer version made",
               "id": "json",
               "long": "json",
               "positional": false,

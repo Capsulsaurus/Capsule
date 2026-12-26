@@ -4,11 +4,14 @@ expression: draw(&on_sync())
 ---
 Capsule · Sync · Signed in
 ┌Sync──────────────────────────────────────────────────────────────────────────┐
-│Bring the albums and assets the server lists into this device's local store.  │
+│Bring what your other devices changed into a library, originals included.     │
+│                                                                              │
+│  Library                                                                     │
+│  Library passphrase                                                          │
 │                                                                              │
 │Not synced yet in this session.                                               │
 │                                                                              │
-│Scriptable: `capsule sync --json` (add `--force` to start over).              │
+│Scriptable: `capsule sync --library PATH --json` (`--force` to start over).   │
 │                                                                              │
 │                                                                              │
 │                                                                              │

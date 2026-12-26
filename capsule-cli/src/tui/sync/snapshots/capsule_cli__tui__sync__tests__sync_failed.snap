@@ -4,12 +4,15 @@ expression: draw(&state)
 ---
 Capsule · Sync · Signed in
 ┌Sync──────────────────────────────────────────────────────────────────────────┐
-│Bring the albums and assets the server lists into this device's local store.  │
+│Bring what your other devices changed into a library, originals included.     │
+│                                                                              │
+│  Library                                                                     │
+│  Library passphrase                                                          │
 │                                                                              │
 │The sync did not finish.                                                      │
 │Not authenticated. Run 'capsule auth login' first.                            │
 │                                                                              │
-│Scriptable: `capsule sync --json` (add `--force` to start over).              │
+│Scriptable: `capsule sync --library PATH --json` (`--force` to start over).   │
 │                                                                              │
 │                                                                              │
 │                                                                              │

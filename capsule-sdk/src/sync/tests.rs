@@ -636,6 +636,58 @@ async fn a_record_the_server_refuses_stops_the_walk_at_its_link() {
     }
 }
 
+/// `404` and `410` are the server's word that a record is gone. A refusal that may pass, such as a
+/// membership that is not there now, is not, and neither is a chain that does not decode.
+#[test]
+fn only_a_missing_record_is_gone() {
+    use crate::fetch::FetchError;
+
+    let fetch = |source| HistoryError::Fetch {
+        hash: "a record".to_owned(),
+        source,
+    };
+    assert!(fetch(FetchError::Gone).is_gone());
+    for passing in [
+        FetchError::AuthorizationChanged { code: None },
+        FetchError::Transient("the connection dropped".to_owned()),
+        FetchError::PendingUpload,
+    ] {
+        assert!(!fetch(passing).is_gone());
+    }
+    assert!(!HistoryError::Unbound.is_gone());
+}
+
+/// A record of a newer version is not a damaged one: it is named with what of it is newer, whether
+/// it is the head or a record on the way.
+#[tokio::test]
+async fn a_newer_versions_record_is_not_a_damaged_one() {
+    use capsule_core::crypto::provenance::{NewerVersion, ProvenanceRecord};
+
+    let (_lib, chain) = real_chain();
+    let mut newer = chain[1].clone();
+    // The record's own version is a small integer, and its manifest's, under the same key, is text.
+    let key = b"\x67version";
+    let at = (0..newer.len() - key.len())
+        .find(|at| newer[*at..].starts_with(key) && newer[at + key.len()] < 0x18)
+        .expect("the record names its version");
+    newer[at + key.len()] = 0x17;
+    let address = capsule_core::crypto::hash::hash_bytes(&newer);
+
+    match fetch_history(&fetcher(), &Blobs::new([]), &newer).await {
+        Err(HistoryError::Newer { hash, newer }) => {
+            assert_eq!((hash.as_str(), newer), ("head", NewerVersion::Record(0x17)));
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut head = ProvenanceRecord::decode(&chain[2]).unwrap();
+    head.manifest.core.prior_provenance_hash = Some(address);
+    let head = capsule_core::cbor::to_canonical_vec(&head).unwrap();
+    match fetch_history(&fetcher(), &Blobs::new([newer]), &head).await {
+        Err(HistoryError::Newer { hash, .. }) => assert_eq!(hash, address.to_hex()),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Bytes that are not the record a link names are refused by the fetch's content check, and a
 /// head that is not a record is refused before anything is fetched.
 #[tokio::test]

@@ -28,7 +28,7 @@ use super::push::{PushAction, PushEffect, PushProgress, PushRequest, is_custody_
 use super::restore::{RestoreAction, RestoreEffect, RestoreRequest};
 use super::share::{CreateLinkRequest, IssuedLink, ShareAction, ShareEffect};
 use super::state::{Action, Effect, SessionSummary};
-use super::sync::{SyncAction, SyncEffect};
+use super::sync::{SyncAction, SyncEffect, SyncRequest};
 use crate::import_report::ImportReport;
 use crate::printable;
 use crate::remote::{self, PushSummary, RemoteConfig, SyncSummary};
@@ -125,9 +125,12 @@ pub trait Ports: Send + Sync + 'static {
         async {}
     }
 
-    /// Drain the sync feed into the local store, as `capsule sync [--force]` does.
-    fn sync(&self, from_start: bool) -> impl Future<Output = Result<SyncSummary, String>> + Send {
-        let _ = from_start;
+    /// Bring what the server lists into a library, as `capsule sync --library PATH [--force]` does.
+    fn sync(
+        &self,
+        request: SyncRequest,
+    ) -> impl Future<Output = Result<SyncSummary, String>> + Send {
+        let _ = request;
         async { Err(NOT_OFFERED.to_owned()) }
     }
 
@@ -286,8 +289,8 @@ pub async fn perform<P: Ports>(ports: &P, effect: Effect) -> Action {
         Effect::Auth(AuthEffect::CheckPasswordSignIn) => Action::Auth(
             AuthAction::PasswordSignInChecked(ports.password_sign_in_disabled().await),
         ),
-        Effect::Sync(SyncEffect::Run { from_start }) => {
-            Action::Sync(SyncAction::Finished(ports.sync(from_start).await))
+        Effect::Sync(SyncEffect::Run(request)) => {
+            Action::Sync(SyncAction::Finished(ports.sync(request).await))
         }
         Effect::Restore(RestoreEffect::Run(request)) => {
             Action::Restore(RestoreAction::Finished(ports.restore(request).await))
@@ -863,9 +866,12 @@ impl Ports for LocalPorts {
         self.provider.cancel(attempt);
     }
 
-    async fn sync(&self, from_start: bool) -> Result<SyncSummary, String> {
+    async fn sync(&self, request: SyncRequest) -> Result<SyncSummary, String> {
         let (remote, store) = (self.remote.clone(), self.store()?);
         off_loop(move || async move {
+            let mut workspace =
+                crate::open_workspace_with(&request.library, request.passphrase.expose())
+                    .map_err(|e| e.to_string())?;
             let db = crate::db::init_sqlite()
                 .await
                 .map_err(|e| format!("could not open the local store: {e}"))?;
@@ -873,10 +879,10 @@ impl Ports for LocalPorts {
                 &remote,
                 &store,
                 &db,
-                None,
+                Some(&mut workspace),
                 remote::DEFAULT_SYNC_PAGE_SIZE,
                 false,
-                from_start,
+                request.from_start,
             )
             .await
             .map_err(|error| remote_reason(&error))

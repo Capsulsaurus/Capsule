@@ -19,7 +19,7 @@ use capsule_core::crypto::provenance::{
 use capsule_core::crypto::verify_asset::{PendingReason, RejectReason};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
-use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
+use capsule_sdk::sync::{ChangeKind, FeedEntry, HistoryError, fetch_history};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -95,6 +95,19 @@ impl Hold {
         Self::pending(Self::NEWER, newer.to_string())
     }
 
+    /// The hold of an entry whose chain could not be walked back. A record of a newer version on
+    /// the way makes it that version's, and a damaged one refuses it.
+    pub(crate) fn unwalked(error: &HistoryError) -> Self {
+        match error {
+            HistoryError::Newer { newer, .. } => Self::newer_version(*newer),
+            HistoryError::Malformed { .. } => {
+                Self::quarantined("malformed_manifest", error.to_string())
+            }
+            _ if error.is_gone() => Self::pending(Self::HISTORY_GONE, error.to_string()),
+            _ => Self::pending(Self::HISTORY_UNAVAILABLE, error.to_string()),
+        }
+    }
+
     /// The reason of an entry a newer version of Capsule made.
     pub(crate) const NEWER: &'static str = "newer_version";
 
@@ -137,6 +150,7 @@ impl Hold {
             Self::NO_LIBRARY,
             Self::NO_RECORD,
             Self::HISTORY_UNAVAILABLE,
+            Self::HISTORY_GONE,
             Self::LIBRARY_UNREADABLE,
         ]
         .contains(&self.reason)
@@ -151,15 +165,20 @@ impl Hold {
     }
 
     /// Whether the entry gives way to a later one of its asset that verified: it was refused, or
-    /// the server has nothing left to show that it follows that one.
+    /// the server said that it has nothing left to show that it follows that one. A history that
+    /// could not be had for any other reason may be there at the next sync, so it gives way to
+    /// nothing.
     pub(crate) fn gives_way(&self) -> bool {
         self.state == HoldState::Quarantined
-            || [Self::NO_RECORD, Self::HISTORY_UNAVAILABLE].contains(&self.reason)
+            || [Self::NO_RECORD, Self::HISTORY_GONE].contains(&self.reason)
     }
 
     const NO_LIBRARY: &'static str = "library_not_open";
     const NO_RECORD: &'static str = "no_record";
+    /// The earlier records could not be had, and nothing says that they never will be.
     pub(crate) const HISTORY_UNAVAILABLE: &'static str = "history_unavailable";
+    /// The server said that it no longer has an earlier record.
+    pub(crate) const HISTORY_GONE: &'static str = "history_gone";
     const LIBRARY_UNREADABLE: &'static str = "library_unreadable";
 
     /// The reason of [`server_behind`](Self::server_behind).
@@ -291,7 +310,7 @@ impl Judge<'_> {
         }
         let mut records = fetch_history(self.fetcher, self.chains, &claim.record)
             .await
-            .map_err(|error| Hold::pending(Hold::HISTORY_UNAVAILABLE, error.to_string()))?;
+            .map_err(|error| Hold::unwalked(&error))?;
         records.push(claim.record.clone());
         after_verified(records, verified)
     }
