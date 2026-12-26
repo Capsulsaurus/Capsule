@@ -59,7 +59,8 @@ struct SeenRecord {
     /// The recovery key it names, once this device held the escrow itself and not its status alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovery: Option<RecoveryAnchor>,
-    /// The recovery key the directory named when this was written.
+    /// The recovery key the directory named when this device remembered an escrow as its own. Left
+    /// out for one it only saw or stored again from its copy, since that may be an old one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     named: Option<RecoveryAnchor>,
 }
@@ -178,7 +179,7 @@ impl Workspace {
     /// A signature does not say that an escrow is the newest. So one this device knows to be old is
     /// refused. One the identity key alone signed may be older than the key the directory names, so
     /// over a named key it is taken in two cases only: it follows an escrow this device held under
-    /// that very key, or it is the one this device last held and the directory has not moved since.
+    /// that very key, or this device made and stored it itself and the directory has not moved since.
     ///
     /// # Errors
     ///
@@ -272,9 +273,7 @@ impl Workspace {
         };
         // A device remembers what it stored before it names its key. It may stop between the two, and
         // the key named then is still the one that escrow replaced.
-        let own = seen.escrow == SeenEscrow::of(escrow)
-            && seen.recovery.is_some()
-            && seen.named.as_ref() == Some(named);
+        let own = seen.escrow == SeenEscrow::of(escrow) && seen.named.as_ref() == Some(named);
         let follows = own || seen.recovery.as_ref() == Some(named);
         tracing::debug!(
             seen_generation = seen.escrow.generation,
@@ -358,18 +357,34 @@ impl Workspace {
         if change == EscrowChange::Unchanged && (known || recovery.is_none()) {
             return Ok(());
         }
-        self.write_seen_escrow(escrow.clone(), recovery)
+        self.write_seen_escrow(&SeenRecord {
+            escrow: escrow.clone(),
+            recovery,
+            named: None,
+        })
     }
 
     /// Remember an escrow the server took from this device, whatever its generation: after a loss
     /// the slot may go on below what it once held.
     ///
+    /// The key the directory names is remembered with a new one, whose own key is named next. One
+    /// that this device's [copy](Self::recovery_copy) already held is stored again and not new, and
+    /// the directory may name the key that replaced it.
+    ///
     /// # Errors
     ///
-    /// [`LifecycleError::Io`] when it cannot be written.
+    /// Those of [`recovery_copy`](Self::recovery_copy), and [`LifecycleError::Io`] when it cannot be
+    /// written.
     pub fn remember_own_escrow(&self, escrow: &RootEscrow) -> Result<()> {
-        let recovery = escrow.write.as_ref().map(|write| write.recovery.clone());
-        self.write_seen_escrow(SeenEscrow::of(escrow), recovery)
+        let again = self
+            .recovery_copy()?
+            .is_some_and(|copy| copy.root == *escrow);
+        let named = self.directory.core.recovery.as_ref();
+        self.write_seen_escrow(&SeenRecord {
+            escrow: SeenEscrow::of(escrow),
+            recovery: escrow.write.as_ref().map(|write| write.recovery.clone()),
+            named: named.filter(|_| !again).map(|held| held.anchor.clone()),
+        })
     }
 
     /// Take `escrow`, which is in force at a generation below one this device saw, for a new
@@ -420,18 +435,8 @@ impl Workspace {
         Ok(next_generation(at.unwrap_or(0), seen.max(copied)))
     }
 
-    fn write_seen_escrow(
-        &self,
-        escrow: SeenEscrow,
-        recovery: Option<RecoveryAnchor>,
-    ) -> Result<()> {
-        let named = self.directory.core.recovery.as_ref();
-        let record = SeenRecord {
-            escrow,
-            recovery,
-            named: named.map(|held| held.anchor.clone()),
-        };
-        let bytes = cbor::to_canonical_vec(&record)
+    fn write_seen_escrow(&self, record: &SeenRecord) -> Result<()> {
+        let bytes = cbor::to_canonical_vec(record)
             .map_err(|error| LifecycleError::Cbor(error.to_string()))?;
         write_durable(&self.seen_escrow_path(), &bytes)
             .map_err(|error| LifecycleError::Io(error.to_string()))

@@ -272,6 +272,34 @@ fn a_record_without_a_recovery_key_vouches_for_none() {
     assert!(ws.adopt_recovery_key(&second, None).unwrap().is_some());
 }
 
+/// The device saw the first escrow in a status, has a copy of it, and took a directory that names
+/// the key of the third. Whatever then writes the record again, the first is still the replaced one.
+#[test]
+fn a_record_written_after_the_directory_moved_does_not_vouch_for_an_old_escrow() {
+    let dir = TempDir::new().unwrap();
+    let mut ws = fast_workspace(dir.path());
+    let first = ws.sign_root_escrow(OLD, FAST_PARAMS, 1, None).unwrap();
+    ws.adopt_recovery_key(&first, None).unwrap();
+    let seen = SeenEscrow::of(&first);
+    ws.remember_escrow(&seen).unwrap();
+    ws.keep_recovery_copy(&first, Vec::new()).unwrap();
+    let third = ws.sign_root_escrow(NEW, FAST_PARAMS, 3, None).unwrap();
+    name_elsewhere(&mut ws, &third);
+    refuses(&mut ws, &first);
+
+    // A look at the status adds the key that the record lacks.
+    ws.remember_escrow(&seen).unwrap();
+    assert_eq!(
+        ws.seen_record().unwrap().unwrap().recovery.as_ref(),
+        Some(anchor(&first))
+    );
+    refuses(&mut ws, &first);
+
+    // A server that says it lost the backup is given the copy again.
+    ws.remember_own_escrow(&first).unwrap();
+    refuses(&mut ws, &first);
+}
+
 /// The person who types the secret of the backup says which one is in force.
 #[test]
 fn a_typed_secret_vouches_for_its_own_escrow() {
