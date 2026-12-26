@@ -126,8 +126,10 @@ opens a link itself does not rest on it (:rule[design/share-links#L1]): the comm
 A4. The server's clock is right, and is the only clock that decides anything
 ([](/design/filesystem/server/#server-clock)). _If it fails:_ a clock ahead purges trash before its retention ends, which
 is irreparable. A clock behind keeps sessions, links and counters alive too long. A clock
-behind what the server recorded is refused at boot (:rule[design/filesystem/operations#CK3]). A clock ahead is not detected
-(:rule[design/threat-model/risks#R9]).
+behind what the server recorded is refused at boot (:rule[design/filesystem/operations#CK3]). A retention purge
+refuses a clock that jumped since the last applied purge of the same boot (:rule[design/filesystem/operations#CK6]). A
+clock that was ahead before the first purge of a boot, or that no purge ever compares, is not detected
+(:rule[design/filesystem/operations#CK7], :rule[design/threat-model/risks#R9]).
 
 A5. A completed `fsync` is durable on the server's storage ([](/design/transfer/#assumptions)). _If it fails:_ receipts can
 name bytes that never reached the disk. The deep verify and the scrub find it afterwards.
@@ -266,4 +268,6 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 
 ## Gaps
 
-- A server clock that is ahead is not detected: :rule[design/threat-model/risks#R9].
+- A server clock that is ahead is detected only by a purge, and only when it jumped since the last applied purge of the
+  same boot. A jump before the first purge of a boot, or on a server that runs no purge, is not detected:
+  :rule[design/threat-model/risks#R9].
