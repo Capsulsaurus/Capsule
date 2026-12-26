@@ -11,7 +11,9 @@
 //!   stands, and a removal there finds what it removes and nothing else.
 //! - **Registers** go under a stamp whose device is the link. A value that still has it was never
 //!   changed on the entry, and follows the source. For one that was changed, `taken` says which of
-//!   the source's values the entry has had.
+//!   the source's values the entry has had. A rating keeps no log to find the user's own in, so one
+//!   the source raises above it goes under a device of its own ([`raised`]): it no longer follows
+//!   the source, and two histories that part can still tell it from what the user wrote.
 //!
 //! Everything taken is a function of the two states, so devices that take it apart write the same.
 //!
@@ -51,6 +53,12 @@ open_record!(CopiedFrom { required link, required taken, });
 #[must_use]
 pub fn link(source: &Uuid, entry: &Uuid) -> Uuid {
     Uuid::new_v5(source, entry.as_bytes())
+}
+
+/// The device in the stamp of a rating the source raised above the user's own on the entry. It says
+/// no more than the link, which the entry holds.
+pub(super) fn raised(link: &Uuid) -> Uuid {
+    Uuid::new_v5(link, b"raised rating")
 }
 
 /// What ids and hashes are derived under, which `entry` does not say: a rating is one of six
@@ -119,7 +127,8 @@ impl SidecarV1 {
     /// result is unsigned. An entry that was not made from `source` takes nothing.
     ///
     /// A value nobody changed on this entry follows the source. One that was changed here stays,
-    /// and the source's goes to its log; of two ratings, which have none, the higher stands.
+    /// and the source's goes to its log. Of two ratings, which have none, the higher stands, and is
+    /// the entry's own from then on: no later one of the source takes it down again.
     pub fn take_from(&mut self, source: &Self, depth: u64) -> bool {
         if !self.is_copy_of(&source.uuid) {
             return false;
@@ -196,8 +205,9 @@ impl<T: Clone + PartialOrd + Serialize + OpenValue> Register<T> for LwwLatest<T>
     }
 
     fn offer(&mut self, value: T, _: u64, depth: u64, (link, ts): (Uuid, &str)) {
+        // Under the link it would follow the source, down past what the user wrote too.
         if self.get().is_none_or(|own| value > *own) {
-            self.set(value, Stamp::new(depth, ts, link));
+            self.set(value, Stamp::new(depth, ts, raised(&link)));
         }
     }
 }

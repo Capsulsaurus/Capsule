@@ -342,6 +342,7 @@ fn execute_candidate(
                         asset_id: receipt.asset_id,
                         derivatives: receipt.derivatives,
                         deferred_formats: receipt.deferred_formats,
+                        left_out: receipt.left_out,
                     },
                 ));
             }

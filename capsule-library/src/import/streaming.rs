@@ -24,6 +24,7 @@
 use std::path::PathBuf;
 
 use capsule_core::domain::{ImportMode, MemberRole};
+use capsule_core::exif::LeftOut;
 use capsule_core::import::scan::ImportCandidate;
 use uuid::Uuid;
 
@@ -125,6 +126,9 @@ pub struct StreamedOutcome {
     pub source_path: PathBuf,
     /// What became of it.
     pub state: StreamedState,
+    /// For an imported file, what its embedded caption, keywords and rating have and the sidecar
+    /// does not.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// What became of one file in the streaming window.
@@ -394,6 +398,7 @@ fn skipped(
             asset_id: None,
             source_path,
             state: StreamedState::Skipped,
+            left_out: Vec::new(),
         })
 }
 
@@ -462,6 +467,7 @@ where
                     asset_id: None,
                     source_path: path.clone(),
                     state: StreamedState::ImportFailed(e.to_string()),
+                    left_out: Vec::new(),
                 });
                 continue;
             }
@@ -480,6 +486,7 @@ where
                 asset_id: Some(imported.asset_id),
                 source_path: path.clone(),
                 state: StreamedState::UploadHalted,
+                left_out: imported.left_out,
             });
             halted = Some(halt.into());
             break;
@@ -492,6 +499,7 @@ where
             asset_id: Some(imported.asset_id),
             source_path: path.clone(),
             state,
+            left_out: imported.left_out,
         });
     }
 

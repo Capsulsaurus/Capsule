@@ -9,12 +9,13 @@
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::entry::{CopiedFrom, raised};
 use super::region::write_regions_again;
 use super::sidecar_v1::SidecarV1;
 use super::signed_doc::merge_unknown;
 use super::{Regions, merge_regions};
 use crate::cbor::OpenValue;
-use crate::metadata::crdt::{Lww, LwwLatest, Stamp};
+use crate::metadata::crdt::{Lww, LwwLatest, Stamp, Stamped};
 
 /// Where the merging device's history left the accepted one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +79,51 @@ impl Fork {
             accepted.set(write.value, again);
         }
     }
+
+    /// As [`join_latest`](Self::join_latest), for the rating of an entry that follows another. Each
+    /// side gives what it took from that one (`theirs` and `own`).
+    ///
+    /// Where a rating that one side took meets one that was written or raised on the other, neither
+    /// is the later one: as in [`SidecarV1::take_from`] the higher stands, and is the entry's own.
+    /// Only a side that had taken everything the other did settled its rating knowing the source's,
+    /// and that one stands also when it is lower.
+    fn join_rating(
+        &self,
+        accepted: &mut LwwLatest<u8>,
+        mine: &LwwLatest<u8>,
+        theirs: &CopiedFrom,
+        own: &CopiedFrom,
+    ) {
+        let (link, raised) = (theirs.link, raised(&theirs.link));
+        let after = |register: &LwwLatest<u8>| {
+            let write = register.current.clone();
+            write.filter(|write| write.depth > self.shared)
+        };
+        let follows = |write: &Stamped<u8>| write.by == link;
+        let from_source = |write: &Stamped<u8>| follows(write) || write.by == raised;
+        let (a, b) = match (after(accepted), after(mine)) {
+            (Some(a), Some(b))
+                if (from_source(&a) || from_source(&b)) && !(follows(&a) && follows(&b)) =>
+            {
+                (a, b)
+            }
+            _ => return self.join_latest(accepted, mine),
+        };
+        let a_knew = !follows(&a) && from_source(&b) && own.taken.is_subset(&theirs.taken);
+        let b_knew = !follows(&b) && from_source(&a) && theirs.taken.is_subset(&own.taken);
+        let mine_stands = if a_knew == b_knew {
+            // Of two alike, the one that does not follow the source.
+            (b.value, !follows(&b)) > (a.value, !follows(&a))
+        } else {
+            b_knew
+        };
+        accepted.unknown.merge(&mine.unknown);
+        let stands = if mine_stands { b } else { a };
+        if mine_stands || follows(&stands) {
+            let by = if follows(&stands) { raised } else { stands.by };
+            accepted.set(stands.value, Stamp::new(self.next(), stands.ts, by));
+        }
+    }
 }
 
 impl SidecarV1 {
@@ -96,7 +142,12 @@ impl SidecarV1 {
             &mine.capture_timestamp_user,
         );
         fork.join(&mut out.caption, &mine.caption);
-        fork.join_latest(&mut out.rating, &mine.rating);
+        match (&self.copied_from, &mine.copied_from) {
+            (Some(theirs), Some(own)) if theirs.link == own.link => {
+                fork.join_rating(&mut out.rating, &mine.rating, theirs, own);
+            }
+            _ => fork.join_latest(&mut out.rating, &mine.rating),
+        }
         fork.join(&mut out.stack_membership, &mine.stack_membership);
         fork.join(&mut out.cull, &mine.cull);
         fork.join(&mut out.hidden, &mine.hidden);

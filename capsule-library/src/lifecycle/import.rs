@@ -44,7 +44,7 @@ use super::{
 };
 use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
-use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
+use crate::exif::{ExifExtract, LeftOut, ResolvedCapture, extract_exif, resolve_timezone};
 use crate::import::archive::SourceFile;
 use crate::import::{ImportStage, StageEvent, StageObserver};
 use crate::library::paths::provisional_dir;
@@ -1126,20 +1126,28 @@ impl Workspace {
                 .and_then(|name| clean_file_name(&name.to_string_lossy())),
         };
 
-        // Exporter-authoritative registers: the description, favorite flag, and album
-        // membership the file bytes never carried. Each is stamped `(now, device_id)` exactly as
-        // the `stack_membership` register is, so a later edit on any device converges under the
-        // same LWW rule; each album title gets its own `add_id` so it stays individually
-        // removable. Nothing folded ⇒ every register stays at its default, and the sidecar
-        // encodes byte-identically to a plain filesystem import's.
+        // The caption, rating and labels: the exporter's where it has one, because the user typed
+        // it there, else what another program wrote in the file (metadata doc, Embedded Text).
+        // Labels of both are kept. Each register is stamped `(now, device_id)` exactly as the
+        // `stack_membership` register is, so a later edit on any device converges under the same
+        // LWW rule; each label gets its own `add_id` so it stays individually removable. With
+        // none of them every register stays at its default, which is wire-absent.
         let device_id = self.account.device.device_id;
         let stamp = Stamp::new(1, now_rfc3339(), device_id);
+        let embedded = &exif.embedded;
+        let mut left_out = embedded.left_out.clone();
         let mut caption = Lww::new();
-        if let Some(text) = enrichment.and_then(|e| e.caption.as_deref()) {
-            caption.set(text.to_string(), stamp.clone());
+        if let Some(text) = enrichment.and_then(|e| e.caption.as_ref()) {
+            left_out.retain(|what| !matches!(what, LeftOut::Caption | LeftOut::CaptionEnd));
+            caption.set(text.clone(), stamp.clone());
+        } else if let Some(text) = &embedded.caption {
+            caption.set(text.clone(), stamp.clone());
         }
         let mut rating = LwwLatest::new();
         if let Some(stars) = enrichment.and_then(|e| e.rating) {
+            left_out.retain(|what| *what != LeftOut::Rating);
+            rating.set(stars, stamp.clone());
+        } else if let Some(stars) = embedded.rating {
             rating.set(stars, stamp.clone());
         }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
@@ -1161,6 +1169,17 @@ impl Workspace {
                 ),
             }
         }
+        let labelled = tags_user.value();
+        for keyword in embedded.keywords.iter().filter(|k| !labelled.contains(*k)) {
+            tags_user.add(keyword.clone(), self.counter.issue());
+        }
+        if !left_out.is_empty() {
+            tracing::info!(
+                asset_id = %asset_id,
+                ?left_out,
+                "import: not all the text embedded in the file was taken; the original keeps it"
+            );
+        }
         // Logged for *every* import, enriched or not: which side each contested field came from
         // is what makes a surprising capture time or location explainable after the fact. User
         // content stays out — sizes and counts are what a decision has to be reconstructed from,
@@ -1172,9 +1191,9 @@ impl Workspace {
             capture_time = %capture.time,
             capture_tz = capture.tz.as_ref().map(|tz| tz.source.as_str()),
             gps_source = ?gps.as_ref().map(|g| g.source),
-            caption_bytes = enrichment.and_then(|e| e.caption.as_ref()).map_or(0, String::len),
-            rating = ?enrichment.and_then(|e| e.rating),
-            tags = enrichment.map_or(0, |e| e.tags.len()),
+            caption_bytes = caption.get().map_or(0, String::len),
+            rating = ?rating.get(),
+            tags = tags_user.value().len(),
             "import: sidecar metadata resolved"
         );
 
@@ -1445,6 +1464,7 @@ impl Workspace {
             asset_id,
             derivatives: derivative_status,
             deferred_formats: deferred_formats as u32,
+            left_out,
         })
     }
 
@@ -1482,9 +1502,10 @@ impl Workspace {
         // next run is to release. An entry whose import never commits leaves the list then.
         let asset_id = Uuid::now_v7();
         self.list_streamed(&asset_id)?;
-        self.import_asset_as(asset_id, album_id, src, &opts)?;
+        let imported = self.import_asset_as(asset_id, album_id, src, &opts)?;
         Ok(StreamedImport {
             asset_id,
+            left_out: imported.left_out,
             move_source: move_source.then(|| src.to_path_buf()),
         })
     }

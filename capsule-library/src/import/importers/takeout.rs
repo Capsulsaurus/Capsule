@@ -27,12 +27,15 @@
 //!   parts are walked first, and [`layout`] says which places on disk are parts of one export, so
 //!   the pair is reunited and every layout gives one plan. A record that fits a photo only by
 //!   guessing is reported and not used.
+//! - **A part that is there twice.** A copy with all the bytes of the first is reported and not
+//!   imported.
 //!
 //! [Takeout]: https://docs/design/import/pipeline/#third-party-importers
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use capsule_core::crypto::hash::{Hash32, hash_reader};
 use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
 use capsule_core::import::group;
 use capsule_core::import::scan::{ImportCandidate, ScanNote};
@@ -43,7 +46,7 @@ use walkdir::WalkDir;
 
 use self::layout::{FolderOf, Held, Holds, Layout, PartName, missing_part, same_content};
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
-use crate::import::archive::{self, SourceStat};
+use crate::import::archive::{self, SourceFile, SourceStat};
 use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
@@ -235,7 +238,7 @@ fn fold(
         taken_time_source,
         gps,
         gps_source,
-        // Exporter-authoritative constructs (never carried in the file bytes).
+        // Exporter-authoritative constructs (they come before the file's own).
         description: sidecar.and_then(TakeoutSidecar::description),
         favorite: sidecar.is_some_and(|s| s.favorited),
         albums,
@@ -717,10 +720,54 @@ impl ExportWalk {
 
         let copy_of = self.copies();
         let mut pairs = self.pair_sidecars(&copy_of);
-        let mut entries = self.build_entries(&copy_of, &mut pairs);
+        let again = self.same_bytes(&copy_of);
+        let mut entries = self.build_entries(&copy_of, &again, &mut pairs);
         entries.sort_by(|a, b| a.primary_path().cmp(b.primary_path()));
-        let notes = self.sidecar_notes(&pairs);
+        let mut notes = self.sidecar_notes(&pairs);
+        notes.extend(again.iter().map(|(copy, of)| {
+            let (path, of) = (&self.media[*copy].path, &self.media[*of].path);
+            tracing::info!(
+                path = %path.display(),
+                of = %of.display(),
+                "takeout import: left out a second copy of a file"
+            );
+            (path.clone(), ScanNote::CopyOf(of.clone()))
+        }));
+        notes.sort_by(|a, b| a.0.cmp(&b.0));
         ExtractedImport { entries, notes }
+    }
+
+    /// Each copy whose bytes are all those of an earlier file it is a copy of, with that file. The
+    /// planner asks the library only, which holds neither of them yet, so both would be imported.
+    /// One that differs in any byte, or that cannot be read, is a photo of its own.
+    fn same_bytes(&self, copy_of: &[Option<usize>]) -> BTreeMap<usize, usize> {
+        let digest = |i: usize| {
+            let read = SourceFile::open(&self.media[i].path).and_then(hash_reader);
+            read.inspect_err(|error| {
+                tracing::warn!(
+                    path = %self.media[i].path.display(),
+                    %error,
+                    "takeout import: a copy could not be compared, and is kept"
+                );
+            })
+            .ok()
+        };
+        // By the first of the copies: the digests met, and the file that has each.
+        let mut kept: BTreeMap<usize, Vec<(Hash32, usize)>> = BTreeMap::new();
+        let mut again = BTreeMap::new();
+        for (copy, first) in copy_of.iter().enumerate() {
+            let Some(first) = *first else { continue };
+            let kept = kept
+                .entry(first)
+                .or_insert_with(|| digest(first).map(|of| (of, first)).into_iter().collect());
+            let Some(bytes) = digest(copy) else { continue };
+            if let Some((_, of)) = kept.iter().find(|(of, _)| *of == bytes) {
+                again.insert(copy, *of);
+            } else {
+                kept.push((bytes, copy));
+            }
+        }
+        again
     }
 
     /// Every file that says which roots are of one export.
@@ -764,7 +811,7 @@ impl ExportWalk {
         });
         let albums = self.stray_albums().into_iter();
         let albums = albums.map(|path| (path.to_owned(), ScanNote::AmbiguousSidecar));
-        let mut notes: Vec<(PathBuf, ScanNote)> = sidecars.chain(albums).collect();
+        let notes: Vec<(PathBuf, ScanNote)> = sidecars.chain(albums).collect();
         for (path, note) in &notes {
             tracing::warn!(
                 path = %path.display(),
@@ -772,7 +819,6 @@ impl ExportWalk {
                 "takeout import: a sidecar's metadata reaches no imported file"
             );
         }
-        notes.sort_by(|a, b| a.0.cmp(&b.0));
         notes
     }
 
@@ -967,7 +1013,13 @@ impl ExportWalk {
     }
 
     /// Group media into candidates (collapsing edited/original pairs) and fold each entry.
-    fn build_entries(&self, copy_of: &[Option<usize>], pairs: &mut Pairs) -> Vec<SourceEntry> {
+    /// The copies in `again` get none.
+    fn build_entries(
+        &self,
+        copy_of: &[Option<usize>],
+        again: &BTreeMap<usize, usize>,
+        pairs: &mut Pairs,
+    ) -> Vec<SourceEntry> {
         let mut titles: BTreeMap<FolderOf<'_>, &str> = BTreeMap::new();
         for album in &self.albums {
             let folder = self.layout.of(album.folder);
@@ -979,8 +1031,9 @@ impl ExportWalk {
         let mut entries = Vec::new();
         for (mi, m) in self.media.iter().enumerate() {
             if copy_of[mi].is_some() {
-                // The same bytes again, which the planner finds to be a duplicate.
-                entries.push(self.entry_for(mi, &[], pairs, &titles));
+                if !again.contains_key(&mi) {
+                    entries.push(self.entry_for(mi, &[], pairs, &titles));
+                }
                 continue;
             }
             let base = strip_edited_marker(&m.key.base).unwrap_or_else(|| m.key.base.clone());

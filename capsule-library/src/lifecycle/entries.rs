@@ -40,6 +40,7 @@ use uuid::Uuid;
 
 pub(super) use self::carry::went_to;
 use super::derivatives::{ExistingDerivatives, PreparedStill, StillSource, decode_still};
+use super::duplicates::{TextField, left_behind};
 use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, read_head};
 use super::{
     AssetState, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339, original_error,
@@ -64,6 +65,19 @@ pub struct AddedEntry {
     pub asset_id: Uuid,
     /// `false` when the album already had the photo, and nothing was written.
     pub created: bool,
+}
+
+/// What [`Workspace::move_to_album`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedEntry {
+    /// The photo's entry in the album.
+    pub asset_id: Uuid,
+    /// `false` when the album already had the photo.
+    pub created: bool,
+    /// Set when the album had the photo from elsewhere, so that the moved one went to the trash:
+    /// the fields in which that one says something the entry does not. They are in the trash
+    /// alone.
+    pub trashed: Option<Vec<TextField>>,
 }
 
 /// What a create over an original that is already sealed is made from.
@@ -250,22 +264,24 @@ impl Workspace {
     ///
     /// An album may have the photo from elsewhere: imported there, or added from a third album.
     /// That entry is not `asset_id`'s to change, so `asset_id` then goes to the trash as any deleted
-    /// photo does, where the user sees it with all that was written on it.
+    /// photo does, where the user sees it with all that was written on it, and the result says what
+    /// that entry does not ([`MovedEntry::trashed`]).
     ///
     /// # Errors
     ///
     /// Those of [`add_to_album`](Self::add_to_album).
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id, album_id = %album_id))]
-    pub fn move_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<AddedEntry> {
+    pub fn move_to_album(&mut self, asset_id: &Uuid, album_id: Uuid) -> Result<MovedEntry> {
         let asset = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
         let trashed = asset_is_deleted(asset);
         if asset.album_id == album_id && !trashed {
-            return Ok(AddedEntry {
+            return Ok(MovedEntry {
                 asset_id: *asset_id,
                 created: false,
+                trashed: None,
             });
         }
         // What the entry needs nothing of when the album has the photo already, the departure does.
@@ -276,6 +292,7 @@ impl Workspace {
             .get()
             .is_some_and(Option::is_some);
         let entry = self.add_to_album(asset_id, album_id)?;
+        let mut left = None;
         if !trashed {
             if stacked {
                 self.set_stack_membership(asset_id, None)?;
@@ -285,14 +302,24 @@ impl Workspace {
                 let departed = self.departed(asset_id, &entry.asset_id)?;
                 self.commit_states(vec![departed])?;
             } else {
+                let fields = left_behind(
+                    &self.assets[&entry.asset_id].sidecar,
+                    &self.assets[asset_id].sidecar,
+                );
                 tracing::info!(
+                    ?fields,
                     "the album has the photo from elsewhere; this one goes to the trash"
                 );
                 self.soft_delete(asset_id, None)?;
+                left = Some(fields);
             }
             tracing::info!(entry = %entry.asset_id, "the photo moved to another album");
         }
-        Ok(entry)
+        Ok(MovedEntry {
+            asset_id: entry.asset_id,
+            created: entry.created,
+            trashed: left,
+        })
     }
 
     /// The path of an original on this device whose bytes hash to `digest`: that of another entry

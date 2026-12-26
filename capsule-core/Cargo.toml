@@ -27,7 +27,7 @@ native = ["mls", "media"]
 # is what keeps the mobile cross-builds working — see the dependency's own comment for why WebP
 # is not among them. `capsule_core::lqip` stays unconditional and is NOT behind this feature — a
 # placeholder must not depend on which client imported the photo.
-media = ["dep:rawshift-image", "dep:flate2"]
+media = ["dep:rawshift-image", "dep:flate2", "dep:gamut-xmp", "dep:quick-xml"]
 # `media-linked-codecs` adds the one still **encoder** that links native code, and is therefore
 # **opt-in and never in `default`** (issue #437). `default` (via `native`) is what the mobile FFI
 # and every `rust-cross` target build, so keeping it out of it is what keeps those builds pure
@@ -121,6 +121,13 @@ jiff = { workspace = true }
 # EXIF reading, transitional: removed once Rawshift's metadata extraction covers capture time,
 # GPS and orientation (design/thumbnails.md, "Media Is Rawshift's").
 kamadak-exif = "0.6"
+# The caption, keywords and rating in a file's XMP packet (`exif::embedded`). Rawshift hands the
+# packet out as bytes and parses none of it; this is the parser it links itself, at the version it
+# pins, so it adds no crate. Bump the two together. `xmp-toolkit` was refused: it builds C++.
+gamut-xmp = { version = "1.0.0", optional = true }
+# The tokenizer inside `gamut-xmp`, at its version. Named only to bound a packet's nesting and
+# attributes before `gamut-xmp`, which bounds neither, parses it. Remove once it does.
+quick-xml = { version = "0.40.1", optional = true, default-features = false }
 # GPS tag values to a validated fix, and the BD-09 → GCJ-02 fold on entry (issue #986). The tags
 # are still read by kamadak-exif (later Rawshift); geocoordinates does only the conversion.
 # Also the cell grid, boxes and geodesic distance of `domain::location` (issue #987).

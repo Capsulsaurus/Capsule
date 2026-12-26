@@ -42,7 +42,10 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 
 - `capsule import <path>` copies files into the library, signs each asset's provenance and
   metadata, and generates thumbnails. `--provider takeout` imports a Google Takeout archive
-  with its sidecar metadata ([](/guides/google-photos-migration/)).
+  with its sidecar metadata ([](/guides/google-photos-migration/)). A caption, keywords and a star rating that
+  another program wrote into a JPEG, a TIFF or most RAW files become the photo's own. What could not be taken
+  is counted, and named with `--json` as `not_taken`. A file whose data of this kind (XMP) was not read, such as a
+  PNG or a HEIC, is counted apart. `.xmp` files beside a photo are not read.
 - `capsule push` uploads the library. Uploads resume where they stopped, so re-running `push` is
   always safe. After each asset, `push` asks the server to confirm it durably holds every blob and
   keeps the server's signed custody receipts in the library. A failed asset is reported and the run
@@ -99,7 +102,8 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   The photo is stored, and counted against your quota, once. Its caption, labels and rating are kept
   per album, and the people in one album do not learn of the other. `capsule album move` takes the photo out
   of the album it was in. If the other album already has that photo from elsewhere, its caption, labels and rating
-  there stay as they are, and the one you moved goes to the trash with its own. `capsule album default --set <id>` chooses where new photos go, on every device.
+  there stay as they are, and the one you moved goes to the trash with its own. The command then says so
+  (`trashed` with `--json`), and lists what the photo in the other album does not say. `capsule album default --set <id>` chooses where new photos go, on every device.
 - `capsule album create <name> --keep-deleted-days <n>` makes an album that keeps deleted photos for longer than
   30 days. It cannot be changed later.
 - `capsule album late --library ./photos` lists photos and edits that reached your account after their album

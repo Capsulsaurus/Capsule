@@ -25,6 +25,7 @@ use thiserror::Error;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
+use crate::import_report::TextLeft;
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
     RemoteError,
@@ -58,7 +59,8 @@ pub enum StreamFileStatus {
     Retained,
     /// Imported; its upload stopped and the run paused.
     UploadPaused,
-    /// The library already holds these bytes.
+    /// The library already holds these bytes, or the source has them twice; `reason` then names the
+    /// file that stands for both.
     Duplicate,
     /// It could not be read or committed.
     Failed,
@@ -77,6 +79,9 @@ pub struct StreamFileOutcome {
     pub asset_id: Option<String>,
     /// Why it was kept, paused or failed.
     pub reason: Option<String>,
+    /// What the file carries and the library did not take, named as in the report of an import
+    /// without `--stream`.
+    pub not_taken: Vec<&'static str>,
 }
 
 /// Why a run stopped before the last file. The same command goes on from there.
@@ -117,6 +122,10 @@ pub struct StreamImportReport {
     pub errors: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
+    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    pub text_not_taken: usize,
+    /// Imported files with an XMP packet that was not read, counted as without `--stream`.
+    pub xmp_not_read: usize,
     /// Set when the run paused before the last file.
     pub paused: Option<StreamPause>,
     /// One entry per source file the run reached, sorted by path.
@@ -141,6 +150,11 @@ impl StreamImportReport {
                         Some(existing_uuid.clone()),
                         None,
                     ),
+                    ImportOutcome::CopySkipped { of } => (
+                        StreamFileStatus::Duplicate,
+                        None,
+                        Some(crate::import_report::copy_of(of)),
+                    ),
                     ImportOutcome::SidecarWithoutPair { ambiguous } => (
                         StreamFileStatus::SidecarWithoutPair,
                         None,
@@ -157,6 +171,7 @@ impl StreamImportReport {
                     status,
                     asset_id,
                     reason,
+                    not_taken: Vec::new(),
                 }
             })
             .collect();
@@ -181,9 +196,11 @@ impl StreamImportReport {
                 status,
                 asset_id: o.asset_id.map(|id| id.to_string()),
                 reason,
+                not_taken: o.left_out.iter().map(|what| what.as_str()).collect(),
             })
         }));
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
         let count =
             |wanted: StreamFileStatus| outcomes.iter().filter(|o| o.status == wanted).count();
         Self {
@@ -194,6 +211,8 @@ impl StreamImportReport {
             duplicates: count(StreamFileStatus::Duplicate),
             errors: count(StreamFileStatus::Failed),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
+            text_not_taken: text.not_taken,
+            xmp_not_read: text.not_read,
             paused: run.halted.as_ref().map(StreamPause::from),
             outcomes,
             moved_duplicates: None,
@@ -246,6 +265,13 @@ pub fn summary_line(report: &StreamImportReport) -> String {
             " Of an earlier run's originals, {} released, {} still kept.",
             report.released_earlier, report.kept_earlier
         );
+    }
+    let text = TextLeft {
+        not_taken: report.text_not_taken,
+        not_read: report.xmp_not_read,
+    };
+    for sentence in text.sentences() {
+        let _ = write!(line, " {sentence}");
     }
     line
 }

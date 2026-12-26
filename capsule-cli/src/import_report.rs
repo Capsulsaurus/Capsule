@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use capsule_core::exif::LeftOut;
 use capsule_library::import::{
     ImportActionPlan, ImportExecutionSummary, ImportOutcome, PlanCounts,
 };
@@ -21,7 +22,8 @@ use serde::Serialize;
 pub enum FileImportStatus {
     /// Imported as a signed, encrypted, verifiable original.
     Imported,
-    /// The library already holds these bytes; `asset_id` names the asset that does.
+    /// The library already holds these bytes, and `asset_id` names the asset that does; or the
+    /// source has them twice, and `error` names the file that stands for both.
     Duplicate,
     /// The file could not be read or committed; `error` says why.
     Failed,
@@ -69,7 +71,10 @@ pub struct FileImportOutcome {
     pub derivatives: Option<DerivativeReport>,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
-    /// For a failed or skipped file, why.
+    /// What the file carries and the library did not take: `caption`, `caption_end`, `keyword`,
+    /// `rating` or `xmp`, once for each. The original keeps it.
+    pub not_taken: Vec<&'static str>,
+    /// For a failed or skipped file or a second copy, why.
     pub error: Option<String>,
 }
 
@@ -86,7 +91,7 @@ pub struct ImportReport {
     pub planned_bytes: u64,
     /// Files imported this run.
     pub imported: usize,
-    /// Files the library already held.
+    /// Files the library already held, or that the source held twice.
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
@@ -99,6 +104,11 @@ pub struct ImportReport {
     pub derivatives_decode_failed: usize,
     /// `(tier, format)` variants across the run this build cannot encode.
     pub formats_deferred: usize,
+    /// Imported files that carry a caption, keyword or rating that was not all taken.
+    pub text_not_taken: usize,
+    /// Imported files with an XMP packet that was refused or is in a format it is not read from.
+    /// Whether it holds a caption, keyword or rating is not known.
+    pub xmp_not_read: usize,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -121,6 +131,7 @@ impl ImportReport {
         // Plan order follows the scanner's grouping, which is not stable between runs; a
         // report that diffs cleanly between two runs over the same tree is sorted.
         outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        let text = TextLeft::of(outcomes.iter().map(|outcome| &outcome.not_taken[..]));
         Self {
             candidates,
             files,
@@ -133,6 +144,8 @@ impl ImportReport {
             derivatives_deferred: summary.deferred_derivative_count(),
             derivatives_decode_failed: summary.decode_failed_count(),
             formats_deferred: summary.deferred_format_count(),
+            text_not_taken: text.not_taken,
+            xmp_not_read: text.not_read,
             outcomes,
         }
     }
@@ -147,6 +160,11 @@ pub(crate) fn unpaired(ambiguous: bool) -> &'static str {
     }
 }
 
+/// Which file of the source a second copy is of.
+pub(crate) fn copy_of(of: &Path) -> String {
+    format!("the same bytes as {}", of.display())
+}
+
 fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
     let mut line = FileImportOutcome {
         path: path.display().to_string(),
@@ -154,6 +172,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         asset_id: None,
         derivatives: None,
         deferred_formats: 0,
+        not_taken: Vec::new(),
         error: None,
     };
     match outcome {
@@ -161,15 +180,21 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             asset_id,
             derivatives,
             deferred_formats,
+            left_out,
         } => {
             line.status = FileImportStatus::Imported;
             line.asset_id = Some(asset_id.to_string());
             line.derivatives = Some((*derivatives).into());
             line.deferred_formats = *deferred_formats;
+            line.not_taken = left_out.iter().map(|what| what.as_str()).collect();
         }
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
             line.status = FileImportStatus::Duplicate;
             line.asset_id = Some(existing_uuid.clone());
+        }
+        ImportOutcome::CopySkipped { of } => {
+            line.status = FileImportStatus::Duplicate;
+            line.error = Some(copy_of(of));
         }
         ImportOutcome::CorruptUnreadable(reason) | ImportOutcome::PermissionDenied(reason) => {
             line.status = FileImportStatus::Failed;
@@ -239,7 +264,55 @@ pub fn summary_line(report: &ImportReport) -> String {
             report.derivatives_decode_failed
         ));
     }
+    let text = TextLeft {
+        not_taken: report.text_not_taken,
+        not_read: report.xmp_not_read,
+    };
+    parts.extend(text.sentences());
     parts.join(" ")
+}
+
+/// How many files carry text of their own that did not reach the library. One can count as both.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextLeft {
+    /// With a caption, keyword or rating that was not all taken.
+    pub(crate) not_taken: usize,
+    /// With an XMP packet that was not read, so nobody knows what is in it.
+    pub(crate) not_read: usize,
+}
+
+impl TextLeft {
+    /// Count the files by what each of them has under `not_taken` in the report.
+    pub(crate) fn of<'a>(files: impl Iterator<Item = &'a [&'static str]> + Clone) -> Self {
+        let xmp = LeftOut::Xmp.as_str();
+        let having = |wanted: &dyn Fn(&str) -> bool| {
+            let having = files.clone().filter(|file| file.iter().any(|w| wanted(w)));
+            having.count()
+        };
+        Self {
+            not_taken: having(&|what| what != xmp),
+            not_read: having(&|what| what == xmp),
+        }
+    }
+
+    /// The sentences a person reads about them.
+    pub(crate) fn sentences(self) -> impl Iterator<Item = String> {
+        let not_taken = (self.not_taken > 0).then(|| {
+            format!(
+                "{} with a caption, keyword or rating that was not all taken; their originals \
+                 keep it.",
+                self.not_taken
+            )
+        });
+        let not_read = (self.not_read > 0).then(|| {
+            format!(
+                "{} with XMP metadata that was not read and may hold a caption, keywords or a \
+                 rating; their originals keep it.",
+                self.not_read
+            )
+        });
+        not_taken.into_iter().chain(not_read)
+    }
 }
 
 #[cfg(test)]
