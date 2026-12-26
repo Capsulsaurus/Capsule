@@ -4,6 +4,8 @@ use std::sync::Mutex;
 
 use capsule_core::cbor::to_canonical_vec;
 use capsule_core::crypto::primitives::{Argon2Params, PROTOCOL_VERSION};
+use capsule_core::crypto::verify_asset::PendingReason;
+use capsule_library::lifecycle::FeedCreates;
 use capsule_sdk::fetch::RangeOutcome;
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::sync::{BlobManifest, ChangeKind, FeedEntry, SyncCursor, SyncPage};
@@ -362,6 +364,113 @@ async fn a_photo_of_an_album_without_keys_waits_unfetched() {
     let synced = world.apply().await;
     assert_eq!(reasons(&synced.waiting), ["unknown_album"], "{synced:?}");
     assert!(world.server.asked().is_empty());
+}
+
+/// The other machine moved the album to a new epoch, and its key is not here yet. That is a wait
+/// and not a failure, so the sync succeeds.
+#[tokio::test]
+async fn a_photo_of_an_epoch_without_its_key_waits() {
+    let mut world = World::new().await;
+    world
+        .a
+        .rotate_epoch(world.album, &FeedCreates::default())
+        .expect("a new epoch");
+    let asset = world.import("beach.jpg");
+    world.relay(asset).await;
+    let synced = world.apply().await;
+    assert_eq!(reasons(&synced.waiting), ["keys_unavailable"], "{synced:?}");
+    assert!(synced.failed_run_reason().is_none());
+    assert!(world.b.asset(&asset).is_none());
+}
+
+/// A record that does not verify fails its photo and the run, and the others still come in.
+#[tokio::test]
+async fn a_photo_that_does_not_verify_fails_the_run_and_stops_nothing() {
+    let mut world = World::new().await;
+    let (bad, good) = (world.import("one.jpg"), world.import("two.jpg"));
+    let mut entry = world.push(bad);
+    let mut record = ProvenanceRecord::decode(&entry.manifest_cbor).expect("a record");
+    record.manifest.core.plaintext_size += 1;
+    entry.manifest_cbor = to_canonical_vec(&record).expect("encodes");
+    world
+        .server
+        .held
+        .insert(record.record_hash().to_hex(), entry.manifest_cbor.clone());
+    world.drain(vec![entry]).await;
+    world.relay(good).await;
+    let synced = world.apply().await;
+    assert_eq!(reasons(&synced.failed), ["quarantined"], "{synced:?}");
+    assert_eq!((synced.applied, synced.not_tried), (1, 0));
+    assert!(synced.failed_run_reason().is_some());
+    assert!(world.b.asset(&bad).is_none());
+    world.converged(good);
+}
+
+/// This library sealed the photo's create again at a newer epoch, so it shares no record with the
+/// server's chain. Both stay as they are, and the run fails.
+#[tokio::test]
+async fn a_photo_with_no_record_in_common_diverges() {
+    let mut world = World::new().await;
+    let asset = world.import("beach.jpg");
+    world.relay(asset).await;
+    world.apply().await;
+    world
+        .b
+        .rotate_epoch(world.album, &FeedCreates::default())
+        .expect("a new epoch");
+    world.b.reseal_create(&asset).expect("sealed again");
+    let held = world.b.asset(&asset).expect("held").chain.head();
+    world.a.set_caption(&asset, "Low tide").expect("an edit");
+    world.relay(asset).await;
+    let synced = world.apply().await;
+    assert_eq!(reasons(&synced.failed), ["diverged"], "{synced:?}");
+    assert!(synced.failed_run_reason().is_some());
+    assert_eq!(world.b.asset(&asset).expect("held").chain.head(), held);
+}
+
+/// Which answers of the library wait and which fail. The ones no sync of two live machines reaches,
+/// such as a late create of a revoked device, are judged here alone.
+#[tokio::test]
+async fn an_answer_waits_only_for_what_can_still_come() {
+    let world = World::new().await;
+    let head = SyncedHead {
+        asset: Uuid::now_v7(),
+        album: world.album,
+        record: capsule_core::crypto::hash::hash_bytes(b"a record"),
+        deleted: false,
+        original_held: true,
+        passed: false,
+    };
+    let rejected = |reason| SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(reason));
+    let answers = [
+        (
+            SyncApplyOutcome::Pending(PendingReason::AmkNotYetLocal),
+            Ok("keys_unavailable"),
+        ),
+        (
+            SyncApplyOutcome::Pending(PendingReason::NotAdmitted),
+            Ok("not_admitted"),
+        ),
+        (
+            SyncApplyOutcome::Quarantined(QuarantineReason::UnknownAlbum(head.album)),
+            Ok("keys_unavailable"),
+        ),
+        (rejected(RejectReason::WrongEpoch), Ok("keys_unavailable")),
+        (rejected(RejectReason::BadDeviceSig), Err("quarantined")),
+        (rejected(RejectReason::ForgedChain), Err("quarantined")),
+        (
+            SyncApplyOutcome::Quarantined(QuarantineReason::Purged(head.asset)),
+            Err("quarantined"),
+        ),
+    ];
+    for (answer, expected) in answers {
+        let judged = match settled(&world.b, &head, &answer, None, false) {
+            Ok(Step::Waits(reason, _)) => Ok(reason),
+            Ok(_) => panic!("{answer:?} is no success"),
+            Err(failure) => Err(failure.kind),
+        };
+        assert_eq!(judged, expected, "{answer:?}");
+    }
 }
 
 /// What a drain holds of a newer version closes the photo in the library that is open, and what it
