@@ -4,8 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::account_revocation::RevocationCore;
+use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_e2e::fixtures::synthetic_jpeg;
 
+use super::proxy::{Fault, Loss, Proxy};
 use super::*;
 
 /// Run `command` on the library at `root`, which succeeds, and give its document.
@@ -42,6 +47,7 @@ struct Ended {
     scratch: TempDir,
     server: Server,
     email: String,
+    account: uuid::Uuid,
     /// A device that joined before the end, and its library.
     listed: (Machine, PathBuf),
     secret: String,
@@ -66,6 +72,7 @@ async fn ended(name: &str) -> Ended {
         email,
         ..
     } = owner;
+    let account = workspace.user_id();
     drop(workspace);
     off_the_runtime(move || {
         let secret = set_up_recovery(&first, root.path());
@@ -93,6 +100,7 @@ async fn ended(name: &str) -> Ended {
             scratch,
             server,
             email,
+            account,
             listed: (second, library),
             secret,
             originals,
@@ -175,6 +183,47 @@ async fn the_recovery_secret_alone_takes_every_photo_out_of_an_ended_account() {
     .await;
     assert_eq!(taken, ended.originals);
     moves_in(&ended, folder).await;
+}
+
+/// The server's word is not enough to keep a library that the account does not list. Where it says
+/// that the account ended and has no certificate, or has one by a key that is not the account's, the
+/// recovery fails and leaves nothing. The same recovery stands on the owner's own certificate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_end_the_owner_did_not_sign_keeps_no_recovered_library() {
+    let ended = Box::pin(ended("ended-forged")).await;
+    let mut new = Machine::new(&ended.scratch, "new", &ended.server);
+    let proxy = Proxy::before(ended.server.base_url());
+    new.endpoint = proxy.url();
+    new.sign_in(&ended.email).await;
+    let core = RevocationCore {
+        user_id: ended.account,
+        revoked_at: "2026-12-26T00:00:00Z".to_owned(),
+    };
+    let another = core.sign(&HybridSigningKey::from_seed64(&[7; 64]));
+    let another = capsule_core::cbor::to_canonical_vec(&another).expect("it encodes");
+    let another = serde_json::json!({ "certificate": BASE64.encode(another) }).to_string();
+    let secret = ended.secret.clone();
+    off_the_runtime(move || {
+        let library = new.home.join("library");
+        let command = ["auth", "recover", "--recovery-secret-stdin"];
+        let args = with_library(&command, &library);
+        let answers = format!("{secret}\n{PASS}");
+        for loss in [Loss::Refused, Loss::Forged(another.leak())] {
+            proxy.play(Some(Fault {
+                method: "GET",
+                starts: "/.well-known/capsule/account-revocations/",
+                ends: "",
+                loss,
+            }));
+            new.refuses(&args, &answers, "The owner ended this account");
+            assert_eq!(proxy.struck(), 1, "{loss:?}");
+            assert!(!library.exists(), "{loss:?}: a library is left");
+        }
+        proxy.play(None);
+        let recovered = recover(&new, &library, &secret);
+        assert_eq!(recovered["account_ended"], true, "{recovered}");
+    })
+    .await;
 }
 
 /// A device the account listed takes the deleted photo back out of the trash, and exports everything.
