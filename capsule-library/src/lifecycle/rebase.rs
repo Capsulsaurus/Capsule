@@ -375,4 +375,4 @@ fn last_trashing(records: &[ProvenanceRecord]) -> Option<(Action, Option<Deletio
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

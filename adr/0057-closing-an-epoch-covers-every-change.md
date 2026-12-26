@@ -38,13 +38,15 @@ the digest the epoch was closed with. It asks nobody for it.
 ## Consequences
 
 - An album closed before this has a set of creates alone. The set still matches its digest, so the album opens. The
-  edits made under that epoch are late now. A live device's are admitted without a question, and those of a device
-  revoked since wait for the user. There is no second rule for old closings: nothing signed tells the two kinds apart,
+  edits made under that epoch are late now. A live device's are admitted without a question at the next sync, push or
+  rotation, and those of a device revoked since wait for the user. There is no second rule for old closings: nothing signed tells the two kinds apart,
   so a removed writer could claim the old one.
 - The library that holds such an edit keeps it and shows it. A backup made by a live device restores it, still late.
 - A set grows with each edit and not only with each photo. An escrow has room for about 5 000 records, and leaves out
   the oldest sets first. A device recovered without a set accepts what it cannot judge until it has rebuilt the set.
-- Some sets cannot be rebuilt: a purged photo's records are gone, and so are those a checkpoint replaced. An epoch
+- Some sets cannot be rebuilt: a purged photo's records are gone, and so are those a checkpoint replaced. So are records
+  that were unsent when their epoch closed and that their author signed again: the closing names them, and nobody holds
+  them any more. An epoch
   closed before this, over creates alone, is not rebuilt either once its photos were edited. The sync names how many
   epochs that is, and their records go on being accepted.
 - Derivatives stay outside a closing. A removed writer that works with the server can put another thumbnail beside a

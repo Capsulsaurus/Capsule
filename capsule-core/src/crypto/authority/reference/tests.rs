@@ -191,6 +191,43 @@ fn a_ledger_carries_what_each_epoch_admitted() {
     assert_eq!(judge(&closed_otherwise, 4), None);
 }
 
+/// The late records of the open epoch count against the budget before any closed epoch's set. They
+/// are kept whole or not at all, and when they alone take more they cost no closed epoch its set.
+#[test]
+fn trimming_counts_the_open_epochs_late_records_first() {
+    let (album, admin, w1, w2) = setup();
+    let record = |n: u8| (Uuid::from_u128(n.into()), Hash32::from_bytes([n; 32]));
+    let trimmed = |open: std::ops::Range<u8>, budget: &dyn Fn(usize, usize) -> usize| {
+        let mut auth = ReferenceAuthority::new(album, admin.verifying_key());
+        for epoch in 1..=3 {
+            let key = if epoch % 2 == 0 { &w2 } else { &w1 };
+            auth.attest_epoch(&admin, AmkVersion(epoch), &key.verifying_key(), true);
+            if epoch < 3 {
+                auth.record_admitted([record(u8::try_from(epoch).unwrap())]);
+            }
+        }
+        auth.record_admitted(open.map(record));
+        let mut ledger = auth.to_ledger();
+        assert_eq!(
+            ledger.records[&1].encoded_len(),
+            ledger.records[&2].encoded_len()
+        );
+        let budget = budget(ledger.open.encoded_len(), ledger.records[&1].encoded_len());
+        ledger.trim_records(budget);
+        let epochs: Vec<u32> = ledger.records.keys().copied().collect();
+        (ledger.open.len(), epochs)
+    };
+    let all = trimmed(10..13, &|open, set| open + 2 * set);
+    assert_eq!(all, (3, vec![1, 2]));
+    let oldest_out = trimmed(10..13, &|open, set| open + 2 * set - 1);
+    assert_eq!(oldest_out, (3, vec![2]), "the open records count first");
+    let only_open = trimmed(10..13, &|open, _| open);
+    assert_eq!(only_open, (3, vec![]));
+    // What three late records take is room for both closed sets.
+    let open_out = trimmed(10..13, &|open, _| open - 1);
+    assert_eq!(open_out, (0, vec![1, 2]), "dropped whole");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 

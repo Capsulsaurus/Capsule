@@ -24,6 +24,9 @@ impl Workspace {
     /// ledger has the root this device already trusts. An older one, one that disagrees and one that
     /// does not open leave the album as it is.
     ///
+    /// Either way, the late records of the account's own that this library holds are admitted: a
+    /// push and a sync both come through here.
+    ///
     /// # Errors
     ///
     /// [`LifecycleError::AlbumStore`](super::LifecycleError::AlbumStore) when the keystore cannot be
@@ -59,14 +62,11 @@ impl Workspace {
             store.upsert(newer);
             taken.push(*album_id);
         }
-        if taken.is_empty() {
-            return Ok(taken);
+        if !taken.is_empty() {
+            store.save(&self.root, &self.account)?;
+            self.apply_album_store(&store);
         }
-        store.save(&self.root, &self.account)?;
-        self.apply_album_store(&store);
-        for album_id in &taken {
-            self.admit_held_records(album_id)?;
-        }
+        self.admit_all_held()?;
         Ok(taken)
     }
 
@@ -106,18 +106,6 @@ impl Workspace {
         // The group is this device's own. The next rotation finds it behind and lets it go.
         newer.group.clone_from(&held.group);
         Ok(Some(newer))
-    }
-
-    /// Admit the records of the account's own in `album_id` that this device holds and the epochs
-    /// closed without.
-    pub(super) fn admit_held_records(&mut self, album_id: &Uuid) -> Result<()> {
-        let late = self
-            .assets
-            .values()
-            .filter(|asset| asset.album_id == *album_id)
-            .flat_map(|asset| self.own_late_of(asset))
-            .collect();
-        self.admit_own(*album_id, late)
     }
 }
 

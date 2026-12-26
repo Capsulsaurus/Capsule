@@ -1,5 +1,6 @@
 use capsule_core::crypto::keys::AmkVersion;
 
+use super::super::rebase::tests::edit_to_a_checkpoint;
 use super::super::superseded::tests::Server;
 use super::super::sync_apply::tests::{
     Pair, adopted_pair, entry, head_wire, history_of, live_wire, pair,
@@ -294,6 +295,91 @@ fn a_rotation_admits_a_change_only_the_feed_holds() {
     assert_eq!(adoption, Some(Adoption::Advanced));
 }
 
+/// Close the first epoch of `album` in `ws` over `admitted` and nothing else, as another build or
+/// a device that held no more would.
+fn close_over(ws: &mut Workspace, album: Uuid, admitted: impl IntoIterator<Item = (Uuid, Hash32)>) {
+    let mut ledger = ws
+        .authority(&album)
+        .unwrap()
+        .as_reference()
+        .unwrap()
+        .clone();
+    ledger.record_admitted(admitted);
+    let keys = ws.albums.get_mut(&album).unwrap();
+    let write = keys.write_tier_signer().unwrap().verifying_key();
+    ledger.attest_epoch(keys.admin_signer().unwrap(), AmkVersion(2), &write, true);
+    keys.amks.insert(2, [7; 32]);
+    keys.current_epoch = 2;
+    ws.authorities.insert(album, ledger.into());
+}
+
+/// The library made an edit itself, and a build that covered creates alone closed its epoch. The
+/// edit is not the user's to decide on: a sync, a push and a rotation each admit it, and it stays
+/// admitted when the device that made it is revoked.
+#[test]
+fn an_own_edit_that_an_older_closing_left_out_is_admitted_without_a_question() {
+    let ways: [(&str, fn(&mut Workspace, Uuid)); 3] = [
+        ("sync", |ws, _| {
+            ws.rebuild_admitted().unwrap();
+        }),
+        ("push", |ws, _| {
+            ws.take_newer_epochs(&BTreeMap::new()).unwrap();
+        }),
+        ("rotation", |ws, album| {
+            ws.rotate_epoch(album, &FeedRecords::default()).unwrap();
+        }),
+    ];
+    for (way, admit) in ways {
+        let mut pair = pair();
+        pair.a.set_caption(&pair.asset, "Lake").unwrap();
+        let create = statement_hash(&pair);
+        close_over(&mut pair.a, pair.album, [(pair.asset, create)]);
+        let whole = |ws: &Workspace| ws.chain_is_admitted(ws.asset(&pair.asset).unwrap());
+        assert!(!whole(&pair.a), "{way}: the edit is late");
+        assert_eq!(pair.a.late_assets(), [], "{way}: and no question");
+
+        admit(&mut pair.a, pair.album);
+
+        assert!(whole(&pair.a), "{way}");
+        let maker = pair.a.device_id();
+        revoke(&mut pair.a, maker);
+        assert_eq!(pair.a.late_assets(), [], "{way}");
+        let verdict = pair.a.verify(&pair.asset).unwrap();
+        assert_eq!(verdict, VerifyOutcome::Accept, "{way}");
+    }
+}
+
+/// Whoever reads the chain is given an admitted checkpoint in place of the records it replaced, so
+/// a late one among those holds nothing back. A late checkpoint stands for nothing, and a late
+/// record that no checkpoint replaced counts as ever.
+#[test]
+fn a_late_record_behind_an_admitted_checkpoint_holds_nothing_back() {
+    let mut pair = pair();
+    edit_to_a_checkpoint(&mut pair.a, pair.asset);
+    let records = pair.a.asset(&pair.asset).unwrap().chain.records().to_vec();
+    let named = |record: &ProvenanceRecord| (pair.asset, record.manifest.statement_hash());
+    let create = named(&records[0]);
+    let checkpoint = named(records.last().unwrap());
+    let replaced = &records.last().unwrap().manifest.core.checkpoint;
+    assert_eq!(
+        replaced.as_ref().unwrap().replaced.len(),
+        records.len() - 2,
+        "it replaced all but the create"
+    );
+    let open = pair.a.authority(&pair.album).unwrap().as_reference();
+    let open = open.unwrap().clone();
+    let mut whole_over = |admitted: Vec<(Uuid, Hash32)>| {
+        pair.a.authorities.insert(pair.album, open.clone().into());
+        close_over(&mut pair.a, pair.album, admitted);
+        pair.a.chain_is_admitted(pair.a.asset(&pair.asset).unwrap())
+    };
+    assert!(whole_over(vec![create, checkpoint]));
+    assert!(!whole_over(vec![checkpoint]), "the create is late");
+    assert!(!whole_over(vec![create]), "the checkpoint is late too");
+    let all_before = records[..records.len() - 1].iter().map(named).collect();
+    assert!(!whole_over(all_before), "the checkpoint alone is late");
+}
+
 /// An epoch closed by a build that covered creates alone: the edits made under it are late now.
 /// A live device's are taken as before, and a revoked one's wait for the user.
 #[test]
@@ -301,19 +387,7 @@ fn an_edit_from_before_every_change_was_covered_waits_only_for_a_revoked_device(
     let mut pair = pair();
     pair.a.set_caption(&pair.asset, "Lake").unwrap();
     let hash = statement_hash(&pair);
-    let mut ledger = pair
-        .b
-        .authority(&pair.album)
-        .unwrap()
-        .as_reference()
-        .unwrap()
-        .clone();
-    ledger.record_admitted([(pair.asset, hash)]);
-    let admin = pair.b.album(&pair.album).unwrap().admin_signer().unwrap();
-    let write = pair.b.album(&pair.album).unwrap().write_tier_signer();
-    let write = write.unwrap().verifying_key();
-    ledger.attest_epoch(admin, AmkVersion(2), &write, true);
-    pair.b.authorities.insert(pair.album, ledger.into());
+    close_over(&mut pair.b, pair.album, [(pair.asset, hash)]);
 
     let wire = head_wire(&pair.a, pair.asset);
     let prior = ProvenanceRecord::decode(&wire.manifest_cbor)

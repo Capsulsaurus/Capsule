@@ -3,8 +3,6 @@
 //!
 //! [Closing an Epoch]: https://docs/design/cryptography/write-authorization/#closing-an-epoch
 
-use std::collections::BTreeSet;
-
 use capsule_core::crypto::authority::{AdmittedRecords, AlbumAuthority as _, Authority};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::AmkVersion;
@@ -12,6 +10,7 @@ use capsule_core::crypto::provenance::{Action, AssetManifest};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::admission::is_own_and_live;
 use super::{LifecycleError, Result, Workspace};
 
 /// One signed record, as a user is shown it to decide whether it belongs.
@@ -70,15 +69,19 @@ pub struct Rebuilt {
 }
 
 impl Workspace {
-    /// The photos this library holds with a late record that nothing admitted, by id. Those a live
-    /// device of the account made are not waiting for anybody once this device may write.
+    /// The photos this library holds with a late record that waits for the user, by id. What a live
+    /// device of the account made is left out: a device that may write admits it by itself.
     #[must_use]
     pub fn late_assets(&self) -> Vec<LateAsset> {
         let mut late: Vec<LateAsset> = self
             .assets
             .values()
             .filter_map(|asset| {
-                let records: Vec<LateRecord> = self.late_of(asset).map(LateRecord::from).collect();
+                let records: Vec<LateRecord> = self
+                    .late_of(asset)
+                    .filter(|late| !is_own_and_live(&late.core.created_by_device, &self.directory))
+                    .map(LateRecord::from)
+                    .collect();
                 (!records.is_empty()).then_some(LateAsset {
                     asset_id: asset.asset_id,
                     album_id: asset.album_id,
@@ -118,10 +121,12 @@ impl Workspace {
 
     /// Build the set of admitted records of each closed epoch this device lacks from the records it
     /// holds, and keep a set only when it is the one its epoch was closed with. A device that
-    /// recovered from an escrow lacks the sets that the escrow had no room for.
+    /// recovered from an escrow lacks the sets that the escrow had no room for. Then admit the late
+    /// records of the account's own that this library holds.
     ///
     /// Run it once the library has caught up with the feed. A set stays unknown when a record of it
-    /// is nowhere to be had any more: its photo was purged, or a checkpoint replaced it.
+    /// is nowhere to be had any more: its photo was purged, a checkpoint replaced it, or its author
+    /// signed it again before it was sent.
     ///
     /// # Errors
     ///
@@ -142,12 +147,9 @@ impl Workspace {
         }
         if !outcome.rebuilt.is_empty() {
             self.persist_albums()?;
-            // What could not be judged before may be late now.
-            let albums: BTreeSet<Uuid> = outcome.rebuilt.iter().map(|at| at.album_id).collect();
-            for album_id in &albums {
-                self.admit_held_records(album_id)?;
-            }
         }
+        // What could not be judged before may be late now.
+        self.admit_all_held()?;
         tracing::info!(
             rebuilt = outcome.rebuilt.len(),
             unknown = outcome.unknown.len(),

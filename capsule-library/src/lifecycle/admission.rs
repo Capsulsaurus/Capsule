@@ -259,7 +259,7 @@ impl Workspace {
 
     /// Every record that closing the album's current epoch has to admit: those of the epoch that
     /// this library holds or keeps the chain of after a purge, and what `feed` adds. A late record
-    /// that verified from the feed is one of the account's own, and is admitted with them.
+    /// of the account's own is admitted with them, whether it is held or verified from the feed.
     pub(super) fn records_to_close(
         &self,
         album_id: &Uuid,
@@ -281,6 +281,7 @@ impl Workspace {
             .map(|(asset_id, (_, hash))| (*asset_id, *hash));
         let records: Vec<_> = on_feed
             .chain(self.records_held(*album_id, ceiling))
+            .chain(self.own_late_records(*album_id))
             .collect();
         tracing::debug!(%album_id, epoch = ceiling.0, records = records.len(), "records gathered for the epoch's closing");
         Ok(records)
@@ -293,16 +294,56 @@ impl Workspace {
         album_id: Uuid,
         epoch: AmkVersion,
     ) -> impl Iterator<Item = (Uuid, Hash32)> + '_ {
+        self.manifests_of(album_id)
+            .filter(move |manifest| manifest.core.amk_version == epoch)
+            .map(|manifest| (manifest.core.file_id, manifest.statement_hash()))
+    }
+
+    /// The signed statement of every record of `album_id` that this library holds, or keeps after
+    /// a purge.
+    fn manifests_of(&self, album_id: Uuid) -> impl Iterator<Item = &AssetManifest> + '_ {
         self.assets
             .values()
             .map(|asset| &asset.chain)
             .chain(self.purged.values())
             .flat_map(ProvenanceChain::records)
             .map(|record| &record.manifest)
-            .filter(move |manifest| {
-                manifest.core.album_id == album_id && manifest.core.amk_version == epoch
-            })
+            .filter(move |manifest| manifest.core.album_id == album_id)
+    }
+
+    /// The late records of `album_id` that a live device of the account made and this library
+    /// holds, or keeps after a purge.
+    fn own_late_records(&self, album_id: Uuid) -> Vec<(Uuid, Hash32)> {
+        let Ok(authority) = self.authority(&album_id) else {
+            return Vec::new();
+        };
+        self.manifests_of(album_id)
+            .filter(|manifest| self.is_own_late(authority, manifest))
             .map(|manifest| (manifest.core.file_id, manifest.statement_hash()))
+            .collect()
+    }
+
+    /// Whether `manifest` is late and a live device of the account made it.
+    fn is_own_late(&self, authority: &Authority, manifest: &AssetManifest) -> bool {
+        is_own_and_live(&manifest.core.created_by_device, &self.directory)
+            && is_late(authority, manifest)
+    }
+
+    /// Admit the late records of the account's own in `album_id` that this library holds. One is
+    /// late here without having arrived late when its epoch was closed over creates alone, or when
+    /// this device could not write to the album as it took the record.
+    pub(super) fn admit_held_records(&mut self, album_id: &Uuid) -> Result<()> {
+        let late = self.own_late_records(*album_id);
+        self.admit_own(*album_id, late)
+    }
+
+    /// [`admit_held_records`](Self::admit_held_records) of every album.
+    pub(super) fn admit_all_held(&mut self) -> Result<()> {
+        let mut albums: Vec<Uuid> = self.authorities.keys().copied().collect();
+        albums.sort_unstable();
+        albums
+            .iter()
+            .try_for_each(|album_id| self.admit_held_records(album_id))
     }
 
     /// The records of `asset`'s chain that came after their epoch closed and nothing admitted.
@@ -328,20 +369,16 @@ impl Workspace {
             return Ok(());
         };
         let album_id = asset.album_id;
-        let late = self.own_late_of(asset);
+        let late = self
+            .late_of(asset)
+            .filter(|manifest| is_own_and_live(&manifest.core.created_by_device, &self.directory))
+            .map(|manifest| (*asset_id, manifest.statement_hash()))
+            .collect();
         self.admit_own(album_id, late)
     }
 
-    /// The late records of `asset` that a live device of the account made.
-    pub(super) fn own_late_of(&self, asset: &AssetState) -> Vec<(Uuid, Hash32)> {
-        self.late_of(asset)
-            .filter(|manifest| is_own_and_live(&manifest.core.created_by_device, &self.directory))
-            .map(|manifest| (asset.asset_id, manifest.statement_hash()))
-            .collect()
-    }
-
     /// Admit `late` records of the account's own, where this device may write to the album.
-    pub(super) fn admit_own(&mut self, album_id: Uuid, late: Vec<(Uuid, Hash32)>) -> Result<()> {
+    fn admit_own(&mut self, album_id: Uuid, late: Vec<(Uuid, Hash32)>) -> Result<()> {
         if late.is_empty() {
             return Ok(());
         }
@@ -546,7 +583,7 @@ pub(super) fn judge_under(
 }
 
 /// Whether `device_id` is a device of `directory` that is not revoked.
-fn is_own_and_live(device_id: &Uuid, directory: &DeviceDirectory) -> bool {
+pub(super) fn is_own_and_live(device_id: &Uuid, directory: &DeviceDirectory) -> bool {
     directory
         .device(device_id)
         .is_some_and(|device| device.revoked_at.is_none())

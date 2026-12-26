@@ -353,7 +353,7 @@ fn a_write_deeper_than_its_record_is_quarantined() {
 }
 
 /// Edit `asset` until its chain ends in a checkpoint, with a delete and a restore on the way.
-fn edit_to_a_checkpoint(ws: &mut Workspace, asset: Uuid) {
+pub(in crate::lifecycle) fn edit_to_a_checkpoint(ws: &mut Workspace, asset: Uuid) {
     ws.tag_add(&asset, "first").unwrap();
     ws.soft_delete(&asset, 30).unwrap();
     ws.restore(&asset).unwrap();
