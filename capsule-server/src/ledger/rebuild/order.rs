@@ -180,6 +180,50 @@ impl Entries {
         self.unanswered.push((blob, seq));
     }
 
+    /// What the ledger says up to `signed`, the last position a signature covers, or `None` when it says
+    /// nothing of the asset after that. For a caller that has not [closed](Self::close) these.
+    pub(super) fn covered(&self, signed: u64) -> Option<Self> {
+        let is_covered = |answer: &Answer| answer.seq <= signed;
+        let entries = self.held.iter();
+        let mut positions = entries
+            .map(|entry| entry.seq)
+            .chain(
+                self.held
+                    .iter()
+                    .filter_map(|entry| entry.answer.map(|it| it.seq)),
+            )
+            .chain(self.blobs.iter().map(|sent| sent.answer.seq))
+            .chain(self.unanswered.iter().map(|(_, seq)| *seq));
+        if positions.all(|seq| seq <= signed) {
+            return None;
+        }
+        let mut covered = Self {
+            uploads: self.uploads.clone(),
+            numbers: self.numbers.iter().copied().filter(is_covered).collect(),
+            // A purge carries its own signature, which covers what is before it.
+            purge: self.purge,
+            elapsed: self.elapsed,
+            ..Self::default()
+        };
+        for entry in self.held.iter().filter(|entry| entry.seq <= signed) {
+            covered.push(Entry {
+                answer: entry.answer.filter(is_covered),
+                ..entry.clone()
+            });
+        }
+        for sent in self.blobs.iter().filter(|sent| sent.seq <= signed) {
+            if is_covered(&sent.answer) {
+                covered.blobs.push(*sent);
+            } else {
+                covered.unanswered.push((sent.blob, sent.seq));
+            }
+        }
+        let open = self.unanswered.iter();
+        let open = open.filter(|(_, seq)| *seq <= signed);
+        covered.unanswered.extend(open);
+        Some(covered)
+    }
+
     /// Finish once every entry of the asset is here, before [`decide`](Self::decide).
     pub(super) fn close(&mut self) {
         self.join_announced();
@@ -853,6 +897,15 @@ impl<'a> Decided<'a> {
             .filter(|(purge, _)| is_purged || first.is_some_and(|entry| entry.seq < *purge));
         let floor = floor.or(elapsed.and_then(|(_, at)| at));
         (AssetState::Tombstoned, floor)
+    }
+
+    /// Whether this row, which is `owner`'s, takes from the photo what `covered` leaves it: it is in the
+    /// trash and was live, or is due for purging earlier.
+    pub(super) fn takes_from(&self, covered: &Self, owner: &OwnerId) -> bool {
+        let (state, until) = self.state(owner);
+        let (before, floor) = covered.state(owner);
+        let is_earlier = || until.is_some_and(|until| floor.is_none_or(|floor| until < floor));
+        state == AssetState::Tombstoned && (before != AssetState::Tombstoned || is_earlier())
     }
 
     /// Whether a restore may have undone the delete that the state is read from: one that nothing

@@ -94,7 +94,7 @@ use self::order::{Answer, Decided, Entries, Entry};
 use super::directory::{DirectoryFault, DirectoryHistory, Position, Refusal};
 use super::manifest::{self, ManifestFault};
 use super::replay::{self, Custody, LedgerKeys, PurgeProof, Resolution};
-use super::{ChainFault, LedgerEntry, LedgerError, OwnerLedger};
+use super::{ChainFault, LedgerEntry, LedgerError, LedgerEvent, OwnerLedger};
 use crate::attestation::{ReceiptLog, filable};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
@@ -608,8 +608,29 @@ async fn rebuild_owner(
         let Some(mut facts) = assets.remove(&asset) else {
             continue;
         };
+        let mut covered = facts.entries.covered(chain.signed as u64);
         facts.entries.close();
-        let decided = facts.entries.decide();
+        let replayed = facts.entries.decide();
+        let covered = covered.as_mut().and_then(|covered| {
+            covered.close();
+            covered.decide()
+        });
+        // An entry no signature covers may be forged, so it takes nothing from the photo.
+        let kept = covered.filter(|covered| {
+            let mut replayed = replayed.iter();
+            replayed.any(|replayed| replayed.takes_from(covered, owner))
+        });
+        // The records it goes back through stay referenced all the same.
+        let (decided, others) = match kept {
+            Some(kept) => {
+                tracing::warn!(%owner, %asset, "entries that no signature covers would trash a photo; they are not followed");
+                report.epoch_bump_needed = true;
+                disregard(verified, chain.signed, &asset, &mut report.unvouched);
+                let others = replayed.as_ref().map(Decided::roots);
+                (Some(kept), others.unwrap_or_default())
+            }
+            None => (replayed, Vec::new()),
+        };
         report.dangling.extend(
             facts
                 .missing(decided.as_ref())
@@ -633,7 +654,8 @@ async fn rebuild_owner(
         }
         let row = match &decided {
             Some(decided) => {
-                let superseded = superseded(context, &asset, &facts, decided, named).await?;
+                let superseded =
+                    superseded(context, &asset, &facts, decided, &others, named).await?;
                 assemble(
                     owner,
                     &asset,
@@ -689,6 +711,29 @@ async fn rebuild_owner(
         }
     }
     Ok(report)
+}
+
+/// Report the entries of `asset` after the first `signed` of `verified` as not replayed.
+fn disregard(
+    verified: &[LedgerEntry],
+    signed: usize,
+    asset: &AssetId,
+    unvouched: &mut [replay::Unvouched],
+) {
+    for entry in unvouched {
+        let mut held = verified[signed..].iter();
+        let held = held.find(|held| held.core.seq == entry.ledger_seq);
+        let is_of = held.is_some_and(|held| match &held.core.event {
+            LedgerEvent::Custody { asset_id, .. }
+            | LedgerEvent::Indexed { asset_id, .. }
+            | LedgerEvent::Refused { asset_id, .. }
+            | LedgerEvent::Lifecycle { asset_id, .. } => asset_id == asset.as_str(),
+            LedgerEvent::Directory { .. }
+            | LedgerEvent::Receipt { .. }
+            | LedgerEvent::Checkpoint => false,
+        });
+        entry.applied &= !is_of;
+    }
 }
 
 /// File the receipts that `verified`, `owner`'s ledger, holds and the database lacks. A signature
@@ -1049,7 +1094,8 @@ async fn push(
     Ok(())
 }
 
-/// The records before the head that the rebuilt row references, those of its chain oldest first.
+/// The records before the head that the rebuilt row references, those of its chain oldest first and
+/// then what `others` go back through.
 ///
 /// A rebuild releases nothing, because the ledger holds no holds and an older index may have come
 /// back: every record of a write the index took, every one those follow, and every one a checkpoint
@@ -1060,14 +1106,16 @@ async fn superseded(
     asset: &AssetId,
     facts: &Accumulated,
     row: &Decided<'_>,
+    others: &[&Entry],
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<Vec<ContentAddress>, RebuildError> {
     let head = row.head().key;
+    let roots = others.iter().copied().chain(row.roots());
     if row.purged.is_some() {
         // Only what was written after the purge: it ended the rest. A checkpoint written since brings
         // back the records of its run that the store still has.
         let mut kept: Vec<ContentAddress> = Vec::new();
-        for root in row.roots() {
+        for root in roots {
             let run = root.core.as_ref().and_then(|it| it.checkpoint.as_ref());
             for hash in run.into_iter().flat_map(|run| &run.replaced) {
                 if let Some(address) = address_of(*hash)
@@ -1086,7 +1134,7 @@ async fn superseded(
     let mut kept: Vec<ContentAddress> = Vec::new();
     let mut seen: BTreeSet<Hash32> = BTreeSet::new();
     // The head's own chain first.
-    for root in row.roots().into_iter().rev() {
+    for root in roots.rev() {
         let mut chain: Vec<ContentAddress> = Vec::new();
         let mut open = vec![root.key];
         while let Some(key) = open.pop() {

@@ -440,6 +440,32 @@ fn op_record(asset: &AssetId, prior: Hash32, action: Action) -> Vec<u8> {
     capsule_core::cbor::to_canonical_vec(&record).expect("a record encodes")
 }
 
+/// A signed metadata edit of `asset` on `prior` that names `metadata`, in its provenance record.
+fn edit_record(asset: &AssetId, prior: Hash32, metadata: &ContentAddress) -> Vec<u8> {
+    let create: capsule_core::crypto::provenance::ProvenanceRecord =
+        capsule_core::cbor::from_slice(&manifest(asset, metadata)).expect("decodes");
+    let mut core = create.manifest.core;
+    core.action = Action::MetadataUpdate;
+    core.prior_provenance_hash = Some(prior);
+    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
+    let signed = core.sign(&device_key(), &write_tier).expect("signs");
+    let id = uuid::Uuid::parse_str(asset.as_str()).expect("a uuid");
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(id, signed, Some(prior));
+    capsule_core::cbor::to_canonical_vec(&record).expect("encodes")
+}
+
+/// The entry of a metadata edit, or of the index's answer to it.
+fn edit_entry(asset: &AssetId, record: &[u8], sync_seq: Option<u64>) -> LedgerEvent {
+    LedgerEvent::Lifecycle {
+        terms: None,
+        asset_id: asset.as_str().to_owned(),
+        action: OpAction::MetadataUpdate.as_str().to_owned(),
+        manifest_hash: Some(hash_bytes(record)),
+        sync_seq,
+        album_seq: sync_seq,
+    }
+}
+
 async fn rows(index: &InMemoryAssetIndex) -> Vec<AssetRow> {
     index.rows(None, 1000).await.expect("rows")
 }
@@ -1185,26 +1211,9 @@ async fn a_refused_metadata_update_leaves_the_metadata_that_was_there() {
     let head = row.chain_head.expect("a head");
 
     let metadata = server.store(b"metadata of a refused update").await;
-    let create: capsule_core::crypto::provenance::ProvenanceRecord =
-        capsule_core::cbor::from_slice(&manifest(&id, &metadata)).expect("decodes");
-    let mut core = create.manifest.core;
-    core.action = Action::MetadataUpdate;
-    core.prior_provenance_hash = Some(head);
-    let write_tier = HybridSigningKey::from_seed64(&[2; 64]);
-    let signed = core.sign(&device_key(), &write_tier).expect("signs");
-    let uuid = uuid::Uuid::parse_str(id.as_str()).expect("a uuid");
-    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(uuid, signed, Some(head));
-    let bytes = capsule_core::cbor::to_canonical_vec(&record).expect("encodes");
+    let bytes = edit_record(&id, head, &metadata);
     server.store(&bytes).await;
-    let update = LedgerEvent::Lifecycle {
-        terms: None,
-        asset_id: id.as_str().to_owned(),
-        action: OpAction::MetadataUpdate.as_str().to_owned(),
-        manifest_hash: Some(hash_bytes(&bytes)),
-        sync_seq: None,
-        album_seq: None,
-    };
-    server.append(&alice, update).await;
+    server.append(&alice, edit_entry(&id, &bytes, None)).await;
     server.delete(&alice, &id, false, None).await;
     server.sign(&alice).await;
 
@@ -2186,6 +2195,84 @@ async fn an_unsigned_delete_is_reported_and_its_asset_comes_back() {
         .expect("a pass");
     assert_eq!(state(&empty).await, AssetState::Tombstoned);
     assert!(report.owners[0].unvouched.is_empty());
+}
+
+/// #1846: a photo was restored, and entries that no signature covers name records the owner did sign:
+/// an edit made in the trash, where the restore lost its confirmation, or the delete itself uploaded
+/// again. Neither puts
+/// the photo back in the trash. Once a signature covers them they are the index's own answers.
+#[tokio::test]
+async fn an_entry_no_signature_covers_never_undoes_a_restore() {
+    for is_edit in [true, false] {
+        let server = Server::new();
+        let alice = owner("alice");
+        let id = server.publish(&alice, "restored", false).await;
+        server.delete(&alice, &id, false, None).await;
+        let row = server.index.read(&id).await.expect("read").expect("a row");
+        let delete = row.chain_head.expect("a head");
+        server
+            .op(&alice, &id, OpAction::TrashRestore, is_edit, None)
+            .await;
+        server.sign(&alice).await;
+        let live = server.index.read(&id).await.expect("read").expect("a row");
+
+        let forged = if is_edit {
+            let bytes = edit_record(&id, delete, &server.store(b"trash metadata").await);
+            server.store(&bytes).await;
+            server.append(&alice, edit_entry(&id, &bytes, None)).await;
+            server
+                .append(&alice, edit_entry(&id, &bytes, Some(9)))
+                .await;
+            hash_bytes(&bytes)
+        } else {
+            let custody = LedgerEvent::Custody {
+                upload_id: "again".to_owned(),
+                asset_id: id.as_str().to_owned(),
+                blob_role: BlobRole::Provenance.as_str().to_owned(),
+                content_hash: delete,
+                size: 1,
+                manifest_sha256: Some(delete),
+                upload_user_id: SIGNER.to_string(),
+                uploader_device: None,
+                received_at: at().to_string(),
+                reannounced: false,
+            };
+            let indexed = LedgerEvent::Indexed {
+                upload_id: "again".to_owned(),
+                asset_id: id.as_str().to_owned(),
+                sync_seq: Some(9),
+                album_seq: Some(9),
+                receipt: None,
+            };
+            server.append(&alice, custody).await;
+            server.append(&alice, indexed).await;
+            delete
+        };
+
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let context = server.rebuild_into(index.clone());
+        let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+        let rebuilt = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(rebuilt.state, AssetState::Visible, "edit: {is_edit}");
+        assert_eq!(rebuilt.retention_until, None);
+        assert_eq!(rebuilt.chain_head, live.chain_head);
+        assert_eq!(rebuilt.blobs, live.blobs);
+        // Nothing is released for it, and the client that holds the record announces it again.
+        let forged = address_of(forged).expect("an address");
+        assert!(rebuilt.chain().any(|held| *held == forged), "{rebuilt:#?}");
+        let report = &report.owners[0];
+        assert_eq!(report.epoch, Some(1));
+        let unvouched = &report.unvouched;
+        assert_eq!(unvouched.len(), 2);
+        assert!(unvouched.iter().all(|entry| !entry.applied), "{report:?}");
+
+        server.sign(&alice).await;
+        let index = Arc::new(InMemoryAssetIndex::new());
+        let context = server.rebuild_into(index.clone());
+        rebuild(&context, Mode::Apply).await.expect("a pass");
+        let rebuilt = index.read(&id).await.expect("read").expect("a row");
+        assert_eq!(rebuilt.state, AssetState::Tombstoned, "edit: {is_edit}");
+    }
 }
 
 /// A rebuild may follow the crash that left a blob renamed and not flushed, so it flushes each blob

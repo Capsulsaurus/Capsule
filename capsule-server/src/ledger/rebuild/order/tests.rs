@@ -481,3 +481,46 @@ fn a_delete_answered_twice_counts_from_its_latest_try() {
         assert_eq!(state, (AssetState::Tombstoned, Some(utc(15))));
     }
 }
+
+/// An entry no signature covers may restore, and neither trashes a photo nor brings its purge forward.
+#[test]
+fn what_no_signature_covers_takes_nothing_from_the_photo() {
+    let utc = |day: u8| -> Option<Timestamp> { format!("2026-02-{day:02}T00:00:00Z").parse().ok() };
+    let delete = |prior: &str| core(Action::Delete, Some(prior), None);
+    let restore = |prior: &str| core(Action::TrashRestore, Some(prior), None);
+    // Deleted until the 1st, restored, and deleted again until the 15th.
+    let build = |deleted_again: bool| {
+        let mut ledger = Ledger::created();
+        ledger.op("delete", &delete("create"), Some(2));
+        ledger.op("restore", &restore("delete"), Some(3));
+        ledger.entries.held[1].state = Some((AssetState::Tombstoned, utc(1)));
+        if deleted_again {
+            ledger.op("again", &delete("restore"), Some(4));
+            ledger.entries.held[3].state = Some((AssetState::Tombstoned, utc(15)));
+        }
+        let signed = ledger.next;
+        assert!(ledger.entries.covered(signed).is_none());
+        (ledger, signed)
+    };
+    let takes = |ledger: &Ledger, signed: u64| {
+        let covered = ledger.entries.covered(signed).expect("more was ledgered");
+        let covered = covered.decide().expect("a row");
+        ledger.decided().takes_from(&covered, &owner())
+    };
+    for deleted_again in [false, true] {
+        let (mut ledger, signed) = build(deleted_again);
+        ledger.op("edit", &edit("delete"), Some(9));
+        assert_eq!(ledger.decided().state(&owner()).1, utc(1));
+        assert!(takes(&ledger, signed), "deleted again: {deleted_again}");
+    }
+    let (mut ledger, signed) = build(true);
+    ledger.op("back", &restore("again"), Some(5));
+    assert!(!takes(&ledger, signed), "it restores");
+
+    // The answer alone may be what no signature covers.
+    let (mut ledger, _) = build(false);
+    ledger.op("again", &delete("restore"), Some(4));
+    let covered = ledger.entries.covered(ledger.next - 1).expect("an answer");
+    assert_eq!(covered.held.len(), 4);
+    assert!(covered.held[3].answer.is_none() && covered.held[2].answer.is_some());
+}

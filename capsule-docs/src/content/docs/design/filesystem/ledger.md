@@ -75,11 +75,15 @@ U2. A purge always carries its own signature. One without it is ignored wherever
 
 U3. A host that holds no attestation key cannot check a signature. It believes a purge only at or before the entry the database's anchor confirms, and ignores one past it.
 
+U5. No unsigned entry takes a photo out of the library or brings its purge forward. An entry of a kind that is applied can still do that by what it names: an edit that was signed in the trash, or an old `delete` uploaded again. Where the row that all entries decide is in the trash, and the covered ones alone leave the photo live or due later, the covered ones decide it. The records of the rest stay referenced, the report lists their entries as ignored, and the owner moves to a new sync epoch.
+
 U4. When a `delete` was ignored, the owner moves to a new sync epoch. The client that holds the signed delete then announces it again (:rule[E6]).
 
 :::
 
-The table is closed: it names every kind of entry. "Covered" means that a signature on the entry itself or on a later one was verified.
+An unsigned entry can still move a photo to another record its owner signed, and with it to the original or the metadata that record names. The ledger of a server that crashed just after an older index came back reads the same, so a rebuild follows it and says that it did.
+
+The table is closed: it names every kind of entry, and :rule[U5] stands over each row. "Covered" means that a signature on the entry itself or on a later one was verified.
 
 | Entry                              | Covered                  | Not covered                                                                                           |
 | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
@@ -203,7 +207,7 @@ E9. A re-announced row comes back held as :rule[R13] says of a rebuilt one.
 ## Validation
 
 - Chain: `capsule-server/src/ledger/tests.rs::a_torn_frame_in_an_earlier_segment_is_a_hole_not_a_tail`, `capsule-server/src/ledger/replay/tests.rs::an_anchor_exposes_a_boundary_cut_with_or_without_keys`, `capsule-server/src/ledger/tests.rs::two_adapters_on_one_root_appending_concurrently_keep_one_chain`.
-- Signatures: `capsule-server/src/ledger/checkpoint/tests.rs::a_quiet_ledger_is_checkpointed_once_its_entries_are_old_enough`, `capsule-server/src/ledger/replay/tests.rs::an_unvouched_entry_restores_and_never_removes`, `capsule-server/src/ledger/rebuild/tests.rs::an_unsigned_delete_is_reported_and_its_asset_comes_back`.
+- Signatures: `capsule-server/src/ledger/checkpoint/tests.rs::a_quiet_ledger_is_checkpointed_once_its_entries_are_old_enough`, `capsule-server/src/ledger/replay/tests.rs::an_unvouched_entry_restores_and_never_removes`, `capsule-server/src/ledger/rebuild/tests.rs::an_unsigned_delete_is_reported_and_its_asset_comes_back`. :rule[U5]: `capsule-server/src/ledger/rebuild/tests.rs::an_entry_no_signature_covers_never_undoes_a_restore`, `capsule-server/src/ledger/rebuild/order/tests.rs::what_no_signature_covers_takes_nothing_from_the_photo`.
 - Anchor: `capsule-server/src/ledger/anchored/tests.rs::a_ledger_behind_or_against_its_anchor_takes_no_appends_until_reanchored`, `capsule-server/src/ledger/rebuild/tests.rs::an_anchor_mismatch_is_not_reanchored`.
 - Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`, `capsule-server/src/ledger/rebuild/tests.rs::a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed`. Checkpoints: `capsule-server/src/sync/reannounce/tests.rs::a_rebuild_keeps_the_records_of_a_checkpoint_the_index_never_took`, `an_unrecorded_checkpoint_is_replayed_and_releases_nothing`, `a_rebuild_keeps_what_a_hold_kept`, `a_replay_never_follows_a_checkpoint_that_leaves_a_record_out`. The order of ops: `capsule-server/src/sync/reannounce/tests/order.rs::a_row_announced_again_after_it_was_lost_is_rebuilt_at_the_record_announced`, `an_edit_accepted_after_an_older_backup_came_back_outlives_the_lost_delete`, `concurrent_writes_are_ordered_by_their_numbers`, `a_photo_uploaded_again_after_its_row_was_lost_is_rebuilt_live`, `a_photo_uploaded_again_side_by_side_is_rebuilt_live`, `an_answered_retry_never_makes_a_stale_checkpoint_the_head`. Generated histories of writes, replaces, refusals, crashes, late and concurrent arrivals, purges, lost rows and restored backups: `capsule-server/src/sync/reannounce/tests/model.rs::a_rebuild_equals_the_live_row_whatever_the_history`, `a_rebuild_equals_the_live_row_where_it_once_did_not`.
 - Purges: `capsule-server/src/ledger/rebuild/tests.rs::a_confirmation_never_confirms_a_concurrent_pass_s_refused_purge`.
