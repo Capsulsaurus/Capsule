@@ -34,12 +34,23 @@ use super::{
 use crate::session::SessionStore;
 
 /// What `capsule device add` shows before the other device answers.
-#[derive(Debug, Clone, Serialize)]
+///
+/// `Debug` is hand-written so the code never reaches a log line.
+#[derive(Clone, Serialize)]
 pub struct JoinCode {
     /// The code to paste on the other device.
     pub code: String,
     /// The eight digits to type instead.
     pub digits: String,
+}
+
+impl std::fmt::Debug for JoinCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinCode")
+            .field("code", &"<redacted>")
+            .field("digits", &"<redacted>")
+            .finish()
+    }
 }
 
 /// What both devices show for the user to compare.

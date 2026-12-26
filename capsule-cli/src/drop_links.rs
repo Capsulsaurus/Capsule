@@ -20,7 +20,9 @@ use crate::session::SessionStore;
 use crate::share::{self, ShareCommandError, normalize_expiry, without_fragment};
 
 /// What `capsule drop link create` provisioned.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+///
+/// `Debug` is hand-written so the link's secret never reaches a log line.
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct IssuedDropLink {
     /// The link's opaque id, lowercase hex: what `capsule drop link revoke` takes.
     pub opaque_id: String,
@@ -30,6 +32,17 @@ pub struct IssuedDropLink {
     pub passphrase_protected: bool,
     /// The limits the server holds the link to.
     pub limits: LinkCaps,
+}
+
+impl std::fmt::Debug for IssuedDropLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedDropLink")
+            .field("opaque_id", &self.opaque_id)
+            .field("url", &"<redacted>")
+            .field("passphrase_protected", &self.passphrase_protected)
+            .field("limits", &self.limits)
+            .finish()
+    }
 }
 
 /// One link as `capsule drop link list` reports it.
