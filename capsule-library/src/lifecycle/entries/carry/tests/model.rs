@@ -1,6 +1,8 @@
 //! Random histories of one photo on three devices and in three albums: edits, moves, adds,
 //! deletes and restores, each asset pushed and pulled on its own in any order, and a crash at any
 //! write. Once everything has synced, what each entry says is checked against what the users did.
+//!
+//! Not covered: a purge, a merge of duplicates, and a second user in an album.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -615,9 +617,16 @@ impl World {
             |v| *v,
             &context,
         );
-        if let Some(from) = from
-            && did.ratings.is_empty()
-        {
+        // A rating has no log, so of one that was written here only its height can be held to: the
+        // entry it came from raises it and never takes it below all that was given here.
+        if let Some(least) = did.ratings.first() {
+            let shows = own.rating.get();
+            assert!(
+                shows >= Some(least),
+                "{context} was rated {:?} and shows {shows:?}",
+                did.ratings
+            );
+        } else if let Some(from) = from {
             assert_eq!(own.rating.get(), from.rating.get(), "{context}");
         }
         if !did.stacked {
@@ -717,6 +726,39 @@ fn run(steps: &[Step]) {
         assert_eq!(sidecar.rating.get(), Some(&1), "{id}");
         assert_eq!(sidecar.caption.get().unwrap(), "the last word", "{id}");
         assert!(sidecar.tags_user.value().is_empty(), "{id}");
+    }
+}
+
+/// The photo is moved and rated where it went. What it came from is rated higher and then lower,
+/// on the same device and on another that has not heard of the first rating.
+#[test]
+fn a_rating_never_falls_below_all_that_was_given_on_the_entry() {
+    let step = |device, entry, act| Step {
+        device,
+        entry,
+        act,
+        cut: None,
+    };
+    // By age: the photo, the one imported again, and what the move makes.
+    let (photo, moved) = (0, 2);
+    run(&[
+        step(0, photo, Act::Move(2)),
+        step(0, moved, Act::Rate(3)),
+        step(0, photo, Act::Rate(5)),
+        step(0, photo, Act::Rate(1)),
+    ]);
+    for first in [0, 1] {
+        run(&[
+            step(0, photo, Act::Move(2)),
+            step(0, photo, Act::Push),
+            step(0, moved, Act::Push),
+            step(1, photo, Act::Pull),
+            step(1, moved, Act::Pull),
+            step(1, moved, Act::Rate(3)),
+            step(0, photo, Act::Rate(5)),
+            step(0, photo, Act::Rate(1)),
+            step(first, moved, Act::Push),
+        ]);
     }
 }
 
