@@ -158,7 +158,7 @@ impl World {
             original_held: true,
             purged: false,
             retention_secs: deleted.then_some(86_400),
-            changed_at: jiff::Timestamp::now().to_string(),
+            changed_at: "2026-10-21T00:00:00Z".to_owned(),
         }
     }
 
