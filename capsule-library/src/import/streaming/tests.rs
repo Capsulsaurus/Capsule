@@ -974,3 +974,128 @@ fn a_streamed_file_that_cannot_be_recorded_is_not_imported() {
     assert_eq!(run.counts()[&RecordedOutcome::Failed], 1);
     assert_eq!(run.counts()[&RecordedOutcome::Imported], 1);
 }
+
+/// A file the library already holds is recorded once, naming the asset that has its bytes, and the
+/// new file beside it as imported.
+#[test]
+fn a_streamed_run_records_a_file_the_library_already_holds() {
+    use crate::import::record::{ImportRecords, RecordedOutcome, RunState};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    write_sources(src.path(), 1);
+    let mut ws = signed_workspace(lib.path());
+    let index = SourceMetadataIndex::empty();
+    stream_with(&index, src.path(), &mut ws);
+    let held = ws.asset_ids()[0];
+
+    // The first of these is the file the run above imported.
+    let sources = write_sources(src.path(), 2);
+    let report = stream_with(&index, src.path(), &mut ws);
+    let new = report
+        .outcomes
+        .iter()
+        .find(|o| o.source_path == sources[1])
+        .and_then(|o| o.asset_id)
+        .unwrap();
+
+    let records = ImportRecords::of(lib.path());
+    let run_ids = records.run_ids().unwrap();
+    assert_eq!(run_ids.len(), 2);
+    let mut run = records.run(run_ids[1]).unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    assert_eq!(run.damaged_lines, 0);
+    run.files.sort_by(|a, b| a.path.cmp(&b.path));
+    let lines: Vec<_> = run
+        .files
+        .iter()
+        .map(|f| (&f.path, f.outcome, f.asset_id, f.sha256.clone()))
+        .collect();
+    let hash = |id| Some(ws.asset(&id).unwrap().sidecar.hash.to_hex());
+    assert_eq!(
+        lines,
+        [
+            (
+                &sources[0],
+                RecordedOutcome::Duplicate,
+                Some(held),
+                hash(held)
+            ),
+            (&sources[1], RecordedOutcome::Imported, Some(new), hash(new)),
+        ]
+    );
+}
+
+/// A file whose import fails is recorded as failed with the reason the report gives and no asset,
+/// and the run still ends as completed.
+#[test]
+fn a_streamed_run_records_a_file_whose_import_fails() {
+    use crate::import::record::{ImportRecords, RecordedOutcome, RunState};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 1);
+    let mut ws = signed_workspace(lib.path());
+    let config = ImportConfig::default();
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let plan = plan(&scanned, ws.db(), &config).unwrap();
+    // Gone after the plan, so its line is written and only its import fails.
+    fs::remove_file(&sources[0]).unwrap();
+    let options = StreamingOptions {
+        config: &config,
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+    let report = execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+    let StreamedState::ImportFailed(reason) = &report.outcomes[0].state else {
+        panic!("{:?}", report.outcomes);
+    };
+
+    let records = ImportRecords::of(lib.path());
+    let run = records.run(records.run_ids().unwrap()[0]).unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    assert_eq!(run.damaged_lines, 0);
+    let [file] = &run.files[..] else {
+        panic!("{:?}", run.files);
+    };
+    assert_eq!(file.path, sources[0]);
+    assert_eq!(file.outcome, RecordedOutcome::Failed);
+    assert_eq!(file.reason.as_ref(), Some(reason));
+    assert_eq!(file.asset_id, None);
+    assert_eq!(file.sha256, None);
+}
+
+/// The record names what the plan reported without importing: the notes of the source read, and the
+/// files the plan could not read.
+#[test]
+fn a_streamed_run_records_the_notes_and_the_unreadable_files_of_its_plan() {
+    use crate::import::record::tests::{
+        assert_notes_and_unreadable_files_recorded, plan_with_notes_and_unreadable_files,
+    };
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let plan = plan_with_notes_and_unreadable_files(src.path(), &ws);
+    let options = StreamingOptions {
+        config: &ImportConfig::default(),
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+
+    execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    assert_notes_and_unreadable_files_recorded(src.path(), &ws);
+}

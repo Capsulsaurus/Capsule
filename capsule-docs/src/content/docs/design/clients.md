@@ -28,7 +28,7 @@ End-to-end encryption moves the work that matters onto the client. The server ca
 - **In v1 every byte of remote origin is decoded in the client's own process.** A flaw in an image decoder is a flaw in the program that holds the keys ([](#sandboxed-decoder)).
 - **The web client is code the server serves.** Its guarantees hold only while that server is honest ([](#web-client)).
 - **Local originals and the index are plaintext**, guarded by the operating system alone ([](/design/filesystem/client/), [](/design/platform-integrations/#the-plaintext-boundary)).
-- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The command line is the client these rules are tested on.
+- **The native apps are not finished.** The Apple app runs mostly on mock data ([#1391](https://github.com/Capsulsaurus/Capsule/issues/1391)) and the Android app keeps template screens ([#1330](https://github.com/Capsulsaurus/Capsule/issues/1330)). The Linux app is decided and not started ([#1911](https://github.com/Capsulsaurus/Capsule/issues/1911)). The command line is the client these rules are tested on.
 
 ## Threat
 
@@ -121,20 +121,37 @@ W6. There is no web app manifest, service worker, offline mode or install prompt
 
 ## Design Priorities
 
-Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, with no cross-platform UI framework between Rust and the screen (:adr[0013]). Verification, cryptography, import, transfer and the library layout live in Rust and reach every app through one set of bindings (:adr[0005]).
+Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, GTK 4 with libadwaita on Linux (:adr[0058]), with no cross-platform UI framework between Rust and the screen (:adr[0013]). Verification, cryptography, import, transfer and the library layout live in Rust and reach the Apple and Android apps through one set of bindings (:adr[0005]). The Linux app is written in Rust and calls them directly.
 
 ### Platform Tiers
 
-A tier is an order of work, not a rank. Nothing after the first tier starts before the core has been through the [](/development/cycle/).
+A tier is an order of work, not a rank. Nothing after the second tier starts before the core has been through the [](/development/cycle/). The Linux app does not wait for it: it opens a library on the local disk, needs no server, and changes a library only through the code the CLI uses.
 
-| Tier           | Platforms             | Meaning                                              |
-| -------------- | --------------------- | ---------------------------------------------------- |
-| 1              | CLI and TUI           | The reference client: every feature lands here first |
-| 2              | macOS                 | The first app                                        |
-| 3              | iOS, iPadOS           | iPadOS is the large-screen adaptation                |
-| 4              | Android phone, tablet | The tablet is the large-screen adaptation            |
-| Limited subset | Web, tvOS             | Viewing and sharing only                             |
-| Deferred       | Windows, Linux apps   | Not started                                          |
+| Tier           | Platforms             | Meaning                                                                      |
+| -------------- | --------------------- | ---------------------------------------------------------------------------- |
+| 1              | CLI and TUI           | The reference client: every feature lands here first, except the cull screen |
+| 2              | Linux                 | The first app: import and cull a local library ([](#the-linux-app))          |
+| 3              | macOS                 | The first Apple app                                                          |
+| 4              | iOS, iPadOS           | iPadOS is the large-screen adaptation                                        |
+| 5              | Android phone, tablet | The tablet is the large-screen adaptation                                    |
+| Limited subset | Web, tvOS             | Viewing and sharing only                                                     |
+| Deferred       | Windows               | Not started                                                                  |
+
+### The Linux App
+
+Culling is looking at pictures one after another, and a terminal draws them badly or not at all. So the cull screen is in an app, and the TUI has none. The app does not become a second reference client: whatever it does to a library, a script can do too.
+
+:::rules[The Linux app]{complete}
+
+G1 (planned #1911). The app is `capsule-desktop`, written in Rust on GTK 4 and libadwaita. It is the one program that links them, under the terms of :rule[design/licensing#L5].
+
+G2 (planned #1911). Every flow of the app is also a `--json` command of the CLI, and lands there first. The cull screen alone is the app's: the pass from picture to picture, by key. What that screen writes, a flag, a rating or a sweep, is a CLI command like the rest. Opening a video from it (:rule[G4]) is part of looking, writes nothing, and has no command.
+
+G3 (planned #1912). The app draws pixels that the core decoded. It gives GTK no encoded photo and does not use GTK's media player, because either would open the file with whatever codecs the system has. A photo the core cannot decode, HEIC today, is shown as unreadable with the reason, and can still be flagged.
+
+G4 (planned #1915). A video opens in the system's default player, which gets no path through which it could change the original. The app links no video decoder. A file from a stranger's drop is not opened this way (:rule[D5]).
+
+:::
 
 ### What Clients Share
 
@@ -152,7 +169,7 @@ S3. A difference between two clients is justified by the platform (screen, input
 
 :::rules[Appearance]{complete}
 
-L1. Screens and their nesting are shared, and the material is the platform's: HIG and SF Symbols on Apple, Material on Android. Neither imitates the other.
+L1. Screens and their nesting are shared, and the material is the platform's: HIG and SF Symbols on Apple, Material on Android, GNOME's HIG and libadwaita on Linux. None imitates another.
 
 L2. A bespoke component exists only for a concept the platform has no control for, such as seal state, a verification verdict, quarantine or a key ceremony.
 

@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::import::scan::ScanNote;
 use tempfile::TempDir;
 
 use super::*;
 use crate::import::{
-    CancellationToken, ImportConfig, ImportStage, StageEvent, StageObserver, execute, plan,
-    scan_paths,
+    CancellationToken, ImportActionPlan, ImportConfig, ImportStage, StageEvent, StageObserver,
+    execute, plan, scan_paths,
 };
 use crate::lifecycle::Workspace;
 
@@ -158,6 +159,127 @@ fn a_file_that_fails_and_a_cancelled_run_are_recorded_as_such() {
     assert!(all[0].files.iter().any(|f| f.reason.is_some()));
     assert_eq!(all[1].state, RunState::Stopped);
     assert!(all[1].files.is_empty());
+    assert_agrees(&ws);
+}
+
+/// A plan to import `a.jpg`, with a note of each kind, a file the plan could not read, and a pair
+/// whose primary it could not read.
+pub(in crate::import) fn plan_with_notes_and_unreadable_files(
+    src: &Path,
+    ws: &Workspace,
+) -> ImportActionPlan {
+    for name in ["a.jpg", "gone.jpg", "pair.arw", "pair.jpg"] {
+        fs::write(src.join(name), name).unwrap();
+    }
+    let mut scan = scan_paths(&[src.to_path_buf()]).unwrap();
+    // The importers make these from an export; a scan of a folder makes none.
+    scan.notes = [
+        ("alone.json", ScanNote::SidecarWithoutPair),
+        ("ambiguous.json", ScanNote::AmbiguousSidecar),
+        (
+            "broken.json",
+            ScanNote::UnreadableSidecar("not JSON".into()),
+        ),
+        ("copy.jpg", ScanNote::CopyOf(src.join("a.jpg"))),
+    ]
+    .map(|(name, note)| (src.join(name), note))
+    .into();
+    for (path, _) in &scan.notes {
+        fs::write(path, b"noted").unwrap();
+    }
+    // Gone before the plan, which is what reports them.
+    fs::remove_file(src.join("gone.jpg")).unwrap();
+    fs::remove_file(src.join("pair.jpg")).unwrap();
+
+    let plan = plan(&scan, ws.db(), &ImportConfig::default()).unwrap();
+    assert_eq!((plan.counts.to_import, plan.counts.errors), (1, 2));
+    plan
+}
+
+/// The one run of `ws` has a line for every file of [`plan_with_notes_and_unreadable_files`], each
+/// with its own outcome, asset and reason.
+pub(in crate::import) fn assert_notes_and_unreadable_files_recorded(src: &Path, ws: &Workspace) {
+    let [asset] = ws.asset_ids()[..] else {
+        panic!("{:?}", ws.asset_ids());
+    };
+    let [run] = &runs(ws.root())[..] else {
+        panic!("not one run");
+    };
+    assert_eq!(run.state, RunState::Completed);
+    assert_eq!(run.damaged_lines, 0);
+
+    let unreadable = |name: &str| {
+        let path = src.join(name);
+        let error = File::open(&path).unwrap_err();
+        format!("failed to hash {}: {error}", path.display())
+    };
+    let without_primary = format!(
+        "not imported: {}, the primary file of its stack, could not be read",
+        src.join("pair.jpg").display()
+    );
+    let unparsed = "the metadata sidecar cannot be parsed: not JSON".to_owned();
+    let expected = [
+        ("a.jpg", RecordedOutcome::Imported, Some(asset), None),
+        (
+            "alone.json",
+            RecordedOutcome::SidecarWithoutPair,
+            None,
+            None,
+        ),
+        (
+            "ambiguous.json",
+            RecordedOutcome::SidecarWithoutPair,
+            None,
+            None,
+        ),
+        ("broken.json", RecordedOutcome::Failed, None, Some(unparsed)),
+        ("copy.jpg", RecordedOutcome::Duplicate, Some(asset), None),
+        (
+            "gone.jpg",
+            RecordedOutcome::Failed,
+            None,
+            Some(unreadable("gone.jpg")),
+        ),
+        (
+            "pair.arw",
+            RecordedOutcome::Failed,
+            None,
+            Some(without_primary),
+        ),
+        (
+            "pair.jpg",
+            RecordedOutcome::Failed,
+            None,
+            Some(unreadable("pair.jpg")),
+        ),
+    ]
+    .map(|(name, outcome, asset, reason)| (src.join(name), outcome, asset, reason));
+    let mut lines: Vec<_> = run
+        .files
+        .iter()
+        .map(|f| (f.path.clone(), f.outcome, f.asset_id, f.reason.clone()))
+        .collect();
+    lines.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(lines, expected);
+
+    // A note's line has what the plan saw of the file.
+    for name in ["alone.json", "ambiguous.json", "broken.json", "copy.jpg"] {
+        let file = run.files.iter().find(|f| f.path == src.join(name)).unwrap();
+        assert_eq!(file.size, Some(5), "{name}");
+        assert!(file.modified.is_some(), "{name}");
+    }
+}
+
+#[test]
+fn a_run_records_the_notes_and_the_unreadable_files_of_its_plan() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = create(lib.path());
+    let plan = plan_with_notes_and_unreadable_files(src.path(), &ws);
+    let (config, cancel) = (ImportConfig::default(), CancellationToken::new());
+
+    execute(&plan, &mut ws, &config, |_| {}, &cancel).unwrap();
+
+    assert_notes_and_unreadable_files_recorded(src.path(), &ws);
     assert_agrees(&ws);
 }
 

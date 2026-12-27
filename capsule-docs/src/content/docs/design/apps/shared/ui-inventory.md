@@ -35,7 +35,7 @@ R1. An id is stable and never reused. Accessibility ids and parity reports use i
 
 R2. A function that is removed loses its row. A row is not kept for history.
 
-R3. A change that adds a function a user can reach adds a row or names the one it serves, in the same pull request. It is reached from the CLI first.
+R3. A change that adds a function a user can reach adds a row or names the one it serves, in the same pull request. It is reached from the CLI first, except the Linux app's cull screen (:rule[design/clients#G2]).
 
 :::
 
@@ -53,7 +53,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 ## Elements
 
-**Platforms** lists CLI, macOS, iOS, Android, web and tvOS in that order: `F` full, `S` subset, `-` none. A status comes from reading the code, not from running it.
+**Platforms** lists CLI, macOS, iOS, Android, web and tvOS in that order: `F` full, `S` subset, `-` none. The Linux app has no column yet, because it does not exist ([#1911](https://github.com/Capsulsaurus/Capsule/issues/1911)). For `cull-pass`, the CLI's `F` is the `capsule cull` command and not a screen. A status comes from reading the code, not from running it.
 
 <!-- inventory:start -->
 

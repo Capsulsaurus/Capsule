@@ -139,17 +139,19 @@ bounded and dischargeable.
 
 I5. `GPL-*`, `LGPL-*` and `AGPL-*` never enter the dependency tree. This is Capsule's choice and no store's rule. They
 are compatible with an AGPL project, but their authors gave the owner no right to ship under a store's terms. LGPL is
-refused with them to be safe, since :rule[L2] could admit it on some targets.
+refused with them to be safe, since :rule[L2] could admit it on some targets. The one exception is the Linux app's
+system libraries (:rule[L5]).
 
 :::
 
 The exceptions are these, and no others:
 
-| Component               | Licence                        | Why it is bounded                                                                                                                                            |
-| ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                            |
-| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                                                 |
-| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site and the web client serve unmodified, with their licence. It binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
+| Component               | Licence                                  | Why it is bounded                                                                                                                                                         |
+| ----------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tzf-dist`              | `ODbL-1.0`                               | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                                         |
+| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0`           | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                                                              |
+| GTK 4, libadwaita       | `LGPL-2.0-or-later`, `LGPL-2.1-or-later` | Shared libraries of the user's own system, with the libraries they load, in the Linux app only (:rule[L5]). Not crates: `deny.toml` holds their MIT bindings to that app. |
+| Geist, Geist Mono       | `OFL-1.1`                                | Fonts the docs site and the web client serve unmodified, with their licence. It binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it.              |
 
 ## Linkage
 
@@ -157,15 +159,26 @@ The exceptions are these, and no others:
 
 L1. No artifact statically links copyleft code. The CLI, the iOS static library and the wasm bundle are static.
 
-L2. LGPL is not a safe harbour on iOS, because a signed store binary cannot be relinked. A future LGPL exception is off
-for app-store targets, dynamically linked elsewhere, and carries a relinking offer in `NOTICE`.
+L2. LGPL is not a safe harbour on iOS, because a signed store binary cannot be relinked. An LGPL exception is off
+for app-store targets, dynamically linked elsewhere, and carries a relinking offer in `NOTICE`. :rule[L5] is the only
+one.
 
 L3. Native components are optional features, absent from `default`.
 
 L4. Build-time tooling is out of scope while it is never shipped. `sharp`/libvips (LGPL) builds the docs site; shipping
 an image that contains `node_modules` is a licensing change.
 
+L5 (planned #1911). Only the Linux app, `capsule-desktop`, links GTK 4 and libadwaita, and it links no other LGPL
+component of its own choice. It links them dynamically, from the user's system, so a user can replace them with a
+modified build. Capsule never distributes them: a package that contains them, such as an AppImage, or a build for an
+app store needs this page changed first. A packaged app carries the text of the LGPL beside `NOTICE`. The CLI, the
+server and the mobile and web clients link none of this.
+
 :::
+
+The app can still be offered under terms other than the AGPL. Section 6 of the LGPL asks that those terms let a user
+modify the app for their own use and reverse engineer it to debug that, which the AGPL does already. Why the app is on GTK is in
+:adr[0058].
 
 ### The video transcoder seam
 
@@ -243,8 +256,8 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 ## Validation
 
 `mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
-`mise run deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. The `CLA` workflow
-runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
+`mise run deny-check` runs advisories, bans and sources in CI, and fails the build too. The bans hold
+:rule[T2], and the part of :rule[L5] that keeps the GTK 4 and libadwaita bindings to the app. The `CLA` workflow runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
 short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `scripts/release-assets.sh` refuses
 a release archive without `LICENSE` and `NOTICE`.
 
@@ -255,5 +268,6 @@ a release archive without `LICENSE` and `NOTICE`.
 - A contributor under the Corporate CLA fails the `CLA` check, and the owner clears the pull request by hand.
 - The server's own API offers no source link, so an operator who changes the server alone carries that duty.
 - The third-party part of `NOTICE` is kept by hand.
+- No gate reads what a built app links, so that it links nothing else under the LGPL is held by review.
 - No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.
