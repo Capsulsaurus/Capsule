@@ -43,3 +43,49 @@ fn a_push_that_fails_and_leaves_a_photo_is_a_thief_who_got_further() {
     }
     assert!(got_further("write", 0, &before, &before).is_some());
 }
+
+/// What `capsule sync --json` prints of a library, for photos that failed and how many were left.
+fn synced(code: i64, failed: &[&str], waiting: &[&str], not_tried: usize) -> Said {
+    let named = |ids: &[&str], reason: &str| -> Vec<Value> {
+        let one = |id: &&str| json!({ "asset": id, "reason": reason, "code": null, "detail": "" });
+        ids.iter().map(one).collect()
+    };
+    let library = json!({
+        "applied": 1,
+        "failed": named(failed, "fetch"),
+        "waiting": named(waiting, "awaiting_original"),
+        "not_tried": not_tried,
+    });
+    said(code, "", json!({ "library": library }))
+}
+
+#[test]
+fn a_sync_that_refuses_exactly_the_damaged_photos_is_right() {
+    let tampered = ["a-1".to_owned(), "b-2".to_owned()];
+    // The order is the feed's, and an id is the same one without its dashes.
+    let right = synced(8, &["b2", "a-1"], &[], 0);
+    assert_eq!(not_refused(&right, &tampered), None);
+}
+
+#[test]
+fn a_sync_that_accepts_a_damaged_photo_or_refuses_another_is_not() {
+    let tampered = ["a-1".to_owned(), "b-2".to_owned()];
+    let both = &["a-1", "b-2"];
+    for (what, wrong) in [
+        ("accepted all", synced(0, &[], &[], 0)),
+        ("accepted one", synced(8, &["a-1"], &[], 0)),
+        ("refused another", synced(8, &["a-1", "b-2", "c-3"], &[], 0)),
+        ("refused the wrong one", synced(8, &["a-1", "c-3"], &[], 0)),
+        ("named them and said it worked", synced(0, both, &[], 0)),
+        ("failed as a whole", synced(7, both, &[], 0)),
+        ("stopped early", synced(8, both, &[], 1)),
+        ("left one waiting", synced(8, both, &["c-3"], 0)),
+        ("said nothing", said(8, "", Value::Null)),
+        (
+            "named no photo",
+            said(8, "", json!({ "library": { "failed": [{}] } })),
+        ),
+    ] {
+        assert!(not_refused(&wrong, &tampered).is_some(), "{what}");
+    }
+}

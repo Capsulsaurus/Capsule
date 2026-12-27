@@ -1,5 +1,6 @@
 //! What happens in each scenario.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -243,15 +244,17 @@ pub(super) fn hostile_server(play: &mut Play) -> Result<Question> {
         play.complain("the client accepted a server that rolled back what it had confirmed");
     }
     // The operator swaps two originals, cuts one short and removes one, and says so to nobody.
-    let tamper = "import subprocess,os,shutil\n\
-q=\"select encode(address,'hex') from asset_blobs where role='original' order by 1\"\n\
-rows=subprocess.run(['/usr/lib/postgresql/18/bin/psql','-h','/data/server','-U','capsule','-Atc',q],capture_output=True,text=True,check=True).stdout.split()\n\
+    let tamper = "import json,subprocess,os\n\
+q=\"select encode(address,'hex'), asset_id from asset_blobs where role='original' order by 1\"\n\
+lines=subprocess.run(['/usr/lib/postgresql/18/bin/psql','-h','/data/server','-U','capsule','-Atc',q],capture_output=True,text=True,check=True).stdout.split()\n\
+rows,assets=zip(*(line.split('|') for line in lines))\n\
 p=lambda a:f'/data/server/blobs/blobs/{a[:2]}/{a[2:4]}/{a}.bin'\n\
 [os.chmod(p(a),0o644) for a in rows]\n\
 a,b=open(p(rows[0]),'rb').read(),open(p(rows[1]),'rb').read()\n\
 open(p(rows[0]),'wb').write(b); open(p(rows[1]),'wb').write(a)\n\
 os.truncate(p(rows[2]),os.path.getsize(p(rows[2]))//2)\n\
-os.remove(p(rows[3]))\n";
+os.remove(p(rows[3]))\n\
+print(json.dumps(assets[:4]))\n";
     let done = play.exec("server-a", 60, &[], &["python3", "-c", tamper])?;
     if done.code != 0 {
         return Err(
@@ -259,7 +262,18 @@ os.remove(p(rows[3]))\n";
                 .with(json!(done.error)),
         );
     }
-    let restored = play.recover(&secret)?;
+    let tampered: Vec<String> = serde_json::from_value(done.document).map_err(|error| {
+        Failure::new(
+            Reason::FaultFailed,
+            format!("the tampering did not say which photos it hit: {error}"),
+        )
+    })?;
+    play.rejoin(&secret)?;
+    let synced = play.sync()?;
+    if let Some(wrong) = not_refused(&synced, &tampered) {
+        play.complain(wrong);
+    }
+    let restored = play.download()?;
     if restored.code == 0 {
         play.complain("a restore from a server that swapped, cut and withheld originals succeeded");
     }
@@ -273,6 +287,28 @@ os.remove(p(rows[3]))\n";
     let mut question = everyone_needs(&["small", "second"], &[]);
     question.hostile = vec!["server-a".to_owned()];
     Ok(question)
+}
+
+/// What is wrong with a sync from a server that damaged the originals of `tampered`: it has to end
+/// as partly failed, bring in every other photo, and name each of those as failed and nothing else.
+fn not_refused(synced: &super::Said, tampered: &[String]) -> Option<String> {
+    let plain = |id: &str| id.replace('-', "");
+    let library = &synced.document["library"];
+    let failed: Option<BTreeSet<String>> = library["failed"].as_array().and_then(|failed| {
+        let ids = failed.iter().map(|one| one["asset"].as_str().map(plain));
+        ids.collect()
+    });
+    let expected: BTreeSet<String> = tampered.iter().map(|id| plain(id)).collect();
+    let refused = synced.code == 8
+        && failed.as_ref() == Some(&expected)
+        && library["waiting"] == json!([])
+        && library["not_tried"] == json!(0);
+    (!refused).then(|| {
+        format!(
+            "a sync had to refuse the damaged originals of {expected:?} and no other photo, and it exited {} with {library}: {}",
+            synced.code, synced.error
+        )
+    })
 }
 
 /// Runs a command of the server's operator.

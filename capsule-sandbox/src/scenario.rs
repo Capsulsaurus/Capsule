@@ -279,6 +279,9 @@ if p.wait()==0: print(json.dumps(step))\n";
 /// The passphrase's flag, which most commands take.
 const PASS: &str = "--passphrase-stdin";
 
+/// Brings the server's photos into the library.
+const SYNC: &[&str] = &["sync", "--library", "photos", PASS, "--json"];
+
 /// How a scenario is run.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
@@ -502,8 +505,15 @@ impl Play {
         )
     }
 
-    /// Recovers the account on client-2 and downloads every original.
+    /// Recovers the account on client-2, syncs, which has to succeed, and downloads every original.
     pub fn recover(&mut self, secret: &str) -> Result<Said> {
+        self.rejoin(secret)?;
+        self.must("client-2", &[PASSPHRASE], SYNC)?;
+        self.download()
+    }
+
+    /// Recovers the account on client-2, which then has the library and none of its photos.
+    pub fn rejoin(&mut self, secret: &str) -> Result<()> {
         self.must(
             "client-2",
             &[PASSWORD],
@@ -529,12 +539,12 @@ impl Play {
                 "--json",
             ],
         )?;
-        self.must(
-            "client-2",
-            &[PASSPHRASE],
-            &["sync", "--library", "photos", PASS, "--json"],
-        )?;
-        self.download()
+        Ok(())
+    }
+
+    /// Syncs client-2, for a scenario that judges the outcome itself.
+    pub fn sync(&mut self) -> Result<Said> {
+        self.capsule("client-2", &[PASSPHRASE], SYNC)
     }
 
     /// Downloads every original to `restored` on client-2.
