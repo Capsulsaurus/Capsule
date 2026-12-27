@@ -46,6 +46,10 @@ pub enum ScanNote {
     /// A second copy of a file of the export, byte for byte the one at this path, which is a
     /// candidate.
     CopyOf(PathBuf),
+    /// A file the import was told to leave out.
+    Excluded,
+    /// A symbolic link to a folder. What it leads to is not read.
+    LinkedFolder,
 }
 
 /// Output of Phase 1 (scan).

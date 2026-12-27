@@ -70,6 +70,14 @@ impl Report for import_report::ImportReport {
     }
 }
 
+impl Report for import_report::dry_run::DryRunReport {
+    fn shortfall(&self) -> Option<Failure> {
+        failed_parts(self.errors, |errors| {
+            format!("{errors} file(s) could not be read, and would not be imported.")
+        })
+    }
+}
+
 impl Report for remote::MoveReleaseSummary {
     fn shortfall(&self) -> Option<Failure> {
         failed_parts(self.kept, remote::kept_sources_line)

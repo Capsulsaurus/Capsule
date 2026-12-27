@@ -50,6 +50,8 @@ pub enum RecordedOutcome {
     SidecarWithoutPair,
     /// The run was told to leave it out.
     Excluded,
+    /// It is a symbolic link to a folder, and nothing behind it was looked at.
+    LinkNotFollowed,
     /// The run was stopped during its import, and the library does not have it.
     Interrupted,
     /// Its import has begun and not ended.
@@ -69,6 +71,7 @@ impl RecordedOutcome {
             Self::Failed => "failed",
             Self::SidecarWithoutPair => "sidecar_without_pair",
             Self::Excluded => "excluded",
+            Self::LinkNotFollowed => "link_not_followed",
             Self::Interrupted => "interrupted",
             Self::Pending => "pending",
             Self::Unknown => "unknown",
@@ -343,6 +346,8 @@ impl RunRecorder {
                 RecordedOutcome::Duplicate
             }
             ImportOutcome::SidecarWithoutPair { .. } => RecordedOutcome::SidecarWithoutPair,
+            ImportOutcome::Excluded => RecordedOutcome::Excluded,
+            ImportOutcome::LinkNotFollowed => RecordedOutcome::LinkNotFollowed,
             ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => {
                 reason = Some(why.clone());
                 RecordedOutcome::Failed

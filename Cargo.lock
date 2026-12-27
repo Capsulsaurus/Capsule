@@ -846,6 +846,7 @@ dependencies = [
  "ciborium",
  "flate2",
  "fst",
+ "globset",
  "hex",
  "jiff",
  "levenshtein_automata",

@@ -37,6 +37,7 @@
 //! spawned `capsule` below runs the full recorded unlock regardless of the tier the CLI passes
 //! for a *first-time* account.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -682,6 +683,187 @@ fn a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first() {
         .collect();
     lines.sort_unstable();
     assert_eq!(lines, ["duplicate", "imported"]);
+}
+
+/// The number `report` has under `name`.
+fn count(report: &serde_json::Value, name: &str) -> u64 {
+    let value = &report[name];
+    value.as_u64().unwrap_or_else(|| panic!("{name}: {value}"))
+}
+
+/// What each file of `report` became, by path.
+fn statuses(report: &serde_json::Value) -> BTreeMap<String, String> {
+    let text = |value: &serde_json::Value| value.as_str().expect("text").to_owned();
+    let lines = report["outcomes"].as_array().expect("outcomes");
+    lines
+        .iter()
+        .map(|line| (text(&line["path"]), text(&line["status"])))
+        .collect()
+}
+
+/// Every file below `library`, but for the lock and the catalog's journal, which come and go.
+fn files_of(library: &Path) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    let mut folders = vec![library.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("read a folder of the library") {
+            let path = entry.expect("an entry").path();
+            let name = path.to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !["-wal", "-shm", ".lock"]
+                .iter()
+                .any(|end| name.ends_with(end))
+            {
+                found.insert(path);
+            }
+        }
+    }
+    found
+}
+
+/// A dry run adds nothing to the library, and the import of the same sources with the same flags
+/// then does what it said, file by file and count by count. What `--exclude` left out is in the
+/// record of the import.
+#[cfg(unix)]
+#[test]
+fn a_dry_run_and_the_import_agree_on_every_count() {
+    let fx = fixture();
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1";
+    for (name, bytes) in [
+        ("copies/renamed.jpg", &fx.image[..]),
+        ("phone/IMG_1.HEIC", heic),
+        ("phone/IMG_1.MOV", b"the clip"),
+        ("phone/clip.mp4", b"a video"),
+        ("raw/a.ARW", b"a raw"),
+        ("raw/a.JPG", b"not really a jpeg"),
+        ("raw/a.xmp", b"<x/>"),
+        ("papers/scan.pdf", b"%PDF-1.4"),
+        ("papers/@eaDir/scan.pdf/thumb.jpg", b"a thumbnail"),
+        ("papers/empty", b""),
+    ] {
+        let path = fx.source.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("create a folder");
+        std::fs::write(path, bytes).expect("write a source");
+    }
+    std::os::unix::fs::symlink(&fx.home, fx.source.join("link")).expect("link a folder");
+    let missing = fx.source.join("not-there.jpg");
+    let run = |dry: &[&str]| {
+        let mut args = vec!["import", path(&fx.source), path(&missing), "--library"];
+        args.extend([path(&fx.library), "--passphrase-stdin", "--json"]);
+        args.extend(["--exclude", "*.mov", "--exclude", "@eaDir"]);
+        args.extend(dry);
+        let out = spawn(&fx.home, &args, true);
+        // The missing source makes both runs partial.
+        assert_eq!(out.status.code(), Some(8));
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("one JSON document")
+    };
+
+    let before = files_of(&fx.library);
+    let dry = run(&["--dry-run"]);
+    assert_eq!(
+        files_of(&fx.library),
+        before,
+        "a dry run added or removed a file"
+    );
+    let done = run(&[]);
+
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(count(&dry, "would_import"), count(&done, "imported"));
+    for name in [
+        "candidates",
+        "files",
+        "planned",
+        "planned_bytes",
+        "duplicates",
+        "errors",
+        "sidecars_without_pair",
+        "excluded",
+        "links_not_followed",
+        "derivatives_deferred",
+    ] {
+        assert_eq!(count(&dry, name), count(&done, name), "{name}");
+    }
+    assert_eq!((count(&dry, "duplicates"), count(&dry, "errors")), (1, 1));
+    assert_eq!(
+        (count(&dry, "excluded"), count(&dry, "links_not_followed")),
+        (2, 1)
+    );
+    assert_eq!(
+        count(&dry, "derivatives_deferred"),
+        2,
+        "the HEIC and the video"
+    );
+    let foretold: BTreeMap<String, String> = statuses(&dry)
+        .into_iter()
+        .map(|(path, status)| (path, status.replace("would_import", "imported")))
+        .collect();
+    assert_eq!(foretold, statuses(&done));
+
+    // The tallies add up to the totals, and the bytes to what the library now holds.
+    for tallies in ["by_extension", "by_folder"] {
+        let tallies = dry[tallies].as_array().expect("tallies");
+        let sum = |name: &str| tallies.iter().map(|t| count(t, name)).sum::<u64>();
+        assert_eq!(sum("files"), count(&done, "imported"));
+        assert_eq!(sum("bytes"), count(&done, "planned_bytes"));
+    }
+
+    // A file said to have no date is the one whose asset has the time of the import.
+    let ws = Workspace::open(&fx.library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    let mut undated = 0;
+    for (said, line) in dry["outcomes"]
+        .as_array()
+        .expect("outcomes")
+        .iter()
+        .zip(done["outcomes"].as_array().expect("outcomes"))
+    {
+        assert_eq!(said["path"], line["path"]);
+        if line["status"] == "imported" {
+            let id = line["asset_id"].as_str().expect("an asset").parse();
+            let asset = ws.asset(&id.expect("an asset id")).expect("the asset");
+            let dated = asset.sidecar.capture_timestamp.starts_with("2019-03-04");
+            assert_eq!(said["dated"], dated, "{}", line["path"]);
+            undated += u64::from(!dated);
+        }
+    }
+    assert_eq!(count(&dry, "undated"), undated);
+    drop(ws);
+
+    let list = ["imports", "list", "--library", path(&fx.library)];
+    let runs = fx.run(
+        &[&list[..], &["--passphrase-stdin", "--json"]].concat(),
+        true,
+    );
+    let runs: serde_json::Value = serde_json::from_str(&runs).expect("one JSON document");
+    assert_eq!(
+        runs["runs"].as_array().expect("runs").len(),
+        1,
+        "a dry run is no run"
+    );
+    assert_eq!(runs["runs"][0]["counts"]["excluded"], 2);
+    assert_eq!(runs["runs"][0]["counts"]["link_not_followed"], 1);
+
+    let again = run(&["--dry-run"]);
+    assert_eq!(count(&again, "would_import"), 0);
+    assert_eq!(
+        count(&again, "duplicates"),
+        count(&done, "imported") + count(&done, "duplicates")
+    );
+}
+
+/// A library nobody has imported into yet has no account, and a dry run does not make one.
+#[test]
+fn a_dry_run_of_an_unused_library_leaves_it_unused() {
+    let fx = fixture();
+    let library = fx.home.join("unused");
+    fx.run(&["library", "init", path(&library)], false);
+    let before = files_of(&library);
+    let args = ["import", path(&fx.source), "--library", path(&library)];
+    let out = fx.run(&[&args[..], &["--dry-run"]].concat(), false);
+    assert!(out.contains("Would import 1 file(s)"), "stdout:\n{out}");
+    assert!(out.contains("Nothing was imported."), "stdout:\n{out}");
+    assert_eq!(files_of(&library), before);
+    assert!(!library.join(".library/account.cbor").exists());
 }
 
 /// `--stream` needs the server before it admits a file: with no session the command fails, says

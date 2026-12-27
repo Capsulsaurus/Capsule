@@ -48,6 +48,10 @@ pub enum ImportOutcome {
         /// Whether there was a file it may be of, and nothing that says so.
         ambiguous: bool,
     },
+    /// The run was told to leave the file out.
+    Excluded,
+    /// A symbolic link to a folder, which is not followed: nothing behind it was looked at.
+    LinkNotFollowed,
 }
 
 impl From<&ScanNote> for ImportOutcome {
@@ -59,6 +63,8 @@ impl From<&ScanNote> for ImportOutcome {
                 Self::CorruptUnreadable(format!("the metadata sidecar cannot be parsed: {reason}"))
             }
             ScanNote::CopyOf(of) => Self::CopySkipped { of: of.clone() },
+            ScanNote::Excluded => Self::Excluded,
+            ScanNote::LinkedFolder => Self::LinkNotFollowed,
         }
     }
 }
@@ -71,7 +77,8 @@ pub enum ImportProgressEvent {
         total_files: u64,
     },
     /// A file the source read reports without importing it: an exporter's sidecar that pairs with
-    /// nothing or that could not be parsed, or a second copy of a file.
+    /// nothing or that could not be parsed, a second copy of a file, a file the run was told to
+    /// leave out, or a link to a folder.
     SourceNoted {
         path: PathBuf,
         outcome: ImportOutcome,
@@ -206,6 +213,22 @@ impl ImportExecutionSummary {
         self.outcomes
             .iter()
             .filter(|(_, o)| matches!(o, ImportOutcome::SidecarWithoutPair { .. }))
+            .count()
+    }
+
+    /// How many files the run was told to leave out.
+    pub fn excluded_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::Excluded))
+            .count()
+    }
+
+    /// How many symbolic links to folders were met and not followed.
+    pub fn link_not_followed_count(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|(_, o)| matches!(o, ImportOutcome::LinkNotFollowed))
             .count()
     }
 

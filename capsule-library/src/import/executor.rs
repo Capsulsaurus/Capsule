@@ -384,7 +384,7 @@ impl<'a> RunCopies<'a> {
 
     /// The record of `path`, filled in from those of its copies: every album any is in, a
     /// favourite if any is one, and of the rest what the file's own record does not have.
-    fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
+    pub(crate) fn folded(&self, path: &Path) -> Option<ExtractedMetadata> {
         let mut folded = self.source.get(path).cloned();
         let first = self.first_of.get(path).copied().unwrap_or(path);
         let copies = self.sets.get(first).into_iter().flatten();

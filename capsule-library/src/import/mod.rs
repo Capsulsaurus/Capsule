@@ -4,7 +4,9 @@
 
 pub(crate) mod archive;
 pub(crate) mod camera;
+pub(crate) mod dry_run;
 pub(crate) mod enrichment;
+pub(crate) mod exclude;
 pub(crate) mod executor;
 pub(crate) mod executor_cancellation;
 pub(crate) mod importers;
@@ -20,7 +22,9 @@ pub use camera::{
     PtpCamera, ReceivedObject, StorageFailure, safe_file_name,
 };
 pub use capsule_core::import::*;
+pub use dry_run::{FileForecast, foresee};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
+pub use exclude::{BadPattern, Exclusions};
 pub use executor::{execute, execute_with_source_metadata};
 pub use executor_cancellation::CancellationToken;
 pub use importers::takeout::TakeoutAdapter;
@@ -37,7 +41,7 @@ pub use record::{
     ImportRecords, KnownSources, RecordError, RecordedFile, RecordedOutcome, RecordedRun, RunState,
     SeenSource,
 };
-pub use scanner::scan as scan_paths;
+pub use scanner::{scan as scan_paths, scan_excluding as scan_paths_excluding};
 pub use stages::{ImportStage, StageEvent, StageObserver};
 pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,

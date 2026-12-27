@@ -10,9 +10,11 @@ status: 8
   "derivatives_deferred": 0,
   "duplicates": 0,
   "errors": 1,
+  "excluded": 0,
   "files": 1,
   "formats_deferred": 0,
   "imported": 0,
+  "links_not_followed": 0,
   "outcomes": [
     {
       "asset_id": null,

@@ -1454,3 +1454,128 @@ proptest::proptest! {
         }
     }
 }
+
+// ── What `--exclude` leaves out ──────────────────────────────────────────
+
+fn excluding(pattern: &str, roots: &[PathBuf]) -> ExtractedImport {
+    let exclusions = Exclusions::new(&[pattern]).unwrap();
+    TakeoutAdapter::new()
+        .excluding(exclusions)
+        .extract(roots)
+        .unwrap()
+}
+
+fn primaries(import: &ExtractedImport) -> Vec<&PathBuf> {
+    import
+        .entries
+        .iter()
+        .map(SourceEntry::primary_path)
+        .collect()
+}
+
+/// A video that is left out keeps its record, so the record is not reported as stray and no photo
+/// is given it.
+#[test]
+fn an_excluded_file_is_named_and_its_record_goes_to_no_other() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("Google Photos/Trip");
+    write(&folder.join("a.jpg"), b"photo");
+    write(&folder.join("a.MOV"), b"video");
+    write(
+        &folder.join("a.MOV.json"),
+        br#"{"title":"a.MOV","description":"clip"}"#,
+    );
+
+    let import = excluding("*.mov", &[dir.path().to_path_buf()]);
+    assert_eq!(primaries(&import), [&folder.join("a.jpg")]);
+    assert_eq!(import.entries[0].metadata.description, None);
+    assert_eq!(import.notes, [(folder.join("a.MOV"), ScanNote::Excluded)]);
+}
+
+/// A record that is left out is not read.
+#[test]
+fn an_excluded_record_gives_nothing() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("Google Photos/Trip");
+    write(&folder.join("a.jpg"), b"photo");
+    let record = folder.join("a.jpg.json");
+    write(&record, br#"{"title":"a.jpg","description":"mine"}"#);
+
+    let import = excluding("*.json", &[dir.path().to_path_buf()]);
+    assert_eq!(import.entries[0].metadata.description, None);
+    assert_eq!(import.notes, [(record, ScanNote::Excluded)]);
+}
+
+/// Of a photo that two parts hold, the copy that is not left out is imported, with its record,
+/// whichever part comes first.
+#[test]
+fn an_excluded_copy_never_stands_for_the_one_that_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let part = |n: u32| dir.path().join(format!("takeout-20240101T000000Z-00{n}"));
+    let photo = "Takeout/Google Photos/Trip/a.jpg";
+    let record = "Takeout/Google Photos/Trip/a.jpg.json";
+    for n in [1, 2] {
+        write(&part(n).join(photo), b"photo");
+    }
+    write(
+        &part(1).join(record),
+        br#"{"title":"a.jpg","description":"mine"}"#,
+    );
+
+    for (excluded, kept) in [(1, 2), (2, 1)] {
+        let pattern = format!("*-00{excluded}/**/*.jpg");
+        let import = excluding(&pattern, &[dir.path().to_path_buf()]);
+        assert_eq!(primaries(&import), [&part(kept).join(photo)]);
+        assert_eq!(
+            import.entries[0].metadata.description.as_deref(),
+            Some("mine")
+        );
+        assert_eq!(
+            import.notes,
+            [(part(excluded).join(photo), ScanNote::Excluded)]
+        );
+    }
+}
+
+/// An archive that is left out is not opened, so a damaged one does not stop the run.
+#[test]
+fn an_excluded_archive_is_not_opened() {
+    let dir = TempDir::new().unwrap();
+    let photo = dir.path().join("Google Photos/Trip/a.jpg");
+    write(&photo, b"photo");
+    let archive = dir.path().join("takeout-broken.zip");
+    write(&archive, b"not a zip");
+
+    for roots in [
+        vec![dir.path().to_path_buf()],
+        vec![photo.clone(), archive.clone()],
+    ] {
+        let import = excluding("*.zip", &roots);
+        assert_eq!(primaries(&import), [&photo]);
+        assert_eq!(import.notes, [(archive.clone(), ScanNote::Excluded)]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_is_reported_and_one_to_a_file_is_imported() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let behind = elsewhere.path().join("behind.jpg");
+    write(&behind, b"photo");
+    let folder = dir.path().join("Google Photos/Trip");
+    fs::create_dir_all(&folder).unwrap();
+    symlink(elsewhere.path(), folder.join("link")).unwrap();
+    symlink(&behind, folder.join("a.jpg")).unwrap();
+
+    let import = TakeoutAdapter::new()
+        .extract(&[dir.path().to_path_buf()])
+        .unwrap();
+    assert_eq!(primaries(&import), [&folder.join("a.jpg")]);
+    assert_eq!(
+        import.notes,
+        [(folder.join("link"), ScanNote::LinkedFolder)]
+    );
+}
