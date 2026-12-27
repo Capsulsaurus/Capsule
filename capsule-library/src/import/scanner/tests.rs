@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Seek, SeekFrom, Write};
 
 use tempfile::TempDir;
 
@@ -135,4 +136,43 @@ fn an_unreadable_source_is_a_candidate_not_a_silent_skip() {
 
     assert_eq!(result.candidates.len(), 1);
     assert_eq!(result.candidates[0].primary_path(), &missing);
+}
+
+/// A `moov` whose metadata holds `identifier` right after its key.
+fn moov_with_identifier(identifier: &str) -> Vec<u8> {
+    fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(payload.len() + 8).unwrap();
+        [&size.to_be_bytes()[..], kind, payload].concat()
+    }
+    let metadata = format!("com.apple.quicktime.content.identifier\0{identifier}\0");
+    boxed(b"moov", &boxed(b"meta", metadata.as_bytes()))
+}
+
+/// A video larger than memory pairs by metadata that stands after its media data (issue #1874).
+/// The media data is a hole in a sparse file, so the file takes no space.
+#[test]
+fn a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo() {
+    const MEDIA_LEN: u64 = 64 << 30;
+    let identifier = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    let tmp = TempDir::new().unwrap();
+    let still = tmp.path().join("IMG_0001.HEIC");
+    fs::write(&still, moov_with_identifier(identifier)).unwrap();
+    let video = tmp.path().join("clip.MOV");
+    let mut file = File::create(&video).unwrap();
+    // A length of 1 says that the real one follows in 64 bits.
+    file.write_all(&[&1_u32.to_be_bytes()[..], b"mdat", &MEDIA_LEN.to_be_bytes()].concat())
+        .unwrap();
+    file.seek(SeekFrom::Start(MEDIA_LEN)).unwrap();
+    file.write_all(&moov_with_identifier(identifier)).unwrap();
+    drop(file);
+    let other = create_file(tmp.path(), "other.jpg");
+
+    let result = scan(&[tmp.path().to_path_buf()]).unwrap();
+
+    assert_eq!(result.candidates.len(), 2, "the pair, and the other file");
+    let pair = &result.candidates[0];
+    assert_eq!(pair.stack_type, Some(StackType::LivePhoto));
+    assert_eq!(pair.detection_key.as_deref(), Some(identifier));
+    assert_eq!(pair.source_paths, [still, video]);
+    assert_eq!(result.candidates[1].source_paths, [other]);
 }
