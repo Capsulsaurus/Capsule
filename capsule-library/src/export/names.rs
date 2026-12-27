@@ -31,6 +31,22 @@ pub(super) fn component(text: &str) -> Option<String> {
             c => c,
         })
         .collect();
+    shorten(&mut name);
+    if name.starts_with('.') {
+        // Neither hidden, nor `..`.
+        name.replace_range(..1, "_");
+    }
+    if is_device(&name) {
+        // Before the first dot, since a device keeps its meaning whatever follows one.
+        name.insert(name.find('.').unwrap_or(name.len()), '_');
+        // The limit counts the `_`. What is cut comes after it, so the name stays no device.
+        shorten(&mut name);
+    }
+    (!name.is_empty()).then_some(name)
+}
+
+/// Cut `name` to [`LONGEST`] bytes at a character boundary, and to an end no file system drops.
+fn shorten(name: &mut String) {
     let mut cut = name.len().min(LONGEST);
     while !name.is_char_boundary(cut) {
         cut -= 1;
@@ -40,15 +56,6 @@ pub(super) fn component(text: &str) -> Option<String> {
         name.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
             .len(),
     );
-    if name.starts_with('.') {
-        // Neither hidden, nor `..`.
-        name.replace_range(..1, "_");
-    }
-    if is_device(&name) {
-        // Before the first dot, since a device keeps its meaning whatever follows one.
-        name.insert(name.find('.').unwrap_or(name.len()), '_');
-    }
-    (!name.is_empty()).then_some(name)
 }
 
 /// Whether Windows takes `name` for a device, whatever follows its first dot.
