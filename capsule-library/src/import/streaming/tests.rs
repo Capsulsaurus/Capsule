@@ -874,3 +874,51 @@ fn identical_files_stream_once_and_a_failed_copy_is_replaced() {
         }
     }
 }
+
+/// The record does not depend on the drive mode: imported, a second copy, and a paused run.
+#[test]
+fn a_streamed_run_is_recorded_like_any_other() {
+    use crate::import::record::{ImportRecords, RecordedOutcome, RunState};
+
+    let src = TempDir::new().unwrap();
+    let lib = TempDir::new().unwrap();
+    let sources = write_sources(src.path(), 1);
+    fs::create_dir(src.path().join("again")).unwrap();
+    fs::copy(&sources[0], src.path().join("again/copy.jpg")).unwrap();
+    let mut ws = signed_workspace(lib.path());
+    let index = SourceMetadataIndex::empty();
+    stream_with(&index, src.path(), &mut ws);
+
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let config = ImportConfig::default();
+    let plan = plan(
+        &scan(&[src.path().to_path_buf()]).unwrap(),
+        ws.db(),
+        &config,
+    )
+    .unwrap();
+    let verifier = MockVerifier {
+        durable: true,
+        receipt: true,
+    };
+    let options = StreamingOptions {
+        config: &config,
+        source: &index,
+        uploader: &OkUploader,
+        verifier: &verifier,
+        headroom_margin: 0,
+        cancel: &cancel,
+    };
+    execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+
+    let records = ImportRecords::of(lib.path());
+    let runs = records.run_ids().unwrap();
+    let first = records.run(runs[0]).unwrap();
+    assert_eq!(first.state, RunState::Completed);
+    assert_eq!(first.counts()[&RecordedOutcome::Imported], 1);
+    assert_eq!(first.counts()[&RecordedOutcome::Duplicate], 1);
+    let asset = ws.asset_ids()[0];
+    assert!(first.files.iter().all(|f| f.asset_id == Some(asset)));
+    assert_eq!(records.run(runs[1]).unwrap().state, RunState::Stopped);
+}

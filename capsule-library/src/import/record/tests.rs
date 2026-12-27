@@ -11,6 +11,20 @@ use crate::import::{
 };
 use crate::lifecycle::Workspace;
 
+thread_local! {
+    /// How many more lines are written before one fails.
+    static FAILS_IN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the write of this line is to fail.
+pub(super) fn write_fails() -> bool {
+    FAILS_IN.with(|left| {
+        let now = left.get();
+        left.set(now.and_then(|n| n.checked_sub(1)));
+        now == Some(0)
+    })
+}
+
 const KDF: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
@@ -140,6 +154,65 @@ fn a_file_that_fails_and_a_cancelled_run_are_recorded_as_such() {
     assert_eq!(all[1].state, RunState::Stopped);
     assert!(all[1].files.is_empty());
     assert_agrees(&ws);
+}
+
+/// An asset nothing names the source of is what the record exists to prevent. A run that cannot
+/// begin its record imports nothing, and a file whose line fails is not imported.
+#[test]
+fn a_file_that_cannot_be_recorded_is_not_imported() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(src.path().join("a.jpg"), b"one").unwrap();
+    fs::write(src.path().join("b.jpg"), b"two").unwrap();
+    let mut ws = create(lib.path());
+    let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+    let config = ImportConfig::default();
+    let plan = plan(&scan, ws.db(), &config).unwrap();
+    let mut run = || execute(&plan, &mut ws, &config, |_| {}, &CancellationToken::new());
+
+    let dir = lib.path().join(RECORDS_DIR);
+    fs::remove_dir(&dir).unwrap();
+    fs::write(&dir, b"in the way").unwrap();
+    assert!(run().is_err());
+    fs::remove_file(&dir).unwrap();
+
+    // The first line of the first file.
+    FAILS_IN.set(Some(0));
+    let summary = run().unwrap();
+    assert_eq!((summary.imported_count(), summary.error_count()), (1, 1));
+    assert_eq!(ws.asset_ids().len(), 1);
+    let run = runs(lib.path()).remove(0);
+    assert_eq!(run.damaged_lines, 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Failed], 1);
+    assert_eq!(run.counts()[&RecordedOutcome::Imported], 1);
+    assert_agrees(&ws);
+}
+
+/// No entry of a backup is the record, or holds a path from it. The path is long enough that no
+/// entry has it by chance.
+#[test]
+fn a_backup_does_not_carry_the_record() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let folder = src.path().join("Holiday with Ada Lovelace");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a.jpg"), b"one").unwrap();
+    let mut ws = create(lib.path());
+    import(&mut ws, src.path());
+    let out = src.path().join("backup.tar");
+    ws.export_backup_with_params(&out, b"pw", KDF).unwrap();
+
+    let mut archive = tar::Archive::new(File::open(&out).unwrap());
+    let mut entries = 0;
+    for entry in archive.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let name = entry.path().unwrap().to_string_lossy().into_owned();
+        assert!(!name.contains("imports"), "{name}");
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        let found = bytes.windows(12).any(|part| part == b"Ada Lovelace");
+        assert!(!found, "{name}");
+        entries += 1;
+    }
+    assert!(entries > 0);
 }
 
 #[test]

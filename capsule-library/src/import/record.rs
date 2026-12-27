@@ -371,6 +371,13 @@ impl RunRecorder {
         if self.torn {
             bytes.insert(0, b'\n');
         }
+        #[cfg(test)]
+        if tests::write_fails() {
+            // Half a line, as a full disk leaves it.
+            self.file.write_all(&bytes[..bytes.len() / 2])?;
+            self.torn = true;
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         let written = self.file.write_all(&bytes);
         self.torn = written.is_err();
         written
