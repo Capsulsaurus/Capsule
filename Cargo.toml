@@ -202,9 +202,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # codec through gamut (AVIF through `gamut-avif`, no system library). Pinned here once so every
 # member (and every dev-dependency) resolves the same commit. Keep bumping `rev` to rawshift's
 # latest master, and return to a crates.io version as soon as rawshift publishes a stable
-# release carrying the gamut codecs; `deny.toml` `[sources]` admits this one git repository and
-# no other. Not the `rawshift/` submodule, which is never a path dependency.
-rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "2b508669855cfeced8344f3ec54e6948146c283a", default-features = false }
+# release carrying the gamut codecs; `deny.toml` `[sources]` admits this git repository and
+# gamut's (the `[patch.crates-io]` table below) and no other. Not the `rawshift/` submodule, which is never a path dependency.
+rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "95814983a5bcdcbb7e500d26c91c22e3d711ab44", default-features = false }
 # Geolocation primitives behind `capsule_core::exif::gps` and `capsule_core::domain::gps_datum`:
 # EXIF GPS tag values to a validated fix (`exif` feature), and the China datum transforms
 # (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). `map` is the Web Mercator tile
@@ -227,6 +227,42 @@ placewise-store = { version = "=0.3.0-rc.2", default-features = false }
 # 40 m of a border. Data, not code: its licences are the named exception in `deny.toml`, and
 # its credits are in `NOTICE`.
 placewise-world-admin = "=2026.12.0-rc.1"
+
+# TEMPORARY: gamut, the codecs under rawshift, from the git commit rawshift itself takes it from.
+# Rawshift replaces the published gamut crates in its own `[patch.crates-io]`, and Cargo reads that
+# table in the workspace root alone, so without this copy rawshift would build here against the
+# published releases, which it is not tested with. The table is rawshift's, unchanged: every gamut
+# crate at one commit, because one left out would come from crates.io beside its git copy and their
+# types would not match. Move it with the rawshift pin, here and in `capsule-core/fuzz/Cargo.toml`
+# (`capsule-core/src/media/tests.rs` holds the two alike); delete both when rawshift returns to
+# published gamut (visualcommons/rawshift#160).
+[patch.crates-io]
+gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jxl-sys   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
 
 # `panic` stays at its default, `unwind`, in every profile: `capsule-core::media::decode::guarded`
 # catches a panicking third-party codec with `catch_unwind` so the original still imports. Under
@@ -298,8 +334,12 @@ opt-level = 3
 # The AV1 encoder behind capsule-core's AVIF derivative variant (gamut's, through rawshift-image's
 # `avif-encode`). Every media test that generates derivatives encodes through it, and an
 # unoptimized AV1 encoder multiplies that cost. It is a leaf codec, so optimizing it changes
-# nothing else's build.
+# nothing else's build. The other two hold its transforms and its bit writer.
 [profile.dev.package.gamut-av1]
+opt-level = 3
+[profile.dev.package.gamut-dsp]
+opt-level = 3
+[profile.dev.package.gamut-bitstream]
 opt-level = 3
 # The password derivation. The kill-anywhere suite opens its libraries with the real `capsule`, at
 # the cheapest cost a shipped build accepts. Unoptimized, that unlock takes most of each phase, and

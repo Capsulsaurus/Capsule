@@ -379,6 +379,7 @@ fn library_with_a_thumbnailed_asset(lib: &TempDir, src: &TempDir) -> (Uuid, Uuid
             common: CommonEncodeOptions {
                 metadata: MetadataEmbedOptions::none(),
                 bit_depth: BitDepth::Eight,
+                c2pa_reserve: None,
             },
             ..PngEncodeConfig::default()
         }),

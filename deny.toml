@@ -86,15 +86,6 @@ allow = ["CC-BY-4.0", "OGDL-Taiwan-1.0"]
 # blocker clears is how the gate proves the advisory gone.
 unmaintained = "all"
 ignore = [
-    # quick-xml 0.40.1 is required (`0.40`) by gamut-xmp 1.0.0, which the pinned rawshift
-    # revision reaches through gamut-metadata on capsule-core's `media` metadata path. Both
-    # advisories are denial of service on a crafted document; the key-free server decodes
-    # no media, and `capsule_core::exif::embedded` bounds a packet's size and each element's
-    # attributes before it is parsed, which bounds both. Remove when a rawshift bump takes
-    # gamut-xmp 2.x off quick-xml 0.40.
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.40 via gamut-xmp 1.0.0 at the pinned rawshift rev: no reachable fix; client-side DoS only" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.40 via gamut-xmp 1.0.0 at the pinned rawshift rev: no reachable fix; client-side DoS only" },
-
     # Unmaintained, no vulnerability. proc-macro-error2 is a proc macro of sea-bae 0.2.1
     # (sea-orm-macros 2.x) and of hax-lib-macros 0.3.7 (hax-lib, via openmls's libcrux crates).
     # It runs only at compile time. Remove when those upstreams drop it.
@@ -135,9 +126,11 @@ deny = [
 # decision that needs a reviewed entry here first.
 unknown-registry = "deny"
 unknown-git = "deny"
-# The reviewed exception, taken from its git master at a pinned `rev` in the root
-# Cargo.toml, and removed once its pin returns to crates.io:
+# The reviewed exceptions, taken from git at a pinned `rev` in the root Cargo.toml, and
+# removed once their pins return to crates.io:
 # - rawshift: its gamut codecs (no system libdav1d) are unreleased; see `rawshift-image`.
+# - gamut: the codecs at the commit rawshift itself builds with; see `[patch.crates-io]`.
 allow-git = [
+  "https://github.com/visualcommons/gamut",
   "https://github.com/visualcommons/rawshift",
 ]

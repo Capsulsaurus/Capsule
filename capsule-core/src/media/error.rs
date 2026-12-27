@@ -12,7 +12,7 @@ use super::detect::StillFormat;
 use crate::derivative_format::DerivativeFormat;
 
 /// Which direction of a codec a format was needed for. A build can decode a format it cannot
-/// encode (every format here except WebP) and the message has to say which half is missing.
+/// encode (a RAW family, for one) and the message has to say which half is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormatOp {
     /// Reading pixels out of the format.
@@ -35,7 +35,7 @@ impl FormatOp {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MediaError {
     /// The format was identified and this build links no codec for it in that direction —
-    /// HEIC, AVIF and the RAW families for decode; everything but WebP for encode. The
+    /// HEIC and the RAW families upstream cannot read for decode, WebP and JXL for encode. The
     /// **expected** gap: the format table is honest about it and
     /// [`StillFormat::is_decodable`](super::StillFormat::is_decodable) is the same predicate the
     /// pipeline gates on, so this is reached only when a caller bypasses that gate.

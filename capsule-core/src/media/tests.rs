@@ -16,12 +16,15 @@
 //! 3. **Bare magic-byte headers** for the formats this build cannot decode. There is nothing to
 //!    decode there and nothing to fake: the assertion is that they are *recognised* and refused
 //!    with a typed error.
-//! 4. **Synthetic RAW files** ([`dng_cfa`], [`dng_linear_jxl`], [`sony_arw`]) for the two RAW
-//!    families that decode (issue #589). The container is written by [`TiffWriter`], a minimal
-//!    little-endian IFD serialiser kept here (the RAW reader no longer exports one), which only
-//!    serialises the IFDs this suite specifies; the ARW's raw frame is a lossless-JPEG stream
-//!    encoded here ([`ljpeg_encode`]), so like the hand-built PNG its scan data owes nothing to
-//!    the decoder under test. `dng-encode` is not used, so every DNG is shaped by this suite.
+//! 4. **Synthetic RAW files** ([`dng_cfa`], [`dng_linear_jxl`], [`sony_arw`], [`canon_cr2`],
+//!    [`nikon_nef`], [`fujifilm_raf`]) for the RAW families that decode. The container is written by
+//!    [`TiffWriter`], a minimal little-endian IFD serialiser kept here (the RAW reader no longer
+//!    exports one), which only serialises the IFDs this suite specifies; the ARW's and the CR2's raw
+//!    frame is a lossless-JPEG stream encoded here ([`ljpeg_encode`]), so like the hand-built PNG its
+//!    scan data owes nothing to the decoder under test. `dng-encode` is not used, so every DNG is
+//!    shaped by this suite.
+//!
+//! [`fixture`] has one of these for every format, which holds the table on the Thumbnails page.
 
 use std::collections::HashMap;
 
@@ -34,8 +37,9 @@ use rawshift_image::formats::export::{
 use uuid::Uuid;
 
 use super::decode::{
-    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_frame,
-    decode_guarded, embedded_preview_within, extract_embedded_preview, probe_raw, standard_error,
+    Decoder, RawshiftDecoder, check_decoded_budget, decode_embedded_preview, decode_error,
+    decode_frame, decode_guarded, decode_standard, embedded_preview_within,
+    extract_embedded_preview, probe_raw,
 };
 #[cfg(feature = "media-linked-codecs")]
 use super::derivative::jxl_distance;
@@ -44,7 +48,7 @@ use super::derivative::{
     STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode,
     generate_still_derivatives, still_generator, still_standing,
 };
-use super::detect::{MAX_DECODE_PIXELS, SUPPORTED_STILL_FORMATS, StillFormat};
+use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
 use super::resize::{capped_dimensions, downscale_rgba8};
 use super::tiff_bounds::{
@@ -157,6 +161,7 @@ fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
     CommonEncodeOptions {
         metadata,
         bit_depth: BitDepth::Eight,
+        c2pa_reserve: None,
     }
 }
 
@@ -332,6 +337,128 @@ fn hand_written_png() -> Vec<u8> {
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
+/// The pixels [`hand_written_png`] and its siblings hold: red, green, blue and white.
+const FOUR_PIXELS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
+
+/// [`FOUR_PIXELS`] as a 2x2 binary PPM.
+fn hand_written_ppm() -> Vec<u8> {
+    let mut ppm = b"P6\n2 2\n255\n".to_vec();
+    ppm.extend(FOUR_PIXELS.concat());
+    ppm
+}
+
+/// [`FOUR_PIXELS`] as a 2x2 GIF whose LZW stream clears its table before a code grows, so every
+/// code is three bits: clear, 0, 1, clear, 2, 3, end.
+fn hand_written_gif() -> Vec<u8> {
+    let mut gif = b"GIF89a\x02\x00\x02\x00\x91\x00\x00".to_vec();
+    gif.extend(FOUR_PIXELS.concat());
+    gif.extend(b"\x2C\x00\x00\x00\x00\x02\x00\x02\x00\x00\x02");
+    let codes = [4u32, 0, 1, 4, 2, 3, 5];
+    let bits = codes.iter().rev().fold(0u32, |bits, code| bits << 3 | code);
+    gif.push(3);
+    gif.extend(&bits.to_le_bytes()[..3]);
+    gif.extend(b"\x00\x3B");
+    gif
+}
+
+/// [`FOUR_PIXELS`] as a 2x2 uncompressed RGB TIFF.
+fn hand_written_tiff() -> Vec<u8> {
+    tiff_file(&FOUR_PIXELS.concat(), |writer, offset, length| {
+        let mut entries = [
+            IfdEntry::long(TiffTag::ImageWidth, 2),
+            IfdEntry::long(TiffTag::ImageLength, 2),
+            IfdEntry::shorts(TiffTag::BitsPerSample, &[8, 8, 8]),
+            IfdEntry::short(TiffTag::Compression, 1),
+            IfdEntry::short(TiffTag::PhotometricInterpretation, 2),
+            IfdEntry::long(TiffTag::StripOffsets, offset),
+            IfdEntry::short(TiffTag::SamplesPerPixel, 3),
+            IfdEntry::long(TiffTag::RowsPerStrip, 2),
+            IfdEntry::long(TiffTag::StripByteCounts, length),
+        ];
+        writer.write_ifd(&mut entries, 0)
+    })
+}
+
+/// A lossless WebP of one opaque colour. Each of its Huffman codes has a single symbol, which takes
+/// no bits, so the header is the whole stream.
+fn hand_written_webp(width: u32, height: u32, [red, green, blue]: [u8; 3]) -> Vec<u8> {
+    let mut bits = Vec::new();
+    // Least significant bit first, unlike a JPEG's.
+    let mut put = |value: u32, count: u32| bits.extend((0..count).map(|i| value >> i & 1));
+    put(width - 1, 14);
+    put(height - 1, 14);
+    put(1, 1); // alpha is used
+    put(0, 3); // version
+    put(0, 3); // no transform, no colour cache, one group of codes
+    for symbol in [green, red, blue, 255] {
+        put(0b101, 3); // a simple code, of one symbol, of eight bits
+        put(symbol.into(), 8);
+    }
+    put(0b0001, 4); // the distances: a simple code of the symbol 0
+    let mut stream = vec![0x2F];
+    stream.extend(bits.chunks(8).map(|byte| {
+        let byte = byte.iter().rev().fold(0, |byte, bit| byte << 1 | bit);
+        byte as u8
+    }));
+    if !stream.len().is_multiple_of(2) {
+        stream.push(0);
+    }
+    let mut webp = b"RIFF".to_vec();
+    webp.extend((stream.len() as u32 + 12).to_le_bytes());
+    webp.extend(b"WEBPVP8L");
+    webp.extend((stream.len() as u32).to_le_bytes());
+    webp.extend(stream);
+    webp
+}
+
+/// Every format Capsule models.
+const ALL_STILL_FORMATS: [StillFormat; 16] = [
+    StillFormat::Jpeg,
+    StillFormat::Png,
+    StillFormat::WebP,
+    StillFormat::Jxl,
+    StillFormat::Tiff,
+    StillFormat::Gif,
+    StillFormat::Ppm,
+    StillFormat::Avif,
+    StillFormat::Heic,
+    StillFormat::Arw,
+    StillFormat::Cr2,
+    StillFormat::Cr3,
+    StillFormat::Crw,
+    StillFormat::Dng,
+    StillFormat::Nef,
+    StillFormat::Raf,
+];
+
+/// A generated file of `format` and its extension: a picture where the build decodes the format, the
+/// least that is recognised where it does not. A new format is a compile error here until it has one.
+fn fixture(format: StillFormat) -> (Vec<u8>, &'static str) {
+    let frame = quadrants(16, 8);
+    let samples = split_cfa(16, 8, 12_000, 1_200);
+    match format {
+        StillFormat::Jpeg => (jpeg_bytes(&frame, None), "jpg"),
+        StillFormat::Png => (hand_written_png(), "png"),
+        StillFormat::WebP => (hand_written_webp(16, 8, [200, 100, 50]), "webp"),
+        StillFormat::Jxl => (jxl_bytes(&frame, None), "jxl"),
+        StillFormat::Tiff => (hand_written_tiff(), "tif"),
+        StillFormat::Gif => (hand_written_gif(), "gif"),
+        StillFormat::Ppm => (hand_written_ppm(), "ppm"),
+        StillFormat::Avif => (avif_bytes(&frame, None), "avif"),
+        StillFormat::Heic => (isobmff(b"heic"), "heic"),
+        StillFormat::Arw => (sony_arw(16, 8, &samples, |_| {}, |_| {}), "arw"),
+        StillFormat::Cr2 => (canon_cr2(16, 8, &samples, |_| {}), "cr2"),
+        StillFormat::Cr3 => (isobmff(b"crx "), "cr3"),
+        StillFormat::Crw => (b"II\x1A\x00\x00\x00HEAPCCDR".to_vec(), "crw"),
+        StillFormat::Dng => (dng_cfa(16, 8, &samples, |_| {}), "dng"),
+        StillFormat::Nef => (nikon_nef(16, 8, &samples, |_| {}), "nef"),
+        StillFormat::Raf => (
+            fujifilm_raf(24, 12, &split_cfa(24, 12, 12_000, 1_200), &[], true),
+            "raf",
+        ),
+    }
+}
+
 /// A 12-byte header for each format Capsule recognises but cannot decode. Twelve bytes is
 /// exactly what [`StillFormat::from_bytes`] requires, so these also pin the minimum length.
 fn isobmff(brand: &[u8; 4]) -> Vec<u8> {
@@ -375,7 +502,7 @@ fn every_still_format_is_reachable_from_its_header() {
         (isobmff(b"avif"), "avif", StillFormat::Avif),
         (webp_header(), "webp", StillFormat::WebP),
         (isobmff(b"heic"), "heic", StillFormat::Heic),
-        (isobmff(b"mif1"), "heic", StillFormat::Heic),
+        (isobmff(b"msf1"), "heic", StillFormat::Heic),
         (isobmff(b"crx "), "cr3", StillFormat::Cr3),
         // TIFF-container RAW: the header says TIFF and only the extension names the family.
         (
@@ -460,11 +587,9 @@ fn unrecognisable_bytes_are_not_a_still() {
 /// The Capsule table and `rawshift-image`'s own `detect_standard_format` must not drift where
 /// both define an answer.
 ///
-/// Scoped to the formats whose signature is unconditional on both sides. The ISO-BMFF brands are
-/// excluded on purpose: the crate's HEIC arm is feature-gated (so it cannot recognise HEIC in
-/// this build — the reason Capsule sniffs at all), and it reads the generic `mif1` brand as AVIF
-/// where Capsule reads it as HEIC. Neither decodes here, so that divergence is a log label, not
-/// a pixel.
+/// Scoped to the formats whose signature is unconditional on both sides. HEIC is left out on purpose:
+/// the crate's arm for it is feature-gated, so it cannot recognise HEIC in this build, which is the
+/// reason Capsule sniffs at all.
 #[test]
 fn still_format_agrees_with_rawshift_detection() {
     use rawshift_image::formats::{StandardFormat, detect_standard_format};
@@ -509,74 +634,101 @@ fn still_format_agrees_with_rawshift_detection() {
     }
 }
 
-/// The coverage table is the single answer to "can this build read these pixels?", and it has
-/// to agree with what the decoder actually does.
+/// `mif1` says only that a file is HEIF, and both AVIF and HEIC writers put it first. The other
+/// brands say which it is, and an AVIF read as a HEIC would be refused though it decodes.
 #[test]
-fn is_decodable_matches_the_supported_table() {
-    for format in SUPPORTED_STILL_FORMATS {
-        assert!(format.is_decodable(), "{format} is in the supported table");
-    }
-    // ARW and DNG are the only RAW families that decode (issue #589), and they decode in every
-    // `media` build because their reader is pure Rust.
-    let decodable_raw: Vec<StillFormat> = SUPPORTED_STILL_FORMATS
-        .iter()
-        .copied()
-        .filter(|f| f.is_raw())
-        .collect();
-    assert_eq!(decodable_raw, vec![StillFormat::Arw, StillFormat::Dng]);
-    // AVIF is a decode case exactly where the opt-in feature is on (issue #588), and the default
-    // — what the mobile FFI and the cross builds compile — never claims it.
-    assert_eq!(
-        StillFormat::Avif.is_decodable(),
-        cfg!(feature = "media-avif-decode"),
-        "AVIF is decodable iff `media-avif-decode` is on"
-    );
-    assert_eq!(
-        SUPPORTED_STILL_FORMATS.to_vec(),
-        if cfg!(feature = "media-avif-decode") {
-            vec![
-                StillFormat::Jpeg,
-                StillFormat::Png,
-                StillFormat::Jxl,
-                StillFormat::Tiff,
-                StillFormat::Gif,
-                StillFormat::Arw,
-                StillFormat::Dng,
-                StillFormat::Avif,
-            ]
-        } else {
-            vec![
-                StillFormat::Jpeg,
-                StillFormat::Png,
-                StillFormat::Jxl,
-                StillFormat::Tiff,
-                StillFormat::Gif,
-                StillFormat::Arw,
-                StillFormat::Dng,
-            ]
-        },
-        "the supported table is pinned per build"
-    );
-    // HEIC never decodes, under any feature: libheif and libde265 are LGPL-3.0 (issue #588).
-    // The `raw-incomplete` RAW families stay refused (issue #589).
-    for format in [
-        StillFormat::Ppm,
-        StillFormat::WebP,
-        StillFormat::Heic,
-        StillFormat::Cr2,
-        StillFormat::Cr3,
-        StillFormat::Crw,
-        StillFormat::Nef,
-        StillFormat::Raf,
+fn a_generic_heif_brand_is_what_its_other_brands_say() {
+    let mif1 = |compatible: &[u8; 4]| {
+        let mut bytes = isobmff(b"mif1");
+        bytes.extend([0; 4]);
+        bytes.extend(b"miaf");
+        bytes.extend(compatible);
+        let size = bytes.len() as u32;
+        bytes[..4].copy_from_slice(&size.to_be_bytes());
+        bytes
+    };
+    for (compatible, format) in [
+        (b"avif", StillFormat::Avif),
+        (b"heic", StillFormat::Heic),
+        (b"heix", StillFormat::Heic),
     ] {
-        assert!(!format.is_decodable(), "{format} has no decoder here");
+        assert_eq!(StillFormat::from_bytes(&mif1(compatible)), Some(format));
     }
-    // Every mime is distinct, so a `content_type` cannot silently collide.
-    let mut mimes: Vec<&str> = SUPPORTED_STILL_FORMATS.iter().map(|f| f.mime()).collect();
+
+    let mut avif = avif_bytes(&quadrants(16, 8), None);
+    avif[8..12].copy_from_slice(b"mif1");
+    let decoded = RawshiftDecoder.decode(&avif, "heic").expect("it decodes");
+    assert_eq!(decoded.format, StillFormat::Avif);
+}
+
+/// The table on the Thumbnails page, the code's own table and what the decoder does agree, for every
+/// format: a decodable one goes from a file to a thumbnail, and any other is refused with a typed
+/// error before a decoder runs.
+#[test]
+fn the_published_format_table_is_what_this_build_does() {
+    let page = include_str!("../../../capsule-docs/src/content/docs/design/thumbnails.md");
+    let (_, section) = page
+        .split_once("### Formats Read\n")
+        .expect("the page has the section");
+    let section = section.split("\n#").next().expect("a section");
+    let rows: Vec<(&str, &str)> = section
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line.strip_prefix('|')?.split('|').map(str::trim);
+            let format = cells.nth(1)?.strip_prefix('`')?.strip_suffix('`')?;
+            Some((format, cells.next()?))
+        })
+        .collect();
+    assert_eq!(rows.len(), ALL_STILL_FORMATS.len(), "{rows:?}");
+
+    for format in ALL_STILL_FORMATS {
+        let published = rows.iter().find(|(mime, _)| *mime == format.mime());
+        let (_, previewed) = published.unwrap_or_else(|| panic!("{format} is not on the page"));
+        let expected = if format.is_decodable() { "Yes" } else { "No" };
+        assert_eq!(*previewed, expected, "{format} on the page");
+
+        let (bytes, ext) = fixture(format);
+        assert_eq!(StillFormat::detect(&bytes, ext), Some(format));
+        let decoded = decode_guarded(&RawshiftDecoder, &bytes, ext);
+        if format.is_decodable() {
+            let decoded = decoded.unwrap_or_else(|e| panic!("{format}: {e}"));
+            let small = downscale_rgba8(&decoded.image, 256);
+            encode(&small, DerivativeFormat::Avif, DerivativeTier::Thumbnail)
+                .unwrap_or_else(|e| panic!("a thumbnail of the {format}: {e}"));
+        } else {
+            let refused = MediaError::UnsupportedFormat {
+                format,
+                op: FormatOp::Decode,
+            };
+            assert_eq!(RawshiftDecoder.probe(&bytes, ext), Err(refused.clone()));
+            assert_eq!(
+                decoded,
+                Err(refused),
+                "a .{ext} must defer rather than fail"
+            );
+        }
+    }
+
+    // Every media type is distinct, so a `content_type` cannot silently collide.
+    let mut mimes = ALL_STILL_FORMATS.map(StillFormat::mime).to_vec();
     mimes.sort_unstable();
-    let count = mimes.len();
     mimes.dedup();
-    assert_eq!(mimes.len(), count, "each format has its own media type");
+    assert_eq!(mimes.len(), ALL_STILL_FORMATS.len());
+}
+
+/// The `[patch.crates-io]` table takes effect only in the root of a workspace, and the fuzz targets
+/// are a workspace of their own. If the two differed, what is fuzzed would not be what ships.
+#[test]
+fn the_fuzz_workspace_patches_the_same_codecs() {
+    let table = |manifest: &'static str| -> Vec<&'static str> {
+        let (_, table) = manifest
+            .split_once("[patch.crates-io]\n")
+            .expect("the manifest has a patch table");
+        table.lines().take_while(|line| !line.is_empty()).collect()
+    };
+    let root = table(include_str!("../../../Cargo.toml"));
+    assert!(root.iter().any(|line| line.starts_with("gamut-avif ")));
+    assert_eq!(root, table(include_str!("../../fuzz/Cargo.toml")));
 }
 
 // ── Decode ───────────────────────────────────────────────────────────────────
@@ -591,6 +743,17 @@ fn decodes_every_supported_container_to_opaque_rgba8() {
         (png_bytes(&frame), "png", StillFormat::Png, 6, 4),
         (jxl_bytes(&frame, None), "jxl", StillFormat::Jxl, 6, 4),
         (hand_written_png(), "png", StillFormat::Png, 2, 2),
+        (avif_bytes(&frame, None), "avif", StillFormat::Avif, 6, 4),
+        (
+            hand_written_webp(6, 4, [1, 2, 3]),
+            "webp",
+            StillFormat::WebP,
+            6,
+            4,
+        ),
+        (hand_written_tiff(), "tif", StillFormat::Tiff, 2, 2),
+        (hand_written_gif(), "gif", StillFormat::Gif, 2, 2),
+        (hand_written_ppm(), "ppm", StillFormat::Ppm, 2, 2),
     ];
     for (bytes, ext, format, width, height) in cases {
         let decoded = RawshiftDecoder
@@ -617,26 +780,36 @@ fn decodes_every_supported_container_to_opaque_rgba8() {
     }
 }
 
-/// The hand-built PNG's actual pixels, checked against the bytes that were written into it.
+/// The hand-built files' actual pixels, checked against the bytes that were written into them.
 ///
 /// This is the one place the suite is not self-consistent: the input owes nothing to the encoder
 /// the other cases use, so agreement here is evidence about the decoder rather than about a
 /// matched pair.
 #[test]
-fn the_hand_written_png_decodes_to_the_pixels_it_declares() {
-    let decoded = RawshiftDecoder
-        .decode(&hand_written_png(), "png")
-        .expect("a hand-built 2x2 RGB PNG decodes");
-    assert_eq!((decoded.width(), decoded.height()), (2, 2));
-    assert_eq!(
-        decoded.image.rgba,
-        vec![
-            255, 0, 0, 255, // red
-            0, 255, 0, 255, // green
-            0, 0, 255, 255, // blue
-            255, 255, 255, 255, // white
-        ]
-    );
+fn a_hand_written_file_decodes_to_the_pixels_it_declares() {
+    let four: Vec<u8> = FOUR_PIXELS
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect();
+    let one_colour = [200, 100, 50, 255].repeat(15);
+    for (bytes, ext, size, pixels) in [
+        (hand_written_png(), "png", (2, 2), &four),
+        (hand_written_tiff(), "tif", (2, 2), &four),
+        (hand_written_gif(), "gif", (2, 2), &four),
+        (hand_written_ppm(), "ppm", (2, 2), &four),
+        (
+            hand_written_webp(5, 3, [200, 100, 50]),
+            "webp",
+            (5, 3),
+            &one_colour,
+        ),
+    ] {
+        let decoded = RawshiftDecoder
+            .decode(&bytes, ext)
+            .unwrap_or_else(|e| panic!("the hand-built .{ext}: {e}"));
+        assert_eq!((decoded.width(), decoded.height()), size, ".{ext}");
+        assert_eq!(&decoded.image.rgba, pixels, ".{ext}");
+    }
 }
 
 /// PNG alpha is **flattened**, not preserved — `rawshift-image` decodes to RGB with no alpha
@@ -740,52 +913,10 @@ fn a_raw_frame_is_a_rendering_into_srgb() {
     );
 }
 
-/// A recognised format with no codec refuses **before** any decoder runs, and says which half
-/// of the codec is missing. This is the unsupported-format contract at the seam.
-#[test]
-fn a_format_with_no_codec_refuses_with_a_typed_error() {
-    let cases: &[(Vec<u8>, &str, StillFormat)] = &[
-        (isobmff(b"heic"), "heic", StillFormat::Heic),
-        // With `media-avif-decode` an AVIF passes the gate and is a decode case instead; see
-        // `a_truncated_avif_is_a_decode_error_rather_than_a_deferral`.
-        #[cfg(not(feature = "media-avif-decode"))]
-        (isobmff(b"avif"), "avif", StillFormat::Avif),
-        (isobmff(b"crx "), "cr3", StillFormat::Cr3),
-        // ARW and DNG decode now (issue #589); a TIFF under a refused RAW family's name is the
-        // case that still never reaches a decoder.
-        (
-            b"II\x2A\x00\x08\x00\x00\x00\x00\x00\x00\x00".to_vec(),
-            "nef",
-            StillFormat::Nef,
-        ),
-        (b"".to_vec(), "raf", StillFormat::Raf),
-        (b"P6\n8 8\n255\n".to_vec(), "ppm", StillFormat::Ppm),
-    ];
-    for (bytes, ext, format) in cases {
-        assert_eq!(
-            RawshiftDecoder.decode(bytes, ext),
-            Err(MediaError::UnsupportedFormat {
-                format: *format,
-                op: FormatOp::Decode,
-            }),
-            "a .{ext} must defer rather than fail"
-        );
-        assert_eq!(
-            RawshiftDecoder.probe(bytes, ext),
-            Err(MediaError::UnsupportedFormat {
-                format: *format,
-                op: FormatOp::Decode,
-            }),
-        );
-    }
-}
+// ── AVIF decode ──────────────────────────────────────────────────────────────
 
-// ── AVIF decode (`media-avif-decode`, issue #588) ────────────────────────────
-
-/// With `media-avif-decode` an AVIF is a supported format, so an `ftyp avif` box with no image
-/// behind it passes the gate and fails the header probe: a **decode failure** worth reporting,
-/// no longer a no-codec deferral — and never a panic out of the decoder.
-#[cfg(feature = "media-avif-decode")]
+/// An `ftyp avif` box with no image behind it passes the gate and fails the header probe: a **decode
+/// failure** worth reporting, not a no-codec deferral, and never a panic out of the decoder.
 #[test]
 fn a_truncated_avif_is_a_decode_error_rather_than_a_deferral() {
     let header = isobmff(b"avif");
@@ -803,11 +934,8 @@ fn a_truncated_avif_is_a_decode_error_rather_than_a_deferral() {
 /// Encode a frame as AVIF through gamut's AV1 encoder, optionally embedding `metadata`'s EXIF.
 ///
 /// The decode tests need an AVIF source and the suite commits no binary fixtures, so the
-/// encoder every `media` build links supplies one. It is a different codec from the one under
-/// test (gamut encodes, the host's hardware AV1 decoder decodes), so agreement between them is
-/// evidence about the decoder rather than about a matched pair. Quality 90 for the same reason
-/// as [`jpeg_bytes`].
-#[cfg(feature = "media-avif-decode")]
+/// encoder every `media` build links supplies one. Quality 90 for the same reason as
+/// [`jpeg_bytes`].
 fn avif_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
     let embed = if metadata.is_some() {
         MetadataEmbedOptions {
@@ -828,126 +956,43 @@ fn avif_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
         .expect("the fixture AVIF encodes")
 }
 
-/// Whether this host has an AV1 decoder at all: `rawshift-image` decodes AVIF pixels only
-/// through a hardware AV1 decoder (visualcommons/rawshift#78), so the deferral assertions below
-/// hold on a host without one.
-#[cfg(feature = "media-avif-decode")]
-fn av1_decodes_here() -> bool {
-    rawshift_image::formats::avif_hw_decode_available()
-}
-
-/// Whether a decode is the backfillable deferral of a host whose hardware AV1 decoder refuses
-/// the fixture's profile.
-///
-/// gamut's encoder writes identity-matrix 4:4:4 AV1, which is Profile 1, and the VAAPI backend
-/// decodes Profile 0 only, so on a VAAPI host the fixture cannot reach the pixel assertions; a
-/// camera's 4:2:0 AVIF is Profile 0 and does. That refusal defers like a missing codec (see
-/// `a_hardware_av1_refusal_defers_rather_than_fails`), never a decode failure.
-#[cfg(feature = "media-avif-decode")]
-fn hardware_refused_the_profile(result: &Result<super::DecodedImage, MediaError>) -> bool {
-    matches!(
-        result,
-        Err(MediaError::UnsupportedFormat {
+/// What upstream has no decoder for defers (`DeferredNoCodec`, backfillable), and what it could not
+/// read, or refused as too large, is a failure of the file.
+#[test]
+fn only_a_gap_upstream_names_defers() {
+    use rawshift_image::error::{FormatError, RawError};
+    let mapped = |error: RawError| decode_error(StillFormat::Avif, "decode", &error);
+    assert_eq!(
+        mapped(RawError::Unsupported("film grain".to_owned())),
+        MediaError::UnsupportedFormat {
             format: StillFormat::Avif,
             op: FormatOp::Decode,
-        })
-    )
+        }
+    );
+    let broken = mapped(RawError::Format(FormatError::ImageDecode {
+        format: "AVIF",
+        message: "hardware AV1 decode failed: unsupported".to_owned(),
+    }));
+    assert!(matches!(broken, MediaError::Decode { .. }), "{broken:?}");
 }
 
-/// A hardware AV1 decoder that is present but refuses the codestream — a VAAPI host given a
-/// 4:4:4 Profile 1 AVIF, or 4:4:4 content its 4:2:0 surface cannot carry — is a codec this host
-/// lacks, so the AVIF defers (`DeferredNoCodec`, backfillable) rather than counting as a failed
-/// decode. Upstream reports both as AVIF decode errors (visualcommons/rawshift#78); any other
-/// decode error, and the same text for another format, stays a decode failure.
+/// An AVIF decodes on any host to upright, opaque RGBA8 whose pixels are the ones encoded, each flat
+/// quadrant within the lossy codec's margin.
 #[test]
-fn a_hardware_av1_refusal_defers_rather_than_fails() {
-    use rawshift_image::error::{FormatError, RawError};
-    let avif_error = |message: &str| {
-        RawError::Format(FormatError::ImageDecode {
-            format: "AVIF",
-            message: message.to_owned(),
-        })
-    };
-    let deferral = MediaError::UnsupportedFormat {
-        format: StillFormat::Avif,
-        op: FormatOp::Decode,
-    };
-    for refusal in [
-        "hardware AV1 decode failed: vaEndPicture: VAProfileAV1Profile1 unsupported",
-        "AVIF: the hardware surface is 4:2:0; 4:2:2/4:4:4 coded content is outside the hardware \
-         decode scope (AV1 Profile 0 only)",
-    ] {
-        assert_eq!(
-            standard_error(StillFormat::Avif, avif_error(refusal)),
-            deferral
-        );
-    }
-    assert!(matches!(
-        standard_error(StillFormat::Avif, avif_error("AVIF: truncated box")),
-        MediaError::Decode {
-            format: StillFormat::Avif,
-            ..
-        }
-    ));
-    assert!(matches!(
-        standard_error(
-            StillFormat::Png,
-            avif_error("hardware AV1 decode failed: not an AVIF")
-        ),
-        MediaError::Decode {
-            format: StillFormat::Png,
-            ..
-        }
-    ));
-}
-
-/// An AVIF probes to the dimensions it was built with on any host. Where the host has an AV1
-/// decoder it decodes to upright, opaque RGBA8 whose pixels are the ones encoded, each flat
-/// quadrant within the lossy codec's margin; where it has none, decode is the backfillable
-/// no-codec deferral, never a decode failure.
-#[cfg(feature = "media-avif-decode")]
-#[test]
-fn an_avif_decodes_to_the_pixels_it_was_built_from_or_defers() {
-    let frame = quadrants(64, 48);
-    let avif = avif_bytes(&frame, None);
-
+fn an_avif_decodes_to_the_pixels_it_was_built_from() {
+    let avif = avif_bytes(&quadrants(64, 48), None);
     let probed = RawshiftDecoder
         .probe(&avif, "avif")
         .expect("the AVIF probes");
     assert_eq!(probed.format, StillFormat::Avif);
     assert_eq!(probed.stored_dimensions, (64, 48));
 
-    let decoded = RawshiftDecoder.decode(&avif, "avif");
-    if !av1_decodes_here() {
-        assert_eq!(
-            decoded.map(|_| ()),
-            Err(MediaError::UnsupportedFormat {
-                format: StillFormat::Avif,
-                op: FormatOp::Decode,
-            }),
-            "with no AV1 decoder on the host an AVIF defers like a missing codec"
-        );
-        return;
-    }
-    if hardware_refused_the_profile(&decoded) {
-        return;
-    }
-    let decoded = decoded.expect("the AVIF decodes");
+    let decoded = RawshiftDecoder
+        .decode(&avif, "avif")
+        .expect("the AVIF decodes");
     assert_eq!(decoded.format, StillFormat::Avif);
     assert_eq!((decoded.width(), decoded.height()), (64, 48));
-    assert_eq!(decoded.image.rgba.len(), 64 * 48 * 4);
-    assert!(
-        decoded
-            .image
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|px| px[3] == 255),
-        "every decoded frame is opaque"
-    );
     assert_eq!(decoded.orientation_applied, 1, "no tag, no transform");
-
     let (tl, tr, bl, br) = quadrant_means(&decoded.image);
     for (got, want) in [(tl, 0), (tr, 85), (bl, 170), (br, 255)] {
         assert!(
@@ -957,9 +1002,8 @@ fn an_avif_decodes_to_the_pixels_it_was_built_from_or_defers() {
     }
 }
 
-/// An AVIF's EXIF orientation is read like a JPEG's, and where the host decodes AV1, a
-/// quarter-turn transposes the decoded frame and is reported as consumed.
-#[cfg(feature = "media-avif-decode")]
+/// An AVIF's EXIF orientation is read like a JPEG's: a quarter-turn transposes the decoded frame and
+/// is reported as consumed.
 #[test]
 fn an_avif_exif_orientation_is_applied() {
     let avif = avif_bytes(&quadrants(64, 48), Some(&oriented(6)));
@@ -969,19 +1013,34 @@ fn an_avif_exif_orientation_is_applied() {
     assert_eq!(probed.orientation, Some(6), "the EXIF tag is read");
     assert_eq!(probed.upright_dimensions(), (48, 64));
 
-    let decoded = RawshiftDecoder.decode(&avif, "avif");
-    if av1_decodes_here() && !hardware_refused_the_profile(&decoded) {
-        let decoded = decoded.expect("the AVIF decodes");
-        assert_eq!((decoded.width(), decoded.height()), (48, 64));
-        assert_eq!(decoded.orientation_applied, 6);
+    let decoded = RawshiftDecoder
+        .decode(&avif, "avif")
+        .expect("the AVIF decodes");
+    assert_eq!((decoded.width(), decoded.height()), (48, 64));
+    assert_eq!(decoded.orientation_applied, 6);
+}
+
+/// The budget reaches the decoders that check it themselves, before they allocate: an AVIF against
+/// its AV1 sequence header, a TIFF against its directory.
+#[test]
+fn the_budget_reaches_the_avif_and_tiff_decoders() {
+    for (bytes, format, pixels) in [
+        (
+            avif_bytes(&quadrants(64, 48), None),
+            StillFormat::Avif,
+            64 * 48,
+        ),
+        (hand_written_tiff(), StillFormat::Tiff, 4),
+    ] {
+        assert!(decode_standard(&bytes, format, pixels).is_ok(), "{format}");
+        let error = decode_standard(&bytes, format, pixels - 1).expect_err("over the budget");
+        assert!(!error.is_unsupported(), "{format}: {error}");
     }
 }
 
-/// A decoded frame over the pixel budget is refused even where the header probe admitted it: an
-/// AVIF's probe reads its `ispe` box, a claim its AV1 frame need not honour, and upstream takes
-/// no frame-size limit for the AV1 decoder (visualcommons/rawshift#79). The check is the same
-/// one every standard format's decode passes through, driven here with a budget a small frame
-/// can exceed.
+/// A decoded frame over the pixel budget is refused even where the header probe admitted it, because
+/// a header is a claim its frame need not honour. The check is the same one every standard format's
+/// decode passes through, driven here with a budget a small frame can exceed.
 #[test]
 fn a_decoded_frame_over_the_budget_is_refused() {
     let jpeg = jpeg_bytes(&gradient(64, 48), None);
@@ -1630,6 +1689,102 @@ fn sony_arw_previewed(
     })
 }
 
+/// A Canon CR2 of 14-bit `samples`: four directories in a chain, the last of which locates one
+/// lossless-JPEG strip. `ifd0` edits the first one's entries.
+fn canon_cr2(
+    width: u32,
+    height: u32,
+    samples: &[u16],
+    ifd0: impl FnOnce(&mut Vec<IfdEntry>),
+) -> Vec<u8> {
+    let stream = ljpeg_encode(width, height, 14, samples);
+    // The marker of the format, which stands right after the TIFF header.
+    tiff_file(b"CR\x02\x00", |writer, _, _| {
+        let offset = write_blob(writer, &stream);
+        let mut raw = [
+            IfdEntry::short(TiffTag::Compression, 6),
+            IfdEntry::long(TiffTag::StripOffsets, offset),
+            IfdEntry::long(TiffTag::StripByteCounts, stream.len() as u32),
+        ];
+        let mut next = writer.write_ifd(&mut raw, 0);
+        for _ in 0..2 {
+            let mut other = [IfdEntry::short(TiffTag::Compression, 6)];
+            next = writer.write_ifd(&mut other, next as u32);
+        }
+        let mut entries = vec![
+            IfdEntry::ascii(TiffTag::Make, "Canon"),
+            // Not a real body, for the reason `sony_arw_previewed` gives.
+            IfdEntry::ascii(TiffTag::Model, "Canon Synthetic"),
+        ];
+        ifd0(&mut entries);
+        writer.write_ifd(&mut entries, next as u32)
+    })
+}
+
+/// A Nikon NEF of 14-bit `samples`, uncompressed in a raw SubIFD. `ifd0` edits IFD0's entries.
+fn nikon_nef(
+    width: u32,
+    height: u32,
+    samples: &[u16],
+    ifd0: impl FnOnce(&mut Vec<IfdEntry>),
+) -> Vec<u8> {
+    let payload: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    tiff_file(&payload, |writer, offset, length| {
+        let mut raw = [
+            IfdEntry::long(TiffTag::ImageWidth, width),
+            IfdEntry::long(TiffTag::ImageLength, height),
+            IfdEntry::short(TiffTag::BitsPerSample, 14),
+            IfdEntry::short(TiffTag::Compression, 1),
+            IfdEntry::short(TiffTag::PhotometricInterpretation, 32803),
+            IfdEntry::long(TiffTag::StripOffsets, offset),
+            IfdEntry::long(TiffTag::StripByteCounts, length),
+            IfdEntry::bytes(TiffTag::CFAPattern, &[0, 1, 1, 2]),
+        ];
+        let raw = writer.write_ifd(&mut raw, 0);
+        let mut entries = vec![
+            IfdEntry::ascii(TiffTag::Make, "NIKON CORPORATION"),
+            IfdEntry::ascii(TiffTag::Model, "NIKON SYNTHETIC"),
+            IfdEntry::long(TiffTag::SubIFDs, raw as u32),
+        ];
+        ifd0(&mut entries);
+        writer.write_ifd(&mut entries, 0)
+    })
+}
+
+/// A Fujifilm RAF of 14-bit `samples`, unpacked, with `preview` as its JPEG. `xtrans` gives it the
+/// 6x6 colour layout of an X-Trans sensor, and it is a Bayer one otherwise.
+fn fujifilm_raf(width: u16, height: u16, samples: &[u16], preview: &[u8], xtrans: bool) -> Vec<u8> {
+    let mut directory = vec![0, 0, 0, 1 + u8::from(xtrans)];
+    directory.extend([0x01, 0x00, 0, 4]);
+    directory.extend(height.to_be_bytes());
+    directory.extend(width.to_be_bytes());
+    if xtrans {
+        directory.extend([0x01, 0x31, 0, 36]);
+        for row in [
+            b"121110", b"010121", b"101112", b"121110", b"010121", b"101112",
+        ] {
+            // Red, green and blue as 0, 1 and 2: five greens to two of the others in three.
+            directory.extend(row.map(|cell| cell - b'0'));
+        }
+    }
+    let mut raf = b"FUJIFILMCCD-RAW ".to_vec();
+    raf.resize(160, 0);
+    raf[0x1C..0x1C + 9].copy_from_slice(b"SYNTHETIC");
+    let mut block = |field: Option<usize>, bytes: &[u8]| {
+        let offset = raf.len() as u32;
+        raf.extend(bytes);
+        if let Some(field) = field.filter(|_| !bytes.is_empty()) {
+            raf[field..field + 4].copy_from_slice(&offset.to_be_bytes());
+            raf[field + 4..field + 8].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
+        }
+    };
+    block(Some(0x54), preview);
+    block(Some(0x5C), &directory);
+    let sensor: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    block(Some(0x64), &sensor);
+    raf
+}
+
 /// The mean luminance (red channel; the scenes are grey) of each half of a frame, as
 /// `(left, right, top, bottom)`.
 fn half_means(image: &RgbaImage) -> (u32, u32, u32, u32) {
@@ -1652,11 +1807,13 @@ fn half_means(image: &RgbaImage) -> (u32, u32, u32, u32) {
     )
 }
 
-/// ARW and DNG are in the coverage table and decode through the RAW pipeline to upright, opaque
+/// Every RAW family in the coverage table decodes through the RAW pipeline to upright, opaque
 /// RGBA8 that still shows the scene: the bright half stays brighter, and grey stays grey.
 #[test]
-fn arw_and_dng_decode_through_the_raw_pipeline() {
-    let (width, height) = (16u32, 8u32);
+fn every_raw_family_decodes_through_the_raw_pipeline() {
+    let (width, height) = (24u32, 12u32);
+    let samples = split_cfa(width, height, 12_000, 1_200);
+    let raf = |xtrans| fujifilm_raf(24, 12, &samples, &[], xtrans);
     let cases = [
         (
             dng_cfa(
@@ -1681,6 +1838,20 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
             StillFormat::Arw,
             14,
         ),
+        (
+            canon_cr2(width, height, &samples, |_| {}),
+            "cr2",
+            StillFormat::Cr2,
+            14,
+        ),
+        (
+            nikon_nef(width, height, &samples, |_| {}),
+            "nef",
+            StillFormat::Nef,
+            14,
+        ),
+        (raf(false), "raf", StillFormat::Raf, 14),
+        (raf(true), "raf", StillFormat::Raf, 14),
     ];
     for (bytes, ext, format, bit_depth) in cases {
         let probed = RawshiftDecoder
@@ -1719,7 +1890,7 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
         );
         // Grey away from the seam and the frame's own border: bilinear interpolates each colour
         // from different neighbours, so the columns either side of the bright/dark edge fringe
-        // by construction, and the outermost ring has only one side to interpolate from.
+        // by construction, and the outermost rings have only one side to interpolate from.
         let (w, h) = (width as usize, height as usize);
         let interior = decoded
             .image
@@ -1730,7 +1901,7 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
             .enumerate()
             .filter(|(i, _)| {
                 let (x, y) = (i % w, i / w);
-                x.abs_diff(w / 2) > 2 && (1..w - 1).contains(&x) && (1..h - 1).contains(&y)
+                x.abs_diff(w / 2) > 3 && (2..w - 2).contains(&x) && (2..h - 2).contains(&y)
             });
         for (i, px) in interior {
             assert!(
@@ -1741,8 +1912,8 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
     }
 }
 
-/// `process` applies the EXIF orientation itself, so the RAW path reports it and never applies
-/// it again: a quarter turn transposes the frame once, and the bright left half lands on top.
+/// `process` applies the orientation its reader reports, and Capsule the one a CR2, NEF or RAF states
+/// and its reader does not. Either way it is applied once: a quarter turn transposes the frame once, and the bright left half lands on top.
 #[test]
 fn a_raw_orientation_is_applied_exactly_once() {
     let (width, height) = (16u32, 8u32);
@@ -1761,7 +1932,19 @@ fn a_raw_orientation_is_applied_exactly_once() {
         |e| set_entry(e, IfdEntry::short(TiffTag::Orientation, 6)),
         |_| {},
     );
-    for (bytes, ext) in [(dng, "dng"), (arw, "arw")] {
+    let samples = split_cfa(width, height, 12_000, 1_200);
+    let turned = |e: &mut Vec<IfdEntry>| set_entry(e, IfdEntry::short(TiffTag::Orientation, 6));
+    let cr2 = canon_cr2(width, height, &samples, turned);
+    let nef = nikon_nef(width, height, &samples, turned);
+    let preview = jpeg_bytes(&quadrants(40, 24), Some(&oriented(6)));
+    let raf = fujifilm_raf(16, 8, &samples, &preview, false);
+    for (bytes, ext) in [
+        (dng, "dng"),
+        (arw, "arw"),
+        (cr2, "cr2"),
+        (nef, "nef"),
+        (raf, "raf"),
+    ] {
         let probed = RawshiftDecoder.probe(&bytes, ext).expect("probe");
         assert_eq!(probed.orientation, Some(6));
         assert_eq!(probed.stored_dimensions, (width, height));
@@ -1778,6 +1961,45 @@ fn a_raw_orientation_is_applied_exactly_once() {
         assert!(
             top > bottom + 40,
             ".{ext}: rotating 90 degrees clockwise puts the left half on top ({top} vs {bottom})"
+        );
+    }
+}
+
+/// A camera sees white as anything but equal parts, and its matrix is what makes it grey again. The
+/// as-shot white balance must not be applied as well: both together turn a photo magenta.
+#[test]
+fn a_neutral_scene_from_a_real_camera_profile_is_grey() {
+    // XYZ to the camera, of the shape a real body has, and D65 white through it: its red and blue
+    // sites collect less than half and three quarters of what its green ones do.
+    let matrix = [
+        (7460, 10000),
+        (-2365, 10000),
+        (-588, 10000),
+        (-5687, 10000),
+        (13442, 10000),
+        (2474, 10000),
+        (-624, 10000),
+        (1156, 10000),
+        (6584, 10000),
+    ];
+    let white = [0.4086, 1.0730, 0.7734];
+    let (width, height) = (16u32, 8u32);
+    let samples: Vec<u16> = (0..width * height)
+        .map(|i| {
+            let site = (i / width % 2 + i % width % 2) as usize;
+            (white[site] * 20_000.0) as u16
+        })
+        .collect();
+    let dng = dng_cfa(width, height, &samples, |e| {
+        set_entry(e, IfdEntry::srationals(TiffTag::ColorMatrix1, &matrix));
+        let neutral = white.map(|v| ((v / white[1] * 10_000.0) as u32, 10_000));
+        set_entry(e, IfdEntry::rationals(TiffTag::AsShotNeutral, &neutral));
+    });
+    let decoded = RawshiftDecoder.decode(&dng, "dng").expect("decode");
+    for px in decoded.image.rgba.as_chunks::<4>().0 {
+        assert!(
+            px[0].abs_diff(px[1]) <= 8 && px[1].abs_diff(px[2]) <= 8,
+            "white came out as {px:?}"
         );
     }
 }
@@ -2040,8 +2262,7 @@ fn over_pixels(error: &MediaError) -> u64 {
 
 /// A lossless-JPEG DNG decodes, and one whose chunk header states more samples than its strip
 /// holds is refused before the reader allocates at that header's size (up to 65535 x 65535 x 4
-/// samples). A Deflate DNG defers: the reader inflates it with no output bound
-/// (visualcommons/rawshift#82).
+/// samples). A Deflate chunk that is not one is a failure of the file.
 #[test]
 fn a_dng_chunk_is_bounded_before_the_reader_decompresses_it() {
     let samples = split_cfa(4, 4, 12_000, 1_200);
@@ -2070,18 +2291,44 @@ fn a_dng_chunk_is_bounded_before_the_reader_decompresses_it() {
     );
     assert_raw_decode_failure(&bomb, "dng", StillFormat::Dng, "lossless-JPEG chunk 0");
 
-    let deflate = dng_cfa(4, 4, &[0; 16], |e| {
+    // The zlib stream of sixteen samples in one stored block, and the same bytes with no header.
+    let samples: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut zlib = vec![0x78, 0x01, 0x01, 32, 0, !32, 0xFF];
+    zlib.extend(&samples);
+    zlib.extend(adler32(&samples).to_be_bytes());
+    let deflated = |payload: &[u8]| {
+        dng_cfa_stored(4, 4, payload, &[], |e, _, _| {
+            set_entry(e, IfdEntry::short(TiffTag::Compression, 8));
+        })
+    };
+    let decoded = RawshiftDecoder
+        .decode(&deflated(&zlib), "dng")
+        .expect("a Deflate DNG decodes");
+    assert_eq!((decoded.width(), decoded.height()), (4, 4));
+    let broken = RawshiftDecoder.decode(&deflated(&samples), "dng");
+    assert!(
+        matches!(broken, Err(MediaError::Decode { .. })),
+        "{broken:?}"
+    );
+}
+
+/// A Deflate chunk inflates to no more than its strip holds, however much it packs, so a small file
+/// cannot make the reader allocate a large one.
+#[test]
+fn a_deflate_bomb_stops_at_the_size_of_its_strip() {
+    use std::io::Write as _;
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    zlib.write_all(&vec![0; 64 << 20]).expect("in memory");
+    let zlib = zlib.finish().expect("in memory");
+    assert!(zlib.len() < 1 << 17, "{} bytes", zlib.len());
+    let bomb = dng_cfa_stored(4, 4, &zlib, &[], |e, _, _| {
         set_entry(e, IfdEntry::short(TiffTag::Compression, 8));
     });
-    let defers = Err(MediaError::UnsupportedFormat {
-        format: StillFormat::Dng,
-        op: FormatOp::Decode,
-    });
-    assert_eq!(
-        RawshiftDecoder.probe(&deflate, "dng").map(|_| ()),
-        defers.clone()
+    let result = RawshiftDecoder.decode(&bomb, "dng");
+    assert!(
+        matches!(result, Err(MediaError::Decode { .. })),
+        "{result:?}"
     );
-    assert_eq!(RawshiftDecoder.decode(&deflate, "dng").map(|_| ()), defers);
 }
 
 /// The lossless-JPEG header scan is held to a budget of the file's length, so a strip list that
@@ -2290,10 +2537,10 @@ fn a_raw_layout_with_nothing_to_decode_is_refused() {
 }
 
 /// A DNG's `ActiveArea` (`top, left, bottom, right`) is the frame the demosaic renders, so the
-/// probe reports it as the stored dimensions; one reaching outside the sensor is a decode
-/// failure, not an indexing panic.
+/// probe reports it as the stored dimensions; one reaching outside the sensor is cut to the part on
+/// it, not an indexing panic.
 #[test]
-fn a_dng_active_area_is_the_stored_frame_and_must_fit_the_sensor() {
+fn a_dng_active_area_is_the_stored_frame_and_stays_on_the_sensor() {
     let (width, height) = (16u32, 8u32);
     let samples = split_cfa(width, height, 50_000, 5_000);
     let inside = dng_cfa(width, height, &samples, |e| {
@@ -2304,10 +2551,14 @@ fn a_dng_active_area_is_the_stored_frame_and_must_fit_the_sensor() {
     let decoded = RawshiftDecoder.decode(&inside, "dng").expect("decode");
     assert_eq!((decoded.width(), decoded.height()), (12, 8));
 
+    // One past the sensor is cut to the part that lies on it.
     let outside = dng_cfa(width, height, &samples, |e| {
         set_entry(e, IfdEntry::longs(TiffTag::ActiveArea, &[0, 8, 8, 24]));
     });
-    assert_raw_decode_failure(&outside, "dng", StillFormat::Dng, "outside the 16x8 sensor");
+    let probed = RawshiftDecoder.probe(&outside, "dng").expect("probe");
+    assert_eq!(probed.stored_dimensions, (8, 8));
+    let decoded = RawshiftDecoder.decode(&outside, "dng").expect("decode");
+    assert_eq!((decoded.width(), decoded.height()), (8, 8));
 }
 
 /// A `RawError` other than `Unsupported` is a broken file, not a known gap: an ARW whose
@@ -2373,8 +2624,8 @@ fn a_raw_layout_outside_its_file_is_a_decode_failure() {
 }
 
 /// A variant upstream has no decoder for defers — `DeferredNoCodec`, backfillable — rather than
-/// failing: Sony's lossy compressed ARW, and a TIFF named `.arw` or `.dng` that the RAW reader
-/// cannot place as either family.
+/// failing: an ARW in a compression no Sony uses, and a TIFF under a RAW family's name that the
+/// RAW reader cannot place as any.
 #[test]
 fn an_unsupported_raw_variant_defers() {
     let defers = |format| {
@@ -2383,24 +2634,30 @@ fn an_unsupported_raw_variant_defers() {
             op: FormatOp::Decode,
         })
     };
-    let lossy = sony_arw(
+    let unknown = sony_arw(
         16,
         8,
         &split_cfa(16, 8, 12_000, 1_200),
         |_| {},
-        |e| set_entry(e, IfdEntry::short(TiffTag::Compression, 32767)),
+        |e| set_entry(e, IfdEntry::short(TiffTag::Compression, 34713)),
     );
     assert!(
-        RawshiftDecoder.probe(&lossy, "arw").is_ok(),
+        RawshiftDecoder.probe(&unknown, "arw").is_ok(),
         "the layout is sound"
     );
     assert_eq!(
-        RawshiftDecoder.decode(&lossy, "arw").map(|_| ()),
+        RawshiftDecoder.decode(&unknown, "arw").map(|_| ()),
         defers(StillFormat::Arw)
     );
 
     let bare_tiff = b"II\x2A\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
-    for (ext, format) in [("arw", StillFormat::Arw), ("dng", StillFormat::Dng)] {
+    for (ext, format) in [
+        ("arw", StillFormat::Arw),
+        ("cr2", StillFormat::Cr2),
+        ("dng", StillFormat::Dng),
+        ("nef", StillFormat::Nef),
+        ("nrw", StillFormat::Nef),
+    ] {
         assert_eq!(
             RawshiftDecoder.probe(bare_tiff, ext).map(|_| ()),
             defers(format)
@@ -2412,22 +2669,23 @@ fn an_unsupported_raw_variant_defers() {
     }
 }
 
-/// The `raw-incomplete` families stay recognised and refused at the gate, before any decoder
-/// runs. Each is fed a file the ARW reader *would* decode, so the refusal is provably the gate's
-/// and not a parse failure that happens to look like one.
-fn assert_refused_raw_family(bytes: &[u8], ext: &str, format: StillFormat) {
-    assert_eq!(StillFormat::detect(bytes, ext), Some(format), ".{ext}");
-    assert!(format.is_raw(), "{format} is a RAW family");
-    assert!(!format.is_decodable(), "{format} has no decoder here");
-    let refused = Err(MediaError::UnsupportedFormat {
-        format,
+/// A family with no decoder is recognised and refused at the gate, before any decoder runs. It is fed
+/// a file the ARW reader *would* decode, so the refusal is provably the gate's and not a parse
+/// failure that happens to look like one.
+#[test]
+fn canon_crw_is_recognised_and_refused() {
+    let bytes = decodable_arw();
+    assert_eq!(StillFormat::detect(&bytes, "crw"), Some(StillFormat::Crw));
+    let refused = MediaError::UnsupportedFormat {
+        format: StillFormat::Crw,
         op: FormatOp::Decode,
-    });
-    assert_eq!(RawshiftDecoder.probe(bytes, ext).map(|_| ()), refused);
-    assert_eq!(RawshiftDecoder.decode(bytes, ext).map(|_| ()), refused);
+    };
+    assert_eq!(RawshiftDecoder.probe(&bytes, "crw"), Err(refused.clone()));
+    assert_eq!(RawshiftDecoder.decode(&bytes, "crw"), Err(refused.clone()));
+    assert_eq!(extract_embedded_preview(&bytes, "crw"), Err(refused));
 }
 
-/// A decodable ARW, for [`assert_refused_raw_family`] to rename.
+/// A decodable ARW, for a test to rename.
 fn decodable_arw() -> Vec<u8> {
     let arw = sony_arw(16, 8, &split_cfa(16, 8, 12_000, 1_200), |_| {}, |_| {});
     assert!(
@@ -2487,33 +2745,6 @@ fn arw_and_dng_decode_on_the_import_path_behind_the_bounds() {
     );
 }
 
-#[test]
-fn canon_cr2_is_recognised_and_refused() {
-    assert_refused_raw_family(&decodable_arw(), "cr2", StillFormat::Cr2);
-}
-
-#[test]
-fn canon_cr3_is_recognised_and_refused() {
-    // CR3 is ISO-BMFF, so it is the one family named by its header rather than its extension.
-    assert_refused_raw_family(&isobmff(b"crx "), "cr3", StillFormat::Cr3);
-}
-
-#[test]
-fn canon_crw_is_recognised_and_refused() {
-    assert_refused_raw_family(&decodable_arw(), "crw", StillFormat::Crw);
-}
-
-#[test]
-fn nikon_nef_is_recognised_and_refused() {
-    assert_refused_raw_family(&decodable_arw(), "nef", StillFormat::Nef);
-    assert_refused_raw_family(&decodable_arw(), "nrw", StillFormat::Nef);
-}
-
-#[test]
-fn fujifilm_raf_is_recognised_and_refused() {
-    assert_refused_raw_family(&decodable_arw(), "raf", StillFormat::Raf);
-}
-
 // ── Embedded RAW previews ────────────────────────────────────────────────────
 
 /// The JPEG the embedded-preview fixtures carry: a 40x24 quadrant frame.
@@ -2521,8 +2752,8 @@ fn preview_jpeg() -> Vec<u8> {
     jpeg_bytes(&quadrants(40, 24), None)
 }
 
-/// Both RAW families this build decodes hand back the JPEG they carry, byte for byte, with its
-/// dimensions, and without the sensor data being developed.
+/// A RAW hands back the JPEG it carries, byte for byte, with its dimensions, and without the sensor
+/// data being developed.
 #[test]
 fn a_raw_embedded_preview_is_extracted_with_its_dimensions() {
     let jpeg = preview_jpeg();
@@ -2536,6 +2767,7 @@ fn a_raw_embedded_preview_is_extracted_with_its_dimensions() {
             dng_cfa_previewed(16, 8, &samples, &jpeg, |_, _, _| {}),
             "dng",
         ),
+        (fujifilm_raf(16, 8, &samples, &jpeg, false), "raf"),
     ];
     for (bytes, ext) in cases {
         let preview = extract_embedded_preview(&bytes, ext)
@@ -2608,27 +2840,6 @@ fn a_still_without_an_embedded_preview_has_none() {
     assert_eq!(
         extract_embedded_preview(b"not an image", "txt"),
         Err(MediaError::NotAStillImage)
-    );
-}
-
-/// A RAW family this build does not decode is refused with the typed gap, like a decode.
-#[test]
-fn an_undecodable_raw_family_has_no_embedded_preview_here() {
-    let jpeg = preview_jpeg();
-    let arw = sony_arw_previewed(
-        16,
-        8,
-        &split_cfa(16, 8, 12_000, 1_200),
-        &jpeg,
-        |_| {},
-        |_| {},
-    );
-    assert_eq!(
-        extract_embedded_preview(&arw, "nef"),
-        Err(MediaError::UnsupportedFormat {
-            format: StillFormat::Nef,
-            op: FormatOp::Decode,
-        })
     );
 }
 
@@ -2997,8 +3208,7 @@ fn unbounded(refusal: IfdRefusal) -> Unbounded {
 
 /// `RawFile::open` reads any TIFF whose IFD0 states `DNGVersion` through the eager DNG reader,
 /// whatever its extension, so the DNG bounds follow `DNGVersion`, not the name: a crafted DNG
-/// named `.arw` is refused the way it is as `.dng`, a Deflate one defers, and a sound one decodes
-/// like any DNG. An ARW states no `DNGVersion` and is walked as one.
+/// named `.arw` is refused the way it is as `.dng`, and a sound one decodes like any DNG. An ARW states no `DNGVersion` and is walked as one.
 #[test]
 fn a_dng_named_arw_is_held_to_the_dng_bounds() {
     assert_eq!(check_ifd_bounds(&decodable_arw()).map(|w| w.dng), Ok(false));
@@ -3022,17 +3232,6 @@ fn a_dng_named_arw_is_held_to_the_dng_bounds() {
             Err(MediaError::Decode { .. })
         ),
         "the preview read opens it as a DNG too"
-    );
-
-    let deflate = dng_cfa(4, 4, &[0; 16], |e| {
-        set_entry(e, IfdEntry::short(TiffTag::Compression, 8));
-    });
-    assert_eq!(
-        RawshiftDecoder.decode(&deflate, "arw").map(|_| ()),
-        Err(MediaError::UnsupportedFormat {
-            format: StillFormat::Arw,
-            op: FormatOp::Decode,
-        })
     );
 }
 
@@ -3612,7 +3811,7 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
     assert_eq!(StillFormat::from_bytes(&thumb.bytes), Some(first_still));
     let probe =
         rawshift_image::formats::probe_standard_image(&thumb.bytes).expect("the thumbnail probes");
-    assert_eq!((probe.size.width, probe.size.height), (256, 192));
+    assert_eq!((probe.size.width(), probe.size.height()), (256, 192));
 
     // The gap is per (tier, format), recorded rather than collapsed. WebP is deferred in every
     // build (its codec is not enabled), while JXL is deferred where `media-linked-codecs` is off,
@@ -3787,7 +3986,7 @@ fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
         );
         let probe = rawshift_image::formats::probe_standard_image(&avif.bytes)
             .expect("the AVIF header probes");
-        let size = (probe.size.width, probe.size.height);
+        let size = (probe.size.width(), probe.size.height());
         match avif.tier {
             DerivativeTier::Thumbnail => assert_eq!(size, (256, 192)),
             DerivativeTier::Preview => assert_eq!(size, (512, 384), "source resolution"),
@@ -4060,7 +4259,7 @@ fn each_tier_starts_its_own_role_chain() {
     } else {
         (3072, 61)
     };
-    assert_eq!((probe.size.width, probe.size.height), expected);
+    assert_eq!((probe.size.width(), probe.size.height()), expected);
 }
 
 /// Two derivatives of one asset get **distinct** nonce prefixes, and therefore distinct keys and
@@ -4280,7 +4479,7 @@ fn every_build_makes_a_preview() {
             assert_eq!(formats, [DerivativeFormat::Avif]);
             let probe = rawshift_image::formats::probe_standard_image(&previews[0].bytes)
                 .expect("the preview probes");
-            assert_eq!((probe.size.width, probe.size.height), (3072, 61));
+            assert_eq!((probe.size.width(), probe.size.height()), (3072, 61));
         } else {
             assert_eq!(formats, [DerivativeFormat::Original]);
         }
@@ -4614,23 +4813,23 @@ fn textured(width: u32, height: u32) -> RgbaImage {
 #[test]
 fn each_derivative_is_its_golden() {
     let golden = |tier, format, params| match (STILL_GENERATOR_VERSION, tier, format, params) {
-        (1, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
-            14_936,
-            "1547051d3f77b21792844bb545d83c1ea6fb1d827bce98fab6d00186dd8e9d0f",
+        (2, DerivativeTier::Thumbnail, DerivativeFormat::Avif, 1) => (
+            6_604,
+            "ab60d60d911d392628f576cbe50c022a6f48fb4c950f2e6ed56fe974920718be",
             0,
         ),
-        (1, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
-            273_038,
-            "965fe8176ced2519be7fc94432f550e52f31386ac216347d9fd2e4ee9016ad4f",
+        (2, DerivativeTier::Preview, DerivativeFormat::Avif, 1) => (
+            154_315,
+            "53e28c279f4fe1ee5d50da51f126036b4b5c3c6f5c7abab1e7a2b7d87d4c13df",
             0,
         ),
-        (1, DerivativeTier::Preview, DerivativeFormat::Avif, 2) => (
-            32_604,
-            "3e4eff549f5ea503265215143de336124b3a935c40ffb1da4135b28602f883af",
+        (2, DerivativeTier::Preview, DerivativeFormat::Avif, 2) => (
+            15_682,
+            "76c696e761a35356adce27672de88fcd1a30532be39f12f529dae8d1f1ab00b9",
             0,
         ),
-        (1, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
-        (1, DerivativeTier::Preview, DerivativeFormat::Jxl, 1) => (10_935, "", 15_938),
+        (2, DerivativeTier::Thumbnail, DerivativeFormat::Jxl, 1) => (3_243, "", 15_942),
+        (2, DerivativeTier::Preview, DerivativeFormat::Jxl, 1) => (10_935, "", 15_938),
         other => panic!("{other:?} has no golden: record one"),
     };
     let mean = |image: &RgbaImage| {
@@ -4763,14 +4962,14 @@ fn a_generator_is_outdated_only_when_this_build_lists_it() {
     assert_eq!(still_standing(&core), None);
 }
 
-/// AVIF alone goes to a decoder that is not Rust code, so it alone is kept from a stranger's file.
+/// AVIF alone may go to a decoder that is not Rust code, and only where the build asks for it, so it
+/// alone is kept from a stranger's file.
 #[test]
 fn only_avif_needs_the_platforms_decoder() {
-    assert!(StillFormat::Avif.needs_platform_decoder());
-    for format in SUPPORTED_STILL_FORMATS {
+    for format in ALL_STILL_FORMATS {
         assert_eq!(
             format.needs_platform_decoder(),
-            *format == StillFormat::Avif,
+            format == StillFormat::Avif && cfg!(feature = "media-avif-decode"),
             "{format}"
         );
     }

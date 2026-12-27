@@ -22,6 +22,35 @@ cargo-fuzz = true
 capsule-core = { path = ".." }
 libfuzzer-sys = "0.4.13"
 
+# The root `Cargo.toml`'s table, whose comment says why: a separate workspace reads its own.
+[patch.crates-io]
+gamut-av1       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-avif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-bitstream = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-codec-abi = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-color     = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-core      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-deflate   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-dng       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-dsp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-exif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-heic      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-heif      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-icc       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-ifd       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-iptc      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-isobmff   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jpeg      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jxl       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-jxl-sys   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-metadata  = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-png       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-riff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-tiff      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-tonemap   = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-webp      = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+gamut-xmp       = { git = "https://github.com/visualcommons/gamut", rev = "e470288ed69d5339e906b03316ebf8cf70a1c70a" }
+
 [profile.release]
 debug = 1
 

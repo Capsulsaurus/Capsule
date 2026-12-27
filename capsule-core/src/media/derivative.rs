@@ -49,7 +49,7 @@
 //! AV1 encode of every original, and no phone's screen shows more before it zooms.
 //!
 //! WebP — the table's last-resort delivery variant — is **not enabled in either build**:
-//! `rawshift-image`'s WebP is now pure-Rust gamut, but turning it on is its own change. Each
+//! `rawshift-image`'s WebP encoder is pure-Rust gamut, but turning it on is its own change. Each
 //! missing pair is recorded as a per-`(tier, format)` deferral on
 //! [`StillDerivatives::deferred`] and warned once, so the gap is countable rather than
 //! invisible.
@@ -139,7 +139,7 @@ impl DerivativeTier {
 ///
 /// Raise it when any of them changes what comes out, which `each_derivative_is_its_golden` notices.
 /// A change of `still_params` alone does not raise it.
-pub const STILL_GENERATOR_VERSION: u16 = 1;
+pub const STILL_GENERATOR_VERSION: u16 = 2;
 
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
 /// quality and the encoder's effort.
@@ -543,6 +543,7 @@ pub(super) fn encode(
     let common = CommonEncodeOptions {
         metadata: MetadataEmbedOptions::none(),
         bit_depth: BitDepth::Eight,
+        c2pa_reserve: None,
     };
     let options = match format {
         // The lossy master: libjxl, at the Butteraugli distance libjxl's own

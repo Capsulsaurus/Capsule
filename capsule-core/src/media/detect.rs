@@ -11,9 +11,8 @@
 //! backfillable gap and an apparent non-image. Capsule's reference library is HEIC end to end,
 //! so that distinction is the whole point of this module.
 //!
-//! Two smaller reasons ride along, both about the brand table rather than a feature: the crate
-//! reads the generic HEIF brand `mif1` as **AVIF**, and it does not recognise `heix` or `msf1`
-//! under any configuration.
+//! The one question it does put to `detect_standard_format` is which codec a file of the generic
+//! HEIF brand `mif1` holds, which the file's other brands answer.
 //!
 //! The two tables are held together by a test rather than by hope:
 //! `capsule-core`'s `still_format_agrees_with_rawshift_detection` asserts that for every format
@@ -28,13 +27,15 @@
 //!
 //! 1. **RAW refinement.** ARW, CR2, DNG and NEF are TIFF containers and CR3 is ISO-BMFF; their
 //!    headers are their container's, so only the extension distinguishes a Sony ARW from a
-//!    scanner's TIFF. A misrefinement costs a deferral, never wrong pixels: ARW and DNG are
-//!    decoded by `rawshift-image`'s RAW reader, which identifies the file again from its own
-//!    IFD0 (`DNGVersion`, then `Make`) and refuses one it cannot place as an unsupported
-//!    variant, and the other RAW families do not decode at all.
+//!    scanner's TIFF. A misrefinement costs a deferral, never wrong pixels: the RAW families that
+//!    decode do so through `rawshift-image`'s RAW reader, which identifies the file again from its
+//!    own IFD0 (`DNGVersion`, then `Make`) and refuses one it cannot place as an unsupported
+//!    variant, and the others do not decode at all.
 //! 2. **Fallback.** When the header sniffs to nothing at all.
 
 use std::fmt;
+
+use rawshift_image::formats::{StandardFormat, detect_standard_format};
 
 /// The decode budget in pixels, refused **before** the decoder allocates.
 ///
@@ -64,72 +65,65 @@ pub enum StillFormat {
     Jpeg,
     /// PNG. Decoded by `gamut-png`; alpha is flattened at the decode boundary.
     Png,
-    /// WebP. **Recognised, not decoded.** `rawshift-image`'s WebP is pure-Rust `gamut-webp` at
-    /// the pinned revision, so it would build for every target, but its `webp-decode` feature is
-    /// not enabled here: turning a format on is its own change, with its own fixtures.
+    /// WebP. Decoded by `gamut-webp`; alpha is flattened at the decode boundary.
     WebP,
     /// JPEG XL. Decoded by `gamut-jxl` (jxl-rs). Encode needs C++ libjxl (`media-linked-codecs`).
     Jxl,
-    /// TIFF. Decoded by the `tiff` crate. Also the container of most RAW families.
+    /// TIFF. Decoded by `gamut-tiff`. Also the container of most RAW families.
     Tiff,
     /// GIF. Decoded by `gif`; the first frame only.
     Gif,
-    /// Netpbm (P5/P6/P7/PFM). Recognised, not decoded: the `ppm-decode` backend is deliberately
-    /// not enabled. Netpbm is an intermediate and test-fixture format rather than something a
-    /// photo library holds, so recognising it and deferring is the honest outcome — and it costs
-    /// one fewer dependency than a codec nobody's library needs.
+    /// Netpbm (P5/P6/P7/PFM). Decoded by `zune-ppm`.
     Ppm,
-    /// AVIF. Decoded by `gamut-avif` under the opt-in `media-avif-decode` feature, its AV1
-    /// codestream through a hardware decoder where the host has one; recognised and refused
-    /// without the feature, and deferred at decode on a host with no AV1 decoder or whose
-    /// hardware decoder refuses the codestream's profile.
+    /// AVIF. Decoded by `gamut-avif`, its AV1 codestream in software. A codestream that uses a tool
+    /// the software decoder lacks (film grain, intra block copy) defers as an unsupported variant.
+    /// The opt-in `media-avif-decode` feature offers it to the host's hardware decoder first.
     Avif,
     /// HEIC / HEIF. Recognised, never decoded: libheif and its HEVC decoder libde265 are
     /// LGPL-3.0, which licence policy excludes (issue #588).
     Heic,
-    /// Sony ARW. Decoded by `rawshift-image`'s RAW pipeline (issue #589) where the raw frame is
-    /// lossless JPEG (compression 7, Sony's "lossless compressed" mode on current bodies); the
-    /// uncompressed and lossy "compressed RAW" modes have no upstream decoder and defer as an
-    /// unsupported variant.
+    /// Sony ARW. Decoded by `rawshift-image`'s RAW pipeline, uncompressed or in Sony's lossless or
+    /// lossy compression. Any other variant defers as unsupported.
     Arw,
-    /// Canon CR2.
+    /// Canon CR2. Decoded like an ARW; the reduced sRAW and mRAW sizes defer.
     Cr2,
-    /// Canon CR3.
+    /// Canon CR3. Recognised, not decoded: upstream reads its metadata and not its pixels.
     Cr3,
-    /// Canon CRW.
+    /// Canon CRW. Recognised, not decoded, like a CR3.
     Crw,
-    /// Adobe DNG (including Apple ProRAW). Decoded by `rawshift-image`'s RAW pipeline (issue
-    /// #589) where the raw IFD is uncompressed, lossless JPEG or JPEG XL (ProRAW); a DNG with
-    /// a Deflate image defers as an unsupported variant until upstream bounds its inflate
-    /// (visualcommons/rawshift#82).
+    /// Adobe DNG (including Apple ProRAW). Decoded by `rawshift-image`'s RAW pipeline where the raw
+    /// IFD is uncompressed, Deflate, lossless JPEG or JPEG XL (ProRAW).
     Dng,
-    /// Nikon NEF.
+    /// Nikon NEF. Decoded like an ARW, uncompressed or in Nikon's lossless or lossy compression;
+    /// high efficiency defers.
     Nef,
-    /// Fujifilm RAF.
+    /// Fujifilm RAF. Decoded like an ARW, Bayer or X-Trans; compressed Bayer defers.
     Raf,
 }
 
 /// Every format this build can read pixels out of — the codec-coverage table, in one place.
 ///
 /// Logged verbatim on a deferral so the gap is legible in the field rather than only in a doc.
-/// AVIF is a member only under the opt-in `media-avif-decode` feature, which the mobile FFI and
-/// the cross builds do not enable; even with it, its pixels decode only on a host with a
-/// hardware AV1 decoder, and anywhere else decode defers it (`media::decode`). ARW and DNG
-/// are the two RAW families upstream calls `raw-stabilizing`, pure Rust and so in every `media`
-/// build; the `raw-incomplete` five (CR2, CR3, CRW, NEF, RAF) stay recognised and refused.
+/// Every one is pure Rust, so the table is the same in every `media` build. HEIC is out by licence
+/// policy, and CR3 and CRW because upstream has no decoder for their pixels. The table a reader
+/// sees is in Thumbnails, and a test holds it to this one.
 pub const SUPPORTED_STILL_FORMATS: &[StillFormat] = &[
     StillFormat::Jpeg,
     StillFormat::Png,
+    StillFormat::WebP,
     StillFormat::Jxl,
     StillFormat::Tiff,
     StillFormat::Gif,
-    StillFormat::Arw,
-    StillFormat::Dng,
-    #[cfg(feature = "media-avif-decode")]
+    StillFormat::Ppm,
     StillFormat::Avif,
+    StillFormat::Arw,
+    StillFormat::Cr2,
+    StillFormat::Dng,
+    StillFormat::Nef,
+    StillFormat::Raf,
 ];
 
-/// The RAW families, all of them recognised. ARW and DNG decode; the rest are refused.
+/// The RAW families, all of them recognised. CR3 and CRW are the two that do not decode.
 const RAW_FORMATS: &[StillFormat] = &[
     StillFormat::Arw,
     StillFormat::Cr2,
@@ -149,14 +143,14 @@ impl StillFormat {
 
     /// Whether its pixels are read by the platform's own decoder and not by Rust code. A file from
     /// somebody outside the account is not given to one: a hostile file is what such decoders
-    /// break on.
+    /// break on. Only the `media-avif-decode` feature hands anything to one.
     pub const fn needs_platform_decoder(self) -> bool {
-        matches!(self, Self::Avif)
+        cfg!(feature = "media-avif-decode") && matches!(self, Self::Avif)
     }
 
     /// Whether the format is one of the RAW families, which decode through `rawshift-image`'s RAW
     /// pipeline rather than its standard-image one. Their container is TIFF or ISO-BMFF, so the
-    /// extension is what names the family. Only ARW and DNG are also
+    /// extension is what names the family. Not all are
     /// [decodable](Self::is_decodable).
     pub fn is_raw(self) -> bool {
         RAW_FORMATS.contains(&self)
@@ -250,7 +244,7 @@ impl StillFormat {
         if at(4, b"ftyp")
             && let Some(brand) = bytes.get(8..12)
         {
-            return Self::from_isobmff_brand(brand);
+            return Self::from_isobmff_brand(brand, bytes);
         }
         // Netpbm: 'P' + a binary version + whitespace. P1-P4 are excluded because the
         // `zune-ppm` backend does not decode them, matching `rawshift-image`.
@@ -265,16 +259,14 @@ impl StillFormat {
 
     /// The ISO-BMFF `ftyp` brand table.
     ///
-    /// `mif1` is the generic HEIF brand and is claimed in practice by both HEIC and AVIF
-    /// writers. Capsule reads it as HEIC because the reference library is HEIC end to end;
-    /// `rawshift-image` reads it as AVIF. The divergence is cosmetic while neither decodes —
-    /// both produce the same
-    /// [`UnsupportedFormat`](super::MediaError::UnsupportedFormat) refusal and the same
-    /// `DeferredNoCodec` status — and it is a log-label difference, never a pixel difference.
-    fn from_isobmff_brand(brand: &[u8]) -> Option<Self> {
+    /// `mif1` is the generic HEIF brand, which both HEIC and AVIF writers put first, so
+    /// `rawshift-image` reads the compatible brands to say which one a file is. Calling an AVIF a
+    /// HEIC would refuse a file that decodes.
+    fn from_isobmff_brand(brand: &[u8], bytes: &[u8]) -> Option<Self> {
         Some(match brand {
             b"avif" | b"avis" => Self::Avif,
-            b"heic" | b"heix" | b"heis" | b"hevc" | b"hevx" | b"msf1" | b"mif1" => Self::Heic,
+            b"mif1" if detect_standard_format(bytes) == Some(StandardFormat::Avif) => Self::Avif,
+            b"heic" | b"heix" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => Self::Heic,
             b"crx " => Self::Cr3,
             _ => return None,
         })

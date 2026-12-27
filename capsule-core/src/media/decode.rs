@@ -11,22 +11,21 @@
 //!    [`probe`](Decoder::probe) refuses an oversized frame before the decoder allocates. It has
 //!    to be pre-decode: `rawshift-image` decodes to interleaved RGB `u16`, so the bomb is
 //!    inside the decoder, not in Capsule's copy of the result. An AVIF's header size is its
-//!    `ispe` box, a claim the AV1 frame need not honour, and `rawshift-image` takes no
-//!    frame-size limit for the AV1 decoder (visualcommons/rawshift#79), so an AVIF is bounded
-//!    by its `ispe` before decode and by its decoded frame after it, not by its coded frame.
+//!    `ispe` box, a claim the AV1 frame need not honour, so its decoder is handed the budget too
+//!    and holds the AV1 sequence header to it.
 //! 4. **Decode**, then **apply the EXIF orientation** to the pixels, so the frame this module
 //!    returns is always upright and its dimensions are the ones a viewer shows.
 //! 5. **Normalise** to packed RGBA8, which is what [`crate::lqip`] and the downscale both take.
 //!
 //! # RAW: the same five steps through a different reader
 //!
-//! ARW and DNG (issue #589) do not go through `decode_standard_image`. They go through
+//! ARW, CR2, DNG, NEF and RAF do not go through `decode_standard_image`. They go through
 //! `rawshift-image`'s `RawFile::open(..)` and `process(..)`, which runs black level, white
 //! balance, demosaic, colour matrix, tone mapping, the file's default crop **and the EXIF
 //! orientation** itself, then tags the result display-referred sRGB. So the RAW path differs at
 //! three steps:
 //!
-//! - **Budget.** For an ARW, `RawFile::open` parses the IFDs and reads no pixels, so the probe
+//! - **Budget.** For all but a DNG, `RawFile::open` parses the IFDs and reads no pixels, so the probe
 //!   *is* the open. The budget is checked against every frame the pipeline will allocate from
 //!   the file's own claims — the sensor, the active area, the default crop and each tile — and
 //!   every strip and tile byte range must lie inside the file, because the reader allocates each
@@ -41,7 +40,7 @@
 //!   eager reader decodes and keeps every other image IFD too, so their pixels are summed
 //!   against the same budget, `SamplesPerPixel` is held to 4, and a lossless-JPEG chunk whose
 //!   own header states more samples than its strip or tile is refused before the reader
-//!   allocates for it (visualcommons/rawshift#82). Before either is opened, a no-allocation
+//!   allocates for it (visualcommons/rawshift#82). Before any of them is opened, a no-allocation
 //!   walk of the IFD chain (`tiff_bounds`, issue #644) refuses as [`MediaError::Decode`] any
 //!   entry whose value needs more bytes than the file holds, and (issue #647) any IFD nested
 //!   deeper than a recursive reader can safely follow. The same walk (issue #1324) holds the
@@ -49,24 +48,27 @@
 //!   budgets proportional to its length, and refuses a black-level pattern or a bad-pixel list
 //!   stating more than a reader can hold it to. The DNG bounds apply to every file whose IFD0
 //!   states `DNGVersion`, because the reader opens any such file as a DNG whatever its name.
-//! - **Orientation** is applied by `process`, so it is reported in `orientation_applied` and
-//!   never applied a second time here.
-//! - **Unsupported variants defer.** Upstream decodes Sony lossless-JPEG ARW and uncompressed,
-//!   lossless-JPEG or JPEG XL DNG. It decodes Deflate DNG too, but inflates each chunk with no
-//!   output bound, so Capsule defers a DNG with a Deflate image until upstream bounds it
-//!   (visualcommons/rawshift#82). Any other ARW compression, a camera its reader does
-//!   not place, or a TIFF that is not a RAW at all is `RawError::Unsupported`, and that is mapped
-//!   to
+//!   A RAF is no TIFF, so the walk has nothing to read in it; its reader holds the whole file and
+//!   borrows every range the file states.
+//! - **Orientation** is applied by `process` where the reader reports one, so it is named in
+//!   `orientation_applied` and never applied a second time here. The CR2, NEF and RAF readers
+//!   report none, so Capsule reads the tag and applies it after `process`.
+//! - **Unsupported variants defer.** A compression, a camera or a coding tool upstream has no
+//!   decoder for is an error it marks as unsupported, and that is mapped to
 //!   [`MediaError::UnsupportedFormat`] — `DeferredNoCodec`, backfillable when upstream grows the
 //!   decoder — rather than [`MediaError::Decode`], which would report a known gap as a broken file.
 //!
-//! The processing options are upstream's defaults (as-shot white balance, the file's or the
-//! camera database's colour matrix, the default tone curve) except the demosaic, which is
-//! **bilinear** rather than the AMaZE that `DemosaicMethod::Auto` picks. AMaZE holds nine
-//! full-frame `f32`/`i32` planes alongside the raw and RGB buffers, about 44 bytes a pixel, which
-//! on a 61 Mpx frame is ~2.7 GB on a phone; bilinear holds none. Every frame this module produces
-//! feeds a downscaled derivative or the LQIP, where bilinear's edge artefacts do not survive the
-//! resample.
+//! The processing options are upstream's defaults (the file's or the camera database's colour
+//! matrix, the default tone curve) with two exceptions.
+//!
+//! - **The demosaic** is the light one for the sensor's pattern: bilinear for Bayer, `Fast` for
+//!   X-Trans. `DemosaicMethod::Auto` picks AMaZE for Bayer, which holds nine full-frame `f32`/`i32`
+//!   planes alongside the raw and RGB buffers, about 44 bytes a pixel, which on a 61 Mpx frame is
+//!   ~2.7 GB on a phone; bilinear holds none. Every frame this module produces feeds a downscaled
+//!   derivative or the LQIP, where the edge artefacts do not survive the resample.
+//! - **The as-shot white balance** is left out where a camera matrix is applied. That matrix is the
+//!   inverse of the DNG `ColorMatrix`, which takes the sensor's own values to a neutral white.
+//!   Upstream applies the balance first as well, so the two together turn a photo magenta.
 //!
 //! # Two lossy edges, both deliberate and both asserted
 //!
@@ -92,13 +94,17 @@
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use rawshift_image::core::{ColorDescription, ColourPrimaries, RgbImage};
-use rawshift_image::error::{FormatError, RawError};
+use rawshift_image::core::{ColorDescription, ColorPrimaries, Dimensions, RgbImage};
+use rawshift_image::data::cameras::find_camera_calibration;
+use rawshift_image::error::RawError;
 use rawshift_image::formats::{
-    RawFile, StandardFormat, decode_standard_image, probe_standard_image,
+    AvifDecodeConfig, DecodeLimits, DecodeOptions, RawFile, StandardFormat, TiffDecodeConfig,
+    decode_standard_image, decode_standard_image_with, probe_standard_image,
     read_standard_image_metadata,
 };
+use rawshift_image::processing::demosaic::XTransAlgorithm;
 use rawshift_image::processing::{BayerAlgorithm, DemosaicMethod, ProcessingOptions};
+use rawshift_image::transforms::compute_camera_to_srgb;
 use rawshift_image::transforms::orientation::apply_orientation;
 
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
@@ -129,17 +135,10 @@ pub struct MediaMetadata {
     pub bit_depth: Option<u8>,
     /// The gamut [`crate::lqip::Lqip::encode`] is told to interpret the samples in.
     ///
-    /// **Always [`Gamut::Srgb`] in this build, and that is upstream's doing rather than a
-    /// choice made here.** `probe_standard_image` hard-codes `ColorDescription::SRGB` into every
-    /// `ImageProbe` it returns, and `decode_standard_image` likewise tags every decoded frame
-    /// sRGB without converting — so `rawshift-image` reports no source gamut for a
-    /// standard format at all, whatever the file's ICC profile says. The consequence is a
-    /// fidelity limitation, not a correctness bug: a Display P3 source gets a placeholder
-    /// interpreted as sRGB, i.e. slightly under-saturated, which is the safer direction
-    /// when one has to be picked. This module's private `gamut_of` is kept as the single
-    /// mapping point for when
-    /// the crate does start reporting it. A RAW frame is sRGB for a better reason: its colour
-    /// matrix converts camera RGB to sRGB primaries, so sRGB is what the samples really are.
+    /// What the file says of itself, by its colour profile or its CICP values, and sRGB where it says
+    /// nothing. It is not yet used beyond the placeholder: a derivative is encoded from the samples
+    /// as they are and tagged sRGB (issue #1811). A RAW frame is sRGB because its development
+    /// ends there.
     pub gamut: Gamut,
 }
 
@@ -286,7 +285,7 @@ impl Decoder for RawshiftDecoder {
             format,
             detail: format!("header probe: {e}"),
         })?;
-        let (width, height) = (probe.size.width, probe.size.height);
+        let (width, height) = (probe.size.width(), probe.size.height());
         if width == 0 || height == 0 {
             return Err(MediaError::ZeroDimension { width, height });
         }
@@ -344,12 +343,11 @@ fn decode_rgb(bytes: &[u8], ext: &str) -> Result<(RgbImage, MediaMetadata), Medi
     } else {
         let probed = RawshiftDecoder.probe(bytes, ext)?;
         let format = probed.format;
-        let mut rgb = decode_standard_image(bytes, standard_format(format))
-            .map_err(|e| standard_error(format, e))?;
+        let mut rgb = decode_standard(bytes, format, MAX_DECODE_PIXELS)
+            .map_err(|e| decode_error(format, "decode", &e))?;
         check_rgb_buffer(&rgb, format)?;
-        // The probe held the header's size to the budget, but a header can understate its frame
-        // (an AVIF's `ispe` is only a claim about its AV1 frame), so the decoded frame is held to
-        // it too before Capsule copies or resamples it.
+        // The probe held the header's size to the budget, but a header can understate its frame, so
+        // the decoded frame is held to it too before Capsule copies or resamples it.
         check_frame_budget(format, rgb.width(), rgb.height(), MAX_DECODE_PIXELS)?;
         if let Some(orientation) = probed.orientation.filter(|o| *o != ORIENTATION_NORMAL) {
             apply_orientation(&mut rgb, orientation);
@@ -448,77 +446,82 @@ pub(super) fn check_decoded_budget(decoded: &DecodedImage, limit: u64) -> Result
     check_frame_budget(decoded.format, decoded.width(), decoded.height(), limit)
 }
 
-/// Map a standard-format decode error onto Capsule's, keeping a missing decoder apart from a
-/// broken file.
+/// Decode a standard format within `limit` pixels.
 ///
-/// `RawError::HwDecoderUnavailable` is upstream saying this host has no decoder for the
-/// codestream inside a container it parsed: an AVIF's AV1, which `rawshift-image` decodes only
-/// through a hardware backend until it gains a software fallback
-/// (visualcommons/rawshift#78). That is a codec this host lacks, not a broken file, so it
-/// becomes the backfillable [`MediaError::UnsupportedFormat`], exactly like a build that links
-/// no AVIF decoder at all.
-///
-/// A hardware decoder that is present but refuses the codestream defers the same way: a VAAPI
-/// host decodes AV1 Profile 0 only, so a sound 4:4:4 (Profile 1) AVIF is a codec this host
-/// lacks, not a broken file. Upstream reports that refusal as an AVIF `ImageDecode` error rather
-/// than as `HwDecoderUnavailable` (visualcommons/rawshift#78), so it is recognised by the
-/// message upstream builds for it ([`is_hardware_av1_refusal`]). Everything else is a real
-/// decode failure.
-pub(super) fn standard_error(format: StillFormat, error: RawError) -> MediaError {
-    let defer = || MediaError::UnsupportedFormat {
-        format,
-        op: FormatOp::Decode,
-    };
-    match error {
-        RawError::HwDecoderUnavailable { codec, reason } => {
-            tracing::warn!(
-                %format,
-                codec,
-                %reason,
-                "media: this host has no decoder for the codestream; deferring"
-            );
-            defer()
+/// The probe already held the size the header states to the budget. AVIF and TIFF take it again,
+/// because their decoder can check it where the header is only a claim: an AVIF's `ispe` box
+/// against its AV1 sequence header, and each tile of a TIFF, before anything is allocated.
+pub(super) fn decode_standard(
+    bytes: &[u8],
+    format: StillFormat,
+    limit: u64,
+) -> Result<RgbImage, RawError> {
+    let limits = DecodeLimits::new().with_max_pixels(limit);
+    match format {
+        StillFormat::Avif => {
+            decode_standard_image_with(bytes, &DecodeOptions::Avif(AvifDecodeConfig { limits }))
         }
-        RawError::Format(FormatError::ImageDecode {
-            format: "AVIF",
-            ref message,
-        }) if format == StillFormat::Avif && is_hardware_av1_refusal(message) => {
-            tracing::warn!(
-                %format,
-                %message,
-                "media: this host's hardware AV1 decoder refused the codestream; deferring"
-            );
-            defer()
+        StillFormat::Tiff => {
+            decode_standard_image_with(bytes, &DecodeOptions::Tiff(TiffDecodeConfig { limits }))
         }
-        other => MediaError::Decode {
-            format,
-            detail: other.to_string(),
-        },
+        _ => decode_standard_image(bytes, standard_format(format)),
     }
 }
 
-/// Whether an AVIF decode message is the hardware AV1 decoder declining the codestream, rather
-/// than the container or the decoded frame being broken: `rawshift-image`'s AVIF reader reports
-/// a backend that accepted the job and failed as `hardware AV1 decode failed: …`
-/// (`HwDecodeError::Decode`), and 4:2:2 or 4:4:4 content its 4:2:0 surface cannot carry as
-/// `… outside the hardware decode scope …`.
+/// Map an upstream decode error onto Capsule's, keeping a known gap apart from a broken file.
 ///
-/// A corrupt AV1 payload the backend fails on is deferred too, since nothing tells it apart
-/// from a refused profile; a deferral is backfilled from the stored original once upstream
-/// decodes AV1 in software (visualcommons/rawshift#78), which then reports it on its own
-/// terms, whereas a sound file marked as a decode failure would never be retried.
-fn is_hardware_av1_refusal(message: &str) -> bool {
-    message.contains("hardware AV1 decode failed")
-        || message.contains("outside the hardware decode scope")
+/// Upstream says which it is ([`RawError::is_unsupported`]): a compression, a camera or a coding
+/// tool nothing here decodes, such as AV1 film grain without a hardware decoder. That becomes the
+/// backfillable [`MediaError::UnsupportedFormat`], and everything else is a real decode failure.
+pub(super) fn decode_error(
+    format: StillFormat,
+    stage: &'static str,
+    error: &RawError,
+) -> MediaError {
+    if error.is_unsupported() {
+        tracing::warn!(
+            %format,
+            stage,
+            reason = %error,
+            "media: rawshift-image has no decoder for this variant; deferring"
+        );
+        return MediaError::UnsupportedFormat {
+            format,
+            op: FormatOp::Decode,
+        };
+    }
+    MediaError::Decode {
+        format,
+        detail: format!("{stage}: {error}"),
+    }
 }
 
 /// A RAW file opened over the caller's bytes.
 type OpenRaw<'a> = RawFile<Cursor<&'a [u8]>>;
 
-/// The options every RAW decode runs with: upstream's defaults, demosaicked bilinearly. The
-/// module docs say why bilinear rather than `DemosaicMethod::Auto`'s AMaZE.
-fn raw_processing_options() -> ProcessingOptions {
-    ProcessingOptions::new().demosaic(DemosaicMethod::Bayer(BayerAlgorithm::Bilinear))
+/// The options a RAW decode runs with: upstream's defaults, except the two the module docs give
+/// reasons for. The demosaic is the light one for the sensor's pattern, and the white balance is
+/// left out where a camera matrix is applied, because that matrix already does it.
+fn raw_processing_options(raw: &OpenRaw<'_>) -> ProcessingOptions {
+    let demosaic = match raw {
+        RawFile::Raf(raf) if raf.metadata().is_some_and(|m| m.xtrans_pattern.is_some()) => {
+            DemosaicMethod::XTrans(XTransAlgorithm::Fast)
+        }
+        _ => DemosaicMethod::Bayer(BayerAlgorithm::Bilinear),
+    };
+    let options = ProcessingOptions::new().demosaic(demosaic);
+    // The matrix `process` will pick, in its order.
+    let metadata = raw.metadata();
+    let color = &metadata.dng_color;
+    let matrix = color.color_matrix_2.or(color.color_matrix_1).or_else(|| {
+        let known = find_camera_calibration(&metadata.camera.model)?;
+        known.color_matrix_2.or(known.color_matrix_1)
+    });
+    if matrix.as_ref().and_then(compute_camera_to_srgb).is_some() {
+        options.white_balance(1.0, 1.0, 1.0)
+    } else {
+        options
+    }
 }
 
 /// What a RAW file's own metadata claims about the buffers decoding it will allocate.
@@ -572,9 +575,9 @@ impl RawLayout {
 
 /// Read the layout out of whichever family `RawFile::open` identified.
 ///
-/// The match is exhaustive over the families this build enables (`arw-decode`, `dng-decode`),
-/// with no wildcard, on purpose: enabling another family is then a compile error here until its
-/// layout — and so its budget — is written.
+/// The match is exhaustive over the families this build enables, with no wildcard, on purpose:
+/// enabling another family is then a compile error here until its layout — and so its budget — is
+/// written.
 ///
 /// `max_tile` is the IFD walk's [`IfdWalk::max_tile`](super::tiff_bounds::IfdWalk::max_tile),
 /// which stands in for the DNG tile size the reader no longer reports.
@@ -594,17 +597,57 @@ fn raw_layout(
             .zip(lengths.iter().copied())
             .collect()
     };
+    // CR2, NEF and RAF: one stream covering the whole sensor, which is also all the reader reports
+    // as the active area. None of the three reports an orientation (see `unapplied_orientation`).
+    let one_stream = |sensor: Dimensions, offset, length, bit_depth| RawLayout {
+        sensor: (sensor.width(), sensor.height()),
+        active: (0, 0, sensor.width(), sensor.height()),
+        crop: None,
+        unit_size: (sensor.width(), sensor.height()),
+        unit: "strip",
+        ranges: vec![(offset, length)],
+        reader_checks_ranges: false,
+        bit_depth,
+        orientation: None,
+    };
     Ok(match raw {
+        RawFile::Cr2(cr2) => {
+            let m = cr2.metadata().ok_or_else(missing)?;
+            one_stream(
+                m.sensor_size,
+                m.raw_data_offset,
+                m.raw_data_size,
+                m.bit_depth,
+            )
+        }
+        RawFile::Nef(nef) => {
+            let m = nef.metadata().ok_or_else(missing)?;
+            one_stream(
+                m.sensor_size,
+                m.raw_data_offset,
+                m.raw_data_size,
+                m.bit_depth,
+            )
+        }
+        RawFile::Raf(raf) => {
+            let m = raf.metadata().ok_or_else(missing)?;
+            one_stream(
+                m.sensor_size,
+                m.raw_data_offset,
+                m.raw_data_size,
+                m.bit_depth,
+            )
+        }
         RawFile::Arw(arw) => {
             let m = arw.metadata().ok_or_else(missing)?;
             let tiled = !m.tile_offsets.is_empty() && m.tile_width > 0 && m.tile_height > 0;
             RawLayout {
-                sensor: (m.sensor_size.width, m.sensor_size.height),
+                sensor: (m.sensor_size.width(), m.sensor_size.height()),
                 active: (
                     m.active_area.origin.x,
                     m.active_area.origin.y,
-                    m.active_area.size.width,
-                    m.active_area.size.height,
+                    m.active_area.size.width(),
+                    m.active_area.size.height(),
                 ),
                 // ARW's crop tags *are* its active area; `process` applies no second crop.
                 crop: None,
@@ -612,7 +655,7 @@ fn raw_layout(
                 unit_size: if tiled {
                     (m.tile_width, m.tile_height)
                 } else {
-                    (m.sensor_size.width, m.sensor_size.height)
+                    (m.sensor_size.width(), m.sensor_size.height())
                 },
                 unit: if tiled { "tile" } else { "strip" },
                 ranges: if tiled {
@@ -637,15 +680,15 @@ fn raw_layout(
             let (tile_w, tile_h) = max_tile;
             let tiled = tile_w > 0 || tile_h > 0;
             let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-            let (sensor_w, sensor_h) = (m.sensor_size.width, m.sensor_size.height);
+            let (sensor_w, sensor_h) = (m.sensor_size.width(), m.sensor_size.height());
             RawLayout {
                 sensor: (sensor_w, sensor_h),
                 active: m.active_area.map_or((0, 0, sensor_w, sensor_h), |area| {
                     (
                         area.origin.x,
                         area.origin.y,
-                        area.size.width,
-                        area.size.height,
+                        area.size.width(),
+                        area.size.height(),
                     )
                 }),
                 crop: m
@@ -680,12 +723,10 @@ fn raw_layout(
 /// The reader also decodes and keeps every other IFD that locates strips or tiles, at
 /// `SamplesPerPixel` `u16` samples a pixel, so those pixels together are held to the same budget
 /// and `SamplesPerPixel` to [`MAX_DNG_SAMPLES_PER_PIXEL`]: what the reader keeps is then at most
-/// the budget at four samples a pixel. Two compressions allocate past any stated size before the
-/// reader checks it (visualcommons/rawshift#82): a Deflate chunk inflates with no output bound,
-/// so a DNG holding one defers as [`MediaError::UnsupportedFormat`], as it did before rawshift
-/// decoded Deflate; and a lossless-JPEG chunk is allocated at its own SOF3 header's size, so a
-/// header stating more samples than its strip or tile holds is refused. A real file never states
-/// one, and the reader would refuse it after decoding.
+/// the budget at four samples a pixel. A lossless-JPEG chunk is allocated at its own SOF3 header's
+/// size before the reader checks it (visualcommons/rawshift#82), so a header stating more samples
+/// than its strip or tile holds is refused. A real file never states one, and the reader would
+/// refuse it after decoding.
 ///
 /// Applied to every file the reader opens as a DNG, which is any whose IFD0 states `DNGVersion`
 /// ([`IfdWalk::dng`]) whatever its extension, as well as to every `.dng`: a DNG named `.arw` is
@@ -734,17 +775,6 @@ fn check_eager_raw_frames(
         return Err(MediaError::PixelBudgetExceeded {
             pixels: walk.decode_pixels,
             limit,
-        });
-    }
-    if walk.deflate {
-        tracing::warn!(
-            %format,
-            "media: deferring a Deflate DNG, whose chunks the reader inflates without an output \
-             bound (visualcommons/rawshift#82)"
-        );
-        return Err(MediaError::UnsupportedFormat {
-            format,
-            op: FormatOp::Decode,
         });
     }
     if let Some(overrun) = walk.ljpeg_overrun {
@@ -878,34 +908,6 @@ fn check_raw_layout(
     Ok(())
 }
 
-/// Map a RAW reader error onto Capsule's, keeping a known gap apart from a broken file.
-///
-/// `RawError::Unsupported` is upstream saying it has no decoder for this variant — an
-/// unimplemented compression, a camera it cannot place, a TIFF that is no RAW at all — so it
-/// becomes the backfillable [`MediaError::UnsupportedFormat`]. Upstream also uses it for a few
-/// truncated-strip cases; those then defer rather than fail, and a backfill retries them, which
-/// costs a decode and nothing else. Everything else is a real decode failure.
-fn raw_error(format: StillFormat, stage: &'static str, error: RawError) -> MediaError {
-    match error {
-        RawError::Unsupported(reason) => {
-            tracing::warn!(
-                %format,
-                stage,
-                %reason,
-                "media: rawshift-image has no decoder for this RAW variant; deferring"
-            );
-            MediaError::UnsupportedFormat {
-                format,
-                op: FormatOp::Decode,
-            }
-        }
-        other => MediaError::Decode {
-            format,
-            detail: format!("RAW {stage}: {other}"),
-        },
-    }
-}
-
 /// Probe a RAW still against an arbitrary pixel budget.
 ///
 /// `pub(super)` so the tests can drive the budget with a limit a small fixture can exceed, the
@@ -991,7 +993,8 @@ fn open_raw_within(
         "media: RAW IFD value counts are within the file and its IFDs within the depth bound"
     );
     check_eager_raw_frames(format, &walk, limit)?;
-    let raw = RawFile::open(Cursor::new(bytes)).map_err(|e| raw_error(format, "open", e))?;
+    let mut raw =
+        RawFile::open(Cursor::new(bytes)).map_err(|e| decode_error(format, "RAW open", &e))?;
     let layout = raw_layout(&raw, format, walk.max_tile)?;
     check_raw_layout(bytes, format, &layout, limit)?;
     let metadata = MediaMetadata {
@@ -999,7 +1002,10 @@ fn open_raw_within(
         stored_dimensions: layout.rendered(),
         // The same filter as the standard path: `process` no-ops an out-of-range tag, so
         // reporting it would claim a transform that never happened.
-        orientation: layout.orientation.filter(|o| (1..=8).contains(o)),
+        orientation: layout
+            .orientation
+            .or_else(|| unapplied_orientation(&mut raw, bytes, format))
+            .filter(|o| (1..=8).contains(o)),
         bit_depth: Some(layout.bit_depth),
         gamut: Gamut::Srgb,
     };
@@ -1016,14 +1022,39 @@ fn open_raw_within(
     Ok((raw, metadata))
 }
 
+/// The orientation a RAW states and its reader does not report, so `process` will not apply it.
+///
+/// Upstream's CR2, NEF and RAF readers report none (visualcommons/rawshift#176 lists what a
+/// developed picture of the three still lacks). A CR2 or NEF states it in IFD0, like any TIFF; a
+/// RAF in the EXIF of its embedded JPEG. `None` once upstream reports one, which is then applied
+/// there and never twice.
+fn unapplied_orientation(raw: &mut OpenRaw<'_>, bytes: &[u8], format: StillFormat) -> Option<u16> {
+    if raw.metadata().image.orientation.is_some() {
+        return None;
+    }
+    match raw {
+        RawFile::Cr2(_) | RawFile::Nef(_) => orientation_of(bytes, format),
+        RawFile::Raf(raf) => {
+            let jpeg = raf.thumbnail().ok().flatten()?;
+            orientation_of(&jpeg, StillFormat::Jpeg)
+        }
+        RawFile::Arw(_) | RawFile::Dng(_) => None,
+    }
+}
+
 /// Decode a RAW still to upright, packed RGBA8 through the crate's full processing pipeline.
 fn develop_raw(bytes: &[u8], format: StillFormat) -> Result<(RgbImage, MediaMetadata), MediaError> {
     let (mut raw, probed) = open_raw(bytes, format)?;
-    let rgb = raw
-        .process(&raw_processing_options())
-        .map_err(|e| raw_error(format, "process", e))?;
+    let options = raw_processing_options(&raw);
+    let mut rgb = raw
+        .process(&options)
+        .map_err(|e| decode_error(format, "RAW process", &e))?;
     check_rgb_buffer(&rgb, format)?;
-    // `process` has already applied the orientation the probe reports.
+    // `process` has already applied the orientation the probe reports, where the reader knew it.
+    if let Some(orientation) = unapplied_orientation(&mut raw, bytes, format) {
+        apply_orientation(&mut rgb, orientation);
+        check_rgb_buffer(&rgb, format)?;
+    }
     Ok((rgb, probed))
 }
 
@@ -1120,14 +1151,16 @@ pub(super) fn embedded_preview_within(
     }
     // A DNG's open decodes its raw image, so the preview extraction pays the same pre-open bound.
     check_eager_raw_frames(format, &walk, limit)?;
-    let mut raw = RawFile::open(Cursor::new(bytes)).map_err(|e| raw_error(format, "open", e))?;
+    let mut raw =
+        RawFile::open(Cursor::new(bytes)).map_err(|e| decode_error(format, "RAW open", &e))?;
     let raw_orientation = raw_layout(&raw, format, walk.max_tile)
         .ok()
         .and_then(|layout| layout.orientation)
+        .or_else(|| unapplied_orientation(&mut raw, bytes, format))
         .filter(|o| (1..=8).contains(o));
     let Some(jpeg) = raw
         .thumbnail()
-        .map_err(|e| raw_error(format, "embedded preview", e))?
+        .map_err(|e| decode_error(format, "RAW embedded preview", &e))?
     else {
         tracing::debug!(%format, "media: the RAW carries no embedded preview");
         return Ok(None);
@@ -1143,7 +1176,7 @@ pub(super) fn embedded_preview_within(
         format,
         detail: format!("embedded preview header: {e}"),
     })?;
-    let stored = (probe.size.width, probe.size.height);
+    let stored = (probe.size.width(), probe.size.height());
     check_raw_frame(format, "embedded preview", stored, limit)?;
     let orientation = orientation_of(&jpeg, StillFormat::Jpeg)
         .or(raw_orientation)
@@ -1256,15 +1289,12 @@ fn orientation_of(bytes: &[u8], format: StillFormat) -> Option<u16> {
 /// under-saturating). Adobe RGB and ProPhoto RGB have no CICP code point, so upstream tags them
 /// unspecified and leaves their truth in the ICC profile; they map to sRGB here too.
 ///
-/// **The wide-gamut arms are unreachable today**, because `probe_standard_image` hard-codes
-/// `ColorDescription::SRGB` for every format (see [`MediaMetadata::gamut`]). They are here as the
-/// one place that has to change when the crate starts reporting a source gamut, rather than as a
-/// claim that it already does.
+/// [`MediaMetadata::gamut`] says what uses the answer.
 fn gamut_of(color: ColorDescription) -> Gamut {
     match color.primaries {
-        ColourPrimaries::DisplayP3 => Gamut::DisplayP3,
-        ColourPrimaries::Bt2020 => Gamut::Bt2020,
-        // BT.709, unspecified, and — because `ColourPrimaries` is `#[non_exhaustive]` — any code
+        ColorPrimaries::DisplayP3 => Gamut::DisplayP3,
+        ColorPrimaries::Bt2020 => Gamut::Bt2020,
+        // BT.709, unspecified, and — because `ColorPrimaries` is `#[non_exhaustive]` — any code
         // point a future release adds. One wildcard, since the answer is the same: sRGB is the
         // conservative default.
         _ => Gamut::Srgb,
