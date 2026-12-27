@@ -1605,7 +1605,15 @@ fn an_excluded_part_stops_the_run_and_the_error_says_so() {
     assert_eq!(excluding("*-002.zip", &roots).entries.len(), 3);
     refused("*-002*", 2);
     fs::remove_file(part("002.zip")).unwrap();
-    for pattern in ["*-002", "*-002/", "*-002/**", "./*-002/*"] {
+    for pattern in [
+        "*-002",
+        "*-002/",
+        "*-002/**",
+        "./*-002/*",
+        "*-002/?*",
+        "*-002/***",
+        "*-002/{*,b}",
+    ] {
         refused(pattern, 2);
     }
 }

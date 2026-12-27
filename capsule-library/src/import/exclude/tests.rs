@@ -76,11 +76,44 @@ fn a_pattern_for_all_in_a_folder_leaves_out_the_folder() {
             left_out(pattern, "/photos/x/a.jpg") && left_out(pattern, "/photos/x/y/b.jpg");
         assert_eq!(folder_left_out(pattern, "/photos/x"), all_out, "{pattern}");
     }
-    for pattern in ["x/*", "x/**", "x/**/*"] {
+    for pattern in [
+        "x/*",
+        "x/**",
+        "x/**/*",
+        "x/?*",
+        "x/***",
+        "x/{*,b}",
+        "x/{?,??*}",
+        "{x/*,y/*}",
+        "x/[!/]*",
+    ] {
         assert!(folder_left_out(pattern, "/photos/x"), "{pattern}");
+    }
+    for pattern in [
+        "x/??*",
+        "x/*.*",
+        "x/{?,_*}",
+        "x/{?,??}",
+        "x/{?,*.*}",
+        "x/[!.]*",
+        "x/[!a]*",
+        "x/*[!~]",
+    ] {
+        assert!(!folder_left_out(pattern, "/photos/x"), "{pattern}");
     }
     for pattern in ["*", "**", "./*", "./**"] {
         assert!(folder_left_out(pattern, "/photos"), "{pattern}");
+    }
+}
+
+/// A `\` before a `/` is a part of the pattern, not the end of one.
+#[cfg(unix)]
+#[test]
+fn an_escaped_separator_is_a_separator() {
+    for pattern in [r"trip\/*", r"trip\/**"] {
+        assert!(left_out(pattern, "/photos/trip/a.jpg"), "{pattern}");
+        assert!(folder_left_out(pattern, "/photos/trip"), "{pattern}");
+        assert!(!folder_left_out(pattern, "/photos/other"), "{pattern}");
     }
 }
 
