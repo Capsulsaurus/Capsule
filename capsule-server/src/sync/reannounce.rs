@@ -330,8 +330,7 @@ pub async fn reannounce(
             "another account signed it",
         ));
     }
-    let Some((authority, album_retention_secs)) =
-        authorize(context.upload, caller, &album, &head, &asset).await?
+    let Some((authority, keeps)) = authorize(context.upload, caller, &album, &head, &asset).await?
     else {
         return Ok(refuse(Some(&asset), Refusal::Denied, "no write authority"));
     };
@@ -346,7 +345,7 @@ pub async fn reannounce(
         .map_err(|error| Unavailable(format!("read the asset row: {error}")))?
     {
         if row.chain_head != Some(head_hash) && row.owner_id == owner && row.album_id == album {
-            return advance(context, &authority, album_retention_secs, &row, head, bytes).await;
+            return advance(context, &authority, keeps, &row, head, bytes).await;
         }
         return Ok(held(&row, &owner, &album, asset));
     }
@@ -372,15 +371,8 @@ pub async fn reannounce(
     if chain.head().manifest.core.action == Action::Delete {
         store_manifest(context.upload, &chain.head().address, bytes).await?;
     }
-    let mut restore = match assemble(
-        context.upload,
-        &authority,
-        album_retention_secs,
-        &asset,
-        &chain,
-        &replaced,
-    )
-    .await?
+    let mut restore = match assemble(context.upload, &authority, keeps, &asset, &chain, &replaced)
+        .await?
     {
         Ok(restore) => restore,
         Err(missing) => {
@@ -396,15 +388,7 @@ pub async fn reannounce(
         tracing::warn!(%asset, %owner, hold = hold.as_str(), "a re-announced asset is still held by its owner's moderation record; restored held");
     }
 
-    commit(
-        context,
-        &authority,
-        album_retention_secs,
-        &asset,
-        &chain,
-        restore,
-    )
-    .await
+    commit(context, &authority, keeps, &asset, &chain, restore).await
 }
 
 /// Invariants 6 and 7 for the caller: the authority the restore's transaction decides again,
@@ -417,7 +401,7 @@ async fn authorize(
     album: &AlbumId,
     head: &AssetManifest,
     asset: &AssetId,
-) -> Result<Option<(WritePrecondition, u64)>, Unavailable> {
+) -> Result<Option<(WritePrecondition, Keeps)>, Unavailable> {
     let access = upload
         .authority()
         .album_write_access(caller, album)
@@ -448,9 +432,13 @@ async fn authorize(
         album: album.clone(),
         owner: owner_id,
         protocol_pin,
-        owners_delete: false,
+        owners_trash: false,
     });
-    Ok(authority.map(|authority| (authority, retention_secs)))
+    let keeps = Keeps {
+        album_secs: retention_secs,
+        min_secs: upload.policy().min_delete_retention_secs(),
+    };
+    Ok(authority.map(|authority| (authority, keeps)))
 }
 
 /// The answer for an asset the index already holds.
@@ -669,7 +657,7 @@ struct Restore {
 async fn assemble(
     upload: &UploadContext,
     authority: &WritePrecondition,
-    album_retention_secs: u64,
+    keeps: Keeps,
     asset: &AssetId,
     chain: &Chain,
     replaced: &BTreeMap<usize, Vec<ContentAddress>>,
@@ -695,13 +683,7 @@ async fn assemble(
     // A tombstone needs none of the bytes its live asset did.
     let now = upload.clock().now();
     let created_by = creator_of(chain, owner);
-    let retention = deadline_after(
-        chain,
-        authority,
-        album_retention_secs,
-        created_by.as_ref(),
-        now,
-    );
+    let retention = deadline_after(chain, authority, keeps, created_by.as_ref(), now);
     let deleted = retention.is_some();
     let mut missing = Vec::new();
     let mut sizes = BTreeMap::new();
@@ -839,7 +821,7 @@ fn asked_until(delete: &ManifestCore, now: Timestamp) -> Option<Timestamp> {
 fn deadline_after(
     chain: &Chain,
     authority: &WritePrecondition,
-    album_retention_secs: u64,
+    keeps: Keeps,
     created_by: Option<&UserId>,
     now: Timestamp,
 ) -> Option<Option<Timestamp>> {
@@ -848,7 +830,7 @@ fn deadline_after(
         let core = &walked.manifest.core;
         match core.action {
             Action::Delete => {
-                let terms = terms_of(authority, album_retention_secs, core);
+                let terms = terms_of(authority, keeps, core);
                 let asked = asked_until(core, now);
                 let owner = &authority.owner;
                 running = Some(terms.deadline(owner, created_by, running, asked, now));
@@ -870,18 +852,22 @@ fn creator_of(chain: &Chain, owner: &OwnerId) -> Option<UserId> {
     (named == owner.as_str()).then(|| UserId::new(named))
 }
 
+/// How long a deleted asset is kept at least, in seconds: by its album, and by this server.
+#[derive(Debug, Clone, Copy)]
+struct Keeps {
+    album_secs: u64,
+    min_secs: u64,
+}
+
 /// What the window of a re-announced record is judged with. The caller is the one account the
 /// server knows, so a record that names another is one whose deleter it did not identify, which can
 /// only lengthen the window.
-fn terms_of(
-    authority: &WritePrecondition,
-    album_retention_secs: u64,
-    record: &ManifestCore,
-) -> DeleteTerms {
+fn terms_of(authority: &WritePrecondition, keeps: Keeps, record: &ManifestCore) -> DeleteTerms {
     let signer = record.created_by_user.to_string();
     DeleteTerms {
         by: (signer == authority.uploader.as_str()).then(|| authority.uploader.clone()),
-        album_retention_secs,
+        album_retention_secs: keeps.album_secs,
+        min_retention_secs: keeps.min_secs,
     }
 }
 
@@ -904,7 +890,7 @@ async fn store_manifest(
 async fn advance(
     context: Reannounce<'_>,
     authority: &WritePrecondition,
-    album_retention_secs: u64,
+    keeps: Keeps,
     row: &AssetRow,
     head: AssetManifest,
     bytes: &[u8],
@@ -996,7 +982,7 @@ async fn advance(
     let mut row = row.clone();
     for (walked, action, metadata) in ops {
         let core = &walked.manifest.core;
-        let terms = terms_of(authority, album_retention_secs, core);
+        let terms = terms_of(authority, keeps, core);
         let event = |position: Option<FeedPosition>| LedgerEvent::Lifecycle {
             terms: (action == OpAction::Delete).then(|| terms.clone()),
             asset_id: asset.as_str().to_owned(),
@@ -1133,7 +1119,7 @@ fn op_token(action: Action) -> Option<&'static str> {
 async fn commit(
     context: Reannounce<'_>,
     authority: &WritePrecondition,
-    album_retention_secs: u64,
+    keeps: Keeps,
     asset: &AssetId,
     chain: &Chain,
     restore: Restore,
@@ -1161,7 +1147,7 @@ async fn commit(
     // op it is, at its place, and every op at the instant the row was judged at, which is what a
     // rebuild counts a window from.
     let judged_at = restore.row.updated_at;
-    let mut ops = lifecycle_events(chain, authority, album_retention_secs, None).into_iter();
+    let mut ops = lifecycle_events(chain, authority, keeps, None).into_iter();
     for blob in &restore.custody {
         let Some(blob) = blob else {
             let event = ops.next().expect("a delete or restore is an op");
@@ -1244,7 +1230,7 @@ async fn commit(
         },
     )
     .await;
-    for event in lifecycle_events(chain, authority, album_retention_secs, position) {
+    for event in lifecycle_events(chain, authority, keeps, position) {
         append_best_effort(context, owner, event).await;
     }
     attribute(context, caller, &restore.row).await;
@@ -1263,7 +1249,7 @@ async fn commit(
 fn lifecycle_events(
     chain: &Chain,
     authority: &WritePrecondition,
-    album_retention_secs: u64,
+    keeps: Keeps,
     position: Option<FeedPosition>,
 ) -> Vec<LedgerEvent> {
     chain
@@ -1271,8 +1257,7 @@ fn lifecycle_events(
         .filter_map(|walked| {
             let core = &walked.manifest.core;
             op_token(core.action).map(|action| LedgerEvent::Lifecycle {
-                terms: (core.action == Action::Delete)
-                    .then(|| terms_of(authority, album_retention_secs, core)),
+                terms: (core.action == Action::Delete).then(|| terms_of(authority, keeps, core)),
                 asset_id: core.file_id.to_string(),
                 action: action.to_owned(),
                 manifest_hash: Some(walked.hash),

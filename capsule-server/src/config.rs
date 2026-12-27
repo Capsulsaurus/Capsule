@@ -393,6 +393,11 @@ pub struct Config {
     pub clock_acknowledge_recorded: Option<Timestamp>,
     /// How long a blob sits at zero references before the collector may sweep it.
     pub grace_window: SignedDuration,
+    /// The least time a deleted asset is kept, whatever its `delete` asks for
+    /// (`MIN_DELETE_RETENTION_DAYS`). Defaults to
+    /// [`DEFAULT_MIN_DELETE_RETENTION`](crate::upload::policy::DEFAULT_MIN_DELETE_RETENTION),
+    /// seven days; zero keeps only what each delete asks for.
+    pub min_delete_retention: SignedDuration,
     /// A session's sliding inactivity window (`SESSION_TTL_DAYS`): how long it survives without
     /// an access-token issuance. Defaults to
     /// [`DEFAULT_SESSION_TTL`](crate::store::auth::DEFAULT_SESSION_TTL), 180 days.
@@ -598,6 +603,7 @@ impl fmt::Debug for Config {
             min_client_build,
             clock_acknowledge_recorded,
             grace_window,
+            min_delete_retention,
             session_ttl,
             session_hard_cap,
             oidc,
@@ -650,6 +656,7 @@ impl fmt::Debug for Config {
             .field("min_client_build", min_client_build)
             .field("clock_acknowledge_recorded", clock_acknowledge_recorded)
             .field("grace_window", grace_window)
+            .field("min_delete_retention", min_delete_retention)
             .field("session_ttl", session_ttl)
             .field("session_hard_cap", session_hard_cap)
             .field("oidc", oidc)
@@ -946,6 +953,13 @@ impl Config {
             .map_or(crate::gc::DEFAULT_GRACE_WINDOW, |hours| {
                 SignedDuration::from_hours(i64::try_from(hours).unwrap_or(i64::MAX))
             });
+        // Zero is accepted: an operator who wants photos gone at once has no other way to say so.
+        // `serve` warns about anything under the default.
+        let min_delete_retention =
+            parse_number::<u32>(env, "MIN_DELETE_RETENTION_DAYS", &mut faults).map_or(
+                crate::upload::policy::DEFAULT_MIN_DELETE_RETENTION,
+                |days| SignedDuration::from_hours(24 * i64::from(days)),
+            );
         // The session lifetime (design/authentication.md, Session Expiry and Revocation; #1085):
         // a sliding window under a hard cap from sign-in. A cap shorter than the window is
         // refused rather than accepted: every session would then die at the cap, so the window
@@ -1195,6 +1209,7 @@ impl Config {
                 min_client_build,
                 clock_acknowledge_recorded,
                 grace_window,
+                min_delete_retention,
                 session_ttl,
                 session_hard_cap,
                 oidc,

@@ -164,6 +164,20 @@ async fn e2e_case_21_a_device_gives_a_lost_account_back() {
         registered.directory_version, None,
         "the library keeps its id"
     );
+    // A new secret is refused before it is shown: the server could not tell it from an old escrow.
+    let new_secret = Box::pin(remote::auth_escrow(
+        &remote,
+        &store,
+        library,
+        Replace::No,
+        DeviceTier::LowRam,
+        |_| panic!("a secret nothing will hold"),
+    ))
+    .await;
+    assert!(
+        matches!(new_secret, Err(RemoteError::RecoveryBackupLost)),
+        "{new_secret:?}"
+    );
     let restored = Box::pin(recovery_kit::restore(&remote, &store, library))
         .await
         .expect("the server takes it back");
@@ -184,7 +198,8 @@ async fn e2e_case_21_a_device_gives_a_lost_account_back() {
         &remote, &store, &target, &secret, b"new", FAST,
     ))
     .await
-    .expect("the account is recovered");
+    .expect("the account is recovered")
+    .workspace;
     assert_eq!(recovered.user_id(), library.user_id());
     assert_eq!(recovered.user_ik_public(), library.user_ik_public());
     assert!(recovered.album_key_escrow(&trip).is_ok());

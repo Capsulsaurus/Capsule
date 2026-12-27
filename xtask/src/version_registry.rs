@@ -678,6 +678,11 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
         "a limit on an album's own counter",
     ),
     (
+        "MAX_FIRST_VERSION",
+        "capsule-server/src/directory/succession.rs",
+        "a limit on an account's own counter",
+    ),
+    (
         "ALBUM_CONTEXT",
         "capsule-core/src/crypto/authority/openmls_authority/context.rs",
         "the codepoint of a group-context extension",

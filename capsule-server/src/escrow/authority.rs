@@ -30,6 +30,10 @@ pub enum RootReject {
         /// The generation in force.
         at: u64,
     },
+    /// The identity key signed it, nothing signed is in force, and the directory names another
+    /// recovery key: an escrow from before the key was replaced, or a new secret for a lost slot.
+    #[error("the account's directory names another recovery key")]
+    NotNamed,
     /// The statement is missing, or is not signed by the keys it needs.
     #[error("the store is not signed by the account's keys")]
     Unproven,
@@ -52,6 +56,11 @@ pub fn anchor_of(record: &RootRecord) -> Option<RecoveryAnchor> {
 /// directory names signed, above what the slot holds. A slot that already names that key can so be
 /// brought forward from an older copy to a newer one and never back. A slot that names another key
 /// takes no copy, because its owner replaced the secret the copy opens with.
+///
+/// Where nothing signed is in force, the identity key alone fills the slot at once, but only for an
+/// account whose directory names no other recovery key. Every escrow the account ever had carries
+/// such a signature or may, so without this a session with an old copy and no key could fill a slot
+/// the server lost and keep the owner's own copy out.
 ///
 /// # Errors
 ///
@@ -86,6 +95,10 @@ pub fn judge_root(
     };
     if !authorizer.is_some_and(|key| escrow.verify(user, key)) {
         return Err(RootReject::Unproven);
+    }
+    let names_another = named.is_some_and(|named| named != &write.recovery);
+    if in_force.is_none() && names_another {
+        return Err(RootReject::NotNamed);
     }
     Ok(match (write.authority, in_force) {
         (RootAuthority::Identity, Some(_)) => Some(now + ESCROW_LOCK),

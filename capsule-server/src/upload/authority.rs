@@ -242,7 +242,7 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
 
     /// `user`'s last published directory, in force or left by an account that has ended.
     ///
-    /// For the owner's own delete and nothing else ([`Self::device_for_owners_delete`]).
+    /// For the owner's own delete or restore and nothing else ([`Self::device_for_owners_trash`]).
     fn last_directory<'a>(
         &'a self,
         user: &'a UserId,
@@ -250,9 +250,9 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
         self.device_directory(user)
     }
 
-    /// [`Self::device_in_force`] for the owner's delete in their own album, which goes on after
-    /// the account ends (keys C3). The device must still be listed unrevoked.
-    fn device_for_owners_delete<'a>(
+    /// [`Self::device_in_force`] for the owner's delete or restore in their own album, which go on
+    /// after the account ends (keys C3). The device must still be listed unrevoked.
+    fn device_for_owners_trash<'a>(
         &'a self,
         user: &'a UserId,
         device: Uuid,
@@ -261,7 +261,7 @@ pub trait WriteAuthority: fmt::Debug + Send + Sync {
             let directory = self.last_directory(user).await?;
             Ok(DeviceInForce::judge(directory.as_ref(), device)
                 .inspect_err(|fault| {
-                    tracing::info!(%user, %device, %fault, "a delete's device may not sign it");
+                    tracing::info!(%user, %device, %fault, "a delete's or a restore's device may not sign it");
                 })
                 .ok())
         })

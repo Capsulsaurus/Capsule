@@ -175,7 +175,8 @@ walk are in the library; once they are gone, so is that context.
   `--json` reports the window sent as `retention_until`.
 - The window starts when the server receives the delete, so a photo deleted offline still has all of
   it. In an album someone shared with you, another member's photo stays recoverable for at least as
-  long as the album keeps deleted photos, whatever `--retain-days` says.
+  long as the album keeps deleted photos, whatever `--retain-days` says. The server also has its own
+  minimum, normally 7 days, and frees the space of a photo you purged once that has passed.
 - `capsule trash restore --asset <id>` brings an asset back. A restore after the retention window
   has closed is refused (`retention_elapsed` under `--json`) and not retried; the asset stays in
   the trash until it is purged.
@@ -265,13 +266,16 @@ The server tells you which key belongs to whom. To make sure it does not lie, co
 - `capsule auth recovery` shows how recovery stands and whether a change is waiting.
 - `capsule auth recovery --library ./photos --restore` gives a server that lost your recovery backup, or the
   whole account, what this library has a copy of. If the account itself is gone, register again first with the
-  same library.
+  same library. If the server went back to a backup from before you changed your recovery secret, yours may take
+  effect only after 7 days, and the command says so. Until then only the earlier secret works there.
 - `capsule auth rotate-keys --library ./photos` gives the account new keys after a device was stolen or
   copied. It needs your recovery secret and a recent sign-in. Every other device is removed: push what
   they hold first, and bring them back with `capsule auth recover`. Then run `capsule push`, which gives
   every album new keys, and make new upload links in the place of old ones.
 - `capsule auth end-account --library ./photos` is for when a device was stolen and you no longer have your
   recovery secret. Nothing can be added to the account afterwards, by anybody, and nothing takes that back.
-  You can still read, export and delete what it holds, but a photo you changed and did not push before
-  cannot be deleted. Register a new account, and tell the people you share
+  You can still read, export, delete and restore what it holds, but a photo you changed and did not push
+  before cannot be deleted or restored. If somebody deleted your photos, restore them within a week,
+  then export. With no device left, `capsule auth recover` and your recovery secret still give you a
+  library to export from. Register a new account, and tell the people you share
   with its id yourself.

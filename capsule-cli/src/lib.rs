@@ -2690,9 +2690,9 @@ const ESCROW_OTHER_LIBRARY: &str = "If another library set the account up, use t
                                     'capsule auth register' for this library with another email \
                                     address.";
 
-/// The line `capsule auth escrow` prints for a refusal: the two it names itself (an escrow
-/// already stored, the type-back gate), and the generic failure line wrapping any other reason,
-/// with what to do about an account and a library that do not fit together.
+/// The line `capsule auth escrow` prints for a refusal: the three it names itself (an escrow
+/// already stored, one the server lost, the type-back gate), and the generic failure line wrapping
+/// any other reason, with what to do about an account and a library that do not fit together.
 fn describe_escrow_error(error: &remote::RemoteError) -> String {
     use capsule_i18n::error_codes as codes;
 
@@ -2712,6 +2712,12 @@ fn describe_escrow_error(error: &remote::RemoteError) -> String {
             "This account already has recovery set up. Run the command again with --replace to \
              store a new recovery secret; the old one stops working seven days later, or at once \
              with --current-secret."
+                .to_owned()
+        }
+        remote::RemoteError::RecoveryBackupLost => {
+            "The server lost this account's recovery backup, so it takes only that backup back and \
+             no new secret. Run 'capsule auth recovery --restore' on each device you have: one that \
+             kept a copy stores it again."
                 .to_owned()
         }
         remote::RemoteError::RecoverySecretNotConfirmed => {
@@ -2782,14 +2788,21 @@ async fn auth_recover(
     )
     .await
     {
-        Ok(workspace) if json => print_json(&RecoverReport {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) if json => print_json(&RecoverReport {
             library,
             user_id: workspace.user_id(),
             device_id: workspace.device_id(),
             album_keys: true,
             key_replacement_unfinished: workspace.key_replacement_unfinished(),
+            account_ended,
         }),
-        Ok(workspace) => {
+        Ok(remote::Recovered {
+            workspace,
+            account_ended,
+        }) => {
             let device = workspace.device_id();
             println!(
                 "{}",
@@ -2803,6 +2816,9 @@ async fn auth_recover(
                 println!("{}", remote::KEYS_UNFINISHED.yellow());
             }
             println!("{}", after_recovery(&path));
+            if account_ended {
+                println!("{}", RECOVERED_AFTER_THE_END.yellow());
+            }
             Ok(())
         }
         Err(remote::RemoteError::NotAuthenticated) => Err(not_authenticated()),
@@ -2840,7 +2856,14 @@ pub(crate) struct RecoverReport<'a> {
     /// Whether a replacement of the account's keys was cut short and `capsule auth rotate-keys`
     /// has to finish it.
     pub(crate) key_replacement_unfinished: bool,
+    /// Whether the account was ended, so this library is only for taking its photos out. A kit is
+    /// read without a server, which is what would know.
+    pub(crate) account_ended: bool,
 }
+
+const RECOVERED_AFTER_THE_END: &str = "This account was ended, so nothing can be added to it from \
+                                       here. Run 'capsule sync --library', then 'capsule export', \
+                                       and register a new account for the photos.";
 
 /// `capsule auth logout`: revoke the session over the SDK and clear local state.
 ///

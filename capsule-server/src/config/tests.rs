@@ -822,6 +822,29 @@ fn the_grace_window_is_hours_and_the_flag_beats_the_environment() {
 }
 
 #[test]
+fn a_deleted_photo_is_kept_for_seven_days_unless_the_operator_says_otherwise() {
+    let mut environment = serveable();
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.min_delete_retention,
+        jiff::SignedDuration::from_hours(7 * 24)
+    );
+    for days in [0, 30] {
+        environment.insert("MIN_DELETE_RETENTION_DAYS".to_owned(), days.to_string());
+        let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+        assert_eq!(
+            config.min_delete_retention,
+            jiff::SignedDuration::from_hours(days * 24)
+        );
+    }
+    for wrong in ["-1", "a week"] {
+        environment.insert("MIN_DELETE_RETENTION_DAYS".to_owned(), wrong.to_owned());
+        let refused = Config::load(&environment, &memory(), Demands::Serve);
+        assert!(refused.is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn oidc_is_off_unless_an_issuer_is_named() {
     let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
     assert!(config.oidc.is_none());

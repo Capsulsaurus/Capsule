@@ -330,7 +330,8 @@ async fn e2e_case_6_the_cli_recover_command_opens_a_new_library_as_the_account()
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` completes");
+    .expect("`capsule auth recover` completes")
+    .workspace;
     assert_eq!(recovered.user_id(), a.user_id, "the server's id for A");
     assert_eq!(
         recovered.user_ik_public(),
@@ -710,7 +711,8 @@ async fn e2e_case_6_the_cli_escrow_command_sets_up_what_recover_restores() {
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` opens what `capsule auth escrow` stored");
+    .expect("`capsule auth recover` opens what `capsule auth escrow` stored")
+    .workspace;
     assert_eq!(recovered.user_id(), account_id);
     assert_eq!(recovered.user_ik_public(), library.user_ik_public());
     assert_eq!(recovered.default_album_id(), library.default_album_id());
@@ -947,7 +949,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         FAST_KDF,
     )
     .await
-    .expect("`capsule auth recover` opens the account with its albums");
+    .expect("`capsule auth recover` opens the account with its albums")
+    .workspace;
     // The listing order is each workspace's own album recency, which B need not share with A at
     // this point; what recovery owes is the same albums under the same names.
     let album_set = |w: &Workspace| w.albums().into_iter().collect::<BTreeSet<_>>();
@@ -1098,7 +1101,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         FAST_KDF,
     )
     .await
-    .expect("a second recovery opens the account");
+    .expect("a second recovery opens the account")
+    .workspace;
     let a_escrows: BTreeMap<Uuid, Vec<u8>> = a
         .workspace
         .albums()
@@ -1168,7 +1172,8 @@ async fn e2e_case_6_a_rotation_keeps_the_photos_of_a_revoked_device() {
     let root = home.path().join("library");
     let mut b = remote::auth_recover(&remote, &store_b, &root, &shown, PASSPHRASE, FAST_KDF)
         .await
-        .expect("B joins the account");
+        .expect("B joins the account")
+        .workspace;
     let sync_into = async |name: &str, b: &mut Workspace| {
         let db = LocalDb::open(&home.path().join(name)).expect("a sync store");
         remote::sync(&remote, &store_b, &db, Some(b), 10, false, false)
@@ -1308,7 +1313,8 @@ async fn e2e_case_6_a_late_photo_of_a_revoked_device_waits_for_the_user() {
     let root = home.path().join("library");
     let mut b = remote::auth_recover(&remote, &store_b, &root, &shown, PASSPHRASE, FAST_KDF)
         .await
-        .expect("B joins the account");
+        .expect("B joins the account")
+        .workspace;
     let db = LocalDb::open(&home.path().join("b.sqlite")).expect("a sync store");
     let sync = async |b: &mut Workspace| {
         remote::sync(&remote, &store_b, &db, Some(b), 10, false, false)

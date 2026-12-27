@@ -741,6 +741,13 @@ async fn maintenance(config: &Config) -> Result<Maintenance> {
 async fn serve(config: &Config) -> Result<ExitCode> {
     use kynos::di::Provides as _;
 
+    if config.min_delete_retention < crate::upload::policy::DEFAULT_MIN_DELETE_RETENTION {
+        tracing::warn!(
+            least = %config.min_delete_retention,
+            "MIN_DELETE_RETENTION_DAYS is under seven days: a stolen device can have photos \
+             destroyed sooner"
+        );
+    }
     let stop = stop::Stop::listen().context("listening for termination signals")?;
     // Before anything reads a session: recovery takes over every claim it finds, so it must be
     // certain that no other process holds one.
