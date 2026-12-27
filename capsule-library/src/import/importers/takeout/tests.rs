@@ -1605,9 +1605,34 @@ fn an_excluded_part_stops_the_run_and_the_error_says_so() {
     assert_eq!(excluding("*-002.zip", &roots).entries.len(), 3);
     refused("*-002*", 2);
     fs::remove_file(part("002.zip")).unwrap();
-    for pattern in ["*-002", "*-002/"] {
+    for pattern in ["*-002", "*-002/", "*-002/**", "./*-002/*"] {
         refused(pattern, 2);
     }
+}
+
+/// A name pattern is about the files in an extracted part, not about the part they are in.
+#[test]
+fn a_name_pattern_leaves_out_files_of_an_extracted_part_and_not_the_part() {
+    let tmp = TempDir::new().unwrap();
+    let part = |suffix: &str| {
+        tmp.path()
+            .join(format!("takeout-20260101T000000Z-{suffix}"))
+    };
+    zip_part(&part("001.zip"), &[&photo("2021", "a.jpg")]);
+    let extracted = part("002").join("Takeout/Google Photos");
+    write(&extracted.join("b.jpg"), b"b");
+    let roots = [tmp.path().to_path_buf()];
+    for pattern in ["_*", "?"] {
+        assert_eq!(excluding(pattern, &roots).entries.len(), 2, "{pattern}");
+    }
+
+    write(&extracted.join("_c.jpg"), b"c");
+    let import = excluding("_*", &roots);
+    assert_eq!(import.entries.len(), 2);
+    assert_eq!(
+        import.notes,
+        [(extracted.join("_c.jpg"), ScanNote::Excluded)]
+    );
 }
 
 #[cfg(unix)]

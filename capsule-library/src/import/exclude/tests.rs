@@ -25,6 +25,65 @@ fn a_folder_pattern_leaves_a_file_of_that_name() {
     assert!(left_out("cache", "/photos/x/cache"));
 }
 
+/// Whether `pattern` leaves out the folder at `path` in an import of `/photos`.
+fn folder_left_out(pattern: &str, path: &str) -> bool {
+    Exclusions::new(&[pattern])
+        .unwrap()
+        .within(&["/photos".into()])
+        .excludes_folder(Path::new(path))
+}
+
+/// A pattern that matches some names in a folder says nothing about the folder.
+#[test]
+fn a_folder_is_left_out_by_its_own_path_and_not_by_what_a_name_in_it_could_be() {
+    for pattern in [
+        "_*", "?", "_", "trip/_*", "trip/?", "./?", "*.jpg", "trip/*/", "./*/",
+    ] {
+        let folder = if pattern.starts_with("./") {
+            "/photos"
+        } else {
+            "/photos/trip"
+        };
+        assert!(!folder_left_out(pattern, folder), "{pattern}");
+    }
+    assert!(folder_left_out("_*", "/photos/_x"));
+    assert!(folder_left_out("_*", "/photos/_x/y"));
+    for pattern in [
+        "trip", "trip/", "TRIP/", "./trip", "./trip/", "*", "*/", "./*", "./*/",
+    ] {
+        assert!(folder_left_out(pattern, "/photos/trip"), "{pattern}");
+        assert!(folder_left_out(pattern, "/photos/trip/y"), "{pattern}");
+    }
+    assert!(folder_left_out("photos/", "/photos"));
+    #[cfg(unix)]
+    for pattern in [
+        "/photos/trip",
+        "/photos/trip/",
+        "/photos/trip/*",
+        "/photos/*/",
+    ] {
+        assert!(folder_left_out(pattern, "/photos/trip"), "{pattern}");
+    }
+}
+
+/// A folder is left out exactly where a file right in it and one deeper are, whatever their names.
+#[test]
+fn a_pattern_for_all_in_a_folder_leaves_out_the_folder() {
+    for pattern in [
+        "x/*", "x/**", "x/**/*", "x/**/**", "x/**/", "x/*/*", "x/*/**", "x/*/",
+    ] {
+        let all_out =
+            left_out(pattern, "/photos/x/a.jpg") && left_out(pattern, "/photos/x/y/b.jpg");
+        assert_eq!(folder_left_out(pattern, "/photos/x"), all_out, "{pattern}");
+    }
+    for pattern in ["x/*", "x/**", "x/**/*"] {
+        assert!(folder_left_out(pattern, "/photos/x"), "{pattern}");
+    }
+    for pattern in ["*", "**", "./*", "./**"] {
+        assert!(folder_left_out(pattern, "/photos"), "{pattern}");
+    }
+}
+
 #[test]
 fn a_path_is_matched_from_the_source_and_an_absolute_one_whole() {
     assert!(left_out("2019/raw", "/photos/2019/raw/a.arw"));
