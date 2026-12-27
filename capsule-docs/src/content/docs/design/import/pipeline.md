@@ -13,11 +13,13 @@ governs:
   - capsule-library/src/import/executor.rs
   - capsule-library/src/import/streaming.rs
   - capsule-library/src/import/enrichment.rs
+  - capsule-library/src/import/record.rs
   - capsule-library/src/import/importers
   - capsule-library/src/lifecycle/import.rs
   - capsule-library/src/library/space.rs
   - capsule-core/src/import
   - capsule-cli/src/import_run.rs
+  - capsule-cli/src/imports.rs
 ---
 
 Import takes files someone else arranged, a folder, a card, another service's export, and makes them signed, encrypted assets in one library. It runs entirely on the device. A server is involved only when the bytes are uploaded ([](/design/transfer/upload/)).
@@ -101,6 +103,26 @@ E6. While someone listens, a still that decodes is shown before its original is 
 
 :::
 
+## Import Record
+
+An asset keeps the name its file had and nothing of its folder, though in an old collection the folder is often all that says what a photo is of. A report printed at the end of a run is lost when the run is killed. So each run also writes down, as it goes, which source path became which asset.
+
+:::rules[Import record]{complete}
+
+J1. Each run, streaming or not, has one file in `.library/imports/`, named by its run id, a UUIDv7. It is only appended to, one JSON object per line. The first line has the format version, the run id, the start and whether the run copies or moves. Then each file has its absolute path, size, modification time, outcome and asset, and the SHA-256 of its bytes where the run knew it. A path that is not valid UTF-8 also has its bytes in hexadecimal. A file reported without being imported has a line too: a duplicate, one that cannot be read, a sidecar without a photo. For a camera the path is that of the staged copy. A run that imports nothing is recorded as well. A file takes up to about 500 bytes.
+
+J2. The line of a file is on disk before its import starts, and has the id its asset will get. If the line cannot be written, the file is not imported and is reported as failed. So no asset of a run is without its source.
+
+J3. The next open closes the record of a run that was killed. A file whose import had begun is recorded as imported if its asset is in the library, and as interrupted if not. Half a line that a kill or a power cut left is ended and skipped. A record that ended is not changed again, so it says what the run did and not what became of the asset later; a lookup adds that.
+
+J4. A record of a later format is not changed and not guessed at. A lookup says that it could not be read, because the answer may be in it.
+
+J5. A re-run reads and hashes every source again, unless it is told to skip unchanged ones (`--skip-unchanged`). It then takes the recorded hash of a file whose path, size and modification time are as recorded, and decides as if it had read the file, so an asset that is gone from the library is imported again. This misses content that changed while the size and the time stayed the same, as a program that restores the time, a file system with coarse times or a failing disk can cause. That is why it is not the default. The time is taken before the bytes are read, so a change during a run shows.
+
+J6. `capsule imports` lists the runs and shows one by its id, and finds the asset of a path and the paths of an asset. A path is compared as text: one reached through another mount point or link is another path.
+
+:::
+
 ## Import-Upload Streaming Mode
 
 A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The CLI runs it as `capsule import --stream`; the apps do not offer it.
@@ -158,6 +180,7 @@ O2. Recently modified files start first, then those in shallower directories, th
 - Identical files: `capsule-library/src/import/planner/tests.rs::identical_files_are_planned_and_counted_once`, `capsule-library/src/import/planner/tests.rs::a_path_from_overlapping_sources_is_one_file`, `capsule-library/src/import/executor/tests.rs::another_copy_is_imported_when_the_first_cannot_be`, `capsule-library/src/import/executor/tests.rs::a_pair_and_its_copies_become_one_stack`, `capsule-library/src/import/executor/tests.rs::a_pair_whose_first_copy_fails_is_still_one_stack`, `capsule-library/src/import/executor/tests.rs::a_sidecar_beside_either_file_of_a_pair_is_a_copy`, `capsule-library/src/import/executor/tests.rs::a_copy_of_a_sidecar_names_the_one_beside_the_same_photo`, `capsule-library/src/import/executor/tests.rs::a_copy_without_a_record_takes_what_the_others_have`, `capsule-library/src/import/executor/tests.rs::equal_sidecars_or_empty_files_never_stack_two_photos`, `capsule-library/src/import/executor/tests.rs::a_photo_in_several_albums_keeps_every_album`, `capsule-library/src/import/streaming/tests.rs::identical_files_stream_once_and_a_failed_copy_is_replaced`, `capsule-cli/tests/import_round_trip.rs::a_second_copy_in_the_sources_is_reported_as_a_duplicate_of_the_first`.
 - Live Photos: :rule[S7]: `capsule-library/src/import/scanner/tests.rs::a_huge_video_with_its_metadata_at_the_end_pairs_as_a_live_photo`, `capsule-library/src/import/scanner/content_identifier/tests.rs::metadata_after_terabytes_of_media_data_costs_a_few_hundred_bytes`, `capsule-library/src/import/scanner/content_identifier/tests.rs::an_oversized_metadata_box_is_read_up_to_the_limit`.
 - Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::a_new_file_beside_a_held_one_is_imported_and_stacked_with_it`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
+- Import record: :rule[J1]: `capsule-library/src/import/record/tests.rs::a_run_records_every_file_with_its_asset`, `capsule-library/src/import/record/tests.rs::a_path_that_is_not_text_is_kept_exactly`, `capsule-library/src/import/streaming/tests.rs::a_streamed_run_is_recorded_like_any_other`. :rule[J2]: `capsule-library/src/import/record/tests.rs::a_file_that_cannot_be_recorded_is_not_imported`, `capsule-library/src/import/streaming/tests.rs::a_streamed_file_that_cannot_be_recorded_is_not_imported`. :rule[J3]: `capsule-library/src/import/record/tests.rs::a_run_killed_at_any_stage_agrees_with_the_library_after_the_next_open`, `capsule-library/src/import/record/tests.rs::a_record_cut_at_any_byte_is_settled_from_the_library`. :rule[J4]: `capsule-library/src/import/record/tests.rs::a_record_of_a_newer_version_is_left_as_it_is`. :rule[J5]: `capsule-library/src/import/record/tests.rs::an_unchanged_source_is_skipped_without_being_read_and_a_changed_one_is_not`. :rule[J6]: `capsule-cli/tests/json_contract.rs::imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset`.
 - Stages: `capsule-library/src/lifecycle/import/stage_tests.rs::a_thumbnail_shows_before_the_original_is_committed_and_goes_with_the_commit`, `capsule-library/src/lifecycle/import/stage_tests.rs::a_failure_is_a_stage_and_nothing_is_made_for_nobody`, `capsule-cli/tests/import_round_trip.rs::a_stage_log_times_each_stage_and_names_no_file`.
 - Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`, `capsule-library/src/import/streaming/tests.rs::what_a_run_kept_is_released_by_the_next_and_nothing_else_is`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_streaming_import_keeps_no_local_original_and_loses_none`, `capsule-e2e/tests/case_23_streaming_import.rs::e2e_case_23_a_paused_streaming_import_releases_what_it_kept`.
 - Order: `capsule-library/src/import/planner/tests.rs::candidates_run_newest_first_then_shallowest_then_smallest`.

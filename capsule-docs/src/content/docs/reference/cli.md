@@ -118,6 +118,10 @@ good, so it asks first: where there is no terminal to ask at it exits 2 and dele
 whole, and `list` shows it without a size. One that a newer version of Capsule wrote is kept, which is
 no failure.
 
+`capsule imports` answers from the record the library keeps of its imports. `find` and `paths` exit 0
+with an empty list when there is nothing, and `show` exits 2 when there is no such run. `list`, `find` and
+`paths` exit 8 when the record of a run could not be read, because what they print may be incomplete.
+
 `capsule --version` prints the version and the source commit it was built from.
 
 ## Bare `capsule`

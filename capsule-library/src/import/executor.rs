@@ -35,6 +35,7 @@ use crate::import::planner::{
     Holder, ImportActionPlan, ImportConfig, ImportDecision, identifies_photo,
 };
 use crate::import::progress::{ImportExecutionSummary, ImportOutcome, ImportProgressEvent};
+use crate::import::record::{RunRecorder, RunState};
 use crate::lifecycle::{LifecycleError, SidecarEnrichment, SignedImportOptions, Workspace};
 
 type ExecError = Box<dyn std::error::Error + Send + Sync>;
@@ -146,9 +147,13 @@ pub(crate) fn execute_batched(
         total_files,
     });
 
+    let mut record = RunRecorder::start(workspace.root(), config.import_mode)
+        .map_err(|e| format!("cannot start the record of this import: {e}"))?;
+    let mut completed = true;
     let mut summary = ImportExecutionSummary::default();
     for (path, note) in &plan.notes {
         let outcome = ImportOutcome::from(note);
+        record.skipped(path, plan.seen(path), &outcome);
         on_event(ImportProgressEvent::SourceNoted {
             path: path.clone(),
             outcome: outcome.clone(),
@@ -161,6 +166,7 @@ pub(crate) fn execute_batched(
 
     for (batch_no, batch) in plan.actions.chunks(batch_size).enumerate() {
         if cancel.is_cancelled() {
+            completed = false;
             break;
         }
         let base = batch_no * batch_size;
@@ -184,15 +190,19 @@ pub(crate) fn execute_batched(
                     primary_path,
                 });
 
+                let settled = decision.settled_outcomes(candidate);
+                for (path, outcome) in &settled {
+                    record.skipped(path, plan.seen(path), outcome);
+                }
                 let outcomes = if decision.imports() || decision.awaits_earlier_file() {
-                    let outcomes = execute_candidate(
-                        candidate,
-                        decision,
-                        workspace,
+                    let run = Run {
+                        plan,
                         config,
                         album_id,
-                        &mut copies,
-                    )?;
+                        copies: &mut copies,
+                        record: &mut record,
+                    };
+                    let outcomes = execute_candidate(candidate, decision, workspace, run, settled)?;
                     // One that turned out to be only copies carried nothing into the library.
                     let imported = outcomes
                         .iter()
@@ -201,7 +211,7 @@ pub(crate) fn execute_batched(
                         u64::from(imported && copies.folded(candidate.primary_path()).is_some());
                     outcomes
                 } else {
-                    decision.settled_outcomes(candidate)
+                    settled
                 };
 
                 on_event(ImportProgressEvent::CandidateCompleted {
@@ -213,10 +223,16 @@ pub(crate) fn execute_batched(
             Ok(false)
         })?;
         if cancelled {
+            completed = false;
             break;
         }
     }
 
+    record.end(if completed {
+        RunState::Completed
+    } else {
+        RunState::Stopped
+    });
     crate::import::archive::forget();
     on_event(ImportProgressEvent::ImportCompleted {
         summary: ImportExecutionSummary {
@@ -405,6 +421,15 @@ impl<'a> RunCopies<'a> {
 
 // ── Per-candidate execution ──────────────────────────────────────────────────
 
+/// What one candidate's execution needs of the run it is in.
+struct Run<'r, 'p> {
+    plan: &'p ImportActionPlan,
+    config: &'r ImportConfig,
+    album_id: Uuid,
+    copies: &'r mut RunCopies<'p>,
+    record: &'r mut RunRecorder,
+}
+
 /// Import every member of `candidate` that is not held through the signed path, then persist its
 /// stack grouping (if any), the members already held included. A copy of an earlier file of the
 /// plan is held only if that file became an asset with the same bytes, and is imported if not. Move-mode source release and stack placement are handled inside the signed import.
@@ -412,15 +437,21 @@ fn execute_candidate(
     candidate: &ImportCandidate,
     decision: &ImportDecision,
     workspace: &mut Workspace,
-    config: &ImportConfig,
-    album_id: Uuid,
-    copies: &mut RunCopies<'_>,
+    run: Run<'_, '_>,
+    settled: Vec<(PathBuf, ImportOutcome)>,
 ) -> Result<Vec<(PathBuf, ImportOutcome)>, ExecError> {
+    let Run {
+        plan,
+        config,
+        album_id,
+        copies,
+        record,
+    } = run;
     let move_source = matches!(config.import_mode, ImportMode::Move);
     // One stack id per multi-file candidate; the primary member stays visible, the rest hidden.
     let stack = new_stack(candidate, decision);
 
-    let mut outcomes = decision.settled_outcomes(candidate);
+    let mut outcomes = settled;
     let mut imported: Vec<(String, MemberRole)> = Vec::new();
     let mut held = HeldAssets::new(decision);
 
@@ -428,12 +459,11 @@ fn execute_candidate(
         match held.find(workspace, copies, decision, path) {
             Held::Library => continue,
             Held::Run(asset_id) => {
-                outcomes.push((
-                    path.clone(),
-                    ImportOutcome::DuplicateSkipped {
-                        existing_uuid: asset_id.to_string(),
-                    },
-                ));
+                let outcome = ImportOutcome::DuplicateSkipped {
+                    existing_uuid: asset_id.to_string(),
+                };
+                record.skipped(path, plan.seen(path), &outcome);
+                outcomes.push((path.clone(), outcome));
                 continue;
             }
             Held::No => {}
@@ -452,8 +482,20 @@ fn execute_candidate(
             enrichment,
         };
 
-        match workspace.import_asset_with(album_id, path, &opts) {
+        // Recorded first, under the id the asset gets, so a kill at any point can be settled.
+        let asset_id = Uuid::now_v7();
+        if let Err(e) = record.importing(path, asset_id) {
+            tracing::error!(path = %path.display(), error = %e, "import: a file could not be recorded, so it is not imported");
+            outcomes.push((
+                path.clone(),
+                ImportOutcome::CorruptUnreadable(unrecorded(&e)),
+            ));
+            continue;
+        }
+
+        match workspace.import_asset_as(asset_id, album_id, path, &opts) {
             Ok(receipt) => {
+                record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
                 copies.imported(decision, path, receipt.asset_id);
                 imported.push((receipt.asset_id.to_string(), *role));
                 outcomes.push((
@@ -466,7 +508,10 @@ fn execute_candidate(
                     },
                 ));
             }
-            Err(e) => outcomes.push((path.clone(), import_error_outcome(&e))),
+            Err(e) => {
+                record.failed(asset_id, e.to_string());
+                outcomes.push((path.clone(), import_error_outcome(&e)));
+            }
         }
     }
 
@@ -801,6 +846,11 @@ fn insert_members(
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+/// Why a file whose line in the run's record could not be written is not imported.
+pub(crate) fn unrecorded(error: &std::io::Error) -> String {
+    format!("not imported: the record of this import could not be written: {error}")
+}
 
 /// Map a signed-import failure to a per-file outcome. Permission errors surface distinctly; the
 /// rest — including the "should never happen" self-verify failures — report as unreadable.
