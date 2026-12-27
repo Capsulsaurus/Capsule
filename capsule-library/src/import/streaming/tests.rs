@@ -192,7 +192,8 @@ fn an_original_is_listed_before_its_import_commits() {
     let mut ws = signed_workspace(lib.path());
     let album = ws.default_album_id();
     let gone = src.path().join("gone.jpg");
-    let mut import = |path: &Path| ws.import_asset_streaming(album, path, false, None, None);
+    let mut import =
+        |path: &Path| ws.import_asset_streaming(Uuid::now_v7(), album, path, false, None, None);
     assert!(import(&gone).is_err());
     let imported = import(&sources[0]).unwrap();
     let list = crate::library::paths::streaming_dir(lib.path());
