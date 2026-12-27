@@ -6,10 +6,8 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{GpsDatum, StackType};
 use capsule_core::sidecar::{RegionShape, StackMembership, StackRole};
-use rawshift_image::core::metadata::ImageMetadata;
-use rawshift_image::core::{ColorDescription, RgbImage};
-use rawshift_image::formats::encode_rgb_image_to_vec;
-use rawshift_image::formats::export::{EncodeOptions, PngEncodeConfig};
+use gamut_core::{Dimensions, EncodeImage as _, ImageRef, Rgb16};
+use gamut_png::PngEncoder;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -31,9 +29,10 @@ struct Library {
 
 fn png(shade: u16) -> Vec<u8> {
     let data = vec![shade; 40 * 20 * 3];
-    let image = RgbImage::with_color(40, 20, data, ColorDescription::SRGB).unwrap();
-    let options = EncodeOptions::Png(PngEncodeConfig::default());
-    encode_rgb_image_to_vec(&image, &ImageMetadata::default(), &options).unwrap()
+    let image = ImageRef::<Rgb16>::new(&data, Dimensions::new(40, 20).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    PngEncoder::new().encode_image(image, &mut bytes).unwrap();
+    bytes
 }
 
 /// `names` imported into an album called Trip, taken a day apart from 2024-06-01.

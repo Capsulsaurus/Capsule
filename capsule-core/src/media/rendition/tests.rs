@@ -1,6 +1,5 @@
-use rawshift_image::core::metadata::ImageInfo;
-
 use super::*;
+use crate::media::tests::exif;
 
 /// A wide frame, dark on the left and light on the right, encoded with everything a source can
 /// embed.
@@ -14,32 +13,27 @@ fn source(format: RenditionFormat, orientation: u16) -> Vec<u8> {
         height,
         rgba,
     };
-    let metadata = ImageMetadata {
-        xmp: Some(
-            br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:source="SECRET-XMP"/></rdf:RDF></x:xmpmeta>"#
-                .to_vec(),
-        ),
-        image: ImageInfo {
-            orientation: Some(orientation),
-            ..ImageInfo::default()
-        },
-        camera: rawshift_image::core::metadata::CameraInfo {
-            make: "SECRET-CAMERA".to_owned(),
-            ..Default::default()
-        },
-        ..ImageMetadata::default()
-    };
-    let common = CommonEncodeOptions {
-        metadata: MetadataEmbedOptions {
-            embed_icc: false,
-            ..MetadataEmbedOptions::all()
-        },
-        bit_depth: BitDepth::Eight,
-        c2pa_reserve: None,
-    };
-    let options = format.options(common).unwrap();
-    let made = encode_rgb_image_to_vec(&widen(&frame).unwrap(), &metadata, &options).unwrap();
-    with_profile(&made, format, &profile()).unwrap()
+    let exif = exif(orientation, "SECRET-CAMERA");
+    let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:source="SECRET-XMP"/></rdf:RDF></x:xmpmeta>"#;
+    let rgb = rgb8(&frame);
+    let image = ImageRef::<Rgb8>::new(&rgb, Dimensions::new(width, height).unwrap()).unwrap();
+    let mut made = Vec::new();
+    match format {
+        RenditionFormat::Jpeg { quality } => JpegEncoder::new()
+            .with_quality(quality)
+            .with_exif(&exif)
+            .with_xmp(xmp)
+            .with_icc_profile(&profile())
+            .encode_image(image, &mut made),
+        _ => PngEncoder::new()
+            .with_exif(&exif)
+            .with_xmp(xmp)
+            .unwrap()
+            .with_icc_profile(&profile())
+            .encode_image(image, &mut made),
+    }
+    .unwrap();
+    made
 }
 
 /// A profile longer than one JPEG segment: a header, whose signature is at 36, and filler.
@@ -100,8 +94,6 @@ fn what_cannot_be_rendered_is_an_error() {
     let jxl = RenditionFormat::Jxl { quality: 90 };
     // Its colours would be read as sRGB.
     assert!(render_still(&source(png, 1), "png", jxl, RenditionSize::Full).is_err());
-    let plain = render_still(&source(png, 1), "png", png, RenditionSize::Full).unwrap();
-    assert!(with_profile(&plain, jxl, &profile()).is_none());
 }
 
 /// A profile of `space` with `tags` after a description that mentions sRGB.
@@ -194,12 +186,19 @@ fn a_profile_is_srgb_by_its_numbers_and_not_by_its_name() {
         assert!(!icc::is_srgb(&whole[..end]), "cut at {end}");
     }
 
-    let png = RenditionFormat::Png;
-    let plain = render_still(&source(png, 1), "png", png, RenditionSize::Full).unwrap();
+    let frame = RgbaImage {
+        width: 2,
+        height: 1,
+        rgba: vec![128; 8],
+    };
     let jxl = RenditionFormat::Jxl { quality: 90 };
-    assert!(with_profile(&plain, jxl, &whole).is_some());
+    assert_eq!(
+        encode(&frame, jxl, Some(&whole)).is_ok(),
+        jxl.is_available()
+    );
     let wide = rgb_icc(DISPLAY_P3, &srgb_curve());
-    assert!(with_profile(&plain, jxl, &wide).is_none());
+    let refused = encode(&frame, jxl, Some(&wide)).unwrap_err();
+    assert!(refused.contains("colour profile"), "{refused}");
 }
 
 /// A rendition is RGB, so a grey profile is never put into one: with sRGB's tones the rendition is
@@ -207,25 +206,14 @@ fn a_profile_is_srgb_by_its_numbers_and_not_by_its_name() {
 #[test]
 fn a_grey_profile_is_not_put_into_an_rgb_rendition() {
     let png = RenditionFormat::Png;
-    let plain = encode_rgb_image_to_vec(
-        &widen(&RgbaImage {
-            width: 2,
-            height: 1,
-            rgba: vec![128; 8],
-        })
-        .unwrap(),
-        &ImageMetadata::default(),
-        &png.options(CommonEncodeOptions {
-            metadata: MetadataEmbedOptions::none(),
-            bit_depth: BitDepth::Eight,
-            c2pa_reserve: None,
-        })
-        .unwrap(),
-    )
-    .unwrap();
+    let frame = RgbaImage {
+        width: 2,
+        height: 1,
+        rgba: vec![128; 8],
+    };
     let grey = |curve| {
         let icc = icc_of(b"GRAY", &[(b"kTRC", curve)]);
-        let photo = with_profile(&plain, png, &icc).unwrap();
+        let photo = encode(&frame, png, Some(&icc)).unwrap();
         render_still(&photo, "png", png, RenditionSize::Full).map(|made| {
             let kind = detect_standard_format(&made).unwrap();
             (icc, read_standard_image_metadata(&made, kind).icc_profile)
@@ -233,6 +221,6 @@ fn a_grey_profile_is_not_put_into_an_rgb_rendition() {
     };
     let (source, made) = grey(gamma(2.2)).unwrap();
     assert_ne!(made, Some(source));
-    assert!(made.is_none_or(|icc| icc::is_rgb(&icc)));
+    assert!(made.is_some_and(|icc| icc::is_srgb(&icc)));
     assert!(grey(gamma(1.0)).is_err());
 }

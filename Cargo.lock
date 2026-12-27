@@ -742,7 +742,13 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "gamut-avif 1.1.0",
+ "gamut-avif 3.0.0",
  "gamut-core 2.0.1",
+ "gamut-core 4.0.0",
+ "gamut-icc",
+ "gamut-jpeg",
+ "gamut-jxl",
+ "gamut-png",
  "gamut-xmp",
  "geocoordinates",
  "getrandom 0.2.17",
@@ -846,6 +852,10 @@ dependencies = [
  "ciborium",
  "flate2",
  "fst",
+ "gamut-avif 3.0.0",
+ "gamut-core 4.0.0",
+ "gamut-jpeg",
+ "gamut-png",
  "globset",
  "hex",
  "jiff",
@@ -857,7 +867,6 @@ dependencies = [
  "placewise-world-admin",
  "proptest",
  "ptpip-rs",
- "rawshift-image",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
@@ -5962,9 +5971,7 @@ source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e50
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-jpeg",
- "gamut-xmp",
  "rawshift-image-core",
- "rawshift-image-metadata",
 ]
 
 [[package]]
@@ -5975,7 +5982,6 @@ dependencies = [
  "gamut-core 4.0.0",
  "gamut-jxl",
  "rawshift-image-core",
- "rawshift-image-metadata",
 ]
 
 [[package]]
@@ -6016,10 +6022,8 @@ name = "rawshift-image-png"
 version = "0.1.1"
 source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
 dependencies = [
- "gamut-core 4.0.0",
  "gamut-png",
  "rawshift-image-core",
- "rawshift-image-metadata",
 ]
 
 [[package]]

@@ -6,9 +6,8 @@
 //! input appear below, and the mix is deliberate:
 //!
 //! 1. **Procedural frames** ([`quadrants`], [`gradient`]) encoded in-test by
-//!    `rawshift-image`'s own JPEG/PNG/WebP encoders. Self-consistent by construction, which is
-//!    exactly what makes them right for the *orientation* and *EXIF* cases: the crate writes the
-//!    EXIF block and Capsule reads it back, so the fixture cannot drift from the parser.
+//!    gamut's own encoders. The EXIF block they embed is written here ([`exif`]), so the
+//!    *orientation* and *EXIF* cases read one that no part of the code under test produced.
 //! 2. **A hand-built PNG** ([`hand_written_png`]) — IHDR/IDAT/IEND assembled byte by byte with
 //!    a local CRC-32 and an uncompressed-deflate zlib stream, so at least one decode case is
 //!    fed an input no part of the code under test produced. Without it the suite could pass
@@ -21,19 +20,17 @@
 //!    [`TiffWriter`], a minimal little-endian IFD serialiser kept here (the RAW reader no longer
 //!    exports one), which only serialises the IFDs this suite specifies; the ARW's and the CR2's raw
 //!    frame is a lossless-JPEG stream encoded here ([`ljpeg_encode`]), so like the hand-built PNG its
-//!    scan data owes nothing to the decoder under test. `dng-encode` is not used, so every DNG is
-//!    shaped by this suite.
+//!    scan data owes nothing to the decoder under test.
 //!
 //! [`fixture`] has one of these for every format, which holds the table on the Thumbnails page.
 
 use std::collections::HashMap;
 
-use rawshift_image::core::metadata::{ImageInfo, ImageMetadata, URational};
-use rawshift_image::core::{BitDepth, ColorDescription, MetadataEmbedOptions, RgbImage};
-use rawshift_image::formats::encode_rgb_image_to_vec;
-use rawshift_image::formats::export::{
-    CommonEncodeOptions, EncodeOptions, JpegEncodeConfig, JxlEncodeConfig, PngEncodeConfig,
-};
+use gamut_avif_3::AvifEncoder;
+use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
+use gamut_jpeg::JpegEncoder;
+use gamut_jxl::{Container, JxlEncoder};
+use gamut_png::PngEncoder;
 use uuid::Uuid;
 
 use super::decode::{
@@ -46,7 +43,7 @@ use super::derivative::jxl_distance;
 use super::derivative::{
     DerivativeContext, DerivativeSealer, DerivativeTier, GeneratorStanding,
     STILL_GENERATOR_VERSION, SealedDerivative, StillDerivatives, encode,
-    generate_still_derivatives, generate_with, still_generator, still_standing,
+    generate_still_derivatives, generate_with, rgb8, still_generator, still_standing,
 };
 use super::detect::{MAX_DECODE_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
@@ -144,59 +141,34 @@ fn quadrant_means(image: &RgbaImage) -> (u32, u32, u32, u32) {
     )
 }
 
-/// Widen packed RGBA8 into the interleaved RGB `u16` the encoders take.
-fn to_rgb_u16(frame: &RgbaImage) -> RgbImage {
-    let mut data = Vec::with_capacity(frame.rgba.len() / 4 * 3);
-    for px in frame.rgba.as_chunks::<4>().0 {
-        data.push(u16::from(px[0]) * 257);
-        data.push(u16::from(px[1]) * 257);
-        data.push(u16::from(px[2]) * 257);
-    }
-    RgbImage::with_color(frame.width, frame.height, data, ColorDescription::SRGB)
-        .expect("a fixture frame has non-zero dimensions")
+/// Encode a frame with one of gamut's encoders.
+fn encoded(encoder: &impl EncodeImage<Rgb8>, frame: &RgbaImage) -> Vec<u8> {
+    let rgb = rgb8(frame);
+    let size = Dimensions::new(frame.width, frame.height).expect("a fixture frame has a size");
+    let image = ImageRef::<Rgb8>::new(&rgb, size).expect("the samples fill the frame");
+    let mut bytes = Vec::new();
+    encoder
+        .encode_image(image, &mut bytes)
+        .expect("the fixture encodes");
+    bytes
 }
 
-/// A `CommonEncodeOptions` embedding whatever `metadata` asks for, at 8 bits.
-fn common(metadata: MetadataEmbedOptions) -> CommonEncodeOptions {
-    CommonEncodeOptions {
-        metadata,
-        bit_depth: BitDepth::Eight,
-        c2pa_reserve: None,
-    }
-}
-
-/// Encode a frame as a baseline JPEG, optionally embedding `metadata`.
+/// Encode a frame as a baseline JPEG, optionally embedding `exif`.
 ///
 /// Quality 90 rather than the tier's 50: this is a *source* fixture, and a decode test should
 /// not have to absorb the tier's own quality budget as well.
-fn jpeg_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
-    let embed = if metadata.is_some() {
-        MetadataEmbedOptions {
-            embed_exif: true,
-            embed_icc: false,
-            embed_xmp: false,
-        }
-    } else {
-        MetadataEmbedOptions::none()
+fn jpeg_bytes(frame: &RgbaImage, exif: Option<&[u8]>) -> Vec<u8> {
+    let encoder = JpegEncoder::new().with_quality(90);
+    let encoder = match exif {
+        Some(exif) => encoder.with_exif(exif),
+        None => encoder,
     };
-    let options = EncodeOptions::Jpeg(JpegEncodeConfig {
-        common: common(embed),
-        quality: 90,
-        ..JpegEncodeConfig::default()
-    });
-    let empty = ImageMetadata::default();
-    encode_rgb_image_to_vec(&to_rgb_u16(frame), metadata.unwrap_or(&empty), &options)
-        .expect("the fixture JPEG encodes")
+    encoded(&encoder, frame)
 }
 
 /// Encode a frame as a PNG with no metadata at all.
 fn png_bytes(frame: &RgbaImage) -> Vec<u8> {
-    let options = EncodeOptions::Png(PngEncodeConfig {
-        common: common(MetadataEmbedOptions::none()),
-        ..PngEncodeConfig::default()
-    });
-    encode_rgb_image_to_vec(&to_rgb_u16(frame), &ImageMetadata::default(), &options)
-        .expect("the fixture PNG encodes")
+    encoded(&PngEncoder::new(), frame)
 }
 
 /// A bare 12-byte RIFF/WEBP header.
@@ -210,36 +182,33 @@ fn webp_header() -> Vec<u8> {
     bytes
 }
 
-/// Encode a frame as a **lossless** JXL through libjxl, optionally embedding `metadata`.
+/// Encode a frame as a **lossless** JXL through libjxl, optionally embedding `exif`.
 ///
-/// libjxl is the only JXL encoder `rawshift-image` has, so the dev-dependency enables
-/// `jxl-encode` for the fixtures whatever the build under test links; lossless so a decode case
-/// can compare pixels exactly.
-fn jxl_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
-    let embed = if metadata.is_some() {
-        MetadataEmbedOptions::all()
-    } else {
-        MetadataEmbedOptions::none()
+/// libjxl is gamut's only JXL encoder, so the dev-dependency links it for the fixtures whatever the
+/// build under test links; lossless so a decode case can compare pixels exactly.
+fn jxl_bytes(frame: &RgbaImage, exif: Option<&[u8]>) -> Vec<u8> {
+    let encoder = JxlEncoder::lossless();
+    let encoder = match exif {
+        Some(exif) => encoder.with_container(Container::IsoBmff).with_exif(exif),
+        None => encoder,
     };
-    let options = EncodeOptions::Jxl(JxlEncodeConfig {
-        common: common(embed),
-        lossless: true,
-        ..JxlEncodeConfig::default()
-    });
-    let empty = ImageMetadata::default();
-    encode_rgb_image_to_vec(&to_rgb_u16(frame), metadata.unwrap_or(&empty), &options)
-        .expect("the fixture JXL encodes")
+    encoded(&encoder, frame)
 }
 
-/// An `ImageMetadata` carrying only an EXIF orientation tag.
-fn oriented(orientation: u16) -> ImageMetadata {
-    ImageMetadata {
-        image: ImageInfo {
-            orientation: Some(orientation),
-            ..ImageInfo::default()
-        },
-        ..ImageMetadata::default()
-    }
+/// An EXIF block of an orientation and the camera's `make`.
+pub(super) fn exif(orientation: u16, make: &str) -> Vec<u8> {
+    tiff_file(&[], |writer, _, _| {
+        let mut entries = [
+            IfdEntry::ascii(TiffTag::Make, make),
+            IfdEntry::short(TiffTag::Orientation, orientation),
+        ];
+        writer.write_ifd(&mut entries, 0)
+    })
+}
+
+/// An EXIF block that turns the picture.
+fn oriented(orientation: u16) -> Vec<u8> {
+    exif(orientation, "Capsule")
 }
 
 /// The GPS degrees/minutes/seconds triple used by the privacy cases — a distinctive fix whose
@@ -247,20 +216,19 @@ fn oriented(orientation: u16) -> ImageMetadata {
 const GPS_LAT_DMS: [u32; 3] = [51, 30, 26];
 const GPS_LON_DMS: [u32; 3] = [0, 7, 39];
 
-/// An `ImageMetadata` carrying a GPS fix — the metadata a thumbnail must never inherit.
-fn located() -> ImageMetadata {
-    let dms = |v: [u32; 3]| {
-        v.map(|n| URational {
-            numerator: n,
-            denominator: 1,
-        })
-    };
-    let mut metadata = ImageMetadata::default();
-    metadata.gps.latitude = Some(dms(GPS_LAT_DMS));
-    metadata.gps.latitude_ref = Some('N');
-    metadata.gps.longitude = Some(dms(GPS_LON_DMS));
-    metadata.gps.longitude_ref = Some('W');
-    metadata
+/// An EXIF block carrying a GPS fix — the metadata a thumbnail must never inherit.
+fn located() -> Vec<u8> {
+    let dms = |v: [u32; 3]| v.map(|n| (n, 1));
+    tiff_file(&[], |writer, _, _| {
+        let mut fix = [
+            IfdEntry::ascii(TiffTag::GPSLatitudeRef, "N"),
+            IfdEntry::rationals(TiffTag::GPSLatitude, &dms(GPS_LAT_DMS)),
+            IfdEntry::ascii(TiffTag::GPSLongitudeRef, "W"),
+            IfdEntry::rationals(TiffTag::GPSLongitude, &dms(GPS_LON_DMS)),
+        ];
+        let gps = writer.write_ifd(&mut fix, 0) as u32;
+        writer.write_ifd(&mut [IfdEntry::long(TiffTag::GPSInfoIFDPointer, gps)], 0)
+    })
 }
 
 // ── The independently-constructed PNG ────────────────────────────────────────
@@ -931,29 +899,18 @@ fn a_truncated_avif_is_a_decode_error_rather_than_a_deferral() {
     }
 }
 
-/// Encode a frame as AVIF through gamut's AV1 encoder, optionally embedding `metadata`'s EXIF.
+/// Encode a frame as AVIF through gamut's AV1 encoder, optionally embedding `exif`.
 ///
 /// The decode tests need an AVIF source and the suite commits no binary fixtures, so upstream's
 /// encoder supplies one. Quality 90 for the same reason as
 /// [`jpeg_bytes`].
-fn avif_bytes(frame: &RgbaImage, metadata: Option<&ImageMetadata>) -> Vec<u8> {
-    let embed = if metadata.is_some() {
-        MetadataEmbedOptions {
-            embed_exif: true,
-            embed_icc: false,
-            embed_xmp: false,
-        }
-    } else {
-        MetadataEmbedOptions::none()
+fn avif_bytes(frame: &RgbaImage, exif: Option<&[u8]>) -> Vec<u8> {
+    let encoder = AvifEncoder::lossy(90);
+    let encoder = match exif {
+        Some(exif) => encoder.with_exif(exif),
+        None => encoder,
     };
-    let options = EncodeOptions::Avif(rawshift_image::formats::export::AvifEncodeConfig {
-        common: common(embed),
-        lossless: false,
-        quality: 90,
-    });
-    let empty = ImageMetadata::default();
-    encode_rgb_image_to_vec(&to_rgb_u16(frame), metadata.unwrap_or(&empty), &options)
-        .expect("the fixture AVIF encodes")
+    encoded(&encoder, frame)
 }
 
 /// What upstream has no decoder for defers (`DeferredNoCodec`, backfillable), and what it could not
@@ -1236,6 +1193,10 @@ enum TiffTag {
     JPEGInterchangeFormatLength = 0x0202,
     CFARepeatPatternDim = 0x828D,
     CFAPattern = 0x828E,
+    GPSLatitudeRef = 1,
+    GPSLatitude = 2,
+    GPSLongitudeRef = 3,
+    GPSLongitude = 4,
     ExifIFDPointer = 0x8769,
     GPSInfoIFDPointer = 0x8825,
     DNGVersion = 0xC612,
@@ -3927,16 +3888,7 @@ fn the_avif_thumbnail_is_lossy_at_the_tier_quality() {
         .expect("every build writes the AVIF thumbnail");
 
     let expected = downscale_rgba8(&gradient(512, 384), 256);
-    let lossless = encode_rgb_image_to_vec(
-        &to_rgb_u16(&expected),
-        &ImageMetadata::default(),
-        &EncodeOptions::Avif(rawshift_image::formats::export::AvifEncodeConfig {
-            common: common(MetadataEmbedOptions::none()),
-            lossless: true,
-            quality: 100,
-        }),
-    )
-    .expect("the lossless AVIF encodes");
+    let lossless = encoded(&AvifEncoder::lossless(), &expected);
     assert!(
         thumb.bytes.len() < lossless.len(),
         "the q=50 thumbnail ({} bytes) undercuts the lossless encode ({} bytes)",
@@ -4371,9 +4323,8 @@ fn two_derivatives_of_one_asset_never_share_a_nonce_prefix() {
 /// **The privacy case.** A thumbnail must not inherit the source's EXIF, and above all not its
 /// GPS fix.
 ///
-/// The control half is what makes this a real test: the crate's *default* is to embed
-/// everything, so the same frame encoded the way `MetadataEmbedOptions::default()` would encode
-/// it does carry the fix. Capsule's derivative does not.
+/// The control half is what makes this a real test: the same frame encoded by the same backend
+/// with the EXIF block given to it does carry the fix. Capsule's derivative does not.
 #[test]
 fn a_thumbnail_carries_no_exif_and_no_gps() {
     // Over both caps, so that every tier has bytes to inspect.
@@ -4391,8 +4342,7 @@ fn a_thumbnail_carries_no_exif_and_no_gps() {
         "the fixture JPEG must carry the GPS rationals"
     );
 
-    // The control: the same frame through the same JXL backend, configured the way the crate's
-    // own `MetadataEmbedOptions::default()` would configure it. It leaks — which is what makes
+    // The control: the same frame through the same JXL backend, given the metadata. It leaks — which is what makes
     // the assertion below a test of Capsule's strip rather than of a codec that never embeds.
     let leaky = jxl_bytes(&frame, Some(&located_metadata));
     assert!(

@@ -5,9 +5,9 @@
 //!
 //! # Boundaries
 //!
-//! Rawshift owns codecs; this module owns everything Capsule decides. Concretely,
-//! [`rawshift-image`] performs format sniffing, pixel decode, and the byte encode, while this
-//! module owns:
+//! Rawshift and gamut own codecs; this module owns everything Capsule decides. Concretely,
+//! [`rawshift-image`] performs format sniffing and pixel decode, and the gamut crates under it the
+//! byte encode, while this module owns:
 //!
 //! - **the closed format sets** — [`StillFormat`] (what Capsule
 //!   models as a still) and [`DerivativeFormat`](crate::derivative_format::DerivativeFormat) (what a signed
@@ -16,8 +16,7 @@
 //!   untrusted bytes on the import path;
 //! - **tier sizing and the downscale**, because `rawshift-image` has no resize and because a
 //!   derivative's bytes are signed, so the resample must be deterministic;
-//! - **the metadata strip**, because the crate's own default embeds EXIF (GPS included) into
-//!   every encode.
+//! - **the metadata strip**: no encoder here is given the source's EXIF, which may hold a GPS fix.
 //!
 //! Every path above is reached through the re-exports below, and the doc links name them by
 //! their full `crate::media::…` path deliberately. A bare ``[`StillFormat`]`` here does **not**
