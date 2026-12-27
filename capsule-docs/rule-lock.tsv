@@ -1149,6 +1149,7 @@ design/import/pipeline	S3	8a4b9ff5e5ec1631
 design/import/pipeline	S4	045aea1c08b39ab0
 design/import/pipeline	S5	198120d4dea36dda
 design/import/pipeline	S6	7f22ec2a46ffa40c
+design/import/pipeline	S7	6a7b07e178cb3d07
 design/import/pipeline	T1	3dce71425c1a205c
 design/import/pipeline	T2	43a02082d9e308ca
 design/import/pipeline	T3	7741a7923f1fdac5
@@ -1550,7 +1551,7 @@ design/organization	S2	74eeb02d22f896f3
 design/organization	S3	d467989ae3c5883c
 design/organization	S4	3e130dd02bc1361f
 design/organization	S5	24a2248b3ef3190b
-design/organization	S6	f43ab14a4b0cfbb2
+design/organization	S6	cba24ad632014bfa
 design/organization	T1	03681016e445c2c9
 design/organization	T2	789d0f46a1c69507
 design/organization	U1	9eb39cda73028306
