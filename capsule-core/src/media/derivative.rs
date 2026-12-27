@@ -609,8 +609,9 @@ pub(super) fn jxl_at_quality(
 }
 
 /// The delivery variant, in every `media` build, by gamut's pure-Rust encoder. The release is an
-/// earlier one than rawshift decodes with, so it takes that release's `gamut_core_2`: the later encoder takes about 15 times as long at its fastest setting and 60 times at its default (the
-/// pin comment in `capsule-core/Cargo.toml`).
+/// earlier one than rawshift decodes with, so it takes that release's `gamut_core_2`. The later
+/// encoder takes about 15 times as long at its fastest setting and 60 times at its default (the pin
+/// comment in `capsule-core/Cargo.toml`).
 ///
 /// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70).
 fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaError> {
@@ -629,8 +630,8 @@ fn encode_avif(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, Media
 }
 
 /// The Butteraugli distance libjxl's `JxlEncoderDistanceFromQuality` gives a JPEG-style
-/// `quality`, since gamut's encoder takes a distance. q=50 is 4.6 and q=70 is 2.8; the result is clamped into the
-/// `(0.0, 25.0]` range `Distance` accepts.
+/// `quality`, since gamut's encoder takes a distance. q=50 is 4.6 and q=70 is 2.8; the result is
+/// clamped into the `(0.0, 25.0]` range `Distance` accepts.
 #[cfg(feature = "media-linked-codecs")]
 pub(super) fn jxl_distance(quality: f32) -> f32 {
     let distance = if quality >= 100.0 {

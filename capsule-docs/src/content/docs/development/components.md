@@ -137,7 +137,7 @@ library are under [](#dependency-boundaries).
 
 ## Dependency Boundaries
 
-Kynos owns HTTP and the Tokio runtime, Spargen generates the client, Rawshift owns codecs and metadata extraction, and
+Kynos owns HTTP and the Tokio runtime, Spargen generates the client, Rawshift owns decoding and metadata extraction, and
 Chromahash is called directly. Each pin carries its reason as a comment in the manifest that declares it.
 
 :::rules[What stays in Capsule]{complete}
