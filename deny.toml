@@ -122,9 +122,16 @@ deny = [
     { crate = "x265-sys", reason = "binds the GPL libx265; video comes from rawshift-video (licensing doc)" },
     # GTK 4 and libadwaita are LGPL libraries behind MIT bindings, so the allowlist passes the
     # bindings in silence. Only the Linux app may link them (licensing doc, L5). A crate outside
-    # `wrappers` that depends on a binding fails the build.
+    # `wrappers` that depends on a binding fails the build. GDK and GSK are parts of the GTK 4
+    # library with bindings of their own. The Wayland one is listed because it links GTK 4
+    # without depending on `gdk4-sys`.
     { crate = "gtk4", wrappers = ["capsule-desktop", "libadwaita"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
     { crate = "gtk4-sys", wrappers = ["gtk4", "libadwaita", "libadwaita-sys"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
+    { crate = "gdk4", wrappers = ["capsule-desktop", "gsk4", "gtk4", "libadwaita"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
+    { crate = "gdk4-sys", wrappers = ["gdk4", "gsk4-sys", "gtk4-sys", "libadwaita-sys"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
+    { crate = "gsk4", wrappers = ["capsule-desktop", "gtk4"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
+    { crate = "gsk4-sys", wrappers = ["gsk4", "gtk4-sys"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
+    { crate = "gdk4-wayland-sys", wrappers = ["gdk4-wayland"], reason = "binds the LGPL GTK 4; only capsule-desktop may link it (licensing doc, L5)" },
     { crate = "libadwaita", wrappers = ["capsule-desktop"], reason = "binds the LGPL libadwaita; only capsule-desktop may link it (licensing doc, L5)" },
     { crate = "libadwaita-sys", wrappers = ["libadwaita"], reason = "binds the LGPL libadwaita; only capsule-desktop may link it (licensing doc, L5)" },
 ]
