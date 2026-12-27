@@ -73,8 +73,7 @@ byte.
 
 ## Sizes, worked out from what is drawn
 
-The thumbnail today is 256 pixels on its long edge, and the preview keeps its source's resolution. The
-tentative latency page computes what surfaces actually draw: cell size in points, times the display
+The thumbnail today is 256 pixels on its long edge, and the preview 3072. The tentative latency page computes what surfaces actually draw: cell size in points, times the display
 scale, times the aspect ratio for a cropped cell. By that arithmetic 256 is below every grid it
 considers. It proposes thumbnails of 320 and 640 and a preview of 3072
 ([](/design/protocol/transfer/image-latency/#ladder)).

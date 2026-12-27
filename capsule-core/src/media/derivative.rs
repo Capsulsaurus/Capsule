@@ -3,8 +3,8 @@
 //! SSoT for the tiers and the formats: [Thumbnails and Previews](https://docs/design/thumbnails/).
 //! This module owns the Capsule-side half — sizing, the closed enum, and building + signing a
 //! [`DerivativeManifest`] through the same two-signature path assets use
-//! ([`DerivativeCore::sign`]) — while `rawshift-image` owns the byte encode, except AVIF's for now
-//! (`encode_avif`).
+//! ([`DerivativeCore::sign`]) — while `rawshift-image` owns the byte encode, except AVIF's, which
+//! calls gamut directly (`encode_avif`).
 //!
 //! # The closed format set, and where it is enforced
 //!
@@ -39,15 +39,16 @@
 //!
 //! | Build | Tiers | Formats |
 //! | --- | --- | --- |
-//! | `media-linked-codecs` (the CLI) | thumbnail, preview at source resolution | **lossy** JXL (libjxl), AVIF (gamut) |
+//! | `media-linked-codecs` (the CLI) | thumbnail, preview at 3072 px | **lossy** JXL (libjxl), AVIF (gamut) |
 //! | `media` alone (mobile FFI, cross targets) | thumbnail, preview at 3072 px | AVIF (gamut) |
 //!
 //! The AVIF encoder is gamut's pure-Rust AV1 intra encoder, so every `media` build writes the
 //! AVIF variant at the tier's quality. The only JPEG XL encoder `rawshift-image` has is libjxl,
 //! a C++ build, so without the feature the JXL master is not written at all and is recorded as a
-//! deferral until upstream has a pure-Rust JXL encoder (visualcommons/rawshift#80). That build's
-//! preview is held to 3072 px on its long edge, because a phone would pay for a source-resolution
-//! AV1 encode of every original, and no phone's screen shows more before it zooms.
+//! deferral until upstream has a pure-Rust JXL encoder (visualcommons/rawshift#80).
+//!
+//! Every build holds the preview to 3072 px on its long edge: the encoders' time grows with the
+//! pixels, an import pays it for every photo, and zooming further reads the original.
 //!
 //! WebP — the table's last-resort delivery variant — is **not enabled in either build**:
 //! `rawshift-image`'s WebP encoder is pure-Rust gamut, but turning it on is its own change. Each
@@ -83,7 +84,7 @@ use crate::crypto::provenance::{
     DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole, Generator,
     GeneratorFamily,
 };
-use crate::derivative_format::{DerivativeFormat, THUMBNAIL_LONG_EDGE};
+use crate::derivative_format::{DerivativeFormat, PREVIEW_LONG_EDGE, THUMBNAIL_LONG_EDGE};
 use crate::lqip::RgbaImage;
 
 /// A derivative tier from the tier table.
@@ -91,8 +92,7 @@ use crate::lqip::RgbaImage;
 pub enum DerivativeTier {
     /// Grid display: long edge capped at 256 px, q=50.
     Thumbnail,
-    /// Lightbox / single-asset view, q=70: at source resolution where the JXL master is encoded
-    /// (`media-linked-codecs`), and at [`max_long_edge`](Self::max_long_edge) in the app build.
+    /// Lightbox / single-asset view: long edge capped at 3072 px, q=70.
     Preview,
 }
 
@@ -118,14 +118,13 @@ impl DerivativeTier {
         }
     }
 
-    /// Long-edge cap in pixels, or `None` to keep the source resolution, as a preview does where
-    /// the JXL master is linked. The 1080p cap in the tier table governs the *video* preview
-    /// transcode, not the still preview.
+    /// Long-edge cap in pixels, or `None` for a tier that keeps the source resolution, which none
+    /// does today. The 1080p cap in the tier table governs the *video* preview transcode, not the
+    /// still preview.
     pub const fn max_long_edge(self) -> Option<u32> {
         match self {
             Self::Thumbnail => Some(THUMBNAIL_LONG_EDGE),
-            Self::Preview if cfg!(feature = "media-linked-codecs") => None,
-            Self::Preview => Some(3072),
+            Self::Preview => Some(PREVIEW_LONG_EDGE),
         }
     }
 
@@ -148,21 +147,33 @@ pub const STILL_GENERATOR_VERSION: u16 = 2;
 /// The number of the row of settings a still tier is encoded with in `format`: the long edge, the
 /// quality and the encoder's effort.
 ///
-/// A row is never changed. New settings take the next number of their own `(tier, format)`. The AVIF
-/// preview has two: 1 is held to 3072 px, as the app build makes it, and 2 has the source's
-/// resolution. An app does not list 2, so it never takes the larger preview for an outdated one.
+/// A row is never changed, and its number is never used again. New settings take the next free number
+/// of their own `(tier, format)`. A preview has two rows in each format, one held to 3072 px and one
+/// at the source's resolution, which only earlier builds made ([`is_source_size_preview`]). For AVIF
+/// they are 1 and 2, so its next row is 3. For JXL they are 2 and 1.
 const fn still_params(tier: DerivativeTier, format: DerivativeFormat) -> Option<u16> {
     match (tier, format) {
-        (DerivativeTier::Preview, DerivativeFormat::Avif) => match tier.max_long_edge() {
-            Some(_) => Some(1),
-            None => Some(2),
-        },
+        (DerivativeTier::Preview, DerivativeFormat::Jxl) => Some(2),
         (
             DerivativeTier::Thumbnail | DerivativeTier::Preview,
             DerivativeFormat::Jxl | DerivativeFormat::Avif | DerivativeFormat::WebP,
         ) => Some(1),
         _ => None,
     }
+}
+
+/// Whether `params` is the row of a preview at the source's resolution. It shows more than the one
+/// made now, so it is never outdated by it.
+const fn is_source_size_preview(
+    tier: DerivativeTier,
+    format: DerivativeFormat,
+    params: u16,
+) -> bool {
+    matches!(
+        (tier, format, params),
+        (DerivativeTier::Preview, DerivativeFormat::Jxl, 1)
+            | (DerivativeTier::Preview, DerivativeFormat::Avif, 2)
+    )
 }
 
 /// What this build signs as the generator of a still derivative; `None` where it generates nothing.
@@ -183,8 +194,8 @@ pub enum GeneratorStanding {
     /// An earlier version or settings this build knows, or none recorded. The user may be offered a
     /// new one; nothing replaces it unasked.
     Outdated,
-    /// A generator this build does not list, such as a newer build's. It is never outdated, so an
-    /// older client does not replace a newer one's work.
+    /// A generator this build does not list as one to replace: a newer build's, or an earlier one's
+    /// that made a larger preview. It is never outdated, so nothing better is replaced.
     Unknown,
 }
 
@@ -197,13 +208,15 @@ pub fn still_standing(core: &DerivativeCore) -> Option<GeneratorStanding> {
         DerivativeRole::Preview => DerivativeTier::Preview,
         DerivativeRole::Embedding => return None,
     };
-    let current = still_generator(tier, DerivativeFormat::parse(&core.format)?)?;
+    let format = DerivativeFormat::parse(&core.format)?;
+    let current = still_generator(tier, format)?;
     let Some(made_by) = core.generator else {
         return Some(GeneratorStanding::Outdated);
     };
     let listed = made_by.family == current.family
         && (1..=current.version).contains(&made_by.version)
-        && (1..=current.params).contains(&made_by.params);
+        && (1..=current.params).contains(&made_by.params)
+        && !is_source_size_preview(tier, format, made_by.params);
     Some(if made_by == current {
         GeneratorStanding::Current
     } else if listed {
@@ -399,6 +412,17 @@ pub fn generate_still_derivatives(
     tiers: &[DerivativeTier],
     ctx: &DerivativeContext<'_>,
 ) -> Result<StillDerivatives, MediaError> {
+    generate_with(decoded, tiers, ctx, encode)
+}
+
+/// [`generate_still_derivatives`] over a given encoder, so that the tests can have one refuse a
+/// frame: at the tiers' sizes no real frame is known to be refused.
+pub(super) fn generate_with(
+    decoded: &DecodedImage,
+    tiers: &[DerivativeTier],
+    ctx: &DerivativeContext<'_>,
+    encode: impl Fn(&RgbaImage, DerivativeFormat, DerivativeTier) -> Result<Vec<u8>, MediaError>,
+) -> Result<StillDerivatives, MediaError> {
     if decoded.width() == 0 || decoded.height() == 0 {
         return Err(MediaError::ZeroDimension {
             width: decoded.width(),
@@ -462,10 +486,8 @@ pub fn generate_still_derivatives(
             // stage name makes a caught unwind attributable to the encoder rather than to the
             // decoder that ran before it.
             //
-            // A refusal here is **this pair's** failure, not the asset's: an AV1 encoder rejects
-            // a frame edge over 65535 px, which the decode budget admits (a wide panorama), so
-            // the source-resolution preview AVIF can fail while the JXL beside it encodes fine.
-            // The pair is recorded as a deferral — backfillable like any other — and the
+            // A refusal here is **this pair's** failure, not the asset's: one encoder can refuse a
+            // frame that the other takes. The pair is recorded as a deferral — backfillable like any other — and the
             // tier's remaining formats still run. Only a call that produced nothing at all
             // reports the failure, below, so an asset with no renderable derivative is still
             // counted as one somebody should look at.
@@ -594,10 +616,10 @@ fn encode_jxl(frame: &RgbaImage, tier: DerivativeTier) -> Result<Vec<u8>, MediaE
     })
 }
 
-/// The delivery variant, in every `media` build, by a release of gamut's pure-Rust encoder that is
-/// older than the one in `rawshift-image`. The newer one takes about 60 times as long and rawshift
-/// does not pass its speed setting on, so AVIF goes back through `rawshift-image` once that is
-/// solved (#1924; the pin comment in `capsule-core/Cargo.toml`).
+/// The delivery variant, in every `media` build, by gamut's pure-Rust encoder, called directly
+/// because rawshift no longer encodes. The release is an earlier one than rawshift decodes with: the
+/// later encoder takes about 15 times as long at its fastest setting and 60 times at its default (the
+/// pin comment in `capsule-core/Cargo.toml`).
 ///
 /// `quality` is the same 0..=100 scale, so the tier's value converts exactly (50 and 70). Alpha is
 /// dropped because the decode path already flattened it: every frame here is opaque.

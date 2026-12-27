@@ -41,10 +41,10 @@ fn first_format() -> (DerivativeFormat, &'static str) {
     }
 }
 
-/// Manifests a still larger than the thumbnail cap yields: every generated tier times every
-/// encoded delivery format.
-fn encoded_pairs_per_large_still() -> usize {
-    DerivativeTier::GENERATED.len() * delivery_formats_encoded()
+/// Manifests a still between the two caps yields: a thumbnail in every encoded delivery format, and
+/// the `original` marker for the preview.
+fn manifests_per_midsize_still() -> usize {
+    delivery_formats_encoded() + 1
 }
 
 /// A deterministic RGB gradient, `width` x `height`, as interleaved RGB `u16`.
@@ -188,9 +188,10 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
     );
     assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
     assert_eq!(
-        receipt.deferred_formats, 2,
-        "two (tier, format) pairs have no encoder: the thumbnail's AVIF and WebP without \
-             `media-linked-codecs`, or WebP for both the thumbnail and the preview with it"
+        receipt.deferred_formats,
+        (DerivativeFormat::STILL_DELIVERY_ORDER.len() - delivery_formats_encoded()) as u32,
+        "the thumbnail's formats with no encoder are deferred: WebP, and JXL without \
+             `media-linked-codecs`. The original is the preview, which defers nothing"
     );
 
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
@@ -308,10 +309,8 @@ fn an_import_persists_thumbnail_bytes_and_a_verifying_manifest_bundle() {
     let bytes = fs::read(&thumb).unwrap();
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(&bundle_path).unwrap()).expect("the bundle decodes");
-    // Without `media-linked-codecs`: the thumbnail AVIF, and the `original` sentinel for a
-    // preview this still already fits. With it: thumbnail and preview, each in JXL then AVIF.
-    // The thumbnail in the build's first format leads either way.
-    assert_eq!(manifests.len(), encoded_pairs_per_large_still());
+    // The thumbnail in the build's first format leads.
+    assert_eq!(manifests.len(), manifests_per_midsize_still());
     let core = &manifests[0].core;
     assert_ne!(
         core.ciphertext_hash,
@@ -354,18 +353,7 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
     let original = png(128, 96);
     let receipt = import(&mut ws, album, src.path(), "small.png", &original);
     assert_eq!(receipt.derivatives, DerivativeStatus::Decoded);
-    // The sentinel satisfies a tier the original already fits, so nothing is deferred there.
-    // Under `media-linked-codecs` the preview has no cap, so it is a re-encode and defers
-    // whatever this build cannot encode — WebP.
-    let preview_deferred: u32 = if DerivativeTier::Preview.max_long_edge().is_none() {
-        (DerivativeFormat::STILL_DELIVERY_ORDER.len() - delivery_formats_encoded()) as u32
-    } else {
-        0
-    };
-    assert_eq!(
-        receipt.deferred_formats, preview_deferred,
-        "a sentinel defers nothing"
-    );
+    assert_eq!(receipt.deferred_formats, 0, "a sentinel defers nothing");
 
     let dir = derivatives_dir(lib.path(), receipt.asset_id);
     let stem = receipt.asset_id.simple().to_string();
@@ -374,23 +362,18 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| !name.contains(".preview."))
         .collect();
     assert_eq!(
         files,
         vec![format!("{stem}.derivatives.cbor")],
-        "the sentinel writes its manifest and no thumbnail bytes"
+        "the sentinels write their manifests and no derivative bytes"
     );
 
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
             .expect("the bundle decodes");
-    let manifests: Vec<DerivativeManifest> = manifests
-        .into_iter()
-        .filter(|m| m.core.role == DerivativeRole::Thumbnail)
-        .collect();
-    assert_eq!(manifests.len(), 1);
-    assert_eq!(manifests[0].core.format, "original");
+    let roles: Vec<DerivativeRole> = manifests.iter().map(|m| m.core.role).collect();
+    assert_eq!(roles, [DerivativeRole::Thumbnail, DerivativeRole::Preview]);
     // The sentinel references the original *blob*: it signs the original manifest's own
     // ciphertext address and nonce prefix, not the plaintext's.
     let state = ws.asset(&receipt.asset_id).expect("the asset is held");
@@ -401,24 +384,57 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
         .expect("a create record")
         .manifest
         .core;
-    assert_eq!(
-        manifests[0].core.ciphertext_hash, original_core.ciphertext_hash,
-        "the sentinel points at the blob a receiver already holds"
-    );
-    assert_eq!(
-        manifests[0].core.nonce_prefix, original_core.nonce_prefix,
-        "under the same key the original was encrypted with"
-    );
-    assert_ne!(
-        manifests[0].core.ciphertext_hash,
-        hash::hash_bytes(&original),
-        "which is not the plaintext's address"
-    );
-    assert_eq!(
-        verify_derivative_format(&manifests[0]),
-        Err(DerivativeFormat::Original.mime().to_owned()),
-        "the sentinel is local: a receiver refuses it"
-    );
+    for manifest in &manifests {
+        assert_eq!(manifest.core.format, "original");
+        assert_eq!(
+            manifest.core.ciphertext_hash, original_core.ciphertext_hash,
+            "the sentinel points at the blob a receiver already holds"
+        );
+        assert_eq!(
+            manifest.core.nonce_prefix, original_core.nonce_prefix,
+            "under the same key the original was encrypted with"
+        );
+        assert_ne!(
+            manifest.core.ciphertext_hash,
+            hash::hash_bytes(&original),
+            "which is not the plaintext's address"
+        );
+        assert_eq!(
+            verify_derivative_format(manifest),
+            Err(DerivativeFormat::Original.mime().to_owned()),
+            "the sentinel is local: a receiver refuses it"
+        );
+    }
+}
+
+/// A still over both caps gets a file for each tier in each format this build encodes, and the
+/// preview on disk is held to its cap.
+#[test]
+fn a_large_still_persists_a_preview_held_to_the_cap() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, album) = workspace(lib.path());
+    let receipt = import(&mut ws, album, src.path(), "wide.png", &png(3200, 64));
+
+    let dir = derivatives_dir(lib.path(), receipt.asset_id);
+    let stem = receipt.asset_id.simple().to_string();
+    let mut previews = 0;
+    for format in DerivativeFormat::STILL_DELIVERY_ORDER {
+        let extension = format.extension().expect("a delivery format has one");
+        for tier in ["thumbnail", "preview"] {
+            let file = dir.join(format!("{stem}.{tier}.{extension}"));
+            assert_eq!(file.is_file(), format.is_encodable(), "{}", file.display());
+        }
+        if format.is_encodable() {
+            let bytes = fs::read(dir.join(format!("{stem}.preview.{extension}"))).unwrap();
+            let decoded = capsule_core::media::RawshiftDecoder
+                .decode(&bytes, extension)
+                .expect("the persisted preview decodes");
+            assert_eq!((decoded.width(), decoded.height()), (3072, 61), "{format}");
+            previews += 1;
+        }
+    }
+    assert_eq!(previews, delivery_formats_encoded());
 }
 
 /// **Decision 22's degradation path, through the real import.** A codec that refuses a frame
@@ -615,7 +631,7 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
     let manifests: Vec<DerivativeManifest> =
         cbor::from_slice(&fs::read(dir.join(format!("{stem}.derivatives.cbor"))).unwrap())
             .expect("the bundle decodes");
-    assert_eq!(manifests.len(), encoded_pairs_per_large_still());
+    assert_eq!(manifests.len(), manifests_per_midsize_still());
     assert_eq!(manifests[0].core.source_asset_id, asset_id);
     let (format, extension) = first_format();
     assert_eq!(verify_derivative_format(&manifests[0]), Ok(Some(format)));

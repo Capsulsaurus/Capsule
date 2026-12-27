@@ -326,8 +326,8 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
 
     // ── The signed derivatives, in `media/{YYYY}/{YYYY-MM}/derivatives/`. ──
     //
-    // The fixture is 8×8, well inside the thumbnail tier's 256 px cap, so the tier is satisfied
-    // by the signed `format = "original"` sentinel — the contract's redundant-derivative rule.
+    // The fixture is 8×8, well inside both tiers' caps, so each tier is satisfied by the signed
+    // `format = "original"` sentinel — the contract's redundant-derivative rule.
     // A sentinel *references* the original, so what lands is its signed manifest and no bytes:
     // copying them would put this fixture's EXIF, GPS fix included, into a derivative blob.
     let derivatives = bucket.join("derivatives");
@@ -342,30 +342,10 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    // The CLI builds capsule-core with `media-linked-codecs`, so the preview tier is generated
-    // too. It has no long-edge cap and is never the sentinel, so it writes its JXL and AVIF
-    // bytes whatever the source's size. The sentinel is the thumbnail tier's.
-    let mut preview_files: Vec<&String> = derivative_files
-        .iter()
-        .filter(|name| name.contains(".preview."))
-        .collect();
-    preview_files.sort();
     assert_eq!(
-        preview_files,
-        vec![
-            &format!("{simple}.preview.avif"),
-            &format!("{simple}.preview.jxl")
-        ],
-        "the preview tier is a lossy re-encode in both delivery formats"
-    );
-    let thumbnail_side: Vec<&String> = derivative_files
-        .iter()
-        .filter(|name| !name.contains(".preview."))
-        .collect();
-    assert_eq!(
-        thumbnail_side,
-        vec![&format!("{simple}.derivatives.cbor")],
-        "the thumbnail sentinel writes its manifest and no derivative bytes"
+        derivative_files,
+        vec![format!("{simple}.derivatives.cbor")],
+        "the sentinels write their manifests and no derivative bytes"
     );
 
     // ── The signed sidecar, decoded from disk. ──
