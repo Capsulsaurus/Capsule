@@ -5779,7 +5779,7 @@ dependencies = [
 [[package]]
 name = "rawshift-core"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-color 4.0.0",
  "gamut-core 4.0.0",
@@ -5788,7 +5788,7 @@ dependencies = [
 [[package]]
 name = "rawshift-hwdec"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-color 4.0.0",
  "gamut-core 4.0.0",
@@ -5803,7 +5803,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-avif 3.0.0",
  "gamut-color 4.0.0",
@@ -5817,7 +5817,6 @@ dependencies = [
  "gamut-png",
  "gamut-tonemap",
  "gamut-webp",
- "gamut-xmp",
  "gif",
  "rawshift-core",
  "rawshift-hwdec",
@@ -5852,7 +5851,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-arw"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
@@ -5865,7 +5864,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-avif"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-avif 3.0.0",
  "gamut-codec-abi 1.0.0",
@@ -5879,7 +5878,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-core"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-color 4.0.0",
  "gamut-core 4.0.0",
@@ -5892,7 +5891,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-cr2"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
@@ -5904,7 +5903,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-cr3"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -5912,7 +5911,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-crw"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -5920,7 +5919,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-dng"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-dng",
  "gamut-ifd",
@@ -5932,7 +5931,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-gif"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gif",
  "rawshift-image-core",
@@ -5941,7 +5940,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-heic"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-codec-abi 1.0.0",
  "gamut-core 4.0.0",
@@ -5955,7 +5954,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-ifd"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
@@ -5967,7 +5966,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-jpeg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-jpeg",
@@ -5977,7 +5976,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-jxl"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-jxl",
@@ -5987,7 +5986,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-ljpeg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -5995,7 +5994,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-metadata"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-exif",
  "gamut-icc",
@@ -6008,7 +6007,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-nef"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
@@ -6020,7 +6019,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-png"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-png",
  "rawshift-image-core",
@@ -6029,7 +6028,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-ppm"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "rawshift-image-core",
  "zune-core",
@@ -6039,7 +6038,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-raf"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-ifd",
@@ -6053,7 +6052,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-svg"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "rawshift-image-core",
 ]
@@ -6061,7 +6060,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-tiff"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-tiff",
@@ -6073,7 +6072,7 @@ dependencies = [
 [[package]]
 name = "rawshift-image-webp"
 version = "0.1.1"
-source = "git+https://github.com/visualcommons/rawshift?rev=95814983a5bcdcbb7e500d26c91c22e3d711ab44#95814983a5bcdcbb7e500d26c91c22e3d711ab44"
+source = "git+https://github.com/visualcommons/rawshift?rev=9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8#9deffe47ff7c4c7fa6dbca98732d8a6c0f22cca8"
 dependencies = [
  "gamut-core 4.0.0",
  "gamut-metadata",
